@@ -5,7 +5,7 @@
  * hour; the role may only insert, so a row once written stays as it was.
  */
 
-import { logger } from "../common/logger";
+import { logger } from "@hqchat/common/logger";
 import type { Sim } from "./sim";
 import { type Metrics, merge, summarise } from "./stats";
 
