@@ -89,8 +89,38 @@ test("a fresh database migrates, and every migration is recorded", async () => {
         "004_ended_friendships.sql",
         "005_sim_reports.sql",
         "006_usage_counts.sql",
+        "007_hqc_5_1.sql",
       ],
     );
+  });
+});
+
+test("the HQC v5.1 migration releases handles and drops what the old keys made", async () => {
+  await withScratchDatabase(async (url) => {
+    migrate(url);
+    // An account from before v5.1, with everything its key made.
+    const pk = "ab".repeat(7237);
+    const id = crypto.createHash("sha256").update(pk).digest("hex");
+    const other = "cd".repeat(32);
+    await query(
+      url,
+      `INSERT INTO users (id, identity_pk, username) VALUES ('${id}', '${pk}', 'alice');
+       INSERT INTO prekeys_medium (id, prekey) VALUES ('${id}', 'x');
+       INSERT INTO prekeys_onetime (id, key_id, prekey) VALUES ('${id}', 1, 'x');
+       INSERT INTO sessions (token_hash, id, expires_at) VALUES ('t', '${id}', now() + interval '1 day');
+       INSERT INTO mqtt_session_keys (id, key_id, pubkey, expires_at)
+         VALUES ('${id}', '${"0".repeat(32)}', '\\x${"00".repeat(32)}', now() + interval '1 day');
+       INSERT INTO push_tokens (id, token) VALUES ('${id}', 'tok');
+       INSERT INTO invites (to_id, from_id) VALUES ('${other}', '${id}');
+       DELETE FROM schema_migrations WHERE name = '007_hqc_5_1.sql';`,
+    );
+    migrate(url);
+    const [user] = await query<{ username: string | null }>(url, `SELECT username FROM users WHERE id = '${id}'`);
+    assert.equal(user?.username, null, "the handle is free to claim again");
+    for (const table of ["prekeys_medium", "prekeys_onetime", "sessions", "mqtt_session_keys", "push_tokens", "invites"]) {
+      const [row] = await query<{ n: string }>(url, `SELECT count(*) AS n FROM ${table}`);
+      assert.equal(row?.n, "0", `${table} is empty`);
+    }
   });
 });
 
