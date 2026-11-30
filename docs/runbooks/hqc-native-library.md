@@ -55,9 +55,12 @@ generates differ from the committed ones.
    `src/ref` and `lib`, and refuses a tag that points elsewhere. Commit the
    vendored files on their own, so the upstream diff is reviewed apart from
    ours; `native/hqc/vendor.sh --check` confirms they match upstream.
-2. `nix build .#hqc` must pass its self-test, and `npm run test:unit` its
-   known-answer digests (a new upstream that changes outputs needs new
-   digests, which means every existing identity changes too).
+2. `nix build .#hqc` must pass its self-test and replay upstream's own
+   known answers (`test/kat.c` over the first ten of
+   `kats/ref/hqc-5/PQCkemKAT_32.rsp`, which `vendor.sh` copies). Only once
+   those pass may the committed digests (`core/hqc/tests/kem.rs`,
+   `npm run test:unit`) be pinned again; a new upstream that changes outputs
+   changes every existing identity too.
 3. Rebuild the core everywhere (`scripts/check.sh core`, and
    `core/hqchat-ffi/build-apple.sh` for the Apple package) and run the
    vectors: `cargo test` in `core/` and `npm run test:unit` in

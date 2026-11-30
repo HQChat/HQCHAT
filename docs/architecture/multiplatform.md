@@ -295,7 +295,7 @@ Windows gets runner jobs for the vault and the MSIX; Apple stays on
 | Late messages on Android (Doze, OEM battery killers, FCM deprioritising silent pushes) | 5 | content-free visible notification on every push; UnifiedPush; foreground-service option; dontkillmyapp guidance in-app |
 | Ratchet state copied off the device by backup | 5, 6 | `allowBackup=false`; Store excluded from OneDrive / Windows backup paths; everything sealed regardless |
 | HQC on arm64 Android: build flags, 16 KB pages, constant time | 1, 5 | known-answer digests on device in CI; timing test on a real arm64 device |
-| HQC's large stack buffers on small thread stacks (512 KB on iOS secondary threads) | 1, 3, 5 | measured: about 210 KiB at peak (`crypto_kem_dec` → `hqc_pke_encrypt` → `vect_mul`), then the 256 KiB stack scrub after each call; under 512 KB, to confirm on device in phases 3 and 5 |
+| HQC's large stack buffers on small thread stacks (512 KB on iOS secondary threads) | 1, 3, 5 | measured: about 205 KiB at peak with HQC v5.1 (`hqc_kem_decaps` → `hqc_pke_encrypt` → `vect_mul`), then the 256 KiB stack scrub after each call; under 512 KB, to confirm on device in phases 3 and 5 |
 | The Swift builds and 3.1.1 need different servers: the Swift builds send `/auth/init { pk }` and the v1 proof, which a server built from `main` refuses; 3.1.1 sends the origin and the v2 proof, which an older server refuses | 2, 3 | 3.1.1 and the server from the same commit go live together through the App Store workflow: Deploy on the `app-store/3.1.1` tag with `app_store_version` set, the app released only after verify. Installs still on a Swift build cannot sign in until they update |
 | The importer loses or corrupts an existing Apple install | 3 | importer keeps the old items until the new ones open, and retries at each launch; tested against a store captured from a Swift build; App Store phased release |
 | A user who skips the transition window loses their identity and history | 3 | the window is weeks, not days; the app then sets the profile up as new, and friends see the old identity as vanished |
@@ -313,11 +313,11 @@ Windows gets runner jobs for the vault and the MSIX; Apple stays on
 - Settled: an offline user gets a content-free wake for any message,
   including a first one on their inbox (`src/server/push.ts`); reading it
   still needs the unlock. Handshake traffic wakes nobody.
-- Settled: HQC's PRNG is one global SHAKE-256 state (`symmetric.c`), and
-  after an encapsulation it still holds the sponge that produced the message
-  and the salt; Keccak is invertible, so that memory gives the shared secret
-  away. `core/hqc-sys` wipes it after each encapsulation, and zeroes the stack
-  HQC used after every call. Nothing calls the old `hqc_kem_enc_wrap` any
+- Settled: from HQC v5.1 the reference keeps no global state. Its internal
+  encapsulation takes the message and the salt as arguments, which
+  `native/hqc/src/low_wrap.c` reaches by including `hqc-kem.c`, so there is
+  no PRNG sponge to wipe and no lock; `core/hqc-sys` zeroes the stack HQC
+  used after every call. Nothing calls the old `hqc_kem_enc_wrap` any
   more: the server and the apps reach HQC only through the core, and the
   standalone Apple HQC build is deleted. The C reference itself stays
   untouched: it is the standard.
