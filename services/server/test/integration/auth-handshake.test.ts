@@ -243,7 +243,11 @@ test("a stranger's inits from other addresses neither refuse nor displace the ow
   created.push(me.id);
   const mine = await call("/auth/init", { pk: me.pkHex, origin: ORIGIN, kem: KEM }, { "x-real-ip": "198.51.100.10" });
   for (let i = 0; i < 12; i++) {
-    const r = await call("/auth/init", { pk: me.pkHex, origin: ORIGIN, kem: KEM }, { "x-real-ip": `203.0.113.${i + 1}` });
+    const r = await call(
+      "/auth/init",
+      { pk: me.pkHex, origin: ORIGIN, kem: KEM },
+      { "x-real-ip": `203.0.113.${i + 1}` },
+    );
     assert.equal(r.status, 200, r.text);
   }
   const again = await call("/auth/init", { pk: me.pkHex, origin: ORIGIN, kem: KEM }, { "x-real-ip": "198.51.100.10" });

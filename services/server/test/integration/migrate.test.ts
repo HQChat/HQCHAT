@@ -117,7 +117,14 @@ test("the HQC v5.1 migration releases handles and drops what the old keys made",
     migrate(url);
     const [user] = await query<{ username: string | null }>(url, `SELECT username FROM users WHERE id = '${id}'`);
     assert.equal(user?.username, null, "the handle is free to claim again");
-    for (const table of ["prekeys_medium", "prekeys_onetime", "sessions", "mqtt_session_keys", "push_tokens", "invites"]) {
+    for (const table of [
+      "prekeys_medium",
+      "prekeys_onetime",
+      "sessions",
+      "mqtt_session_keys",
+      "push_tokens",
+      "invites",
+    ]) {
       const [row] = await query<{ n: string }>(url, `SELECT count(*) AS n FROM ${table}`);
       assert.equal(row?.n, "0", `${table} is empty`);
     }
