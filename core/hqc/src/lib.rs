@@ -22,6 +22,11 @@ pub use hqc_sys::{
     SHARED_SECRET_BYTES,
 };
 
+/// The HQC revision this build computes, as a client declares it when it
+/// signs in: builds of different revisions cannot talk to each other, so the
+/// server refuses any other (native/hqc/HQC_UPSTREAM.txt pins the source).
+pub const REVISION: &str = "hqc-5.1";
+
 /// Why an HQC call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {

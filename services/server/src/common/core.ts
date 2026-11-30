@@ -242,6 +242,7 @@ export interface CoreAddon {
   readonly MQTT_PROOF_NONCE_TTL_SECONDS: number;
   readonly PEER_ID_LENGTH: number;
   readonly HQC_PUBLIC_KEY_BYTES: number;
+  readonly HQC_REVISION: string;
   readonly HQN_VERSION: number;
   GatewayKeyPair: new (key: GatewayKey) => GatewayKeyPair;
   HqnGatewayHandshake: HqnGatewayHandshakeClass;
@@ -275,6 +276,7 @@ export const CORE_EXPORTS: readonly (keyof CoreAddon)[] = [
   "MQTT_PROOF_NONCE_TTL_SECONDS",
   "PEER_ID_LENGTH",
   "HQC_PUBLIC_KEY_BYTES",
+  "HQC_REVISION",
   "HQN_VERSION",
   "GatewayKeyPair",
   "HqnGatewayHandshake",

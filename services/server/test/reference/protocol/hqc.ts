@@ -11,6 +11,9 @@ export const HQC_CONSTANTS = {
   SHARED_SECRET_BYTES: 32,
 };
 
+/** The HQC revision a client declares at `/auth/init` (the core's `hqc::REVISION`). */
+export const HQC_REVISION = "hqc-5.1";
+
 /** The library HQC runs in: the core's addon, which compiles the pinned C reference. */
 export function loadedLibrary(): string {
   return corePath();

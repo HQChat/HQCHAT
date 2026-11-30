@@ -5,11 +5,16 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { CORE_EXPORTS, core } from "../../src/common/core";
+import { HQC_REVISION } from "../reference/protocol/hqc";
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 
 test("the declared exports are exactly the addon's", () => {
   assert.deepEqual(Object.keys(core).sort(), [...CORE_EXPORTS].sort());
+});
+
+test("the addon's HQC revision is the reference client's", () => {
+  assert.equal(core.HQC_REVISION, HQC_REVISION);
 });
 
 test("HQC through the addon matches the shipped known answers", () => {

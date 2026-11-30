@@ -142,6 +142,10 @@ pub const PEER_ID_LENGTH: u32 = u32_of(hqchat_protocol::identity::PEER_ID_LENGTH
 #[napi]
 pub const HQC_PUBLIC_KEY_BYTES: u32 = u32_of(hqc::PUBLIC_KEY_BYTES);
 
+/// The HQC revision clients must declare at `/auth/init`.
+#[napi]
+pub const HQC_REVISION: &str = hqc::REVISION;
+
 /// A core size as a JS number, at compile time: one that did not fit would
 /// fail the build rather than wrap.
 const fn u32_of(n: usize) -> u32 {
