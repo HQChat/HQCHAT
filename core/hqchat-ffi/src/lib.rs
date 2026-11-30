@@ -148,6 +148,11 @@ impl Engine {
     pub fn unlock(&self, now: i64) -> Result<Vec<Effect>, CoreError> {
         Ok(effects(self.inner.unlock(now)?))
     }
+    /// After `unlock` failed with `LegacyIdentity` and the user agreed: a
+    /// new identity, the history kept read-only, then what `unlock` does.
+    pub fn rekey_legacy(&self, now: i64) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.rekey_legacy(now)?))
+    }
     /// Forget the opened secrets.
     pub fn lock(&self) -> Vec<Effect> {
         effects(self.inner.lock())
