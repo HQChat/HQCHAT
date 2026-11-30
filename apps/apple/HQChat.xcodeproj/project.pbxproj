@@ -55,7 +55,6 @@
 				Helpers/Redaction.swift,
 				Helpers/StatusPresentation.swift,
 				Helpers/UsernameRule.swift,
-				Migration/CoreImport.swift,
 				Migration/CoreMigration.swift,
 				Migration/LegacyFriend.swift,
 				Migration/LegacyKeychain.swift,

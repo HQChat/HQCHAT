@@ -226,17 +226,6 @@ for f in "$APP"/*.swift "$APP"/Models/*.swift "$APP"/Services/*.swift \
 done
 
 echo ""
-echo "── Moving a profile to the core ───────────────"
-# The import the app runs once per profile: 3.1.1 records, mapped into the
-# core's ImportData and opened by a real engine (Migration/CoreImport.swift).
-MAIN="$(stage CoreImportTests.swift)"
-xcrun swiftc -O $COV_FLAGS -target arm64-apple-macos15.5 \
-  "$MAIN" TestSupport.swift \
-  "${APP_SOURCES[@]}" "${CORE_FLAGS[@]}" \
-  -framework Security \
-  -o "$BINDIR/coreImportTests"
-"$BINDIR/coreImportTests" "$PWD/fixtures/legacy-3.1.1-session.json"
-
 echo ""
 echo "── Store, move and reset ──────────────────────"
 # The profile list, the 3.1.1 rows the move deletes, and a reset that leaves

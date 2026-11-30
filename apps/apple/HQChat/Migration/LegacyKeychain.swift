@@ -1,4 +1,4 @@
-// TRANSITION CODE (see CoreImport.swift): the Keychain items 3.1.1 kept, read
+// TRANSITION CODE (see CoreMigration.swift): the Keychain items 3.1.1 kept, read
 // once by the move to the core and then deleted. Nothing here writes.
 //
 // - the identity's HQC secret key, behind the profile's protection tier
