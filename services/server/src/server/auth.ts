@@ -10,7 +10,8 @@ import { resolveTransportInfo } from "./transport-config";
 /**
  * The auth service.
  *
- *   POST /auth/init        { pk, origin }                  → { ct, challenge }  KEM challenge to the public key
+ *   POST /auth/init        { pk, origin, kem }             → { ct, challenge }  KEM challenge to the public key;
+ *                          426 UPGRADE_REQUIRED unless kem is the core's HQC revision
  *   POST /auth/verify      { pk, solution, mqttSigningKey, challenge? } → session and MQTT signing-key id
  *   POST /auth/refresh     (Bearer) { mqttSigningKey }     → a new MQTT signing-key id
  *   POST /auth/logout      (Bearer) { everywhere? }        → ends this session, or every session and MQTT key
@@ -141,6 +142,9 @@ async function signingKeyFields(id: string, signingKey: Buffer) {
 
 async function handleInit(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const body = await readJson(req);
+  // A build of another HQC revision could not answer the challenge: tell it
+  // to update instead (the App Store build that predates the field sends none).
+  if (body.kem !== core.HQC_REVISION) return send(res, 426, { error: "UPGRADE_REQUIRED" });
   const pkHex = textField(body, "pk").toLowerCase();
   if (!/^[0-9a-f]+$/.test(pkHex)) return send(res, 400, { error: "bad public key" });
   const origin = core.originOf(typeof body.origin === "string" ? body.origin : "");
