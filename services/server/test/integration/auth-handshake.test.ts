@@ -33,9 +33,10 @@ function identity(seed?: Buffer) {
   return { pk, sk, pkHex: pk.toString("hex"), id: peerId(pk.toString("hex")) };
 }
 
-/** The proof for a challenge `ct` to `sk`'s key (an HQC secret key starts with its public key). */
+/** The proof for a challenge `ct` to `sk`'s key (an HQC secret key is the seed its key pair comes from). */
 function proofOf(ss: Buffer, sk: Buffer, ct: Buffer): Buffer {
-  return signInProof(ss, ORIGIN, sk.subarray(0, 7237), ct);
+  const { HqcWrapper } = require("../reference/protocol/hqc") as typeof import("../reference/protocol/hqc");
+  return signInProof(ss, ORIGIN, HqcWrapper.keypairFromSeed(sk).pk, ct);
 }
 
 /** What a client does with the server's challenge: decapsulate, then HKDF. */
