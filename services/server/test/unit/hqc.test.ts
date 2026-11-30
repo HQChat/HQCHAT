@@ -139,14 +139,14 @@ import { createHash } from "node:crypto";
 const KAT_SEED = Buffer.from(Array.from({ length: 32 }, (_, i) => i));
 
 const KAT = {
-  pk: "25cebbbb79c410d5b8c1ae0d5e5c35ff2735e7c1f51105a21e6ea7f83391f56c",
-  sk: "79471d21ef264d3f59c693ed20f44c0a59daec8b8b9c2708da529ef491a8022b",
+  pk: "4c8522217455b64e743e8a61436869dc1e4d8f971dd22e01d777425896449882",
+  sk: "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd",
   // Decapsulation is deterministic in (sk, ct), so a FIXED ciphertext pins it
   // too — and since this one is not a real encapsulation, what it pins is the
   // implicit-rejection derivation: the pseudo-random secret a chosen ciphertext
   // yields. That is the CCA2 property, and it is derived differently by
   // different revisions.
-  ss: "8a380b3e4d305322ecb4f438bf060f4da8d0f395614be39c881f67018a3ad0f4",
+  ss: "f9e54acd0ff589ca7ed4d12583e4ae0f984471a6e6e78891dfccb7bd2346f51e",
 };
 
 test("the native library matches the committed known-answer test", async (t) => {

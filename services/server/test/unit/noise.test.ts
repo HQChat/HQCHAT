@@ -15,23 +15,24 @@ import { test } from "node:test";
 import {
   CipherState,
   dh,
-  FrameReader,
   frame,
+  FrameReader,
+  hkdf2,
   HQC_CIPHERTEXT_BYTES,
   HQC_PUBLIC_KEY_BYTES,
+  HQC_SECRET_KEY_BYTES,
   HQN_VERSION,
   HqnInitiator,
   HqnResponder,
-  hkdf2,
   type Kem,
   MAX_FRAME,
   MAX_FRAME_PLAINTEXT,
   msg1Length,
-  NoiseError,
   nkInitiatorMessage1,
   nkResponderMessage2,
-  type ServerStatic,
+  NoiseError,
   sealFrames,
+  type ServerStatic,
   x25519KeyPair,
 } from "../reference/protocol/noise";
 
@@ -51,7 +52,7 @@ function fakeServer(keyId = 1): ServerStatic {
   return {
     keyId,
     x25519: x25519KeyPair(),
-    hqc: { pk: crypto.randomBytes(HQC_PUBLIC_KEY_BYTES), sk: crypto.randomBytes(7333) },
+    hqc: { pk: crypto.randomBytes(HQC_PUBLIC_KEY_BYTES), sk: crypto.randomBytes(HQC_SECRET_KEY_BYTES) },
   };
 }
 
@@ -441,7 +442,7 @@ test("the hqn/1 vectors reproduce byte for byte", (t) => {
     const server: ServerStatic = {
       keyId: c.keyId,
       x25519: x25519KeyPair(Buffer.from(c.serverStaticPrivHex, "hex")),
-      hqc: { pk: Buffer.from(c.serverHqcPublicHex, "hex"), sk: Buffer.alloc(7333) },
+      hqc: { pk: Buffer.from(c.serverHqcPublicHex, "hex"), sk: Buffer.alloc(HQC_SECRET_KEY_BYTES) },
     };
     const client = new HqnInitiator(pub(server), {
       kem,

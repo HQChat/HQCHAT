@@ -125,11 +125,13 @@ impl SecretKey {
         &self.0
     }
 
-    /// Whether `public` is this key's public half. An HQC-KEM secret key
-    /// starts with its public key (`dk_kem = ek_kem ‖ dk_pke ‖ σ ‖ seed_kem`),
-    /// so a pair read from outside is checked without a KEM round trip.
+    /// Whether `public` is this key's public half. An HQC-KEM secret key is
+    /// the seed its key pair comes from (`dk_kem = seed_kem`), so the check
+    /// derives the public key again: one keygen, no KEM round trip.
     pub fn belongs_to(&self, public: &PublicKey) -> bool {
-        self.0.first_chunk::<PUBLIC_KEY_BYTES>() == Some(&*public.0)
+        let mut derived = Box::new([0u8; PUBLIC_KEY_BYTES]);
+        let mut again = SecretKey(Box::new([0u8; SECRET_KEY_BYTES]));
+        hqc_sys::keypair(&self.0, &mut derived, &mut again.0) == 0 && derived == public.0
     }
 }
 
@@ -314,6 +316,7 @@ mod tests {
             }
         );
         assert!(SecretKey::from_bytes(&[0u8; PUBLIC_KEY_BYTES]).is_err());
+        assert!(SecretKey::from_bytes(&[0u8; 7333]).is_err());
         assert!(Ciphertext::from_bytes(&[]).is_err());
     }
 

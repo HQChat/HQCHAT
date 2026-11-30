@@ -14,7 +14,7 @@ use crate::err;
 pub struct HqcKeyPair {
     /// Public key, 7237 bytes.
     pub pk: Buffer,
-    /// Secret key, 7333 bytes.
+    /// Secret key, 32 bytes (the seed the key pair comes from).
     pub sk: Buffer,
 }
 
