@@ -99,7 +99,7 @@ export function openBot(
     fs.rmSync(stored, { force: true });
   }
   const revision = path.join(dir, "hqc-revision");
-  const current = fs.existsSync(revision) && fs.readFileSync(revision, "utf8").trim() === core.HQC_REVISION;
+  const current = recordedRevision(revision) === core.HQC_REVISION;
   if (current && fs.existsSync(path.join(coreDir, "state"))) {
     return new CoreClient({ ...rest, profileId, dir: coreDir, deviceKey });
   }
@@ -113,6 +113,16 @@ export function openBot(
   fs.writeFileSync(revision, `${core.HQC_REVISION}\n`);
   logger.startup(`[${profileId}] built from its seed on ${core.HQC_REVISION}`);
   return client;
+}
+
+/** The HQC revision a profile was built on, or null when none is recorded. */
+function recordedRevision(file: string): string | null {
+  try {
+    return fs.readFileSync(file, "utf8").trim();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
 }
 
 /** The ids already welcomed, persisted so a restart never greets twice. */
