@@ -28,7 +28,7 @@ sequenceDiagram
     participant C as Client
     participant S as hqcat-server
     participant DB as Postgres
-    C->>S: POST /auth/init { pk, origin }
+    C->>S: POST /auth/init { pk, origin, kem }
     S->>S: origin allowed? rate limits (20/min per IP, 6/min per key and IP)
     S->>S: (ct, ss) = HQC.Encaps(pk); proof = signInProof(ss, origin, pk, ct)
     S->>DB: keep proof (never ss), 60 s, 4 open per key and source
@@ -56,6 +56,23 @@ sequenceDiagram
   key in a minute from all addresses together, raise an alert; there is no
   lockout, which would let anyone lock anyone out.
 - A banned key is refused here (`403 BANNED`).
+- `kem` names the HQC revision the client computes (`hqc::REVISION`,
+  `"hqc-5.1"`). Revisions do not interoperate, so any other value, or none
+  (every build before v5.1), gets `426 UPGRADE_REQUIRED` before any counter
+  or challenge is touched, and the app asks for an update.
+
+### Identities from before HQC v5.1
+
+HQC v5.1 changed every key, and with it every id: no pre-v5.1 identity can
+sign in again. The server's migration `007_hqc_5_1.sql` frees their handles
+and deletes their prekeys, sessions and push tokens. On the device, the core
+refuses such a profile at the unlock (`LegacyIdentity`); once the user agrees,
+`rekey_legacy` gives it a fresh identity under the same data key, so the
+history stays, read-only, with every friend shown as vanished. The app then
+claims the handle again. A profile still in the 3.1.1 store gets a new
+identity and its old data is deleted. The bot and the sims rebuild their
+profiles from their seeds (`openBot`, `hqc-revision`), so their ids are the
+ones `BOT_ID` and `SIM_SEEDS` derive.
 - Client addresses for these limits come from the header `TRUSTED_PROXY`
   names (`cf-connecting-ip` behind Cloudflare); no header is believed
   otherwise.
