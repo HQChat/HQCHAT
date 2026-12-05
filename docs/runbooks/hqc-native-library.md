@@ -4,7 +4,8 @@ HQC-256 comes from the upstream reference implementation, wrapped by
 `native/hqc/src/low_wrap.c` (IND-CCA2 KEM: keypair from seed, encapsulate,
 decapsulate, each returning a status and writing into caller-allocated
 buffers). Every consumer builds it from the commit pinned in
-`native/hqc/HQC_UPSTREAM.txt`, and every client reaches it through the Rust
+`native/hqc/HQC_UPSTREAM.txt`, whose files are vendored in
+`native/hqc/upstream/` so that no build fetches upstream, and every client reaches it through the Rust
 core (`core/hqc-sys`), which compiles it for whatever target it is built for.
 
 | Consumer | Built by | Result |
@@ -48,8 +49,12 @@ generates differ from the committed ones.
 
 ## Moving to a new upstream commit
 
-1. Update `REF`, `PINNED_COMMIT` and `HASH` in `native/hqc/HQC_UPSTREAM.txt`
-   (`nix-prefetch-git` gives the hash).
+1. Update `REF` (the release tag) and `PINNED_COMMIT` in
+   `native/hqc/HQC_UPSTREAM.txt`, then run `native/hqc/vendor.sh`, which
+   replaces `native/hqc/upstream/` with that commit's `LICENSE`, `src/common`,
+   `src/ref` and `lib`, and refuses a tag that points elsewhere. Commit the
+   vendored files on their own, so the upstream diff is reviewed apart from
+   ours; `native/hqc/vendor.sh --check` confirms they match upstream.
 2. `nix build .#hqc` must pass its self-test, and `npm run test:unit` its
    known-answer digests (a new upstream that changes outputs needs new
    digests, which means every existing identity changes too).
