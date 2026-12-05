@@ -165,6 +165,8 @@ grep -q "connected to the broker" "$WORK/bot.log" || {
 step "Scenarios"
 npm run --silent test:scenarios || {
   tail -n 40 "$WORK/server.log" "$WORK/bot.log" "$WORK/anthropic-stub.log"
+  # A crashed connection process takes its client's session and queued frames with it.
+  docker logs "$NAME_MQ" 2>&1 | grep -E 'crasher|\[error\]' | cut -c1-600 | tail -n 10 || true
   exit 1
 }
 
