@@ -76,7 +76,11 @@ npm run --silent migrate
 export EMQX_API_URL="http://localhost:${EMQX_API_PORT}"
 export EMQX_API_KEY="hqcat-svc"
 export EMQX_API_SECRET="scenarios-api-secret"
+# Every scenario client signs in from this one address, more than the
+# per-address limits allow in a minute (20 inits, 30 verifies); a refused
+# sign-in waits out the engine's backoff, past the scenarios' timeouts.
 export AUTH_INIT_IP_LIMIT="${AUTH_INIT_IP_LIMIT:-2000}"
+export AUTH_VERIFY_IP_LIMIT="${AUTH_VERIFY_IP_LIMIT:-2000}"
 export INVITES_PER_DAY=1000 REPORTS_PER_DAY=1000
 BOT_SEED="$(openssl rand -hex 32)"
 export BOT_SEED
