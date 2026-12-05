@@ -14,6 +14,7 @@
  *   SUPPORT_EMAIL   address given by /support
  *   ANTHROPIC_API_KEY_PATH  file holding the Anthropic key; unset, AI replies are off
  *   BOT_AI_DAILY_LIMIT      AI replies a day, everyone together (2000)
+ *   BOT_OPERATORS   peer ids allowed to send `/announce` (announce.ts); unset, nobody
  *
  * The identity still derives from the seed, so the bot keeps its id across
  * the move to the core. The server befriends every new account to the
@@ -24,7 +25,7 @@
  * seed is a credential and is not here), `core/` (the engine's sealed blobs,
  * under a device key derived from the seed), `greeted.json`,
  * `ai-optin.json` (ids that sent `/ai on`), `quota.json` (today's AI reply
- * counts), and `state.json.imported`, the TS client's state
+ * counts), `announced-<digest>.json` (who has each announcement, ids only), and `state.json.imported`, the TS client's state
  * the core imported on its first start, kept as a backup. What people say to
  * the AI is kept in memory only, never in BOT_STATE_DIR.
  */
@@ -37,6 +38,7 @@ import { startHealthMonitor } from "@hqchat/common/health-monitor";
 import { logger } from "@hqchat/common/logger";
 import { initObservability } from "@hqchat/common/observability";
 import { idOfSeed, loadSeed, openBot } from "@hqchat/common/seeded-client";
+import { Announcer, operatorsOf } from "./announce";
 import { type Assistant, MODEL, openAssistant } from "./assistant";
 import { IdSet } from "./ids";
 import { Quota } from "./quota";
@@ -119,18 +121,26 @@ export class Bot {
     private readonly username = USERNAME,
     retryMs = GREET_RETRY_MS,
     private readonly ai?: BotAi,
+    private readonly announcer?: Announcer,
   ) {
     setInterval(() => this.retryGreetings(), retryMs).unref();
     client.onMessage((m) => this.answer(m.peer, m.text));
     client.onEffect((e) => {
       if (e.kind === "invitesChanged") this.acceptInvites();
       else if (e.kind === "friendsChanged") this.greetFriends();
+      else if (e.kind === "messageStatus" && this.announcer?.owns(e.msgId!))
+        this.settleAnnouncement(e.msgId!, e.state!);
       else if (e.kind === "messageStatus") this.settleGreeting(e.msgId!, e.state!);
       else if (e.kind === "connection" && e.state === "connected") this.claimUsername();
     });
   }
 
   private answer(peer: string, text: string): void {
+    const announced = this.announcer?.handle(peer, text);
+    if (announced != null) {
+      this.say(peer, announced);
+      return;
+    }
     const local = this.localAnswer(peer, text);
     if (local !== null) this.say(peer, local);
     else if (this.ai) void this.askAi(this.ai, peer, text);
@@ -246,6 +256,15 @@ export class Bot {
     }
   }
 
+  /** A failed announcement is retried like a welcome; one the broker took is done. */
+  private settleAnnouncement(msgId: string, state: string): void {
+    if (state === "failed") this.failed.add(msgId);
+    else if (state === "sent" || state === "queued" || state === "delivered") {
+      this.failed.delete(msgId);
+      this.announcer?.settle(msgId);
+    }
+  }
+
   /** A welcome the broker took counts; a failed one waits for retryGreetings. */
   private settleGreeting(msgId: string, state: string): void {
     const id = this.greeting.get(msgId);
@@ -280,7 +299,19 @@ function main(): void {
   logger.startup(
     ai ? `[bot] AI replies on for those who opt in (${MODEL}, ${AI_DAILY_LIMIT} a day)` : "[bot] AI replies off",
   );
-  new Bot(client, new Greeted(path.join(STATE_DIR, "greeted.json")), USERNAME, GREET_RETRY_MS, ai);
+  const operators = operatorsOf(process.env.BOT_OPERATORS);
+  const announcer =
+    operators.size > 0
+      ? new Announcer(client, operators, STATE_DIR, (peer, text) => {
+          try {
+            client.send(peer, text);
+          } catch (e) {
+            logger.warn(`[bot] could not answer an operator: ${(e as Error).message}`);
+          }
+        })
+      : undefined;
+  logger.startup(`[bot] announcements from ${operators.size} operator(s)`);
+  new Bot(client, new Greeted(path.join(STATE_DIR, "greeted.json")), USERNAME, GREET_RETRY_MS, ai, announcer);
   client.onEffect((e) => {
     if (e.kind === "connection") logger.debug(`[bot] ${e.state}`);
     if (e.kind === "connection" && e.state === "connected")
