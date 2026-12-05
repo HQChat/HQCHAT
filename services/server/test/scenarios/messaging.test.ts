@@ -140,8 +140,12 @@ test("unfriending drops the live subscription immediately", async (t) => {
 test("a client reconnects with fresh credentials and keeps its sessions", async (t) => {
   if (!(await stackUp(t))) return;
   const { a, b } = await friends();
-  await a.send(b.id, "one");
+  const one = await a.send(b.id, "one");
   await b.next(a.id);
+  // b's receipt for "one" opens b's sending chain: "two" cannot be read without it.
+  // Close only once it has arrived. EMQX 5.8.6 loses the whole session, in-flight
+  // frames included, when a WebSocket client drops while the broker writes to it.
+  assert.ok(await a.delivered(one.msgId), "b's receipt reached a before it closed");
   await a.close();
   assert.equal(await a.auth.refresh(), true);
   await a.connect();
