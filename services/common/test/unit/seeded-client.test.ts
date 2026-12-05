@@ -1,7 +1,8 @@
-// The bot's profile on the core (src/bot/bot.ts openBot): the first start
-// builds it from the seed and records the HQC revision; later starts reopen
-// it; a profile from another revision, or a key file from an older build, is
-// built again from the seed, under the same id.
+// A seeded client's profile on the core (src/seeded-client.ts openBot, the
+// bot's and the sims'): the first start builds it from the seed and records
+// the HQC revision; later starts reopen it; a profile from another revision,
+// or a key file from an older build, is built again from the seed, under the
+// same id.
 
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
@@ -9,9 +10,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { idOfSeed, openBot } from "../../src/bot/bot";
-import { core } from "../../src/common/core";
-import { FileStore } from "../reference/client/store";
+import { core } from "../../src/core";
+import { idOfSeed, openBot } from "../../src/seeded-client";
 
 const OPTS = { serverUrl: "https://hqchat.test", hqn: false };
 
@@ -51,10 +51,14 @@ test("a profile from another HQC revision is built again from the seed, without 
     fs.rmSync(path.join(dir, "hqc-revision"));
     const friend = core.hqcKeypairFromSeed(crypto.randomBytes(32));
     const friendId = core.peerId(friend.pk.toString("hex"));
-    new FileStore(path.join(dir, "state.json")).save({
-      peers: { [friendId]: { id: friendId, username: "alice", pk: friend.pk.toString("hex") } },
-      prekeys: null,
-    });
+    // The TS client's state file, as a pre-v5.1 build left it.
+    fs.writeFileSync(
+      path.join(dir, "state.json"),
+      JSON.stringify({
+        peers: { [friendId]: { id: friendId, username: "alice", pk: friend.pk.toString("hex") } },
+        prekeys: null,
+      }),
+    );
     const rebuilt = openBot(dir, seed, OPTS);
     assert.equal(core.peerId(signInKey(rebuilt)), idOfSeed(seed), "the same id: BOT_ID still names it");
     assert.deepEqual(rebuilt.engine.friends(), [], "nothing from the old revision is carried");

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Starts a complete local stack (Postgres, EMQX with the deployment's config and
-# ACL, the server, noise-gw, the helper bot) and runs the functional scenarios
-# against it, then, on macOS, the Swift client (APPLE=0 skips it).
+# ACL, the server, noise-gw, the helper bot with its AI replies on a stub of the
+# Anthropic API) and runs the functional scenarios against it, then, on macOS,
+# the Swift client (APPLE=0 skips it).
 #
 #   bash services/server/test/scenarios/run-local.sh        # LOAD=1 adds the load test, SIM=1 the sim node
 #
@@ -20,6 +21,7 @@ MQTT_TCP_PORT="${MQTT_TCP_PORT:-51883}"
 EMQX_API_PORT="${EMQX_API_PORT:-58084}"
 HQN_PORT="${HQN_PORT:-58443}"
 HQN_HEALTH_PORT="${HQN_HEALTH_PORT:-58444}"
+ANTHROPIC_STUB_PORT="${ANTHROPIC_STUB_PORT:-58445}"
 NAME_PG="hqchat-scenarios-pg"
 NAME_MQ="hqchat-scenarios-emqx"
 WORK="$(mktemp -d)"
@@ -32,7 +34,7 @@ fi
 
 cleanup() {
   step "Tearing down"
-  for pid in "${SERVER_PID:-}" "${GW_PID:-}" "${BOT_PID:-}" "${SIM_PID:-}"; do
+  for pid in "${SERVER_PID:-}" "${GW_PID:-}" "${STUB_PID:-}" "${BOT_PID:-}" "${SIM_PID:-}"; do
     [ -n "$pid" ] || continue
     kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
   done
@@ -74,11 +76,15 @@ npm run --silent migrate
 export EMQX_API_URL="http://localhost:${EMQX_API_PORT}"
 export EMQX_API_KEY="hqcat-svc"
 export EMQX_API_SECRET="scenarios-api-secret"
+# Every scenario client signs in from this one address, more than the
+# per-address limits allow in a minute (20 inits, 30 verifies); a refused
+# sign-in waits out the engine's backoff, past the scenarios' timeouts.
 export AUTH_INIT_IP_LIMIT="${AUTH_INIT_IP_LIMIT:-2000}"
+export AUTH_VERIFY_IP_LIMIT="${AUTH_VERIFY_IP_LIMIT:-2000}"
 export INVITES_PER_DAY=1000 REPORTS_PER_DAY=1000
 BOT_SEED="$(openssl rand -hex 32)"
 export BOT_SEED
-BOT_ID="$(npm run --silent bot -- --print-id)"
+BOT_ID="$(npm run --silent --prefix "$ROOT/services/bot" bot -- --print-id)"
 
 step "Server"
 setsid env PORT="$SERVER_PORT" BOT_ID="$BOT_ID" EMQX_INTERNAL_URL="mqtt://127.0.0.1:${MQTT_INTERNAL_PORT}" \
@@ -133,10 +139,23 @@ export TEST_MQTT_URL="ws://localhost:${MQTT_PORT}/mqtt"
 export TEST_BOT_USERNAME=helper
 export SCENARIOS_REQUIRED=1
 
+step "Anthropic API stub"
+# The bot's AI replies go to a local stand-in: no key, no network, no cost.
+setsid env ANTHROPIC_STUB_PORT="$ANTHROPIC_STUB_PORT" ANTHROPIC_STUB_KEY=stub-key \
+  npx tsx test/scenarios/anthropic-stub.ts >"$WORK/anthropic-stub.log" 2>&1 &
+STUB_PID=$!
+for _ in $(seq 1 30); do
+  grep -q "stub: listening" "$WORK/anthropic-stub.log" && break
+  sleep 1
+done
+printf 'stub-key' >"$WORK/anthropic_key"
+export TEST_BOT_AI=stub
+
 step "Helper bot"
 setsid env BASE_URL="$TEST_BASE_URL" MQTT_URL="$TEST_MQTT_URL" BOT_STATE_DIR="$WORK/bot" \
   BOT_USERNAME=helper \
-  npm run bot >"$WORK/bot.log" 2>&1 &
+  ANTHROPIC_API_KEY_PATH="$WORK/anthropic_key" ANTHROPIC_BASE_URL="http://127.0.0.1:${ANTHROPIC_STUB_PORT}" \
+  npm run bot --prefix "$ROOT/services/bot" >"$WORK/bot.log" 2>&1 &
 BOT_PID=$!
 for _ in $(seq 1 45); do
   grep -q "connected to the broker" "$WORK/bot.log" && break
@@ -149,7 +168,9 @@ grep -q "connected to the broker" "$WORK/bot.log" || {
 
 step "Scenarios"
 npm run --silent test:scenarios || {
-  tail -n 40 "$WORK/server.log" "$WORK/bot.log"
+  tail -n 40 "$WORK/server.log" "$WORK/bot.log" "$WORK/anthropic-stub.log"
+  # A crashed connection process takes its client's session and queued frames with it.
+  docker logs "$NAME_MQ" 2>&1 | grep -E 'crasher|\[error\]' | cut -c1-600 | tail -n 10 || true
   exit 1
 }
 

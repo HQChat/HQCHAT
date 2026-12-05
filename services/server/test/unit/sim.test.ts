@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CoreEffect, CoreFriend, CoreInvite, CoreMessage } from "../../src/common/core";
+import type { CoreEffect, CoreFriend, CoreInvite, CoreMessage } from "@hqchat/common/core";
 import { rows, windowStart } from "../../src/sim/report";
 import {
   ECHO_CAP_PER_MIN,

@@ -12,7 +12,12 @@ test("HQC KEM wrapper", async (t) => {
   } catch {
     return t.skip("HQC native lib unavailable on this platform");
   }
-  const { HqcWrapper, HQC_CONSTANTS } = hqc;
+  const { HqcWrapper, HQC_CONSTANTS, HQC_REVISION } = hqc;
+
+  await t.test("the reference client declares the addon's HQC revision", async () => {
+    const { core } = await import("@hqchat/common/core");
+    assert.equal(HQC_REVISION, core.HQC_REVISION);
+  });
 
   const validSeed = crypto.randomBytes(HQC_CONSTANTS.SEED_BYTES);
 
