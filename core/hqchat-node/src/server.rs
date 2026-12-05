@@ -14,7 +14,7 @@ use crate::err;
 pub struct HqcKeyPair {
     /// Public key, 7237 bytes.
     pub pk: Buffer,
-    /// Secret key, 7333 bytes.
+    /// Secret key, 32 bytes (the seed the key pair comes from).
     pub sk: Buffer,
 }
 
@@ -141,6 +141,10 @@ pub const PEER_ID_LENGTH: u32 = u32_of(hqchat_protocol::identity::PEER_ID_LENGTH
 /// An HQC-256 public key's length in bytes.
 #[napi]
 pub const HQC_PUBLIC_KEY_BYTES: u32 = u32_of(hqc::PUBLIC_KEY_BYTES);
+
+/// The HQC revision clients must declare at `/auth/init`.
+#[napi]
+pub const HQC_REVISION: &str = hqc::REVISION;
 
 /// A core size as a JS number, at compile time: one that did not fit would
 /// fail the build rather than wrap.

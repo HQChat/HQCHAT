@@ -37,13 +37,24 @@ export function idOfSeed(seed: Buffer): string {
   return core.peerId(core.hqcKeypairFromSeed(seed).pk.toString("hex"));
 }
 
+/** The HQC revision a profile was built on, or null when none is recorded. */
+function recordedRevision(file: string): string | null {
+  try {
+    return fs.readFileSync(file, "utf8").trim();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+}
+
 /**
  * The bot's client on the core (or a sim's, under its own `profileId`): the
  * engine under `dir/core`, sealed to a device key derived from the seed (in
  * production a credential, not in `dir`), so a copy of `dir` opens nothing. A first start builds the profile
- * from the seed, importing the friends, sessions and prekeys the TS client
- * left in `state.json`. A `device-key` file from a build that stored the key
- * is deleted, with the store it sealed, and the profile is built again.
+ * from the seed. So does a start on a profile from another HQC revision
+ * (`dir/hqc-revision`): every key in it is unusable. A `device-key` file from
+ * a build that stored the key is deleted, with the store it sealed, and the
+ * profile is built again.
  */
 export function openBot(
   dir: string,
@@ -58,20 +69,19 @@ export function openBot(
     fs.rmSync(coreDir, { recursive: true, force: true });
     fs.rmSync(stored, { force: true });
   }
-  if (fs.existsSync(path.join(coreDir, "state"))) {
+  const revision = path.join(dir, "hqc-revision");
+  const current = recordedRevision(revision) === core.HQC_REVISION;
+  if (current && fs.existsSync(path.join(coreDir, "state"))) {
     return new CoreClient({ ...rest, profileId, dir: coreDir, deviceKey });
   }
+  // No profile yet, or one from another HQC revision, whose keys, sessions and
+  // friends' keys can never be used again: built afresh from the seed, which
+  // derives the same id the server's BOT_ID (or SIM_SEEDS) names.
   fs.mkdirSync(dir, { recursive: true });
   fs.rmSync(coreDir, { recursive: true, force: true });
   const client = new CoreClient({ ...rest, profileId, dir: coreDir, deviceKey });
-  const legacy = [path.join(dir, "state.json"), path.join(dir, "state.json.imported")].find((f) => fs.existsSync(f));
-  const imported = client.engine.importLegacy(seed, legacy ? fs.readFileSync(legacy, "utf8") : null, Date.now());
-  for (const id of imported.unreadable) {
-    logger.warn(
-      `[${profileId}] the session with ${id.slice(0, 12)}… could not be read; the next message opens a new one`,
-    );
-  }
-  if (legacy?.endsWith("state.json")) fs.renameSync(legacy, `${legacy}.imported`);
-  logger.startup(`[${profileId}] moved to the core${legacy ? ` with the state in ${path.basename(legacy)}` : ""}`);
+  client.engine.importLegacy(seed, null, Date.now());
+  fs.writeFileSync(revision, `${core.HQC_REVISION}\n`);
+  logger.startup(`[${profileId}] built from its seed on ${core.HQC_REVISION}`);
   return client;
 }

@@ -48,6 +48,8 @@ final class ChatStore: ObservableObject {
 
     /// Called when the server deleted the account and the core wiped the profile.
     var onAccountDeleted: (() -> Void)?
+    /// Called when the unlock found an identity from before HQC v5.1.
+    var onLegacyIdentity: (() -> Void)?
     /// Called on every effect, after the state is updated (tests, the log).
     var onEffect: ((Effect) -> Void)?
 
@@ -162,13 +164,16 @@ final class ChatStore: ObservableObject {
         myID = engine.myId()
     }
 
-    /// Brings a 3.1.1 profile's data in (`Migration/`).
-    func importState(_ data: ImportData) async throws {
+    /// A new identity for a profile whose own predates HQC v5.1 (after the
+    /// unlock reported it and the user agreed): the history stays, read-only.
+    func rekeyLegacy() async throws {
         guard let engine, let shell else { return }
-        try await shell.perform { engine, now in try engine.importState(data: data, now: now) }
+        try await shell.perform { engine, now in try engine.rekeyLegacy(now: now) }
         isUnlocked = true
+        unlockDeclined = false
         myID = engine.myId()
         reloadContacts()
+        for peer in conversations.keys { loadConversation(peer) }
     }
 
     /// Starts signing in and connecting; asks for the unlock first if needed.
@@ -218,6 +223,10 @@ final class ChatStore: ObservableObject {
             reloadContacts()
             for peer in conversations.keys { loadConversation(peer) }
             return true
+        } catch CoreError.LegacyIdentity {
+            Log.keys.info("[ChatStore] the identity predates HQC v5.1; asking to renew it")
+            onLegacyIdentity?()
+            return false
         } catch {
             Log.keys.error("[ChatStore] the core could not open its keys: \(String(describing: error))")
             return false
@@ -467,6 +476,7 @@ final class ChatStore: ObservableObject {
             if state == .connected, knownInvites == nil {
                 knownInvites = Set(contacts.filter { $0.inviteStatus == .inviteReceived }.map(\.peerID))
             }
+
         case let .notify(peer):
             // No peer: a first contact that arrived while locked, whose sender
             // is not proven yet, so the notification names no one.

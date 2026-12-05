@@ -171,6 +171,9 @@ impl FakeServer {
         let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
         match (method, path) {
             (Method::Post, "/auth/init") => {
+                if body["kem"].as_str() != Some(hqc::REVISION) {
+                    return err(426, "UPGRADE_REQUIRED");
+                }
                 let pk_hex = body["pk"].as_str().unwrap_or("").to_owned();
                 let Ok(pk) = hqc::PublicKey::from_bytes(&hex::decode(&pk_hex).unwrap_or_default())
                 else {

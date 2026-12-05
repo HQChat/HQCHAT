@@ -14,8 +14,8 @@ test("the declared exports are exactly the addon's", () => {
 
 test("HQC through the addon matches the shipped known answers", () => {
   const { pk, sk } = core.hqcKeypairFromSeed(Buffer.from(Array.from({ length: 32 }, (_, i) => i)));
-  assert.equal(sha(pk), "25cebbbb79c410d5b8c1ae0d5e5c35ff2735e7c1f51105a21e6ea7f83391f56c");
-  assert.equal(sha(sk), "79471d21ef264d3f59c693ed20f44c0a59daec8b8b9c2708da529ef491a8022b");
+  assert.equal(sha(pk), "4c8522217455b64e743e8a61436869dc1e4d8f971dd22e01d777425896449882");
+  assert.equal(sha(sk), "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd");
   const { ct, ss } = core.hqcEncapsulate(pk);
   assert.ok(core.hqcDecapsulate(sk, ct).equals(ss));
 });

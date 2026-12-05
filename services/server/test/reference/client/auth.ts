@@ -1,5 +1,5 @@
 import { originOf, signInProof } from "../protocol/auth-proof";
-import { HqcWrapper } from "../protocol/hqc";
+import { HQC_REVISION, HqcWrapper } from "../protocol/hqc";
 import { newSigningKey, type SigningKey, signConnect } from "../protocol/mqtt-proof";
 import { ApiError, requestJson } from "./http";
 import type { Identity } from "./identity";
@@ -42,7 +42,7 @@ export class Auth {
     if (!origin) throw new Error(`not an http(s) origin: ${this.baseUrl}`);
     const init = await requestJson<{ ct?: string }>(`${this.baseUrl}/auth/init`, {
       method: "POST",
-      body: { pk: this.identity.pkHex, origin },
+      body: { pk: this.identity.pkHex, origin, kem: HQC_REVISION },
     });
     if (typeof init.ct !== "string") throw new Error("/auth/init returned no challenge");
     const ct = Buffer.from(init.ct, "base64");

@@ -145,6 +145,16 @@ xcrun swiftc -O $COV_FLAGS \
 "$BINDIR/pureHelpersTests"
 
 echo ""
+echo "── Announcement feed (what the app accepts) ───"
+# The site's feed is read on every launch; only its version-1 shape gets shown.
+MAIN="$(stage AnnouncementTests.swift)"
+xcrun swiftc -O $COV_FLAGS \
+  "$MAIN" TestSupport.swift \
+  "$HELPERS/Announcement.swift" \
+  -o "$BINDIR/announcementTests"
+"$BINDIR/announcementTests"
+
+echo ""
 echo "── Protocol trace (what Release is allowed to log) ──"
 # The one log that survives Release, on a device with no Mac attached. It is only
 # allowed to exist because redaction there is by CONSTRUCTION — no Event case can
@@ -226,17 +236,6 @@ for f in "$APP"/*.swift "$APP"/Models/*.swift "$APP"/Services/*.swift \
 done
 
 echo ""
-echo "── Moving a profile to the core ───────────────"
-# The import the app runs once per profile: 3.1.1 records, mapped into the
-# core's ImportData and opened by a real engine (Migration/CoreImport.swift).
-MAIN="$(stage CoreImportTests.swift)"
-xcrun swiftc -O $COV_FLAGS -target arm64-apple-macos15.5 \
-  "$MAIN" TestSupport.swift \
-  "${APP_SOURCES[@]}" "${CORE_FLAGS[@]}" \
-  -framework Security \
-  -o "$BINDIR/coreImportTests"
-"$BINDIR/coreImportTests" "$PWD/fixtures/legacy-3.1.1-session.json"
-
 echo ""
 echo "── Store, move and reset ──────────────────────"
 # The profile list, the 3.1.1 rows the move deletes, and a reset that leaves

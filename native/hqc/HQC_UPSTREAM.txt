@@ -5,9 +5,9 @@
 # this one commit: builds from different upstream revisions do not interoperate.
 # .github/workflows/hqc-upstream.yml reports when REF moves past PINNED_COMMIT.
 #
-# Upstream 161cd4f ("Update sampling") changes keygen/encaps/decaps output and
-# all KATs; adopting it means rebuilding every target and shipping server, bot
-# and apps together.
+# A commit that changes keygen, encaps or decaps output (every HQC release so
+# far) changes every key and identity: adopting it means rebuilding every
+# target and shipping server, bot, sims and apps together.
 REPO=https://gitlab.com/pqc-hqc/hqc
-REF=next-release
-PINNED_COMMIT=3a0f86f84f6cb9c90729f038828a6e5f7df8634f
+REF=v5.1.0
+PINNED_COMMIT=06567ccbad10580d78dd7863b15d23f41076d57f

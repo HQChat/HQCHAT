@@ -210,7 +210,9 @@ check(!Deployment.isHelper(helperID + "0", among: [helperID]), "nor a longer id"
 check(!Deployment.isHelper(helperID, among: []), "an empty list marks nobody")
 check(Deployment.helperIDs.allSatisfy { $0.count == 64 && $0.allSatisfy(\.isHexDigit) },
       "the compiled-in ids are well formed")
-check(Deployment.isHelper("95899681fc0a87bd33f23b2ecd813d1dbd8a7e63bbb48045440abe95c6638b6d"),
-      "the production helper is pinned")
+check(Deployment.isHelper("5c7a183a2e7936f6ba0aceba907e05ef77af8982fed5e7610f51e90704f756be"),
+      "the production helper is pinned (its HQC v5.1 id)")
+check(!Deployment.isHelper("95899681fc0a87bd33f23b2ecd813d1dbd8a7e63bbb48045440abe95c6638b6d"),
+      "the pre-v5.1 id, which can never sign in again, is not")
 
 finish()

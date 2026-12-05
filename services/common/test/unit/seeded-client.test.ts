@@ -1,6 +1,8 @@
-// A seeded client's move to the core (src/seeded-client.ts openBot, the bot's): the first start
-// imports the seed and the TS client's state file, saves the device key and
-// keeps the old file as a backup; later starts reopen the same profile.
+// A seeded client's profile on the core (src/seeded-client.ts openBot, the
+// bot's and the sims'): the first start builds it from the seed and records
+// the HQC revision; later starts reopen it; a profile from another revision,
+// or a key file from an older build, is built again from the seed, under the
+// same id.
 
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
@@ -23,13 +25,33 @@ function signInKey(client: ReturnType<typeof openBot>): string {
   return JSON.parse(init.body.toString()).pk;
 }
 
-test("the first start imports the TS state under the seed's id, and later starts reopen it", () => {
+test("the first start builds the profile from the seed, and later starts reopen it", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-bot-"));
   try {
     const seed = crypto.randomBytes(32);
+    const first = openBot(dir, seed, OPTS);
+    assert.equal(core.peerId(signInKey(first)), idOfSeed(seed), "the seed's id");
+    assert.equal(fs.readFileSync(path.join(dir, "hqc-revision"), "utf8").trim(), core.HQC_REVISION);
+    assert.ok(!fs.existsSync(path.join(dir, "device-key")), "no key is stored beside the data it seals");
+
+    const again = openBot(dir, seed, OPTS);
+    assert.equal(core.peerId(signInKey(again)), idOfSeed(seed), "a restart opens the same profile");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a profile from another HQC revision is built again from the seed, without its old state", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-bot-"));
+  try {
+    const seed = crypto.randomBytes(32);
+    openBot(dir, seed, OPTS);
+    // As a pre-v5.1 build left it: no revision file, and the TS client's state
+    // with a friend whose key is pre-v5.1 too.
+    fs.rmSync(path.join(dir, "hqc-revision"));
     const friend = core.hqcKeypairFromSeed(crypto.randomBytes(32));
     const friendId = core.peerId(friend.pk.toString("hex"));
-    // The TS client's state file, as it wrote one with a friend and no session.
+    // The TS client's state file, as a pre-v5.1 build left it.
     fs.writeFileSync(
       path.join(dir, "state.json"),
       JSON.stringify({
@@ -37,19 +59,10 @@ test("the first start imports the TS state under the seed's id, and later starts
         prekeys: null,
       }),
     );
-
-    const first = openBot(dir, seed, OPTS);
-    assert.equal(core.peerId(signInKey(first)), idOfSeed(seed), "same id as before the move");
-    assert.deepEqual(
-      first.engine.friends().map((f) => [f.id, f.username]),
-      [[friendId, "alice"]],
-    );
-    assert.ok(!fs.existsSync(path.join(dir, "device-key")), "no key is stored beside the data it seals");
-    assert.ok(fs.existsSync(path.join(dir, "state.json.imported")), "the TS state is kept as a backup");
-    assert.ok(!fs.existsSync(path.join(dir, "state.json")));
-
-    const again = openBot(dir, seed, OPTS);
-    assert.equal(core.peerId(signInKey(again)), idOfSeed(seed), "a restart opens the same profile");
+    const rebuilt = openBot(dir, seed, OPTS);
+    assert.equal(core.peerId(signInKey(rebuilt)), idOfSeed(seed), "the same id: BOT_ID still names it");
+    assert.deepEqual(rebuilt.engine.friends(), [], "nothing from the old revision is carried");
+    assert.equal(fs.readFileSync(path.join(dir, "hqc-revision"), "utf8").trim(), core.HQC_REVISION);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -61,7 +74,7 @@ test("the store opens only with the seed, and a key file from an older build is 
     const seed = crypto.randomBytes(32);
     openBot(dir, seed, OPTS);
     // A build that stored its key left this behind: it goes, and the profile
-    // is built again from the seed and the backup.
+    // is built again from the seed.
     fs.writeFileSync(path.join(dir, "device-key"), "00".repeat(32));
     const rebuilt = openBot(dir, seed, OPTS);
     assert.equal(core.peerId(signInKey(rebuilt)), idOfSeed(seed));

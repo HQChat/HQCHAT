@@ -63,11 +63,13 @@ impl Core {
                 self.auth.in_flight = true;
                 self.emit(Effect::Connection(ConnState::Authenticating));
                 // The origin is the one this client signs in at: the proof
-                // is bound to it, and the server refuses one it is not.
+                // is bound to it, and the server refuses one it is not. The
+                // HQC revision lets the server refuse a build it cannot talk
+                // to with 426 rather than a challenge that cannot be answered.
                 self.request(
                     Method::Post,
                     "/auth/init",
-                    Some(json!({ "pk": pk, "origin": origin })),
+                    Some(json!({ "pk": pk, "origin": origin, "kem": hqc::REVISION })),
                     false,
                     Pending::AuthInit,
                 );

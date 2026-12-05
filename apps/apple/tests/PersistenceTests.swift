@@ -35,7 +35,7 @@ func run() {
     check(fresh.peerID.isEmpty && fresh.publicKey == nil, "a profile made by the core has no 3.1.1 key")
     ctx.insert(fresh)
 
-    // ── The 3.1.1 rows the move reads, then deletes ──────────────────────────
+    // ── The 3.1.1 rows a renewal deletes ─────────────────────────────────────
 
     let friend = Friend(username: "bob", peerID: String(repeating: "b", count: 64), profile: legacy)
     ctx.insert(friend)
@@ -45,21 +45,12 @@ func run() {
     try? ctx.save()
     check((try? ctx.fetch(FetchDescriptor<Friend>()))?.count == 1, "the 3.1.1 contact is there")
 
-    // A row from before message ids were kept is imported under an id derived
-    // from the row itself, so a retried import writes over the slots of the
-    // one that failed instead of leaving them beside its own.
-    let otherMsg = Message(timestamp: Date(), isOutgoing: true, friend: friend, profileID: legacy.id)
-    ctx.insert(otherMsg)
-    try? ctx.save()
-    let firstID = try? LegacySnapshot.legacyMessageID(for: msg)
-    check(firstID != nil && firstID == (try? LegacySnapshot.legacyMessageID(for: msg)),
-          "a row without an id gets the same one every time it is read")
-    check(firstID != (try? LegacySnapshot.legacyMessageID(for: otherMsg)), "…and two rows get two ids")
-
     // The core holding the profile while its 3.1.1 rows are still there is a
-    // move that died before the purge: the launch's sweep finishes it.
+    // renewal that died before the purge: the launch's sweep finishes it.
     check(!CoreMigration.hasLeftovers(profileID: legacy.id, context: ctx),
-          "rows the core has not taken are not leftovers: the move has not run")
+          "rows of a profile with no core identity are not leftovers: it is not renewed yet")
+    check(CoreMigration.isNeeded(for: legacy) == LegacyIdentity.exists(profileID: legacy.id),
+          "a 3.1.1 profile without a core identity waits for renewal when its key is there")
     let legacyRoot = try! ChatStore.storeDirectory(for: legacy.id)
     try! FileManager.default.createDirectory(at: legacyRoot, withIntermediateDirectories: true)
     try! Data([1]).write(to: legacyRoot.appendingPathComponent("state"))
