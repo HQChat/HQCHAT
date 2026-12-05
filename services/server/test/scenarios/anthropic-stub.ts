@@ -1,0 +1,58 @@
+/**
+ * A stand-in for the Anthropic Messages API, for the local stack only
+ * (run-local.sh): the helper bot reaches it through ANTHROPIC_BASE_URL, so the
+ * scenarios see AI replies without a key or a network call. It answers every
+ * POST /v1/messages carrying the stub's key with `stub: <the last user text>`
+ * and refuses anything else, the way the API refuses a wrong key.
+ *
+ *   ANTHROPIC_STUB_PORT   the port to listen on, on 127.0.0.1
+ *   ANTHROPIC_STUB_KEY    the key the bot must send                (stub-key)
+ */
+
+import * as http from "node:http";
+
+const PORT = Number(process.env.ANTHROPIC_STUB_PORT);
+const KEY = process.env.ANTHROPIC_STUB_KEY || "stub-key";
+
+type Body = { model?: string; messages?: { role: string; content: unknown }[] };
+
+function lastUserText(body: Body): string {
+  const last = body.messages?.at(-1);
+  return last?.role === "user" && typeof last.content === "string" ? last.content : "";
+}
+
+function send(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+const server = http.createServer((req, res) => {
+  if (req.method !== "POST" || req.url !== "/v1/messages") {
+    send(res, 404, { type: "error", error: { type: "not_found_error", message: "stub: not found" } });
+    return;
+  }
+  if (req.headers["x-api-key"] !== KEY) {
+    send(res, 401, { type: "error", error: { type: "authentication_error", message: "stub: invalid x-api-key" } });
+    return;
+  }
+  const chunks: Buffer[] = [];
+  req.on("data", (c: Buffer) => chunks.push(c));
+  req.on("end", () => {
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Body;
+    const text = lastUserText(body);
+    console.log(`stub: answered ${body.model} (${body.messages?.length ?? 0} messages)`);
+    send(res, 200, {
+      id: `msg_stub_${Date.now()}`,
+      type: "message",
+      role: "assistant",
+      model: body.model,
+      content: [{ type: "text", text: `stub: ${text}` }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+  });
+});
+
+if (!Number.isInteger(PORT) || PORT <= 0) throw new Error("ANTHROPIC_STUB_PORT is not a port");
+server.listen(PORT, "127.0.0.1", () => console.log(`stub: listening on 127.0.0.1:${PORT}`));
