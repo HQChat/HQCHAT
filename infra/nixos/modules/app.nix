@@ -55,6 +55,9 @@ let
   # ANTHROPIC_API_KEY secret is set.
   botAi = env.botAi or null;
 
+  # Peer ids allowed to send `/announce` through the helper; none, nobody can.
+  botOperators = env.botOperators or [ ];
+
   bundleEntries = [
     "database_url"
     "database_url_direct"
@@ -265,6 +268,9 @@ lib.mkIf (cfg.role == "app") {
       BOT_USERNAME = "helper";
       BOT_STATE_DIR = "/var/lib/hqcat-bot";
       BOT_SEED_FILE = "%d/bot_seed";
+    }
+    // lib.optionalAttrs (botOperators != [ ]) {
+      BOT_OPERATORS = lib.concatStringsSep "," botOperators;
     }
     // lib.optionalAttrs (botAi != null) {
       # A path the bot reads itself, not a *_FILE: the key stays out of the environment.

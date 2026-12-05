@@ -18,6 +18,7 @@ One JSON file per deployment environment. Nix (`flake.nix`) and Terraform
 | `donations` | Stripe price ids, or `null` to run without donations. |
 | `appStoreSales` | Optional. `keyId`, `issuerId`, `vendorNumber` and `start` (YYYY-MM-DD) of the Sales-role App Store Connect key `hqcat-ops usage` reads downloads with; its private key is the `ASC_SALES_KEY_P8` secret (`docs/runbooks/usage.md`). |
 | `botAi` | Optional. `{ "dailyLimit": <n> }` turns on the helper's opt-in AI replies, at most `n` a day for everyone together; `null` or absent, they are off. Needs the `ANTHROPIC_API_KEY` secret first ([runbook](../../docs/runbooks/anthropic-key.md)). |
+| `botOperators` | Optional. Peer ids (64 hex) whose accounts may send announcements through the helper: `/announce <text>` drafts one to every account, `/announce send` sends it ([runbook](../../docs/runbooks/announcements.md)). Absent or empty, nobody can. |
 | `adminSshSources` | Optional. The CIDRs the DigitalOcean firewall admits to the app host's SSH (the broker's is reachable from the app host only). Without it SSH is open to any address, rate-limited per source and key-only on the host. |
 
 Secrets are not here. Each environment has a GitHub Environment of the same
