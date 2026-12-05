@@ -6,6 +6,8 @@
  *   TEST_MQTT_URL       the broker's WebSocket endpoint      (ws://127.0.0.1:8083/mqtt)
  *   TEST_BOT_USERNAME   the helper bot's handle              (helper)
  *   SCENARIOS_REQUIRED  "1" to fail, rather than skip, when the stack is unreachable
+ *   TEST_BOT_AI         "stub" when the bot's AI replies come from anthropic-stub.ts
+ *                       (run-local.sh), which runs the /ai scenario
  *
  * Every account a scenario signs up is deleted when the file's tests finish.
  */

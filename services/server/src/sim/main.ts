@@ -20,10 +20,10 @@
 
 import "../common/config";
 import * as path from "node:path";
-import { idOfSeed, loadSeed, openBot } from "../bot/bot";
-import { startHealthMonitor } from "../common/health-monitor";
-import { logger } from "../common/logger";
-import { initObservability } from "../common/observability";
+import { startHealthMonitor } from "@hqchat/common/health-monitor";
+import { logger } from "@hqchat/common/logger";
+import { initObservability } from "@hqchat/common/observability";
+import { idOfSeed, loadSeed, openBot } from "@hqchat/common/seeded-client";
 import { q } from "../server/db/pg";
 import { insertRows, Reporter } from "./report";
 import { type Fleet, RealUsers, Sim } from "./sim";
