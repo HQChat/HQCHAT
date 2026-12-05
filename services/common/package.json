@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@sentry/node": "^10.75.3",
-    "tsx": "^4.21.0"
+    "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@types/node": "^25.0.3",
