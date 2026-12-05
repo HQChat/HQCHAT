@@ -1,4 +1,6 @@
 # The HQC reference implementation this repository builds (native/hqc/package.nix).
+# Its files are vendored in native/hqc/upstream/ by native/hqc/vendor.sh, which
+# also checks them against this commit (--check), so no build fetches upstream.
 # Every target (Linux and macOS libraries, the iOS xcframework) is compiled from
 # this one commit: builds from different upstream revisions do not interoperate.
 # .github/workflows/hqc-upstream.yml reports when REF moves past PINNED_COMMIT.
@@ -9,4 +11,3 @@
 REPO=https://gitlab.com/pqc-hqc/hqc
 REF=next-release
 PINNED_COMMIT=3a0f86f84f6cb9c90729f038828a6e5f7df8634f
-HASH=sha256-uBlMOtCz7c8ZA+ldPXuaHendLR3/wCVWgiND2ssEcVE=
