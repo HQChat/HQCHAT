@@ -49,7 +49,7 @@ buildNpmPackage {
   inherit pname version src;
 
   nodejs = nodejs_22;
-  npmDepsHash = "sha256-hfwH8XYCSwx4b4VW5K4Q7rAjM0KAfDpZx+mBgdFxzL4=";
+  npmDepsHash = "sha256-8o7OPHFV2H5iZfO1a43TZHE+sbN7WFAhlIpYWcxuIKE=";
   npmInstallFlags = [ "--workspace=${workspace}" ];
 
   dontNpmBuild = true;

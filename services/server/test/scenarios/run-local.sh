@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Starts a complete local stack (Postgres, EMQX with the deployment's config and
-# ACL, the server, noise-gw, the helper bot) and runs the functional scenarios
-# against it, then, on macOS, the Swift client (APPLE=0 skips it).
+# ACL, the server, noise-gw, the helper bot with its AI replies on a stub of the
+# Anthropic API) and runs the functional scenarios against it, then, on macOS,
+# the Swift client (APPLE=0 skips it).
 #
 #   bash services/server/test/scenarios/run-local.sh        # LOAD=1 adds the load test, SIM=1 the sim node
 #
@@ -20,6 +21,7 @@ MQTT_TCP_PORT="${MQTT_TCP_PORT:-51883}"
 EMQX_API_PORT="${EMQX_API_PORT:-58084}"
 HQN_PORT="${HQN_PORT:-58443}"
 HQN_HEALTH_PORT="${HQN_HEALTH_PORT:-58444}"
+ANTHROPIC_STUB_PORT="${ANTHROPIC_STUB_PORT:-58445}"
 NAME_PG="hqchat-scenarios-pg"
 NAME_MQ="hqchat-scenarios-emqx"
 WORK="$(mktemp -d)"
@@ -32,7 +34,7 @@ fi
 
 cleanup() {
   step "Tearing down"
-  for pid in "${SERVER_PID:-}" "${GW_PID:-}" "${BOT_PID:-}" "${SIM_PID:-}"; do
+  for pid in "${SERVER_PID:-}" "${GW_PID:-}" "${STUB_PID:-}" "${BOT_PID:-}" "${SIM_PID:-}"; do
     [ -n "$pid" ] || continue
     kill -- -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
   done
@@ -133,9 +135,22 @@ export TEST_MQTT_URL="ws://localhost:${MQTT_PORT}/mqtt"
 export TEST_BOT_USERNAME=helper
 export SCENARIOS_REQUIRED=1
 
+step "Anthropic API stub"
+# The bot's AI replies go to a local stand-in: no key, no network, no cost.
+setsid env ANTHROPIC_STUB_PORT="$ANTHROPIC_STUB_PORT" ANTHROPIC_STUB_KEY=stub-key \
+  npx tsx test/scenarios/anthropic-stub.ts >"$WORK/anthropic-stub.log" 2>&1 &
+STUB_PID=$!
+for _ in $(seq 1 30); do
+  grep -q "stub: listening" "$WORK/anthropic-stub.log" && break
+  sleep 1
+done
+printf 'stub-key' >"$WORK/anthropic_key"
+export TEST_BOT_AI=stub
+
 step "Helper bot"
 setsid env BASE_URL="$TEST_BASE_URL" MQTT_URL="$TEST_MQTT_URL" BOT_STATE_DIR="$WORK/bot" \
   BOT_USERNAME=helper \
+  ANTHROPIC_API_KEY_PATH="$WORK/anthropic_key" ANTHROPIC_BASE_URL="http://127.0.0.1:${ANTHROPIC_STUB_PORT}" \
   npm run bot --prefix "$ROOT/services/bot" >"$WORK/bot.log" 2>&1 &
 BOT_PID=$!
 for _ in $(seq 1 45); do
@@ -149,7 +164,7 @@ grep -q "connected to the broker" "$WORK/bot.log" || {
 
 step "Scenarios"
 npm run --silent test:scenarios || {
-  tail -n 40 "$WORK/server.log" "$WORK/bot.log"
+  tail -n 40 "$WORK/server.log" "$WORK/bot.log" "$WORK/anthropic-stub.log"
   exit 1
 }
 

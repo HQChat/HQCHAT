@@ -82,3 +82,26 @@ test("the helper bot, on the core, welcomes a new user who is on the core", asyn
   core.client.send(bot, "/help");
   await until(() => core.messages.filter((m) => m.peer === bot).length >= 2, "the bot's answer");
 });
+
+// Only where the bot's Anthropic API is the local stub (run-local.sh): against
+// a deployment this would spend real replies.
+test("after /ai on, the helper answers free text with AI, and /ai off stops it", async (t) => {
+  if (process.env.TEST_BOT_AI !== "stub") {
+    t.skip("TEST_BOT_AI is not stub: the bot's AI is not the local stub");
+    return;
+  }
+  if (!(await stackUp(t))) return;
+  const core = await coreUser();
+  await until(() => core.messages.some((m) => m.text.startsWith("welcome to hqchat")), "the bot's welcome", 60_000);
+  const bot = core.messages.find((m) => m.text.startsWith("welcome to hqchat"))!.peer;
+  const from = (prefix: string) => () => core.messages.some((m) => m.peer === bot && m.text.startsWith(prefix));
+
+  core.client.send(bot, "what is hqchat?");
+  await until(from("i can answer that with AI"), "the nudge before /ai on");
+  core.client.send(bot, "/ai on");
+  await until(from("AI replies are on"), "/ai on's answer");
+  core.client.send(bot, "what is hqchat, again?");
+  await until(from("stub: what is hqchat, again?"), "the AI reply");
+  core.client.send(bot, "/ai off");
+  await until(from("AI replies are off"), "/ai off's answer");
+});
