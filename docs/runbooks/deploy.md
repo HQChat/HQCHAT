@@ -66,7 +66,8 @@ rebuilds nothing that is in the cache, and signs a new pointer.
 2. Create the credentials by hand, once:
    - a DigitalOcean API token (read/write);
    - a Cloudflare API token: Zone (DNS, Zone Settings, Workers Routes, SSL and
-     Certificates: Edit) and Account (Workers Scripts, R2: Edit);
+     Certificates: Edit) and Account (Workers Scripts, Workers KV Storage,
+     R2: Edit);
    - an R2 S3 key pair with read/write on the account's buckets.
 3. Run, with those in the environment:
 
