@@ -53,6 +53,9 @@ class AppState: ObservableObject {
     @Published private(set) var migration: MigrationState = .none
     /// The server refused this build's HQC revision (426): only an update helps.
     @Published private(set) var updateRequired = false
+    /// The team's announcement, until this device dismisses it.
+    @Published private(set) var announcement: Announcement?
+    private var announcementCheckedAt: Date?
 
     enum MigrationState: Equatable {
         case none
@@ -156,6 +159,7 @@ class AppState: ObservableObject {
         if isInitializing { return }
         isInitializing = true
         defer { isInitializing = false }
+        Task { await refreshAnnouncement() }
 
         let context = modelContext ?? PersistenceController.shared.container.mainContext
         modelContext = context
@@ -338,8 +342,32 @@ class AppState: ObservableObject {
 
     /// Back in front: catch up, and reconnect if the link did not survive.
     func reconnectIfNeeded() async {
+        await refreshAnnouncement()
         guard hasActiveProfile, let chat else { return }
         chat.start()
+    }
+
+    /// Reads the site's announcement feed, at most every five minutes. Any
+    /// failure keeps what is shown: the feed is news, never a gate.
+    func refreshAnnouncement() async {
+        if PersistenceController.isDemo { return }
+        if let last = announcementCheckedAt, Date().timeIntervalSince(last) < 300 { return }
+        announcementCheckedAt = Date()
+        let url = Deployment.siteURL.appendingPathComponent("announcement.json")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.setValue("application/json", forHTTPHeaderField: "accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+        let next = Announcement.parse(data)
+        let dismissals = AnnouncementDismissals(defaults: .standard)
+        announcement = next.flatMap { dismissals.isDismissed($0.id) ? nil : $0 }
+    }
+
+    /// The banner's dismiss: this id stays hidden on this device.
+    func dismissAnnouncement() {
+        guard let announcement else { return }
+        AnnouncementDismissals(defaults: .standard).dismiss(announcement.id)
+        self.announcement = nil
     }
 
     /// Claims the username chosen at profile creation. A refusal drops the

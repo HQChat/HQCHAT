@@ -145,6 +145,16 @@ xcrun swiftc -O $COV_FLAGS \
 "$BINDIR/pureHelpersTests"
 
 echo ""
+echo "── Announcement feed (what the app accepts) ───"
+# The site's feed is read on every launch; only its version-1 shape gets shown.
+MAIN="$(stage AnnouncementTests.swift)"
+xcrun swiftc -O $COV_FLAGS \
+  "$MAIN" TestSupport.swift \
+  "$HELPERS/Announcement.swift" \
+  -o "$BINDIR/announcementTests"
+"$BINDIR/announcementTests"
+
+echo ""
 echo "── Protocol trace (what Release is allowed to log) ──"
 # The one log that survives Release, on a device with no Mac attached. It is only
 # allowed to exist because redaction there is by CONSTRUCTION — no Event case can

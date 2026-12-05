@@ -39,6 +39,7 @@
 				Assets.xcassets,
 				ContentView.swift,
 				Deployment.swift,
+				Helpers/Announcement.swift,
 				Helpers/DataHex.swift,
 				Helpers/Design/Backdrop.swift,
 				Helpers/Design/Controls.swift,
