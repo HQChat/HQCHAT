@@ -40,7 +40,8 @@ const server = http.createServer((req, res) => {
   req.on("end", () => {
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Body;
     const text = lastUserText(body);
-    console.log(`stub: answered ${body.model} (${body.messages?.length ?? 0} messages)`);
+    // Nothing from the request is logged: it is whatever the caller sent.
+    console.log(`stub: answered a request of ${Number(body.messages?.length) || 0} messages`);
     send(res, 200, {
       id: `msg_stub_${Date.now()}`,
       type: "message",
