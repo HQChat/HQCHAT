@@ -1,5 +1,6 @@
-# The hardened unit every hqcat program runs in (pkgs.hqcat-server's
-# `hqcat-<name>`), shared by the roles that run them: app.nix and sim.nix.
+# The hardened unit every hqcat program runs in (`hqcat-<name>` from
+# pkgs.hqcat-server, or pkgs.hqcat-bot for the bot), shared by the roles that
+# run them: app.nix and sim.nix.
 # Secrets from hqcat.secretsDir reach a unit through LoadCredential as
 # $CREDENTIALS_DIRECTORY/<name>, which its environment names as `%d/<name>`.
 {
@@ -31,6 +32,7 @@ let
     {
       description,
       program,
+      package ? server,
       env,
       creds,
       mem,
@@ -57,7 +59,7 @@ let
       serviceConfig =
         cfg.hardenedService
         // {
-          ExecStart = lib.getExe' server program;
+          ExecStart = lib.getExe' package program;
           LoadCredential = map credential creds;
           MemoryMax = mem;
         }
@@ -85,8 +87,9 @@ in
       readOnly = true;
       default = unit;
       description = ''
-        { description, program, env, creds, mem, warn, crit, extra?, afterUnits? }
-        → a systemd service running `hqcat-<program>` in hqcat.hardenedService
+        { description, program, package?, env, creds, mem, warn, crit, extra?, afterUnits? }
+        → a systemd service running `hqcat-<program>` from `package`
+        (pkgs.hqcat-server unless given) in hqcat.hardenedService
         with these credentials, a memory ceiling and the health monitor's RSS
         thresholds; it starts after and requires `afterUnits`.
       '';

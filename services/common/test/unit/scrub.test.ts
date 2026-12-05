@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { redact, scrubBreadcrumb, scrubDeep, scrubEvent } from "../../src/common/scrub";
+import { redact, scrubBreadcrumb, scrubDeep, scrubEvent } from "../../src/scrub";
 
 describe("redact()", () => {
   it("redacts long hex public keys", () => {

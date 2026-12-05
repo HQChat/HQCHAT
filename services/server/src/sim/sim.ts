@@ -11,9 +11,9 @@
  */
 
 import * as fs from "node:fs";
-import type { CoreEffect, CoreInvite, CoreMessage } from "../common/core";
-import type { CoreClient } from "../common/core-client";
-import { logger } from "../common/logger";
+import type { CoreEffect, CoreInvite, CoreMessage } from "@hqchat/common/core";
+import type { CoreClient } from "@hqchat/common/core-client";
+import { logger } from "@hqchat/common/logger";
 import { Tally } from "./stats";
 
 /** Mean wait between two pings from one sim, and its bounds. */

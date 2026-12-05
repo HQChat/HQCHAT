@@ -1,4 +1,5 @@
-# The app host's services as hardened systemd units, run from pkgs.hqcat-server:
+# The app host's services as hardened systemd units, run from pkgs.hqcat-server
+# and, for the bot, pkgs.hqcat-bot:
 #
 #   nginx ─► 127.0.0.1:8090 hqcat-server ◄── wg: the broker's authn hooks
 #            hqcat-server ──► wg: EMQX admin API (18083), internal listener (1884)
@@ -246,6 +247,7 @@ lib.mkIf (cfg.role == "app") {
 
   systemd.services.hqcat-bot = unit {
     description = "HQChat helper bot";
+    package = pkgs.hqcat-bot;
     program = "hqcat-bot";
     mem = "512M";
     warn = 380;
