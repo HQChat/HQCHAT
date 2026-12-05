@@ -4,13 +4,14 @@ HQC-256 comes from the upstream reference implementation, wrapped by
 `native/hqc/src/low_wrap.c` (IND-CCA2 KEM: keypair from seed, encapsulate,
 decapsulate, each returning a status and writing into caller-allocated
 buffers). Every consumer builds it from the commit pinned in
-`native/hqc/HQC_UPSTREAM.txt`, and every client reaches it through the Rust
+`native/hqc/HQC_UPSTREAM.txt`, whose files are vendored in
+`native/hqc/upstream/` so that no build fetches upstream, and every client reaches it through the Rust
 core (`core/hqc-sys`), which compiles it for whatever target it is built for.
 
 | Consumer | Built by | Result |
 |---|---|---|
 | Server, gateway, bot, CI, hosts | `nix build .#hqchat-node` (`core/hqchat-node/package.nix`), which compiles the prepared tree (`.#hqc.source`) into the core's Node addon | `lib/hqchat_node.node`, loaded through `HQCHAT_NODE` |
-| Local server runs and the core's own tests | `core/hqchat-node/build.sh`, inside `nix develop` (`HQC_SOURCE`) | `core/hqchat-node/hqchat_node.node`, found by `src/common/core.ts` when `HQCHAT_NODE` is unset |
+| Local server runs and the core's own tests | `core/hqchat-node/build.sh`, inside `nix develop` (`HQC_SOURCE`) | `core/hqchat-node/hqchat_node.node`, found by `services/common/src/core.ts` when `HQCHAT_NODE` is unset |
 | The standalone library and its self-test | `nix build .#hqc` (`native/hqc/package.nix`) | `lib/libhqc_wrap.so`; no server program loads it any more |
 | The Apple apps and the Swift test slices | `core/hqchat-ffi/build-apple.sh`, inside `nix develop .#apple` | `core/swift/HQChatCore/HQChatCoreFFI.xcframework`, never committed: built on each Mac, and by the Apple release workflow from the commit it ships (`release.sh` refuses any other build) |
 
@@ -48,8 +49,12 @@ generates differ from the committed ones.
 
 ## Moving to a new upstream commit
 
-1. Update `REF`, `PINNED_COMMIT` and `HASH` in `native/hqc/HQC_UPSTREAM.txt`
-   (`nix-prefetch-git` gives the hash).
+1. Update `REF` (the release tag) and `PINNED_COMMIT` in
+   `native/hqc/HQC_UPSTREAM.txt`, then run `native/hqc/vendor.sh`, which
+   replaces `native/hqc/upstream/` with that commit's `LICENSE`, `src/common`,
+   `src/ref` and `lib`, and refuses a tag that points elsewhere. Commit the
+   vendored files on their own, so the upstream diff is reviewed apart from
+   ours; `native/hqc/vendor.sh --check` confirms they match upstream.
 2. `nix build .#hqc` must pass its self-test, and `npm run test:unit` its
    known-answer digests (a new upstream that changes outputs needs new
    digests, which means every existing identity changes too).

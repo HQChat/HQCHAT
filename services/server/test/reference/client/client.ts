@@ -46,6 +46,8 @@ export class Client {
   readonly drops: string[] = [];
   private transport: Transport | null = null;
   private readonly inbox: Message[] = [];
+  /** Ids of our own messages the peer has acknowledged with a receipt. */
+  private readonly acknowledged = new Set<string>();
   private readonly messageHandlers: Array<(m: Message) => void> = [];
   private graphHandler: () => Promise<void>;
   private closed = false;
@@ -160,6 +162,16 @@ export class Client {
     throw new Error(`no message${from ? ` from ${from.slice(0, 12)}…` : ""} within ${timeoutMs}ms (${why})`);
   }
 
+  /** Resolves true once the peer's receipt for our message `msgId` arrived (consuming it), false after `timeoutMs`. */
+  async delivered(msgId: string, timeoutMs = 8000): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (!this.acknowledged.delete(msgId)) {
+      if (Date.now() >= deadline) return false;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return true;
+  }
+
   /** Closes the connection, keeping the broker session so messages queue meanwhile. */
   async close(): Promise<void> {
     this.closed = true;
@@ -182,6 +194,7 @@ export class Client {
       this.drops.push(r.dropped);
       this.log(`dropped: ${r.dropped}`);
     }
+    for (const id of r.delivered ?? []) this.acknowledged.add(id);
     for (const m of r.messages) {
       this.inbox.push(m);
       for (const h of this.messageHandlers) h(m);
