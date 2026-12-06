@@ -2076,8 +2076,31 @@ function editPage(current, message, status = 200) {
   </form>
 </div>`,
     ),
-    { status, headers: { ...HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
+    {
+      status,
+      headers: {
+        ...HEADERS,
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        // The site's no-referrer makes a browser send `Origin: null` on this
+        // form's own POST; same-origin keeps the real origin on it.
+        "referrer-policy": "same-origin",
+      },
+    },
   );
+}
+
+/**
+ * Whether a POST comes from this site's own page. Browsers send
+ * `Sec-Fetch-Site` whatever the referrer policy; without it, the `Origin` must
+ * be this site's. A missing origin (a client that is not a browser) passes:
+ * the password is what stops it.
+ */
+function fromThisSite(request) {
+  const site = request.headers.get("sec-fetch-site");
+  if (site) return site === "same-origin";
+  const origin = request.headers.get("origin");
+  return !origin || origin === new URL(request.url).origin;
 }
 
 async function editAnnouncement(request, env) {
@@ -2087,9 +2110,7 @@ async function editAnnouncement(request, env) {
   if (request.method === "GET") return editPage(current, "");
   if (request.method !== "POST") return editPage(current, "use the form.", 405);
   // The form is only ever posted from this page.
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin)
-    return editPage(current, "refused: another site sent this.", 403);
+  if (!fromThisSite(request)) return editPage(current, "refused: another site sent this.", 403);
 
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
   const failKey = `fail:${ip}`;
