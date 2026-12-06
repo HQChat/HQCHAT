@@ -37,6 +37,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   FrameReader,
+  HQC_SECRET_KEY_BYTES,
   HqnInitiator,
   HqnResponder,
   type Kem,
@@ -78,7 +79,7 @@ const pinnedKem: Kem = {
 const server: ServerStatic = {
   keyId: C.keyId,
   x25519: x25519KeyPair(hex("serverStaticPrivHex")),
-  hqc: { pk: hex("serverHqcPublicHex"), sk: Buffer.alloc(7333) },
+  hqc: { pk: hex("serverHqcPublicHex"), sk: Buffer.alloc(HQC_SECRET_KEY_BYTES) },
 };
 const serverPub = { keyId: server.keyId, x25519: server.x25519.pub, hqc: server.hqc.pk };
 

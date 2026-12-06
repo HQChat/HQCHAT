@@ -176,6 +176,9 @@ pub enum CoreError {
     Vault(VaultError),
     /// The store refused.
     Store(StoreError),
+    /// The profile's identity predates HQC v5.1 and can never sign in again:
+    /// `rekey_legacy` gives it a new one, keeping the history read-only.
+    LegacyIdentity,
     /// Stored state could not be read (corrupt, or from a newer version).
     State(String),
     /// A protocol operation failed.

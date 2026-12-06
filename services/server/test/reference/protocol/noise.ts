@@ -61,7 +61,7 @@ export const MAX_FRAME = 65535;
 export const MAX_FRAME_PLAINTEXT = MAX_FRAME - TAG_LEN;
 
 export const HQC_PUBLIC_KEY_BYTES = 7237;
-export const HQC_SECRET_KEY_BYTES = 7333;
+export const HQC_SECRET_KEY_BYTES = 32;
 export const HQC_CIPHERTEXT_BYTES = 14421;
 export const HQC_SHARED_SECRET_BYTES = 32;
 

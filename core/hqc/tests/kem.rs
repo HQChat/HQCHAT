@@ -1,9 +1,11 @@
 //! The KEM's behaviour (native/hqc/test/main.c) and its known answers
 //! (services/server/test/unit/hqc.test.ts), against this build of the C.
 //!
-//! The digests came from the shipped macOS/arm64 library. If they fail on
-//! another target, that target is NOT byte-compatible with the shipped
-//! clients and that is the finding: do not regenerate them to make it pass.
+//! The digests came from the macOS/arm64 build of HQC v5.1.0 once it
+//! reproduced upstream's own known answers (native/hqc/test/kat.c). If they
+//! fail on another target, that target is NOT byte-compatible with the
+//! shipped clients and that is the finding: do not regenerate them to make
+//! it pass.
 
 use hqc::*;
 use sha2::{Digest, Sha256};
@@ -30,12 +32,11 @@ fn keys_match_the_shipped_known_answers() {
     let pair = keypair_from_seed(&kat_seed()).unwrap();
     assert_eq!(
         sha(pair.public.as_bytes()),
-        "25cebbbb79c410d5b8c1ae0d5e5c35ff2735e7c1f51105a21e6ea7f83391f56c"
+        "4c8522217455b64e743e8a61436869dc1e4d8f971dd22e01d777425896449882"
     );
-    assert_eq!(
-        sha(pair.secret.as_bytes()),
-        "79471d21ef264d3f59c693ed20f44c0a59daec8b8b9c2708da529ef491a8022b"
-    );
+    // HQC v5.1's decapsulation key is the seed itself.
+    let seed: [u8; SEED_BYTES] = std::array::from_fn(|i| i as u8);
+    assert_eq!(pair.secret.as_bytes(), &seed);
 }
 
 #[test]
@@ -47,7 +48,7 @@ fn implicit_rejection_matches_the_shipped_known_answer() {
     let ss = decapsulate(&pair.secret, &Ciphertext::from_bytes(&bytes).unwrap()).unwrap();
     assert_eq!(
         sha(ss.as_bytes()),
-        "8a380b3e4d305322ecb4f438bf060f4da8d0f395614be39c881f67018a3ad0f4"
+        "f9e54acd0ff589ca7ed4d12583e4ae0f984471a6e6e78891dfccb7bd2346f51e"
     );
 }
 
@@ -92,8 +93,8 @@ fn a_tampered_ciphertext_or_the_wrong_key_yields_another_secret_not_an_error() {
 
 #[test]
 fn concurrent_encapsulations_all_decapsulate() {
-    // HQC's PRNG is process-global: without hqc-sys's lock, threads would
-    // reseed it under each other and pair ciphertexts with wrong secrets.
+    // The C keeps no global state, so concurrent calls need no lock; this
+    // would catch one that crept back in.
     let pair = std::sync::Arc::new(generate_keypair().unwrap());
     let threads: Vec<_> = (0..8)
         .map(|_| {

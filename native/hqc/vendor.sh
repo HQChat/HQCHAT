@@ -7,7 +7,9 @@
 #   native/hqc/vendor.sh --check  exit 1 if upstream/ differs from them
 #
 # Only what the build reads is kept: LICENSE, src/common, src/ref and lib,
-# byte for byte. When REF is a tag, it must point at PINNED_COMMIT.
+# byte for byte, and the first ten HQC-5 known answers of upstream's own KAT
+# file (kats/PQCkemKAT_32.rsp), which test/kat.c replays. When REF is a tag,
+# it must point at PINNED_COMMIT.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -36,6 +38,9 @@ fi
 
 mkdir "$work/tree"
 git -C "$work/fetch" archive FETCH_HEAD "${paths[@]}" | tar -x -C "$work/tree"
+mkdir "$work/tree/kats"
+git -C "$work/fetch" show FETCH_HEAD:kats/ref/hqc-5/PQCkemKAT_32.rsp |
+  awk '/^count = 10$/ { stop = 1 } !stop' >"$work/tree/kats/PQCkemKAT_32.rsp"
 
 if [[ "${1:-}" == "--check" ]]; then
   diff -r "$work/tree" "$here/upstream" >/dev/null ||

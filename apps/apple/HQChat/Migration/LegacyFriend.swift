@@ -1,4 +1,4 @@
-// TRANSITION CODE (see CoreImport.swift): the 3.1.1 friend row, kept only so
+// TRANSITION CODE (see CoreMigration.swift): the 3.1.1 friend row, kept only so
 // the move to the core can read it and then delete it. Nothing else uses it.
 
 import Foundation

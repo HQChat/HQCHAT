@@ -107,6 +107,22 @@ impl Engine {
         })
     }
 
+    /// After `unlock` failed with `CoreError::LegacyIdentity`, and the user
+    /// agreed: a new identity for this profile (see `Core::rekey_legacy`),
+    /// then everything `unlock` does. Signing in as it publishes new prekeys.
+    pub fn rekey_legacy(&self, now: i64) -> Result<Vec<Effect>, CoreError> {
+        self.run(|c| {
+            c.rekey_legacy(now)?;
+            c.emit(Effect::FriendsChanged);
+            c.drain_pending(now);
+            if c.started {
+                c.ensure_signed_in(now);
+            }
+            c.flush_all(now);
+            Ok(())
+        })
+    }
+
     /// Forget the opened secrets; inbound frames queue as ciphertext.
     pub fn lock(&self) -> Vec<Effect> {
         self.core().unlocked = None;
@@ -395,5 +411,85 @@ mod tests {
     #[test]
     fn the_engine_can_be_shared_across_threads() {
         assert_send_sync::<Engine>();
+    }
+
+    use crate::persist::{self, StoredPeer, StoredState};
+    use crate::software::{MemoryStore, SoftwareVault};
+    use crate::types::Device;
+    use hqc::PublicKey;
+    use hqchat_protocol::PeerId;
+
+    fn stored(vault: &dyn KeyVault, store: &dyn Store) -> StoredState {
+        let blob = store.get(persist::STATE.into()).unwrap();
+        let plain = persist::open_state(vault, &blob).unwrap();
+        persist::decode(persist::STATE, &plain).unwrap()
+    }
+
+    /// A profile as a pre-v5.1 build left it: a 7,333-byte identity secret
+    /// key and one friend.
+    fn legacy_profile() -> (Engine, Arc<SoftwareVault>, Arc<MemoryStore>, String) {
+        let vault = Arc::new(SoftwareVault::default());
+        let store = Arc::new(MemoryStore::default());
+        let config = Config {
+            server_url: "https://hqchat.test".into(),
+            profile_id: "legacy".into(),
+            device: Device::Headless,
+            allow_hqn: true,
+            hqn_pins: vec![],
+        };
+        let engine = Engine::new(config.clone(), vault.clone(), store.clone()).unwrap();
+        engine.create_identity().unwrap();
+        let mut state = stored(vault.as_ref(), store.as_ref());
+        state.identity_sk = vec![9; 7333];
+        let friend = "ab".repeat(32);
+        state.peers.push(StoredPeer {
+            id: friend.clone(),
+            username: Some("bob".into()),
+            convo_id: Some("cd".repeat(32)),
+            handshake_id: Some("ef".repeat(32)),
+            pinned_pk: Some(vec![1; hqc::PUBLIC_KEY_BYTES]),
+            unread: 2,
+            read_until: 5,
+            blocked_at: None,
+            vanished_at: None,
+            verified: true,
+        });
+        let plain = persist::encode(&state).unwrap();
+        let blob = persist::seal_state(vault.as_ref(), &plain).unwrap();
+        store.put(persist::STATE.into(), blob).unwrap();
+        // A fresh engine, as at the next launch.
+        let engine = Engine::new(config, vault.clone(), store.clone()).unwrap();
+        (engine, vault, store, friend)
+    }
+
+    #[test]
+    fn a_pre_v5_1_identity_is_refused_and_rekeyed_with_its_history_kept() {
+        let (engine, vault, store, friend) = legacy_profile();
+        let data_key = stored(vault.as_ref(), store.as_ref()).data_key;
+        assert_eq!(engine.unlock(10), Err(CoreError::LegacyIdentity));
+
+        engine.rekey_legacy(10).unwrap();
+        let state = stored(vault.as_ref(), store.as_ref());
+        assert_eq!(state.identity_sk.len(), hqc::SECRET_KEY_BYTES);
+        assert_eq!(state.data_key, data_key, "the history stays readable");
+        assert!(state.prekeys.is_none() && state.outbox.is_empty() && state.sent.is_empty());
+        let me = engine.my_id().unwrap();
+        assert_eq!(
+            me,
+            PeerId::of(&PublicKey::from_bytes(&state.identity_pk).unwrap()).to_string()
+        );
+
+        let friends = engine.friends();
+        let bob = friends.iter().find(|f| f.id == friend).unwrap();
+        assert_eq!(bob.vanished_at, Some(10), "a pre-v5.1 friend is read-only");
+        assert!(!bob.verified && !bob.has_key);
+        assert_eq!(bob.unread, 2);
+
+        // The next launch opens it as any current profile.
+        let _ = engine.lock();
+        engine.unlock(20).unwrap();
+        assert_eq!(engine.my_id().unwrap(), me);
+        // And there is nothing left to re-key.
+        assert!(matches!(engine.rekey_legacy(30), Err(CoreError::State(_))));
     }
 }

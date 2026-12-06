@@ -25,7 +25,7 @@ import { peerId } from "../reference/protocol/identity";
 import type { InitHeader, Kem } from "../reference/protocol/ratchet";
 
 const PK = 7237;
-const SK = 7333;
+const SK = 32;
 const CT = 14421;
 const PKCS8 = Buffer.from("302e020100300506032b656e04220420", "hex");
 const SPKI = Buffer.from("302a300506032b656e032100", "hex");

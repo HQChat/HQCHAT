@@ -20,6 +20,7 @@ import * as crypto from "node:crypto";
 import {
   HQC_CIPHERTEXT_BYTES,
   HQC_PUBLIC_KEY_BYTES,
+  HQC_SECRET_KEY_BYTES,
   HQN_PROLOGUE_LABEL,
   HQN_PROTOCOL_NAME,
   HQN_VERSION,
@@ -68,7 +69,7 @@ const cases = specs.map((s, i) => {
   );
   const msg1 = client.writeMessage1(s.payload1);
   const responder = new HqnResponder(
-    { keyId: s.keyId, x25519: staticKp, hqc: { pk: serverHqcPublic, sk: Buffer.alloc(7333) } },
+    { keyId: s.keyId, x25519: staticKp, hqc: { pk: serverHqcPublic, sk: Buffer.alloc(HQC_SECRET_KEY_BYTES) } },
     { kem },
   );
   responder.readMessage1(msg1);

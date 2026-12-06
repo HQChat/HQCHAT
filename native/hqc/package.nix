@@ -54,7 +54,10 @@ stdenv.mkDerivation {
   doCheck = true;
   checkPhase = ''
     $CC -O2 -I${./include} ${./test/main.c} ./libhqc_wrap${ext} -o selftest
-    ${lib.optionalString stdenv.hostPlatform.isDarwin "DYLD_LIBRARY_PATH=$PWD"} ./selftest
+    $CC -O2 -I${./include} ${./test/kat.c} ./libhqc_wrap${ext} -o kat
+    ${lib.optionalString stdenv.hostPlatform.isDarwin "export DYLD_LIBRARY_PATH=$PWD"}
+    ./selftest
+    ./kat ${./upstream/kats/PQCkemKAT_32.rsp}
   '';
 
   installPhase = ''

@@ -99,7 +99,7 @@ test("the proof matches the core's vector, with Node's own HKDF", () => {
   const { pk } = HqcWrapper.keypairFromSeed(Buffer.alloc(32, 3));
   const ss = Buffer.from(Array.from({ length: 32 }, (_, i) => 255 - i));
   const proof = signInProof(ss, "https://api.hqchat.app", pk, Buffer.alloc(14421, 7));
-  assert.equal(proof.toString("hex"), "ec47c5b474c9250f750aef96ad5c2161160eedd167a9c04bc6d2aa1f30f83fd4");
+  assert.equal(proof.toString("hex"), "d10beed7b24bc2a8b192c3d8a06cf6a13fd0b7c6f94b0d607be403459996b289");
 });
 
 test("an origin has the core's one form", () => {
