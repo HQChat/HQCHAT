@@ -131,6 +131,37 @@ test("the editor refuses another site's post and an overlong or empty text", asy
   assert.equal((await feed(env)).announcement, null);
 });
 
+test("the editor's own form posts, as a browser sends them, are accepted", async () => {
+  // What Safari and Chrome send for this page's form: the site's no-referrer
+  // made the Origin "null", and Sec-Fetch-Site says it is the site itself.
+  const env = await announceEnv();
+  const own = await edit(
+    env,
+    { password: PASSWORD, action: "publish", text: "from the form" },
+    { origin: "null", "sec-fetch-site": "same-origin" },
+  );
+  assert.equal(own.status, 200);
+  assert.equal((await feed(env)).announcement.text, "from the form");
+
+  const page = await worker.fetch(new Request(`${ORIGIN}/announcement/edit`), env);
+  assert.equal(page.headers.get("referrer-policy"), "same-origin", "so the form's POST carries its real origin");
+});
+
+test("a post another site sends is refused, however it presents itself", async () => {
+  const env = await announceEnv();
+  const cases = [
+    { origin: ORIGIN, "sec-fetch-site": "cross-site" },
+    { origin: ORIGIN, "sec-fetch-site": "same-site" },
+    { origin: "null" },
+    { origin: "https://evil.example", "sec-fetch-site": "cross-site" },
+  ];
+  for (const headers of cases) {
+    const res = await edit(env, { password: PASSWORD, action: "publish", text: "x" }, headers);
+    assert.equal(res.status, 403, JSON.stringify(headers));
+  }
+  assert.equal((await feed(env)).announcement, null);
+});
+
 test("the editor runs only when the deployment gives it a store and a password hash", async () => {
   const env = await announceEnv();
   for (const missing of [
