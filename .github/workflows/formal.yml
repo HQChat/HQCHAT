@@ -1,19 +1,19 @@
-# Symbolic verification of the protocol (formal/proverif). Report only: this
+# Formal verification of the protocol (formal/). Report only: this
 # workflow is not a required check, gates no merge and triggers no release.
-# It fails when a ProVerif result differs from formal/proverif/expected/, so a
+# It fails when a result differs from formal/<tool>/expected/, so a
 # change to the protocol or to a model that moves a result shows up red.
-name: ProVerif
+name: Formal
 
 on:
   pull_request:
     paths:
-      - "formal/proverif/**"
+      - "formal/**"
       - "core/hqchat-protocol/**"
       - ".github/workflows/proverif.yml"
   push:
     branches: [main, dev]
     paths:
-      - "formal/proverif/**"
+      - "formal/**"
       - "core/hqchat-protocol/**"
       - ".github/workflows/proverif.yml"
   workflow_dispatch:
@@ -22,13 +22,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: proverif-${{ github.ref }}
+  group: formal-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   models:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -37,6 +37,12 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      # ProVerif from the nixpkgs flake.lock pins: the version moves only with the lock.
-      - name: Run the models
+      # Every tool from the nixpkgs flake.lock pins: versions move only with the lock.
+      - name: ProVerif
         run: nix shell --inputs-from . nixpkgs#proverif -c formal/proverif/run.sh
+      - name: Tamarin
+        if: ${{ hashFiles('formal/tamarin/run.sh') != '' }}
+        run: nix shell --inputs-from . nixpkgs#tamarin-prover nixpkgs#maude -c formal/tamarin/run.sh
+      - name: CryptoVerif
+        if: ${{ hashFiles('formal/cryptoverif/run.sh') != '' }}
+        run: nix shell --inputs-from . nixpkgs#cryptoverif -c formal/cryptoverif/run.sh
