@@ -1,0 +1,34 @@
+(* HQC-256 v5.1 as a KEM, following the structure of the pinned reference
+   (native/hqc/upstream/src/common/hqc-kem.c):
+
+     keygen:  dk = seed;  ek = PKE.KeyGen(seed)
+     encaps:  (K, theta) = G(H(ek) ‖ m ‖ salt);  c = PKE.Enc(ek, m, theta);  ct = (c, salt)
+     decaps:  m' = PKE.Dec(dk, c); recompute; re-encrypt; compare
+              on a match K' = G(H(ek) ‖ m' ‖ salt), otherwise K_bar = J(H(ek), sigma, c ‖ salt)
+
+   Symbolically:
+   - pk(sk) is the encapsulation key; sk never leaves its owner unless a model leaks it.
+   - kemct(pk, m, s) is the ciphertext of message m with salt s to pk.
+   - kemK(pk, m, s) is the shared secret G(H(ek) ‖ m ‖ s): it binds the public key and,
+     through the deterministic re-encryption, the ciphertext. Anyone who knows m and s
+     (the encapsulator) can compute it; nobody else can.
+   - Implicit rejection: decapsulating anything that is not an honest ciphertext to
+     the matching key yields kemreject(sk, ct), a value the attacker cannot compute.
+     Decapsulation never fails visibly, so there is no oracle on success or failure.
+
+   This is the IDEAL model: the shared secret binds the public key and the
+   ciphertext. Which binding properties HQC v5.1 actually has (Cremers, Dax,
+   Medinger, CCS 2024: X-BIND-P-Q) is an open item in README.md; a weaker
+   model would be another lib/kem_*.pvl (run.sh takes KEM=...), not a change
+   to the protocol models. *)
+
+fun pk(bitstring): bitstring.
+fun kemct(bitstring, bitstring, bitstring): bitstring.
+fun kemK(bitstring, bitstring, bitstring): bitstring.
+fun kemreject(bitstring, bitstring): bitstring [private].
+
+fun decaps(bitstring, bitstring): bitstring
+reduc forall sk: bitstring, m: bitstring, s: bitstring;
+    decaps(sk, kemct(pk(sk), m, s)) = kemK(pk(sk), m, s)
+  otherwise forall sk: bitstring, x: bitstring;
+    decaps(sk, x) = kemreject(sk, x).

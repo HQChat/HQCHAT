@@ -1,0 +1,2 @@
+RESULT not (event(RespAccept(b,a,h,m)) && event(HonestAgent(a))) is false.
+RESULT event(RespAccept(b,a,h,m)) && event(HonestAgent(a)) ==> event(InitSent(a,b,h,m)) is false.
