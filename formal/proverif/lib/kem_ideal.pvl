@@ -17,10 +17,10 @@
      Decapsulation never fails visibly, so there is no oracle on success or failure.
 
    This is the IDEAL model: the shared secret binds the public key and the
-   ciphertext. Which binding properties HQC v5.1 actually has (Cremers, Dax,
-   Medinger, CCS 2024: X-BIND-P-Q) is an open item in README.md; a weaker
-   model would be another lib/kem_*.pvl (run.sh takes KEM=...), not a change
-   to the protocol models. *)
+   ciphertext. HQC v5.1 at the pinned commit has MAL-BIND-K-PK and
+   MAL-BIND-K-CT (Cremers, Dax, Medinger, CCS 2024), so it is faithful:
+   README.md, "Why the ideal KEM is faithful". A weaker model would be another
+   lib/kem_*.pvl (run.sh takes KEM=...), not a change to the protocol models. *)
 
 fun pk(bitstring): bitstring.
 fun kemct(bitstring, bitstring, bitstring): bitstring.

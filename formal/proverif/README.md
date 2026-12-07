@@ -92,7 +92,7 @@ ratchet secret), and B's long-term keys.
 ## Assumptions
 
 - **The KEM is ideal.** The shared secret binds both the public key and the
-  ciphertext. See *Open items*.
+  ciphertext. HQC v5.1 does: see *Why the ideal KEM is faithful*.
 - **Verified vs TOFU.** "Verified" means the initiator holds the responder's
   genuine identity key, from the safety number or QR code. "TOFU" means it holds
   whatever key the server sent. Both are modelled (Q1/Q2 vs Q4).
@@ -140,11 +140,44 @@ differential fuzzers:
 - the MQTT CONNECT proof (Ed25519), hqn/1 (the Noise transport), and storage at
   rest. These are outside the end-to-end layer.
 
-## Open items
+## Why the ideal KEM is faithful
 
-- **KEM binding.** HQC v5.1 derives `K = G(H(ek) ‖ m ‖ salt)` and rejects with
-  `K̄ = J(H(ek), σ, c ‖ salt)`. Which of the X-BIND-P-Q properties
-  (Cremers, Dax, Medinger, CCS 2024) this gives, and whether HQChat's KDFs
-  (which leave `ct` and `pk` out of HKDF and rely on the AAD) need more, is being
-  analysed. If a property fails, a `lib/kem_*.pvl` that models it runs against the
-  same protocol models (`KEM=… run.sh`).
+A symbolic KEM is stronger than a real one unless the real one *binds* its
+shared secret (Cremers, Dax, Medinger, "Keeping up with the KEMs", CCS 2024).
+HQChat leaves `ct` and `pk` out of its HKDF inputs, so binding is what
+`lib/kem_ideal.pvl` silently assumes. We checked it against the pinned
+reference (`native/hqc/HQC_UPSTREAM.txt`, v5.1.0 at 06567cc):
+
+- `K` is the first 32 bytes of `G(H(ek) ‖ m ‖ salt)` (SHA3-512). `H` absorbs every
+  byte of `ek`. Decapsulation re-encrypts and compares every byte of the
+  ciphertext, and `ct` is parsed by a raw copy, so the 3 padding bits of `u` are
+  not malleable. Rejection is `J(H(ek), σ, c ‖ salt)`.
+- `dk` is a 32-byte seed, and decapsulation regenerates `ek` from it. There is no
+  expanded secret key for an adversary to tamper with.
+- **This gives MAL-BIND-K-PK and MAL-BIND-K-CT**, so also the LEAK and HON levels
+  and both combined properties. HQChat needs only the LEAK level. No two distinct
+  ciphertexts give the same `K`, whether under one `dk` or across two, short of a
+  hash collision.
+- BIND-CT-PK does not hold at any level, as for every implicitly rejecting KEM:
+  decapsulation never fails. No protocol property depends on it.
+- Re-encapsulation, unknown key share on init, bundle-key substitution, step
+  transplant, and handshake or sign-in proof relay were each checked against
+  this; none survives. Substituting a bundle key ends in a failed AEAD, which is
+  denial of service only (and Q2 proves secrecy holds).
+
+Notes on scope:
+
+- **Strength.** Binding rests on a 256-bit `K`, which is 128-bit collision
+  strength, as is HKDF-SHA256 downstream. That is below a 256-bit (CNSA 2.0)
+  label. Symbolic models do not see it.
+- **Keys no seed generates.** Encapsulation does not validate `ek`, so an attacker
+  can publish an `ek` that is not the output of key generation but that it can
+  still decrypt to. The models give attacker-owned keys as `pk(sk)` for an `sk`
+  the attacker knows. That covers it: the attacker knows every `K` to such a key,
+  and binding (which hashes all of `ek`) keeps it from colliding with an honest one.
+- **Decapsulation never fails.** The `.ok()?` on decapsulation in `ratchet.rs`
+  never rejects. Rejection always comes from the AEAD, which is how
+  `kem_ideal.pvl` models it.
+
+If a future HQC revision changes this, a weaker `lib/kem_*.pvl` runs against the
+same protocol models (`KEM=… run.sh`).
