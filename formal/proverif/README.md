@@ -11,7 +11,7 @@ nix shell --inputs-from . nixpkgs#proverif -c formal/proverif/run.sh
 
 `run.sh` runs each model and compares every result with `expected/<model>.txt`.
 Every model together takes about two minutes. CI runs the same command in
-[`.github/workflows/proverif.yml`](../../.github/workflows/proverif.yml). It reports only: no merge
+[`.github/workflows/formal.yml`](../../.github/workflows/formal.yml). It reports only: no merge
 waits on it.
 
 ## How ProVerif works, in short
@@ -58,6 +58,27 @@ three acts as an oracle for another.
 **Bold** marks an expected attack: a known, documented property that the model
 must find, or else it is too weak to mean anything. Every model also has
 reachability checks (the honest run completes), so no proof is vacuous.
+
+## Diagrams on hqchat.app
+
+The sequence diagrams on [hqchat.app/crypto](https://hqchat.app/crypto) are
+ProVerif's own traces, drawn by `diagrams.py`:
+
+```bash
+nix shell --inputs-from . nixpkgs#proverif nixpkgs#graphviz nixpkgs#python3 \
+  -c python3 formal/proverif/diagrams.py        # regenerate (about three minutes)
+python3 formal/proverif/diagrams.py --check      # up to date? (no ProVerif needed)
+```
+
+It runs every model with `-html`, refuses to write anything if a result
+differs from `expected/`, and draws each query marked `(* diagram: <title> *)`
+from its trace. The honest runs are queries made for it: in `first_contact.pv`
+the receiver's event joined to the sender's with the same transcript, and in
+`ratchet.pv` "step 3 with no leak at all", reported false; R10–R12 make that
+run the honest one. The expected attacks are drawn as found. The output goes
+into `apps/site/src/index.js` between its `BEGIN PROOFS` and `END PROOFS`
+lines (Terraform uploads that one file), with a digest of these inputs, which
+CI checks.
 
 ### First contact (`first_contact.pv`)
 

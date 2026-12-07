@@ -933,3 +933,20 @@ test("the app's two hosts are the API and the site, and not each other", async (
     assert.ok(ROUTES.includes(`/${m[1]}`), `Deployment.swift links to /${m[1]}, which this Worker does not serve`);
   }
 });
+
+/**
+ * The formal section is drawn from PROOFS, which formal/proverif/diagrams.py
+ * writes only from models whose results match their pinned expected/ files.
+ * What the page must never do is show a diagram that is not ProVerif's, or
+ * round a property that did not prove into the "proved" count.
+ */
+test("the crypto page shows ProVerif's diagrams and every property proved", async () => {
+  const body = await (await get("/crypto")).text();
+  assert.match(body, /<h2>what is proved<\/h2>/);
+  const figures = body.match(/<figure>/g) ?? [];
+  const drawn = body.match(/drawn\s+from proverif [\d.]+'s own trace of <code>formal\/proverif\/\w+\.pv<\/code>/g) ?? [];
+  assert.ok(figures.length >= 8, `expected the ProVerif diagrams, found ${figures.length}`);
+  assert.equal(drawn.length, figures.length, "every figure on the page is a ProVerif trace, captioned as one");
+  assert.doesNotMatch(body, /not proved\.<\/strong>/, "a property did not prove: fix the model, do not ship the page");
+  assert.match(body, /<strong>\d+ properties proved\.<\/strong>/);
+});

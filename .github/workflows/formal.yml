@@ -9,13 +9,15 @@ on:
     paths:
       - "formal/**"
       - "core/hqchat-protocol/**"
-      - ".github/workflows/proverif.yml"
+      - "apps/site/src/index.js"
+      - ".github/workflows/formal.yml"
   push:
     branches: [main, dev]
     paths:
       - "formal/**"
       - "core/hqchat-protocol/**"
-      - ".github/workflows/proverif.yml"
+      - "apps/site/src/index.js"
+      - ".github/workflows/formal.yml"
   workflow_dispatch:
 
 permissions:
@@ -37,6 +39,10 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
+      # The diagrams and results on hqchat.app/crypto (PROOFS in apps/site/src/index.js)
+      # carry a digest of the models: no prover needed to tell they are stale.
+      - name: Site diagrams match the models
+        run: python3 formal/proverif/diagrams.py --check
       # Every tool from the nixpkgs flake.lock pins: versions move only with the lock.
       - name: ProVerif
         run: nix shell --inputs-from . nixpkgs#proverif -c formal/proverif/run.sh
