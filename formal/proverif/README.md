@@ -10,7 +10,7 @@ nix shell --inputs-from . nixpkgs#proverif -c formal/proverif/run.sh
 ```
 
 `run.sh` runs each model and compares every result with `expected/<model>.txt`.
-The three models together take about two minutes. CI runs the same command in
+Every model together takes about two minutes. CI runs the same command in
 [`.github/workflows/proverif.yml`](../../.github/workflows/proverif.yml). It reports only: no merge
 waits on it.
 
@@ -46,6 +46,7 @@ waits on it.
 | `first_contact.pv` | **P1** init, **P2** handshake v2, **P4** sign-in proof | `ratchet.rs` `start_as_*`, `handshake.rs`, `convo.rs`, `auth_proof.rs` |
 | `handshake_v1.pv` | The version-1 handshake (regression: must find its attack) | the v1 description in `e2ee-protocol.md` |
 | `ratchet.pv` | **P3** the KEM ratchet: init chain plus three steps | `ratchet.rs` `init_root`, `root_step`, `message_key`, `chain_next` |
+| `access.pv` (+ `lib/sig.pvl`) | Session credentials, MQTT CONNECT, topic capabilities | `auth.rs`, `mqtt_proof.rs`, `topics.rs`, `auth-flow.md` |
 
 P1, P2 and P4 share one model because they share one key: the HQC identity key
 is the target of the init (`ss_id`), of a peer's handshake challenge, and of
@@ -88,6 +89,27 @@ ratchet secret), and B's long-term keys.
 | R11 | Key-compromise impersonation **ends at the first step**: B's long-term keys cannot forge step 2 | true |
 | R13 | **KCI on the init chain: B's long-term keys let the attacker write in A's name** (accepted, `e2ee-protocol.md`) | **false** |
 | R14 | ... and only B's long-term keys do | true |
+
+### Access (`access.pv`)
+
+The server and the broker are honest here: access control is a property
+against everyone except the operator. Attackers are its own accounts (S, F),
+the network (N), a client's TLS edge turned bad, leaked keys (D), and an
+Ed25519 break (Q).
+
+| # | Property | Result |
+|---|---|---|
+| C1 | No broker session as an honest client without its signing key, its identity key, its TLS edge, or an Ed25519 break | true |
+| C2 | **A bad TLS edge gets a session as the client**: it uses a captured CONNECT first, steals the bearer and refreshes, or swaps the signing key in `/auth/verify` (documented) | **false** |
+| C3 | **Q forges CONNECTs**: access control only; no end-to-end model uses Ed25519 | **false** |
+| C4 | The broker accepts a CONNECT only as the client made it, for that id and key: a proof cannot be moved to another id | true |
+| C5 | A conversation id between two honest users stays secret (a stranger can neither read nor write `cv/`, `hs/`), even when Q breaks Ed25519 | true |
+| C6 | **A befriended attacker account holds the conversation id** (F) | **false** |
+
+The key id is given to the attacker: the proofs do not rest on it staying
+secret. Replay of a CONNECT (the spent-nonce memory) is state, proved in
+Tamarin (F2). Receipts are messages on the ratchet's chains, with their
+`msgId` in the AAD: R10–R12 authenticate them.
 
 ## Assumptions
 
@@ -137,8 +159,8 @@ differential fuzzers:
 - receipts (a receipt is a message on the same chains), padding, and lengths;
 - the byte encodings (`lp`, frame and handshake codecs), which the vectors and
   hostile-input tests cover;
-- the MQTT CONNECT proof (Ed25519), hqn/1 (the Noise transport), and storage at
-  rest. These are outside the end-to-end layer.
+- hqn/1 (the Noise transport) and storage at rest, which are separate models
+  (`formal/README.md`).
 
 ## Why the ideal KEM is faithful
 

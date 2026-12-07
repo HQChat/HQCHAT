@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Runs every ProVerif model and compares its results with expected/<model>.txt.
 #
-#   formal/proverif/run.sh                 all models
+#   formal/proverif/run.sh                 every *.pv here
 #   formal/proverif/run.sh ratchet         one model
 #   KEM=kem_ideal formal/proverif/run.sh   the KEM library (lib/<KEM>.pvl)
 #   UPDATE=1 formal/proverif/run.sh        rewrite the expected files (review the diff!)
+#
+# A model that needs more libraries than primitives and the KEM lists them,
+# one name per line (e.g. "noise" for lib/noise.pvl), in <model>.libs.
 #
 # ProVerif comes from the flake's pinned nixpkgs, as CI runs it:
 #   nix shell --inputs-from . nixpkgs#proverif -c formal/proverif/run.sh
@@ -19,7 +22,7 @@ cd "$here"
 kem="${KEM:-kem_ideal}"
 models=("$@")
 if [ ${#models[@]} -eq 0 ]; then
-  models=(first_contact handshake_v1 ratchet)
+  for f in *.pv; do models+=("${f%.pv}"); done
 fi
 
 command -v proverif >/dev/null || {
@@ -33,7 +36,13 @@ status=0
 for model in "${models[@]}"; do
   log="$work/$model.log"
   start=$SECONDS
-  if ! proverif -lib lib/primitives -lib "lib/$kem" "$model.pv" >"$log" 2>&1; then
+  libs=(-lib lib/primitives -lib "lib/$kem")
+  if [ -f "$model.libs" ]; then
+    while read -r extra; do
+      [ -n "$extra" ] && libs+=(-lib "lib/$extra")
+    done <"$model.libs"
+  fi
+  if ! proverif "${libs[@]}" "$model.pv" >"$log" 2>&1; then
     echo "✗ $model: proverif failed"
     tail -20 "$log"
     status=1
