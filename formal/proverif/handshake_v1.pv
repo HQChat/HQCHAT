@@ -22,6 +22,7 @@ query a: bitstring, b: bitstring, h: bitstring, m: bitstring;
 
 (* Q1. EXPECTED ATTACK. The responder opens a message under an honest a's
    name that a never sent. *)
+(* diagram: handshake v1: a proof released for a forged init *)
 query a: bitstring, b: bitstring, h: bitstring, m: bitstring;
   event(RespAccept(b, a, h, m)) && event(HonestAgent(a)) ==> event(InitSent(a, b, h, m)).
 

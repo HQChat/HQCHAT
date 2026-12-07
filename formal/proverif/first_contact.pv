@@ -49,6 +49,15 @@ query a: bitstring, b: bitstring, t: bitstring, m: bitstring;
 query o: bitstring, i: bitstring, x: bitstring;
   event(ServerAccept(o, i, x)) && event(HonestAgent(i)).
 
+(* ── Honest runs, drawn on hqchat.app/crypto by diagrams.py (reported false:
+   reachable with every message delivered as it was sent). *)
+(* diagram: first contact — the init, the challenge, the proof *)
+query a: bitstring, b: bitstring, t: bitstring, m: bitstring;
+  event(RespAccept(b, a, t, m)) && event(InitSent(a, b, t, m)).
+(* diagram: sign-in — the server's KEM challenge *)
+query o: bitstring, i: bitstring, x: bitstring;
+  event(ServerAccept(o, i, x)) && event(ClientProof(o, i, x)).
+
 (* ── P1 secrecy of the first message *)
 
 (* Q1. Verified key, honest one-time prekey: secret even once the responder's
@@ -65,11 +74,13 @@ query a: bitstring, b: bitstring, o: bitstring, m: bitstring;
 (* Q3. EXPECTED ATTACK. Withheld one-time prekey, keys revealed later: the first
    message is read. Forward secrecy then rests on the 7-day medium-term key's
    deletion (e2ee-protocol.md, Prekeys). *)
+(* diagram: first contact without a one-time prekey, keys revealed later *)
 query a: bitstring, b: bitstring, m: bitstring;
   event(SentFirst(a, b, no_ot, m, verified)) && attacker(m) ==> false.
 
 (* Q4. EXPECTED ATTACK. TOFU: the server substitutes the peer's identity key and
    reads the first message (the site's "We do not claim MITM protection"). *)
+(* diagram: trust on first use: the server substitutes the key *)
 query a: bitstring, b: bitstring, o: bitstring, m: bitstring;
   event(SentFirst(a, b, o, m, tofu)) && attacker(m) phase 0 ==> false.
 

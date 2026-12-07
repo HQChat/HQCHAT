@@ -1,6 +1,7 @@
 RESULT not event(RecvA3(b,h,x,m)) is false.
 RESULT not (event(RecvA3(b,h,x,m)) && event(Kind(h,healing))) is false.
 RESULT not event(RecvB0b(b,h,m)) is false.
+RESULT event(RecvA3(b,h,x,m)) && event(Kind(h,healing)) ==> event(LeakLT(b)) || event(LeakA0(h)) || event(LeakB0(h)) || event(LeakB1(h)) || event(LeakA2(h)) || event(LeakB3(h)) is false.
 RESULT event(SentA0(b,h,m)) && attacker(m) ==> event(LeakLT(b)) is true.
 RESULT event(SentA0b(b,h,m)) && attacker(m) ==> event(LeakLT(b)) is true.
 RESULT event(SentB1(b,h,x,m)) && attacker(m) ==> event(LeakA0(h)) is true.

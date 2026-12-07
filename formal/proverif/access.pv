@@ -64,12 +64,14 @@ query x: bitstring;
    captured CONNECT first, steals the bearer and refreshes, or swaps the signing
    key in /auth/verify (the sign-in proof does not cover it). auth-flow.md and
    e2ee-protocol.md: "The CONNECT proof is not bound to the TLS channel". *)
+(* diagram: a bad TLS edge holds a session as the client *)
 query x: bitstring;
   event(AttackerSession(x)) && event(HonestId(x))
   ==> event(LeakSigning(x)) || event(LeakIdentity(x)) || event(QBreak).
 
 (* C3. EXPECTED ATTACK (Q). A quantum attacker forges CONNECTs: access control
    only. No end-to-end model uses Ed25519, and C5 shows capabilities hold. *)
+(* diagram: a quantum attacker forges a CONNECT *)
 query x: bitstring;
   event(AttackerSession(x)) && event(HonestId(x))
   ==> event(LeakSigning(x)) || event(LeakIdentity(x)) || event(EdgeSees(x)).

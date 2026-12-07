@@ -88,6 +88,16 @@ query b: bitstring, h: bitstring, x: bitstring, m: bitstring; event(RecvA3(b, h,
 query b: bitstring, h: bitstring, x: bitstring, m: bitstring; event(RecvA3(b, h, x, m)) && event(Kind(h, healing)).
 query b: bitstring, h: bitstring, m: bitstring; event(RecvB0b(b, h, m)).
 
+(* ── An honest run, drawn on hqchat.app/crypto by diagrams.py. Reported false:
+   a healing session reaches step 3 with no leak at all. R10–R12 prove such a run
+   is the honest one, every step delivered as sent. (A conjunction of the eight
+   Sent/Recv events says the same and does not finish in 30 minutes.) *)
+(* diagram: the ratchet — the init chain, then three steps *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(RecvA3(b, h, x, m)) && event(Kind(h, healing))
+  ==> event(LeakLT(b)) || event(LeakA0(h)) || event(LeakB0(h)) || event(LeakB1(h))
+      || event(LeakA2(h)) || event(LeakB3(h)).
+
 (* ── Secrecy, forward secrecy, post-compromise security *)
 
 (* R1, R2. The init chain: only B's long-term secrets open it. No later state
@@ -130,6 +140,7 @@ query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
 
 (* R9. EXPECTED ATTACK. Healing needs the genuine step: in an active session,
    an attacker holding the state before step 1 forges it and stays in the middle. *)
+(* diagram: healing needs the genuine step *)
 query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
   event(SentA2(b, h, x, m)) && attacker(m) ==> event(LeakB1(h)).
 
@@ -157,10 +168,11 @@ query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
 (* R13. EXPECTED ATTACK (accepted, L1). Key-compromise impersonation on the
    init chain: with B's long-term secrets, the attacker writes on A's init
    chain in A's name. *)
+(* diagram: key-compromise impersonation on the init chain *)
 query b: bitstring, h: bitstring, m: bitstring;
   event(RecvB0b(b, h, m)) ==> event(SentA0b(b, h, m)).
 
-(* R14. ... and only with them. *)
+(* R14. Writing on the init chain in A's name takes B's long-term secrets, and nothing less. *)
 query b: bitstring, h: bitstring, m: bitstring;
   event(RecvB0b(b, h, m)) ==> event(SentA0b(b, h, m)) || event(LeakLT(b)).
 
