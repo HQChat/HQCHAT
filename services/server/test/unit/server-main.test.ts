@@ -36,6 +36,13 @@ test("/health reports the version and the broker's problems", async () => {
   assert.deepEqual(r.body.broker, ["emqx.x: down"]);
 });
 
+test("/usage/online answers the public feed, and only to GET", async () => {
+  const r = await get(handler, "GET", "/usage/online");
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { version: 1, online: null });
+  assert.equal((await get(handler, "POST", "/usage/online")).body.handledBy, "api");
+});
+
 test("auth paths and the broker hooks go to the auth service", async () => {
   for (const path of ["/auth/init", "/auth/transport", "/mqtt/authn", "/mqtt/authn/internal"]) {
     assert.equal((await get(handler, "POST", path)).body.handledBy, "auth", path);

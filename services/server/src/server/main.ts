@@ -9,6 +9,7 @@ import { createApiHandler } from "./api";
 import { createAuthHandler, INTERNAL_MQTT_USER } from "./auth";
 import { assertServerConfig } from "./config";
 import { requestId } from "./http";
+import { onlineWindow } from "./online";
 import { startPushBridge } from "./push";
 import { startWatch, watchStatus } from "./watch";
 
@@ -17,6 +18,7 @@ import { startWatch, watchStatus } from "./watch";
  * in one process, on one port.
  *
  *   GET  /health             { ok, version, broker: [unhealthy checks] }
+ *   GET  /usage/online       the front page's rounded people-online range (online.ts)
  *   /auth/*, /mqtt/authn*    the auth service (src/server/auth.ts)
  *   everything else          the REST API (src/server/api.ts)
  *
@@ -40,6 +42,12 @@ export function createServerHandler(parts: {
     if (req.method === "GET" && url === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, version: VERSION, broker: parts.brokerProblems() }));
+      return;
+    }
+    if (req.method === "GET" && url === "/usage/online") {
+      // Public: the site's Worker shows it on the front page (src/server/online.ts).
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "public, max-age=60" });
+      res.end(JSON.stringify(onlineWindow.feed(Date.now())));
       return;
     }
     if (url.startsWith("/auth/") || url.startsWith("/mqtt/authn")) return void parts.auth(req, res);
