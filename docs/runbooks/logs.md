@@ -44,7 +44,9 @@ If Better Stack is unreachable, Vector holds up to 256 MiB on disc
 ## Setting it up
 
 1. In Better Stack (Telemetry → Sources → Connect source), create one source
-   per environment: platform **Vector**, region **EU**. Note its **ingesting
+   per environment: platform **Vector**. Production's source is in the US
+   (us-west-2), because choosing the EU region needs a paid plan. If the region
+   changes, so must the privacy page's "server logs" section. Note its **ingesting
    host** (`s….eu-….betterstackdata.com`) and its **source token**. The token
    can only send logs, not read them.
 2. Put the host in the environment file (`infra/environments/<env>.json`):
