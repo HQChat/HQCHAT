@@ -1514,8 +1514,8 @@ const privacyPage = shell(
   service running and defend it against abuse. Before a log line leaves the server, every IP
   address in it is replaced by a pseudonym made with a key that changes every day and is then
   deleted: it cannot be turned back into the address, and one day's pseudonyms cannot be
-  matched with another's. These logs are stored by <strong>Better Stack</strong> in the EU,
-  as our data processor under its own privacy terms. They never contain your messages, which
+  matched with another's. These logs are stored by <strong>Better Stack</strong> in the
+  United States, as our data processor under its own privacy terms. They never contain your messages, which
   we cannot read.</p>
 
   <h2>your private keys</h2>
