@@ -40,6 +40,32 @@ export function rows(sims: readonly Sim[], hour: Date): Row[] {
   return out;
 }
 
+/** What starts a report row's log line, for the log shipper to pick out. */
+export const LOG_MARKER = "[sim] report ";
+
+/**
+ * A row as one flat JSON log line: `counts.x.y` becomes `x_y` and the
+ * percentiles of `ms.a.b` become `ms_a_b_p50`…`ms_a_b_max`, so the log sink can
+ * chart a field by its plain name. The same counts and milliseconds as the
+ * row, nothing more.
+ */
+export function logLine(r: Row): string {
+  const key = (s: string) => s.replace(/[^A-Za-z0-9_]/g, "_");
+  const flat: Record<string, string | number | null> = {};
+  for (const [k, n] of Object.entries(r.metrics.counts)) flat[key(k)] = n;
+  for (const [k, p] of Object.entries(r.metrics.ms)) {
+    for (const q of ["n", "p50", "p95", "p99", "max"] as const) flat[`ms_${key(k)}_${q}`] = p[q];
+  }
+  // Last, so no counter can take the row's own fields.
+  Object.assign(flat, {
+    hour: r.hour.toISOString(),
+    sim: r.sim,
+    windowMs: r.metrics.windowMs,
+    uptimePct: r.metrics.uptimePct,
+  });
+  return LOG_MARKER + JSON.stringify(flat);
+}
+
 /** The start of the window that ends at `at`, on the `periodMs` grid. */
 export function windowStart(at: number, periodMs: number): Date {
   return new Date(Math.floor(at / periodMs) * periodMs - periodMs);
@@ -86,6 +112,7 @@ export class Reporter {
           `${c.corrupted ?? 0} corrupted, ${c.fromReal ?? 0} from real users, uptime ${all.uptimePct}%`,
       );
     }
+    for (const r of fresh) logger.info(logLine(r));
     const batch = [...this.pending, ...fresh];
     try {
       await this.write(batch);
