@@ -14,6 +14,7 @@
     ./mqtt.nix
     ./app.nix
     ./sim.nix
+    ./logs.nix
     ./nginx.nix
   ];
 

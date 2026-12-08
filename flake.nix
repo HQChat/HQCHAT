@@ -167,7 +167,10 @@
           );
         };
 
-      checks.${hostSystem}.stack = pkgs.testers.runNixOSTest ./infra/nixos/tests/stack.nix;
+      checks.${hostSystem} = {
+        stack = pkgs.testers.runNixOSTest ./infra/nixos/tests/stack.nix;
+        logs = import ./infra/nixos/tests/logs.nix { inherit pkgs; };
+      };
 
       devShells =
         lib.genAttrs devSystems (system: {

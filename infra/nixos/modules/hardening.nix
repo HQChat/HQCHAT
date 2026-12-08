@@ -193,7 +193,8 @@ in
     };
 
     # Changes to the secrets, SSH's keys and configuration, and the system
-    # profile are recorded. The log stays on the host until a sink is chosen.
+    # profile are recorded. Where logs are shipped, the records go with the
+    # journal (logs.nix).
     security.auditd.enable = true;
     security.audit = {
       enable = true;

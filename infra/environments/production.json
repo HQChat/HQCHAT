@@ -1,6 +1,7 @@
 {
   "name": "production",
   "domain": "hqchat.app",
+  "logs": { "host": "s2902968.us-west-2a.betterstackdata.com" },
   "siteDomains": ["www.hqchat.app"],
   "apiHost": "api.hqchat.app",
   "hqnHost": "mqtt.hqchat.app",

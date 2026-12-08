@@ -138,7 +138,7 @@ const CONTACT_EMAIL = "support@martinrougeron.me";
 const ORG_URL = "https://github.com/HQChat/HQCHAT";
 const CLIENT_REPO = `${ORG_URL}/tree/main/apps/apple`;
 const SERVER_REPO = `${ORG_URL}/tree/main/services/server`;
-const LAST_UPDATED = "October 25, 2026";
+const LAST_UPDATED = "December 8, 2026";
 
 /* ── What it costs to run ──────────────────────────────────────────────────
  * Published because the whole argument of this site is that it takes the
@@ -1509,6 +1509,15 @@ const privacyPage = shell(
   advertising, never to build a profile — and is not sold or shared. Sentry processes it as
   our data processor under its own privacy terms.</p>
 
+  <h2>server logs</h2>
+  <p>Our servers log what they do (errors, sign-in attempts, connections) so we can keep the
+  service running and defend it against abuse. Before a log line leaves the server, every IP
+  address in it is replaced by a pseudonym made with a key that changes every day and is then
+  deleted: it cannot be turned back into the address, and one day's pseudonyms cannot be
+  matched with another's. These logs are stored by <strong>Better Stack</strong> in the
+  United States, as our data processor under its own privacy terms. They never contain your messages, which
+  we cannot read.</p>
+
   <h2>your private keys</h2>
   <p>Your identity's private key is stored in the device Keychain and Secure Enclave, protected
   by your device biometrics. It is never transmitted to us. If you delete the app or reset your
@@ -1554,8 +1563,8 @@ const privacyPage = shell(
 
   <h2>third parties</h2>
   <p>We use Apple (push notifications), Stripe (donations), Cloudflare (network and edge),
-  Sentry (crash reporting) and, only if you turn on the helper's AI replies, Anthropic (AI
-  replies). Each processes only the limited data described above under their own privacy
+  Sentry (crash reporting), Better Stack (server logs) and, only if you turn on the helper's
+  AI replies, Anthropic (AI replies). Each processes only the limited data described above under their own privacy
   terms.</p>
 
   <h2>changes</h2>
