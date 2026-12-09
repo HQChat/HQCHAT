@@ -180,6 +180,9 @@ struct AppStatusBanners: View {
     @ObservedObject var appState: AppState
 
     var body: some View {
+        if let announcement = appState.announcement {
+            AnnouncementBanner(announcement: announcement, dismiss: { appState.dismissAnnouncement() })
+        }
         // Without a registered handle nobody can add you, so this is not a
         // passing error — it stays until it is resolved, and it carries the
         // control that resolves it.
@@ -191,6 +194,46 @@ struct AppStatusBanners: View {
                 action: { appState.showAccountSettings() }
             )
         }
+    }
+}
+
+/// The team's announcement (the site's feed), in full, until dismissed. Plain
+/// text only: nothing in it is a link or markup.
+struct AnnouncementBanner: View {
+    let announcement: Announcement
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "megaphone.fill")
+                .accessibilityHidden(true)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(HQColor.green)
+                .padding(.top, 2)
+
+            Text(verbatim: announcement.text)
+                .font(HQFont.ui(12, weight: .medium))
+                .foregroundColor(HQColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+
+            Spacer(minLength: 8)
+
+            Button("ok", action: dismiss)
+                .font(HQFont.mono(11, weight: .semibold))
+                .foregroundColor(HQColor.green)
+                .buttonStyle(.plain)
+                .accessibilityLabel("dismiss the announcement")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HQColor.green.opacity(0.10))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(HQColor.green.opacity(0.30)).frame(height: 1)
+        }
+        .accessibilityElement(children: .combine)
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
 

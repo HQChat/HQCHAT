@@ -1,15 +1,18 @@
 import * as crypto from "node:crypto";
-import { core, corePath } from "../../../src/common/core";
+import { core, corePath } from "@hqchat/common/core";
 import type { Kem } from "./ratchet";
 
 /** HQC-256 sizes, in bytes. */
 export const HQC_CONSTANTS = {
   SEED_BYTES: 32,
   PUBLIC_KEY_BYTES: 7237,
-  SECRET_KEY_BYTES: 7333,
+  SECRET_KEY_BYTES: 32,
   CIPHERTEXT_BYTES: 14421,
   SHARED_SECRET_BYTES: 32,
 };
+
+/** The HQC revision a client declares at `/auth/init` (the core's `hqc::REVISION`). */
+export const HQC_REVISION = "hqc-5.1";
 
 /** The library HQC runs in: the core's addon, which compiles the pinned C reference. */
 export function loadedLibrary(): string {

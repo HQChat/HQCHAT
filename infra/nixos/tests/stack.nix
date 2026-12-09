@@ -221,5 +221,16 @@ in
     with subtest("each closure's own health check passes"):
         app.succeed("hqcat-health-check")
         mqtt.succeed("hqcat-health-check")
+
+    with subtest("the log review reads the journal and auditd"):
+        for machine in (app, mqtt):
+            # A test VM boots without the system profile every real host has,
+            # so the audit rules (hardening.nix) stop at its watch until it exists.
+            machine.succeed("mkdir -p /nix/var/nix/profiles && systemctl restart audit-rules-nixos")
+            out = machine.succeed("hqcat-log-review --since '1 hour ago'")
+            assert "Errors by unit" in out, out
+            assert "Changes auditd watched" in out, out
+            assert "hqcat-secrets:" in out, out
+            assert "Units failed now" in out, out
   '';
 }

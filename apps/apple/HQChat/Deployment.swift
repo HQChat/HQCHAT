@@ -59,7 +59,7 @@ enum Deployment {
     /// label on a person nor take it off the bot. Public values: `npm run bot
     /// -- --print-id` in services/bot prints one for a seed (Deploy's BOT_ID).
     static let helperIDs: [String] = [
-        "95899681fc0a87bd33f23b2ecd813d1dbd8a7e63bbb48045440abe95c6638b6d", // production
+        "5c7a183a2e7936f6ba0aceba907e05ef77af8982fed5e7610f51e90704f756be", // production
     ]
 
     /// Whether `peerID` is one of `helperIDs`. Peer ids are hex, so case does

@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import type * as http from "node:http";
-import { core } from "../common/core";
-import { logger } from "../common/logger";
+import { core } from "@hqchat/common/core";
+import { logger } from "@hqchat/common/logger";
 import { DB } from "./db/api";
 import { EMQX } from "./emqx";
 import { bearer, clientIp, HttpError, type JsonBody, readJson, send, textField } from "./http";
@@ -10,7 +10,8 @@ import { resolveTransportInfo } from "./transport-config";
 /**
  * The auth service.
  *
- *   POST /auth/init        { pk, origin }                  → { ct, challenge }  KEM challenge to the public key
+ *   POST /auth/init        { pk, origin, kem }             → { ct, challenge }  KEM challenge to the public key;
+ *                          426 UPGRADE_REQUIRED unless kem is the core's HQC revision
  *   POST /auth/verify      { pk, solution, mqttSigningKey, challenge? } → session and MQTT signing-key id
  *   POST /auth/refresh     (Bearer) { mqttSigningKey }     → a new MQTT signing-key id
  *   POST /auth/logout      (Bearer) { everywhere? }        → ends this session, or every session and MQTT key
@@ -124,13 +125,26 @@ function readSigningKey(body: JsonBody): Buffer {
   return raw;
 }
 
+/** Counts the account as active today; a failure is logged and never fails the sign-in. */
+async function markActive(id: string): Promise<void> {
+  try {
+    await DB.markActive(id);
+  } catch (e) {
+    logger.warn(`[auth] usage count failed for ${id.slice(0, 12)}…: ${(e as Error).message}`);
+  }
+}
+
 async function signingKeyFields(id: string, signingKey: Buffer) {
   const { keyId, expiresAt } = await DB.registerMqttKey(id, signingKey);
+  await markActive(id);
   return { serverTime: Math.floor(Date.now() / 1000), mqttKeyId: keyId, mqttKeyExpiresAt: expiresAt };
 }
 
 async function handleInit(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const body = await readJson(req);
+  // A build of another HQC revision could not answer the challenge: tell it
+  // to update instead (the App Store build that predates the field sends none).
+  if (body.kem !== core.HQC_REVISION) return send(res, 426, { error: "UPGRADE_REQUIRED" });
   const pkHex = textField(body, "pk").toLowerCase();
   if (!/^[0-9a-f]+$/.test(pkHex)) return send(res, 400, { error: "bad public key" });
   const origin = core.originOf(typeof body.origin === "string" ? body.origin : "");

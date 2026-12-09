@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as crypto from "node:crypto";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { Client } from "pg";
@@ -21,6 +22,9 @@ import { closePg, requirePg } from "../pg-helper";
 test.before(requirePg);
 
 const ROOT = path.join(__dirname, "..", "..");
+const MIGRATIONS = fs
+  .readdirSync(path.join(ROOT, "src", "server", "db", "migrations"))
+  .filter((f) => f.endsWith(".sql"));
 
 /** Admin connection, for CREATE/DROP DATABASE — they cannot run in a transaction. */
 function adminUrl(): string | null {
@@ -51,11 +55,11 @@ async function withScratchDatabase(fn: (url: string) => Promise<void>): Promise<
   }
 }
 
-function migrate(url: string): string {
+function migrate(url: string, env: Record<string, string> = {}): string {
   return execFileSync("npx", ["tsx", "src/server/db/migrate.ts"], {
     cwd: ROOT,
     encoding: "utf8",
-    env: { ...process.env, DATABASE_URL: url, DATABASE_URL_DIRECT: url },
+    env: { ...process.env, DATABASE_URL: url, DATABASE_URL_DIRECT: url, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
@@ -84,9 +88,76 @@ test("a fresh database migrates, and every migration is recorded", async () => {
         "003_banned_ids.sql",
         "004_ended_friendships.sql",
         "005_sim_reports.sql",
+        "006_usage_counts.sql",
+        "007_hqc_5_1.sql",
       ],
     );
   });
+});
+
+test("the HQC v5.1 migration releases handles and drops what the old keys made", async () => {
+  await withScratchDatabase(async (url) => {
+    migrate(url);
+    // An account from before v5.1, with everything its key made.
+    const pk = "ab".repeat(7237);
+    const id = crypto.createHash("sha256").update(pk).digest("hex");
+    const other = "cd".repeat(32);
+    await query(
+      url,
+      `INSERT INTO users (id, identity_pk, username) VALUES ('${id}', '${pk}', 'alice');
+       INSERT INTO prekeys_medium (id, prekey) VALUES ('${id}', 'x');
+       INSERT INTO prekeys_onetime (id, key_id, prekey) VALUES ('${id}', 1, 'x');
+       INSERT INTO sessions (token_hash, id, expires_at) VALUES ('t', '${id}', now() + interval '1 day');
+       INSERT INTO mqtt_session_keys (id, key_id, pubkey, expires_at)
+         VALUES ('${id}', '${"0".repeat(32)}', '\\x${"00".repeat(32)}', now() + interval '1 day');
+       INSERT INTO push_tokens (id, token) VALUES ('${id}', 'tok');
+       INSERT INTO invites (to_id, from_id) VALUES ('${other}', '${id}');
+       DELETE FROM schema_migrations WHERE name = '007_hqc_5_1.sql';`,
+    );
+    migrate(url);
+    const [user] = await query<{ username: string | null }>(url, `SELECT username FROM users WHERE id = '${id}'`);
+    assert.equal(user?.username, null, "the handle is free to claim again");
+    for (const table of [
+      "prekeys_medium",
+      "prekeys_onetime",
+      "sessions",
+      "mqtt_session_keys",
+      "push_tokens",
+      "invites",
+    ]) {
+      const [row] = await query<{ n: string }>(url, `SELECT count(*) AS n FROM ${table}`);
+      assert.equal(row?.n, "0", `${table} is empty`);
+    }
+  });
+});
+
+test("the sim role gets sim_reports when it exists, and its absence does not stop the migration", async () => {
+  // The role is made by Terraform, which a fresh host or the NixOS stack test
+  // does not run first: the migration must not fail on a role that is not there.
+  const role = `hqcat_sim_${crypto.randomBytes(4).toString("hex")}`;
+  const root = new Client({ connectionString: adminUrl()! });
+  await root.connect();
+  try {
+    await withScratchDatabase(async (url) => {
+      migrate(url, { SIM_ROLE: role });
+      const [none] = await query<{ n: number }>(url, `SELECT count(*)::int AS n FROM schema_migrations`);
+      assert.equal(none!.n, MIGRATIONS.length, "every migration ran without the role");
+    });
+    await root.query(`CREATE ROLE ${role}`);
+    await withScratchDatabase(async (url) => {
+      migrate(url, { SIM_ROLE: role });
+      const [p] = await query<{ ins: boolean; sel: boolean; upd: boolean }>(
+        url,
+        `SELECT has_table_privilege('${role}', 'sim_reports', 'INSERT') AS ins,
+                has_table_privilege('${role}', 'sim_reports', 'SELECT') AS sel,
+                has_table_privilege('${role}', 'sim_reports', 'UPDATE') AS upd`,
+      );
+      assert.deepEqual(p, { ins: true, sel: true, upd: false });
+    });
+  } finally {
+    await root.query(`DROP ROLE IF EXISTS ${role}`);
+    await root.end();
+  }
 });
 
 test("the schema a fresh migrate produces can hold a user", async () => {

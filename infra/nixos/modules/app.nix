@@ -1,4 +1,5 @@
-# The app host's services as hardened systemd units, run from pkgs.hqcat-server:
+# The app host's services as hardened systemd units, run from pkgs.hqcat-server
+# and, for the bot, pkgs.hqcat-bot:
 #
 #   nginx ─► 127.0.0.1:8090 hqcat-server ◄── wg: the broker's authn hooks
 #            hqcat-server ──► wg: EMQX admin API (18083), internal listener (1884)
@@ -50,6 +51,10 @@ let
     '';
   };
 
+  # The helper's AI replies: null, or { dailyLimit } once the environment's
+  # ANTHROPIC_API_KEY secret is set.
+  botAi = env.botAi or null;
+
   bundleEntries = [
     "database_url"
     "database_url_direct"
@@ -60,6 +65,8 @@ let
     "emqx_api_secret"
     "bot_seed"
     "bot_id"
+    "asc_sales_key_p8"
+    "anthropic_api_key"
   ];
 
   inherit (cfg.service) unit;
@@ -123,10 +130,23 @@ let
       APNS_KEY_P8_FILE = "%d/apns_key_p8";
     };
 
-  # Operator tools (scripts/reports.ts, scripts/check-push.ts) run as a
-  # transient unit with the server's environment, credentials and sandbox:
+  # App Store Connect sales reports, read by `hqcat-ops usage` only: the key
+  # (Sales role) is handed to the operator unit, never to the server.
+  sales = env.appStoreSales or null;
+  salesEnv = lib.optionalAttrs (sales != null) {
+    ASC_SALES_KEY_ID = sales.keyId;
+    ASC_SALES_ISSUER_ID = sales.issuerId;
+    ASC_VENDOR_NUMBER = sales.vendorNumber;
+    ASC_SALES_START = sales.start;
+    ASC_SALES_KEY_P8_FILE = "%d/asc_sales_key_p8";
+  };
+  opsCreds = serverCreds ++ lib.optional (sales != null) "asc_sales_key_p8";
+
+  # Operator tools (scripts/reports.ts, scripts/check-push.ts, scripts/usage.ts)
+  # run as a transient unit with the server's environment, credentials and sandbox:
   #   hqcat-ops reports [<report-id> <disposition>]
   #   hqcat-ops check-push <username>
+  #   hqcat-ops usage
   sandboxProp = v: if builtins.isBool v then (if v then "yes" else "no") else toString v;
   sandboxArgs = lib.concatStringsSep " " (
     lib.concatLists (
@@ -148,7 +168,7 @@ let
       "export ${k}=${lib.escapeShellArg v}\n";
 
   opsEnv = pkgs.writeShellScript "hqcat-ops-env" ''
-    ${lib.concatStrings (lib.mapAttrsToList exportLine (common // serverEnv))}
+    ${lib.concatStrings (lib.mapAttrsToList exportLine (common // serverEnv // salesEnv))}
     tool="$1"
     shift
     exec ${server}/bin/hqcat-"$tool" "$@"
@@ -157,17 +177,17 @@ let
   ops = pkgs.writeShellApplication {
     name = "hqcat-ops";
     text = ''
-      tool="''${1:?usage: hqcat-ops reports|check-push [args...]}"
+      tool="''${1:?usage: hqcat-ops reports|check-push|usage [args...]}"
       shift
       case "$tool" in
-        reports | check-push) ;;
+        reports | check-push | usage) ;;
         *)
           echo "unknown tool: $tool" >&2
           exit 2
           ;;
       esac
       exec systemd-run --pty --wait --collect --quiet ${sandboxArgs} \
-        ${lib.concatMapStringsSep " " (c: "-p LoadCredential=${cred c}") serverCreds} \
+        ${lib.concatMapStringsSep " " (c: "-p LoadCredential=${cred c}") opsCreds} \
         ${opsEnv} "$tool" "$@"
     '';
   };
@@ -232,17 +252,24 @@ lib.mkIf (cfg.role == "app") {
 
   systemd.services.hqcat-bot = unit {
     description = "HQChat helper bot";
+    package = pkgs.hqcat-bot;
     program = "hqcat-bot";
     mem = "512M";
     warn = 380;
     crit = 460;
-    creds = [ "bot_seed" ];
+    # The Anthropic key goes to this unit alone, never the server's.
+    creds = [ "bot_seed" ] ++ lib.optional (botAi != null) "anthropic_api_key";
     env = {
       BASE_URL = botBaseUrl;
       MQTT_URL = "ws://${wg.mqtt}:8083/mqtt";
       BOT_USERNAME = "helper";
       BOT_STATE_DIR = "/var/lib/hqcat-bot";
       BOT_SEED_FILE = "%d/bot_seed";
+    }
+    // lib.optionalAttrs (botAi != null) {
+      # A path the bot reads itself, not a *_FILE: the key stays out of the environment.
+      ANTHROPIC_API_KEY_PATH = "%d/anthropic_api_key";
+      BOT_AI_DAILY_LIMIT = toString botAi.dailyLimit;
     };
     afterUnits = [ "hqcat-server.service" ];
     extra = {

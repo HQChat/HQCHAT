@@ -1,12 +1,11 @@
-# The HQC-256 KEM wrapper (src/low_wrap.c) over the reference implementation at
-# the commit pinned in HQC_UPSTREAM.txt: one shared library, libhqc_wrap,
+# The HQC-256 KEM wrapper (src/low_wrap.c) over the reference implementation
+# vendored in upstream/ (the commit pinned in HQC_UPSTREAM.txt): one shared library, libhqc_wrap,
 # exporting hqc_kem_{keypair,enc,dec}_wrap. `passthru.source` is the patched
 # upstream tree with the wrapper added, which build-apple.sh compiles for the
 # Apple targets.
 {
   lib,
   stdenv,
-  fetchgit,
 }:
 let
   pin =
@@ -20,11 +19,7 @@ let
 
   source = stdenv.mkDerivation {
     name = "hqc-source-${builtins.substring 0 7 (pin "PINNED_COMMIT")}";
-    src = fetchgit {
-      url = pin "REPO";
-      rev = pin "PINNED_COMMIT";
-      hash = pin "HASH";
-    };
+    src = ./upstream;
     # prepare-source.sh guards the x86 intrinsics headers and adds the wrapper;
     # build-apple.sh runs the same script, so every target compiles these bytes.
     installPhase = ''
@@ -59,7 +54,10 @@ stdenv.mkDerivation {
   doCheck = true;
   checkPhase = ''
     $CC -O2 -I${./include} ${./test/main.c} ./libhqc_wrap${ext} -o selftest
-    ${lib.optionalString stdenv.hostPlatform.isDarwin "DYLD_LIBRARY_PATH=$PWD"} ./selftest
+    $CC -O2 -I${./include} ${./test/kat.c} ./libhqc_wrap${ext} -o kat
+    ${lib.optionalString stdenv.hostPlatform.isDarwin "export DYLD_LIBRARY_PATH=$PWD"}
+    ./selftest
+    ./kat ${./upstream/kats/PQCkemKAT_32.rsp}
   '';
 
   installPhase = ''

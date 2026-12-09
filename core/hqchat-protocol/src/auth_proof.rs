@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(hex::encode(p), VECTOR);
     }
 
-    const VECTOR: &str = "ec47c5b474c9250f750aef96ad5c2161160eedd167a9c04bc6d2aa1f30f83fd4";
+    const VECTOR: &str = "d10beed7b24bc2a8b192c3d8a06cf6a13fd0b7c6f94b0d607be403459996b289";
 
     #[test]
     fn only_the_exact_proof_matches() {

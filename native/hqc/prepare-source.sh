@@ -26,4 +26,8 @@ grep -rlE '#include <(imm|emm|x86|xmm|smm|tmm|pmm|nmm|wmm|mm)intrin\.h>' "$out/s
   mv "$h.guarded" "$h"
 done
 
+# low_wrap.c includes the upstream KEM to reach the internal functions that
+# take their randomness as arguments; it is compiled there and nowhere else.
+mv "$out/src/common/hqc-kem.c" "$out/hqc-kem.c.inc"
+
 cp "$wrapper"/* "$out/"

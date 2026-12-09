@@ -35,7 +35,7 @@ rules, and CI fails on any warning:
   explicitly saturating/wrapping, and release builds keep overflow checks.
 - **Secrets are wiped.** Key types implement `ZeroizeOnDrop` and print as
   `…`. HKDF output is `Zeroizing`. After every HQC call, the C side zeroes
-  the stack it used (about 210 KiB at peak) and the global PRNG.
+  the stack it used (about 205 KiB at peak).
 - **Errors are not dropped.** A store write that fails reaches the app as
   `Effect::StorageFailed`, and a failed OS random generator fails the
   operation.

@@ -111,6 +111,9 @@ pub enum CoreError {
         /// Why.
         message: String,
     },
+    /// The profile's identity predates HQC v5.1: explain, then `rekey_legacy`.
+    #[error("legacy identity")]
+    LegacyIdentity,
     /// Stored state could not be read.
     #[error("state: {message}")]
     State {
@@ -131,6 +134,7 @@ impl From<core::CoreError> for CoreError {
             core::CoreError::NoIdentity => CoreError::NoIdentity,
             core::CoreError::NotAFriend => CoreError::NotAFriend,
             core::CoreError::NoPrekeys => CoreError::NoPrekeys,
+            core::CoreError::LegacyIdentity => CoreError::LegacyIdentity,
             core::CoreError::Vault(core::VaultError::Locked) => CoreError::Locked,
             core::CoreError::Vault(v) => CoreError::Vault {
                 message: format!("{v:?}"),

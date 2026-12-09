@@ -48,13 +48,28 @@ class AppState: ObservableObject {
     @Published var openAccountSettings = false
     /// The active profile's conversations and actions.
     @Published private(set) var chat: ChatStore?
-    /// The one-time move of a 3.1.1 profile to the core.
+    /// A profile whose identity predates HQC v5.1, waiting for the user to
+    /// renew it, or being renewed.
     @Published private(set) var migration: MigrationState = .none
+    /// The server refused this build's HQC revision (426): only an update helps.
+    @Published private(set) var updateRequired = false
+    /// The team's announcement, until this device dismisses it.
+    @Published private(set) var announcement: Announcement?
+    private var announcementCheckedAt: Date?
 
     enum MigrationState: Equatable {
         case none
-        case running
-        case failed(String)
+        /// The identity predates HQC v5.1 and can never sign in again: the
+        /// screen explains, and `renewIdentity` makes a new one.
+        case legacy(LegacyProfile)
+        case running(LegacyProfile)
+    }
+
+    enum LegacyProfile: Equatable {
+        /// Still in the 3.1.1 store, never moved to the core.
+        case beforeCore
+        /// In the core, with a pre-v5.1 identity.
+        case core
     }
 
     enum ConnectionStatus: Equatable {
@@ -144,6 +159,7 @@ class AppState: ObservableObject {
         if isInitializing { return }
         isInitializing = true
         defer { isInitializing = false }
+        Task { await refreshAnnouncement() }
 
         let context = modelContext ?? PersistenceController.shared.container.mainContext
         modelContext = context
@@ -189,27 +205,26 @@ class AppState: ObservableObject {
         let store = try ChatStore(profile: profile)
         store.onEffect = { [weak self] effect in
             if case .connection = effect { self?.updateStatus() }
+            if case let .actionFailed(action, status, _) = effect, action == .signIn, status == 426 {
+                self?.updateRequired = true
+            }
         }
+        store.onLegacyIdentity = { [weak self] in self?.migration = .legacy(.core) }
         store.onAccountDeleted = { [weak self] in
             Task { await self?.forgetDeletedAccount() }
         }
         return store
     }
 
-    /// Makes sure the core holds the profile's identity (moving a 3.1.1
-    /// profile once, or making a new identity), then connects.
+    /// Makes sure the core holds the profile's identity (a new one, unless a
+    /// 3.1.1 profile waits for the user to renew it), then connects.
     private func prepare(_ profile: Profile) async {
         guard let chat, let context = modelContext else { return }
         if !ChatStore.hasIdentity(profileID: profile.id) {
             if CoreMigration.isNeeded(for: profile) {
-                migration = .running
-                do {
-                    _ = try await CoreMigration.run(profile: profile, into: chat, context: context)
-                    migration = .none
-                } catch {
-                    migration = .failed(error.localizedDescription)
-                    return
-                }
+                // Its keys predate HQC v5.1: nothing in it can be used again.
+                migration = .legacy(.beforeCore)
+                return
             } else {
                 do {
                     try await chat.createIdentity()
@@ -227,10 +242,40 @@ class AppState: ObservableObject {
         connect()
     }
 
-    /// Retries the move after it failed (the screen's button).
-    func retryMigration() async {
-        guard let profile = profileManager?.currentProfile else { return }
-        await prepare(profile)
+    /// The renew screen's button: a new identity for a profile whose own
+    /// predates HQC v5.1. A 3.1.1 profile's data is deleted (its keys and
+    /// messages could only be read by those keys); a core profile keeps its
+    /// history, read-only. The handle, which the server freed, is claimed
+    /// again once signed in.
+    func renewIdentity() async {
+        guard case let .legacy(kind) = migration, let chat, let context = modelContext,
+              let profile = profileManager?.currentProfile else { return }
+        migration = .running(kind)
+        do {
+            switch kind {
+            case .beforeCore:
+                CoreMigration.purge(profileID: profile.id, context: context)
+                profile.publicKeyHex = ""
+                try await chat.createIdentity()
+            case .core:
+                try await chat.rekeyLegacy()
+            }
+            // The server freed the handle: claimed again once signed in, with
+            // the banner offering another if someone took it meanwhile.
+            if !profile.username.isEmpty { profile.desiredUsername = profile.username }
+            profile.clientID = chat.myID
+            try? context.save()
+            migration = .none
+            Log.keys.info("[AppState] ✅ a pre-v5.1 identity was renewed")
+        } catch {
+            migration = .legacy(kind)
+            lastError = .keychain("A new identity could not be made: \(error.localizedDescription)")
+            return
+        }
+        if kind == .beforeCore {
+            CoreMigration.sweepLeftovers(profiles: profileManager?.profiles ?? [profile], context: context)
+            connect()
+        }
     }
 
     /// Starts the core: it asks for the unlock, signs in and connects.
@@ -291,14 +336,38 @@ class AppState: ObservableObject {
     /// A retry the user asked for (the status chip, the banner).
     func connectToServer(force: Bool = false) async {
         guard let chat else { return await initialize() }
-        if case .failed = migration { return await retryMigration() }
+        if case .legacy = migration { return }
         chat.reconnect()
     }
 
     /// Back in front: catch up, and reconnect if the link did not survive.
     func reconnectIfNeeded() async {
+        await refreshAnnouncement()
         guard hasActiveProfile, let chat else { return }
         chat.start()
+    }
+
+    /// Reads the site's announcement feed, at most every five minutes. Any
+    /// failure keeps what is shown: the feed is news, never a gate.
+    func refreshAnnouncement() async {
+        if PersistenceController.isDemo { return }
+        if let last = announcementCheckedAt, Date().timeIntervalSince(last) < 300 { return }
+        announcementCheckedAt = Date()
+        let url = Deployment.siteURL.appendingPathComponent("announcement.json")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.setValue("application/json", forHTTPHeaderField: "accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+        let next = Announcement.parse(data)
+        let dismissals = AnnouncementDismissals(defaults: .standard)
+        announcement = next.flatMap { dismissals.isDismissed($0.id) ? nil : $0 }
+    }
+
+    /// The banner's dismiss: this id stays hidden on this device.
+    func dismissAnnouncement() {
+        guard let announcement else { return }
+        AnnouncementDismissals(defaults: .standard).dismiss(announcement.id)
+        self.announcement = nil
     }
 
     /// Claims the username chosen at profile creation. A refusal drops the

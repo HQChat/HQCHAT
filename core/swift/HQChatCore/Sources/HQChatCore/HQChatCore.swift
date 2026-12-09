@@ -737,6 +737,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func registerPush(token: PushToken)  -> [Effect]
     
     /**
+     * After `unlock` failed with `LegacyIdentity` and the user agreed: a
+     * new identity, the history kept read-only, then what `unlock` does.
+     */
+    func rekeyLegacy(now: Int64) throws  -> [Effect]
+    
+    /**
      * Removes a friend.
      */
     func remove(peer: String)  -> [Effect]
@@ -1150,6 +1156,20 @@ open func registerPush(token: PushToken) -> [Effect]  {
     uniffi_hqchat_ffi_fn_method_engine_register_push(
             self.uniffiCloneHandle(),
         FfiConverterTypePushToken_lower(token),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * After `unlock` failed with `LegacyIdentity` and the user agreed: a
+     * new identity, the history kept read-only, then what `unlock` does.
+     */
+open func rekeyLegacy(now: Int64)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_rekey_legacy(
+            self.uniffiCloneHandle(),
+        FfiConverterInt64.lower(now),uniffiCallStatus
     )
 })
 }
@@ -4260,6 +4280,10 @@ enum CoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
          */message: String
     )
     /**
+     * The profile's identity predates HQC v5.1: explain, then `rekey_legacy`.
+     */
+    case LegacyIdentity
+    /**
      * Stored state could not be read.
      */
     case State(
@@ -4314,10 +4338,11 @@ public struct FfiConverterTypeCoreError: FfiConverterRustBuffer {
         case 6: return .Store(
             message: try FfiConverterString.read(from: &buf)
             )
-        case 7: return .State(
+        case 7: return .LegacyIdentity
+        case 8: return .State(
             message: try FfiConverterString.read(from: &buf)
             )
-        case 8: return .Protocol(
+        case 9: return .Protocol(
             message: try FfiConverterString.read(from: &buf)
             )
 
@@ -4358,13 +4383,17 @@ public struct FfiConverterTypeCoreError: FfiConverterRustBuffer {
             FfiConverterString.write(message, into: &buf)
             
         
-        case let .State(message):
+        case .LegacyIdentity:
             writeInt(&buf, Int32(7))
+        
+        
+        case let .State(message):
+            writeInt(&buf, Int32(8))
             FfiConverterString.write(message, into: &buf)
             
         
         case let .Protocol(message):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(9))
             FfiConverterString.write(message, into: &buf)
             
         }
@@ -6246,6 +6275,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_register_push() != 60922) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_rekey_legacy() != 9916) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_remove() != 23633) {

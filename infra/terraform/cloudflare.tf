@@ -12,7 +12,7 @@ locals {
   site_hosts   = concat([local.env.domain], local.env.siteDomains)
   origin_hosts = concat(local.site_hosts, compact([try(local.env.apiHost, "")]))
   record       = { for h in local.origin_hosts : h => h == local.env.cloudflare.zone ? "@" : trimsuffix(h, ".${local.env.cloudflare.zone}") }
-  worker_paths = ["/", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate", "/robots.txt", "/sitemap.xml"]
+  worker_paths = ["/", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate", "/robots.txt", "/sitemap.xml", "/announcement", "/announcement.json", "/announcement/edit"]
 }
 
 resource "cloudflare_record" "origin" {
@@ -119,6 +119,14 @@ resource "cloudflare_ruleset" "rate_limit" {
   }
 }
 
+# The current announcement (/announcement, /announcement.json) and the editor's
+# wrong-password counters.
+resource "cloudflare_workers_kv_namespace" "announcements" {
+  count      = local.env.cloudflare.site ? 1 : 0
+  account_id = local.env.cloudflare.accountId
+  title      = "${local.name}-announcements"
+}
+
 # Exact paths only: the same host serves the API, and a glob would route it to the Worker.
 resource "cloudflare_workers_script" "site" {
   count              = local.env.cloudflare.site ? 1 : 0
@@ -127,6 +135,27 @@ resource "cloudflare_workers_script" "site" {
   content            = file("${path.module}/../../apps/site/src/index.js")
   module             = true
   compatibility_date = "2025-01-01"
+
+  kv_namespace_binding {
+    name         = "ANNOUNCEMENTS"
+    namespace_id = cloudflare_workers_kv_namespace.announcements[0].id
+  }
+
+  # The front page's people-online line (GET /usage/online on the server). The
+  # API host never reaches the Worker, so the subrequest goes to the origin.
+  plain_text_binding {
+    name = "ONLINE_URL"
+    text = "https://${try(local.env.apiHost, local.env.domain)}/usage/online"
+  }
+
+  # Without the hash the editor answers 503; the page and feed still work.
+  dynamic "secret_text_binding" {
+    for_each = var.announce_password_hash == "" ? [] : [var.announce_password_hash]
+    content {
+      name = "ANNOUNCE_PASSWORD_HASH"
+      text = secret_text_binding.value
+    }
+  }
 }
 
 resource "cloudflare_workers_route" "site" {

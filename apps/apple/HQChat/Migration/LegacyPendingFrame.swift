@@ -1,4 +1,4 @@
-// TRANSITION CODE (see CoreImport.swift): the 3.1.1 row for a frame received
+// TRANSITION CODE (see CoreMigration.swift): the 3.1.1 row for a frame received
 // while locked, kept only so the move to the core can carry it over unopened.
 
 import Foundation

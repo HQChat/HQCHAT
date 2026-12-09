@@ -5,8 +5,9 @@
  * hour; the role may only insert, so a row once written stays as it was.
  */
 
-import { logger } from "../common/logger";
+import { logger } from "@hqchat/common/logger";
 import type { Sim } from "./sim";
+import { SloState } from "./slo";
 import { type Metrics, merge, summarise } from "./stats";
 
 export interface Row {
@@ -40,6 +41,32 @@ export function rows(sims: readonly Sim[], hour: Date): Row[] {
   return out;
 }
 
+/** What starts a report row's log line, for the log shipper to pick out. */
+export const LOG_MARKER = "[sim] report ";
+
+/**
+ * A row as one flat JSON log line: `counts.x.y` becomes `x_y` and the
+ * percentiles of `ms.a.b` become `ms_a_b_p50`…`ms_a_b_max`, so the log sink can
+ * chart a field by its plain name. The same counts and milliseconds as the
+ * row, nothing more.
+ */
+export function logLine(r: Row): string {
+  const key = (s: string) => s.replace(/[^A-Za-z0-9_]/g, "_");
+  const flat: Record<string, string | number | null> = {};
+  for (const [k, n] of Object.entries(r.metrics.counts)) flat[key(k)] = n;
+  for (const [k, p] of Object.entries(r.metrics.ms)) {
+    for (const q of ["n", "p50", "p95", "p99", "max"] as const) flat[`ms_${key(k)}_${q}`] = p[q];
+  }
+  // Last, so no counter can take the row's own fields.
+  Object.assign(flat, {
+    hour: r.hour.toISOString(),
+    sim: r.sim,
+    windowMs: r.metrics.windowMs,
+    uptimePct: r.metrics.uptimePct,
+  });
+  return LOG_MARKER + JSON.stringify(flat);
+}
+
 /** The start of the window that ends at `at`, on the `periodMs` grid. */
 export function windowStart(at: number, periodMs: number): Date {
   return new Date(Math.floor(at / periodMs) * periodMs - periodMs);
@@ -60,6 +87,7 @@ export async function insertRows(
 
 export class Reporter {
   private pending: Row[] = [];
+  private readonly slo = new SloState();
 
   constructor(
     private readonly sims: readonly Sim[],
@@ -78,13 +106,21 @@ export class Reporter {
 
   async report(): Promise<void> {
     const fresh = rows(this.sims, windowStart(this.now() + 1_000, this.periodMs));
-    const all = fresh.find((r) => r.sim === "all")?.metrics;
+    const allRow = fresh.find((r) => r.sim === "all");
+    const all = allRow?.metrics;
     if (all) {
       const c = all.counts;
       logger.info(
         `[sim] window: ${c.pingsSent ?? 0} pings, ${c.echoesBack ?? 0} echoed, ${c.lost ?? 0} lost, ` +
           `${c.corrupted ?? 0} corrupted, ${c.fromReal ?? 0} from real users, uptime ${all.uptimePct}%`,
       );
+    }
+    for (const r of fresh) logger.info(logLine(r));
+    if (allRow) {
+      // After the report lines, so a breach is read next to the numbers it is about.
+      const { errors, infos } = this.slo.next(allRow.hour, allRow.metrics);
+      for (const line of errors) logger.error(line);
+      for (const line of infos) logger.info(line);
     }
     const batch = [...this.pending, ...fresh];
     try {

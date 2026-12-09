@@ -15,6 +15,10 @@ use crate::persist::{self, StoredMessage, StoredPeer, StoredPrekeys, StoredSessi
 use crate::ports::{KeyVault, Store, Tier};
 use crate::types::{Config, CoreError, FriendView, Message};
 
+/// A pre-HQC-v5.1 identity's secret key length: v5.1's is the 32-byte seed
+/// (`hqc::SECRET_KEY_BYTES`), its predecessors' 7,333 bytes.
+const LEGACY_SECRET_KEY_BYTES: usize = 7333;
+
 /// A friend, as the directory holds them. Public metadata: kept in memory
 /// after the first unlock, through later locks.
 #[derive(Debug, Clone)]
@@ -288,6 +292,9 @@ impl Core {
         if state.format != persist::FORMAT {
             return Err(CoreError::State(format!("state format {}", state.format)));
         }
+        if state.identity_sk.len() == LEGACY_SECRET_KEY_BYTES {
+            return Err(CoreError::LegacyIdentity);
+        }
         let bad = |e: hqc::Error| CoreError::State(e.to_string());
         let identity = KeyPair {
             public: PublicKey::from_bytes(&state.identity_pk).map_err(bad)?,
@@ -366,6 +373,69 @@ impl Core {
             sessions: HashMap::new(),
         });
         Ok(())
+    }
+
+    /// Gives a profile whose identity predates HQC v5.1 a new one: a fresh
+    /// key pair, so a new id, under the same data key, so the history stays
+    /// readable. Every friend becomes read-only (vanished): their ids are
+    /// pre-v5.1 too and none of them can sign in again. Sessions, prekeys,
+    /// the outbox and sent requests go, since no pre-v5.1 key can be used.
+    pub fn rekey_legacy(&mut self, now: i64) -> Result<(), CoreError> {
+        if !self.has_identity {
+            return Err(CoreError::NoIdentity);
+        }
+        let blob = self
+            .store
+            .get(persist::STATE.into())
+            .ok_or(CoreError::NoIdentity)?;
+        let plain = persist::open_state(self.vault.as_ref(), &blob)?;
+        let state: StoredState = persist::decode(persist::STATE, &plain)?;
+        if state.format != persist::FORMAT {
+            return Err(CoreError::State(format!("state format {}", state.format)));
+        }
+        if state.identity_sk.len() != LEGACY_SECRET_KEY_BYTES {
+            return Err(CoreError::State(
+                "this profile's identity is not a pre-v5.1 one".into(),
+            ));
+        }
+        let identity = hqc::keypair_from_seed(&hqc::Seed::generate()?)?;
+        let mut peers = BTreeMap::new();
+        for p in &state.peers {
+            let id = PeerId::parse(&p.id)?;
+            peers.insert(
+                id.clone(),
+                Peer {
+                    id,
+                    username: p.username.clone(),
+                    convo: None,
+                    handshake: None,
+                    pinned: None,
+                    online: false,
+                    unread: p.unread,
+                    read_until: p.read_until,
+                    pending: 0,
+                    blocked_at: p.blocked_at,
+                    vanished_at: Some(p.vanished_at.unwrap_or(now)),
+                    verified: false,
+                },
+            );
+        }
+        self.me = Some(PeerId::of(&identity.public));
+        self.sent.clear();
+        self.convo.outbox.clear();
+        self.names = Some(persist::SlotNames::of(&state.data_key));
+        self.unlocked = Some(Unlocked {
+            identity,
+            data_key: Zeroizing::new(state.data_key),
+            prekeys: None,
+            sessions: HashMap::new(),
+        });
+        let ids: Vec<PeerId> = peers.keys().cloned().collect();
+        self.peers = peers;
+        for id in &ids {
+            self.forget_session(id);
+        }
+        self.save_state()
     }
 
     // ── Sessions ───────────────────────────────────────────────────────────

@@ -142,6 +142,49 @@ FROM generate_series(date_trunc('hour', now()) - interval '48 hours',
 WHERE NOT EXISTS (SELECT 1 FROM sim_reports WHERE sim = 'all' AND hour = h);
 ```
 
+## Alerts
+
+Every hour the sim node holds the fleet's `all` row against these objectives
+(`services/server/src/sim/slo.ts`). The targets are first estimates: tune them
+there once there are a few weeks of real hours.
+
+| Objective | Met when |
+|---|---|
+| `traffic` | At least 30 pings were sent (about 300 an hour is normal) |
+| `uptime` | The fleet was connected at least 99 % of the hour, leaving out chosen time away |
+| `loss` | At most 2 % of pings are missing: lost (no echo after 5 min) less those whose echo came later. Judged from 30 pings |
+| `integrity` | No echo came back different (`corrupted` = 0) |
+| `latency.hqn`, `latency.wss` | Round trip to an online friend, p95, at most 3000 ms. Judged from 20 round trips |
+
+Each objective missed is logged at error level, once an hour for as long as it
+lasts, and one met again after a miss is logged once:
+
+```
+[sim] slo breach loss: 9 of 312 pings missing, 2.88% (objective ≤ 2%), hour from 2026-12-08T10:00:00.000Z
+[sim] slo recovered loss, hour from 2026-12-08T11:00:00.000Z
+```
+
+These lines reach Better Stack with the rest of the journal ([logs](logs.md)).
+That the node stopped reporting at all (host down, process stuck, Vector down)
+is the one thing it cannot log, so Better Stack watches for the hourly
+`[sim] report` lines going missing. Set up both once, in Better Stack, on the
+environment's source:
+
+1. **A breach.** Alert when the count of lines matching `"[sim] slo breach"`
+   is above 0 over 1 hour. Every breach line names the objective and its
+   numbers. The `[sim] report` lines of the same hour give the rest.
+2. **Silence.** Alert when the count of lines matching `"[sim] report"` is 0
+   over 90 minutes: the node sends eleven of them at the top of every hour.
+
+Send both to whoever is on call (email or the Better Stack app). With a Sentry
+DSN configured, breaches also reach Sentry as errors.
+
+**When one fires:** read the hour's `[sim] report` lines (or `sim_reports`,
+above). A breach on every sim at once points at the service (broker, server,
+Cloudflare). A breach on one transport points at that path (`latency.hqn`: the
+hqn/1 gateway). A breach on one sim points at that account or its state on the
+node. Silence: `systemctl status hqcat-sim vector` on the sim host.
+
 ## Operating it
 
 The host's address and SSH host key are in the Terraform output `hosts`

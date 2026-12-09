@@ -1,0 +1,20 @@
+{"__REALTIME_TIMESTAMP": "1765188000000000", "_BOOT_ID": "b1", "PRIORITY": "6", "MESSAGE": "Accepted publickey for root from 203.0.113.7 port 51234 ssh2: ED25519 SHA256:abcDEF", "SYSLOG_IDENTIFIER": "sshd-session", "_SYSTEMD_UNIT": "sshd.service"}
+{"__REALTIME_TIMESTAMP": "1765188060000000", "_BOOT_ID": "b1", "PRIORITY": "6", "MESSAGE": "Invalid user admin from 198.51.100.9 port 40000", "SYSLOG_IDENTIFIER": "sshd-session", "_SYSTEMD_UNIT": "sshd.service"}
+{"__REALTIME_TIMESTAMP": "1765188060000000", "_BOOT_ID": "b1", "PRIORITY": "6", "MESSAGE": "Connection closed by invalid user admin 198.51.100.9 port 40000 [preauth]", "SYSLOG_IDENTIFIER": "sshd-session", "_SYSTEMD_UNIT": "sshd.service"}
+{"__REALTIME_TIMESTAMP": "1765188120000000", "_BOOT_ID": "b1", "PRIORITY": "6", "MESSAGE": "Connection closed by authenticating user root 198.51.100.9 port 40001 [preauth]", "SYSLOG_IDENTIFIER": "sshd-session", "_SYSTEMD_UNIT": "sshd.service"}
+{"__REALTIME_TIMESTAMP": "1765188120000000", "_BOOT_ID": "b1", "PRIORITY": "6", "MESSAGE": "Invalid user test from 2001:db8::5 port 40002", "SYSLOG_IDENTIFIER": "sshd", "_SYSTEMD_UNIT": "sshd.service"}
+{"__REALTIME_TIMESTAMP": "1765188180000000", "_BOOT_ID": "b1", "PRIORITY": "5", "MESSAGE": "root : TTY=pts/0 ; PWD=/root ; USER=root ; COMMAND=/run/current-system/sw/bin/true", "SYSLOG_IDENTIFIER": "sudo"}
+{"__REALTIME_TIMESTAMP": "1765188240000000", "_BOOT_ID": "b2", "PRIORITY": "5", "MESSAGE": "switching to system configuration /nix/store/abc-nixos-system", "SYSLOG_IDENTIFIER": "nixos"}
+{"__REALTIME_TIMESTAMP": "1765188300000000", "_BOOT_ID": "b1", "PRIORITY": "6", "MESSAGE": "updated log_ingest_token", "_SYSTEMD_UNIT": "hqcat-secrets-sync.service"}
+{"__REALTIME_TIMESTAMP": "1765188300000000", "_BOOT_ID": "b1", "PRIORITY": "6", "MESSAGE": "no bundle at https://x (HTTP 404); secrets unchanged", "_SYSTEMD_UNIT": "hqcat-secrets-sync.service"}
+{"__REALTIME_TIMESTAMP": "1765188360000000", "_BOOT_ID": "b1", "PRIORITY": "3", "MESSAGE": "hqcat-server.service: Failed with result 'exit-code'.", "SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "init.scope"}
+{"__REALTIME_TIMESTAMP": "1765188420000000", "_BOOT_ID": "b1", "PRIORITY": "3", "MESSAGE": "hqcat-server.service: Failed with result 'exit-code'.", "SYSLOG_IDENTIFIER": "systemd", "_SYSTEMD_UNIT": "init.scope"}
+{"__REALTIME_TIMESTAMP": "1765188480000000", "_BOOT_ID": "b1", "PRIORITY": "3", "MESSAGE": "Out of memory: Killed process 1234 (node) total-vm:1kB", "SYSLOG_IDENTIFIER": "kernel"}
+{"__REALTIME_TIMESTAMP": "1765188540000000", "_BOOT_ID": "b1", "PRIORITY": "4", "MESSAGE": "hqcat egress refused: IN= OUT=eth0 SRC=10.0.0.2 DST=192.0.2.10 LEN=60 PROTO=TCP SPT=5000 DPT=443", "SYSLOG_IDENTIFIER": "kernel"}
+{"__REALTIME_TIMESTAMP": "1765188540000000", "_BOOT_ID": "b1", "PRIORITY": "4", "MESSAGE": "hqcat egress refused: IN= OUT=eth0 SRC=10.0.0.2 DST=192.0.2.10 LEN=60 PROTO=TCP SPT=5001 DPT=443", "SYSLOG_IDENTIFIER": "kernel"}
+{"__REALTIME_TIMESTAMP": "1765188540000000", "_BOOT_ID": "b1", "PRIORITY": "4", "MESSAGE": "hqcat egress refused: IN= OUT=eth0 SRC=10.0.0.2 DST=192.0.2.11 LEN=60 PROTO=UDP SPT=5001 DPT=53", "SYSLOG_IDENTIFIER": "kernel"}
+{"__REALTIME_TIMESTAMP": "1765188600000000", "_BOOT_ID": "b1", "PRIORITY": "4", "MESSAGE": "[auth] proof rejected for a client", "_SYSTEMD_UNIT": "hqcat-server.service"}
+{"__REALTIME_TIMESTAMP": "1765188660000000", "_BOOT_ID": "b1", "PRIORITY": "3", "MESSAGE": "[watch] emqx.authz unhealthy (unhealthy for 3m): status=disconnected", "_SYSTEMD_UNIT": "hqcat-server.service"}
+{"__REALTIME_TIMESTAMP": "1765188660000000", "_BOOT_ID": "b1", "PRIORITY": "3", "MESSAGE": "[watch] emqx.authz unhealthy (unhealthy for 33m): status=disconnected", "_SYSTEMD_UNIT": "hqcat-server.service"}
+{"__REALTIME_TIMESTAMP": "1765188720000000", "_BOOT_ID": "b1", "PRIORITY": "3", "MESSAGE": "[sim] slo breach loss: 9 of 312 pings missing, 2.88% (objective ≤ 2%), hour from 2025-12-08T09:00:00.000Z", "_SYSTEMD_UNIT": "hqcat-sim.service"}
+{"__REALTIME_TIMESTAMP": "1765188780000000", "_BOOT_ID": "b1", "PRIORITY": "6", "MESSAGE": [104, 105], "_SYSTEMD_UNIT": "hqcat-server.service"}

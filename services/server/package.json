@@ -4,12 +4,12 @@
   "description": "The server half of hqchat: HQC-KEM handshake, per-topic ACL, push bridge. It never sees a message.",
   "scripts": {
     "server": "tsx src/server/main.ts",
-    "bot": "tsx src/bot/bot.ts",
     "gateway": "tsx src/gateway/main.ts",
     "sim": "tsx src/sim/main.ts",
     "migrate": "tsx src/server/db/migrate.ts",
     "check-push": "tsx scripts/check-push.ts",
     "reports": "tsx scripts/reports.ts",
+    "usage": "tsx scripts/usage.ts",
     "typecheck": "tsc --noEmit",
     "test:unit": "node --import tsx --test test/unit/*.test.ts",
     "test:integration": "node --import tsx --test --test-concurrency=1 test/integration/*.test.ts",
@@ -24,6 +24,7 @@
   },
   "license": "AGPL-3.0-only",
   "dependencies": {
+    "@hqchat/common": "*",
     "@sentry/node": "^10.75.3",
     "mqtt": "^5.15.2",
     "pg": "^8.13.1",
@@ -34,8 +35,5 @@
     "@types/node": "^25.0.3",
     "@types/pg": "^8.11.10",
     "typescript": "^5.9.3"
-  },
-  "overrides": {
-    "qs": "^6.16.0"
   }
 }

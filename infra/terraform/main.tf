@@ -23,6 +23,13 @@ variable "image_name" {
   type        = string
 }
 
+variable "announce_password_hash" {
+  description = "PBKDF2 hash of the password for the site's /announcement/edit (apps/site/scripts/hash-password.mjs); empty, editing is off."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "age_identities" {
   description = "role → the host's age post-quantum identity (AGE-SECRET-KEY-PQ-1…), which opens its secret bundle; handed to a new droplet in user data."
   type        = map(string)

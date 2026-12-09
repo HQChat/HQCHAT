@@ -16,6 +16,9 @@ One JSON file per deployment environment. Nix (`flake.nix`) and Terraform
 | `stateBucket` | R2 bucket holding Terraform state (`<name>/terraform.tfstate`). |
 | `apns`, `sentryDsn` | Non-secret push and error-reporting configuration. `sentryDsn` is embedded in the server, gateway and bot units; Deploy warns when it (or the app's `Deployment.sentryDSN`) is empty. |
 | `donations` | Stripe price ids, or `null` to run without donations. |
+| `appStoreSales` | Optional. `keyId`, `issuerId`, `vendorNumber` and `start` (YYYY-MM-DD) of the Sales-role App Store Connect key `hqcat-ops usage` reads downloads with; its private key is the `ASC_SALES_KEY_P8` secret (`docs/runbooks/usage.md`). |
+| `botAi` | Optional. `{ "dailyLimit": <n> }` turns on the helper's opt-in AI replies, at most `n` a day for everyone together; `null` or absent, they are off. Needs the `ANTHROPIC_API_KEY` secret first ([runbook](../../docs/runbooks/anthropic-key.md)). |
+| `logs` | Optional. `{ "host": "<ingesting host>" }`: the Better Stack source every host ships its journal to, with the `LOG_INGEST_TOKEN` secret ([runbook](../../docs/runbooks/logs.md)); `null` or absent, logs stay on the hosts. |
 | `adminSshSources` | Optional. The CIDRs the DigitalOcean firewall admits to the app host's SSH (the broker's is reachable from the app host only). Without it SSH is open to any address, rate-limited per source and key-only on the host. |
 
 Secrets are not here. Each environment has a GitHub Environment of the same

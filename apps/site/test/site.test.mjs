@@ -29,6 +29,9 @@ const ROUTES = ["/", "/crypto", "/donate", "/privacy", "/terms", "/eula", "/supp
 // below that reads a document has to skip them, and the edge cross-check has to
 // not. Keeping them in a second list is what makes both of those automatic.
 const FILES = ["/robots.txt", "/sitemap.xml"];
+// The announcement: a page and its editor (noindex, out of the sitemap, since
+// what they say changes), and the feed the apps read. Tested on their own below.
+const ANNOUNCE = ["/announcement", "/announcement.json", "/announcement/edit"];
 // The listing the site now links at. Written out once here, on purpose: these
 // tests are the only thing standing between a typo'd store id and a launch
 // announcement that links to somebody else's app.
@@ -272,7 +275,7 @@ function workerPaths() {
 test("every routed page is also routed AT THE EDGE", async () => {
   const routed = workerPaths();
   assert.ok(routed.length > 0, "worker_paths did not parse");
-  for (const path of [...ROUTES, ...FILES]) {
+  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE]) {
     assert.ok(
       routed.includes(path),
       `${path} answers 200 here but is not in worker_paths — it would reach the API instead`,
@@ -281,7 +284,7 @@ test("every routed page is also routed AT THE EDGE", async () => {
   // And the other direction, which is the cheaper mistake: a path routed to the
   // Worker that the Worker does not serve is a 404 the edge could have avoided.
   for (const path of routed) {
-    assert.ok([...ROUTES, ...FILES].includes(path), `worker_paths routes ${path}, which this Worker 404s`);
+    assert.ok([...ROUTES, ...FILES, ...ANNOUNCE].includes(path), `worker_paths routes ${path}, which this Worker 404s`);
   }
 });
 
