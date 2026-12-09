@@ -2,6 +2,7 @@ import { logger } from "@hqchat/common/logger";
 import { ping, sweepExpired } from "./db/pg";
 import { usage } from "./db/usage";
 import { EMQX, emqxApi, emqxApiConfigured } from "./emqx";
+import { onlineWindow } from "./online";
 
 /**
  * Watches what the Node services cannot see from inside: EMQX's authentication
@@ -154,11 +155,13 @@ export async function sweep(): Promise<void> {
   }
 }
 
-/** Raises today's peak with the accounts online now; never throws. */
+/** Raises today's peak with the accounts online now, and feeds the public figure (online.ts); never throws. */
 export async function samplePeakOnline(): Promise<void> {
   try {
     const n = await EMQX.onlineCount(await usage.serviceIds());
-    if (n !== null) await usage.notePeakOnline(n);
+    if (n === null) return;
+    onlineWindow.record(n, Date.now());
+    await usage.notePeakOnline(n);
   } catch (e) {
     logger.warn(`[watch] online sample failed: ${(e as Error).message}`);
   }

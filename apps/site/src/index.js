@@ -403,6 +403,9 @@ button:focus-visible{outline:2px solid var(--green-pale); outline-offset:3px}
 .tag{font-size:11px; letter-spacing:.18em; text-transform:lowercase; color:var(--text-dim);
      margin:0 0 22px}
 .lede{font-family:var(--ui); font-size:16px; color:var(--text-on-card); max-width:60ch}
+.online{margin:-12px 0 22px}
+.online i{display:inline-block; width:6px; height:6px; border-radius:50%; margin:0 7px 1px 0;
+          background:var(--green); box-shadow:0 0 5px rgba(22,196,110,.9)}
 
 /* ── the deliberately uneven bit ────────────────────────────────────────── */
 .grid{display:grid; grid-template-columns:1.35fr .95fr; gap:14px; align-items:start}
@@ -910,6 +913,48 @@ const LIMITS = `
   <p class="ui">The app carries pinning code, but ships with no pins configured, so today it
   uses ordinary system trust. Do not count on pinning until this line changes.</p></div>`;
 
+/* ── people online ───────────────────────────────────────────────────────── */
+
+/**
+ * The front page's "people online" line, read from the server's
+ * GET /usage/online (services/server/src/server/online.ts) at ONLINE_URL, a
+ * plain binding Terraform sets. The server publishes a range, never a number,
+ * changed once per quarter hour; this only prints it. Without the binding, or
+ * when the server is slow, down or says something odd, the page goes out
+ * without the line rather than late or wrong.
+ */
+const ONLINE_SLOT = "<!--online-->";
+const ONLINE_TIMEOUT_MS = 1500;
+const ONLINE_CACHE_S = 60;
+
+const isCount = (n) => Number.isSafeInteger(n) && n >= 0;
+
+/** The range in a /usage/online answer, or null when it has none or is malformed. */
+function onlineRange(feed) {
+  const o = feed?.version === 1 ? feed.online : null;
+  return o && isCount(o.min) && isCount(o.max) && o.min <= o.max ? { min: o.min, max: o.max } : null;
+}
+
+/** The line for a range; empty for none. Rendered from integers only. */
+function onlineLine(range) {
+  if (!range) return "";
+  const who = range.min === 0 ? `fewer than ${range.max + 1} people` : `${range.min}–${range.max} people`;
+  return `<p class="note online"><i aria-hidden="true"></i>${who} online now · rounded, updated every 15 minutes</p>`;
+}
+
+async function onlineNow(env) {
+  if (!env?.ONLINE_URL) return null;
+  try {
+    const res = await fetch(env.ONLINE_URL, {
+      cf: { cacheTtl: ONLINE_CACHE_S, cacheEverything: true },
+      signal: AbortSignal.timeout(ONLINE_TIMEOUT_MS),
+    });
+    return res.ok ? onlineRange(await res.json()) : null;
+  } catch {
+    return null;
+  }
+}
+
 /* ── the pages ───────────────────────────────────────────────────────────── */
 
 const homePage = shell(
@@ -925,6 +970,7 @@ const homePage = shell(
   ${MARK}
   ${WORDMARK}
   <p class="tag">private, post-quantum messaging</p>
+  ${ONLINE_SLOT}
   <p class="lede">1:1 messages between two devices, with the key agreement done by a
   post-quantum KEM instead of an elliptic curve. The server routes ciphertext it cannot
   read — and <strong>both halves are published</strong>, the app that does the encrypting
@@ -1471,6 +1517,10 @@ const privacyPage = shell(
     <li><strong>A daily count of active accounts</strong> — how many accounts signed in each
         day and how many were connected at once. We keep the numbers, not who: the list
         today's count is made from is deleted when the day ends.</li>
+    <li><strong>The "people online" line on the front page</strong> — a range (fewer than
+        10, 10–19, …), never an exact number, taken from the highest count of connected
+        accounts in the previous quarter hour and changed only every 15 minutes, so it
+        cannot show the moment one person comes online. It is kept in memory, not stored.</li>
     <li><strong>A supporter name, if you type one</strong> — donations are optional and
         processed by Stripe. If you choose to put a name on the
         <a href="/supporters">supporters</a> page, that name is stored on its own: no email,
@@ -2228,7 +2278,7 @@ export default {
 
     switch (url.pathname) {
       case "/":
-        return respond(homePage);
+        return respond(homePage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
       case "/crypto":
         return respond(cryptoPage);
       case "/donate":
