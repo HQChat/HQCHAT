@@ -9,6 +9,8 @@ description = "Test fixtures for the redaction and key-handling paths"
 paths = [
   # Keys generated for the throwaway VMs of the two-VM stack test.
   '''infra/nixos/tests/stack\.nix''',
+  # The fixed pseudonym key of the log shipper's transform test.
+  '''infra/nixos/tests/logs\.nix''',
 
   # Credential shapes the scrubbers must recognise, in both implementations.
   '''services/common/test/fuzz/scrub-differential\.ts''',
