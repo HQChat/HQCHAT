@@ -18,7 +18,8 @@ let
       pkgs.jq
       pkgs.systemd
     ];
-    runtimeEnv.HQCAT_LOG_REVIEW_JQ = ../log-review/review.jq;
+    # Interpolated, so the file is copied into the store and the closure.
+    runtimeEnv.HQCAT_LOG_REVIEW_JQ = "${../log-review/review.jq}";
     text = builtins.readFile ../log-review/hqcat-log-review.sh;
   };
 in
