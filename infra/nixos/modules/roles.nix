@@ -15,6 +15,7 @@
     ./app.nix
     ./sim.nix
     ./logs.nix
+    ./log-review.nix
     ./nginx.nix
   ];
 
