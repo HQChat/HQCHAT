@@ -15,7 +15,7 @@ struct SettingsView: View {
     /// it — the "username taken" banner sends people straight to Account.
     @State private var path = NavigationPath()
 
-    @State private var crashReportsOn = Observability.isEnabled
+    @State private var crashReportsOn = CrashReports.isEnabled
 
     private enum Route: Hashable { case account, security, diagnostics }
 

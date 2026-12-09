@@ -159,8 +159,7 @@ class DataResetService {
 
         // Unlike the terms, consent to send crash reports does not survive a
         // reset: it goes back to off, and unsent reports are deleted with it.
-        Observability.setEnabled(false)
-        UserDefaults.standard.removeObject(forKey: Observability.enabledKey)
+        CrashReports.reset()
 
         UserDefaults.standard.synchronize()
         return true

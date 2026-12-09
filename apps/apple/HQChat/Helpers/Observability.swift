@@ -18,9 +18,6 @@ import Foundation
 import Sentry
 
 enum Observability {
-    /// The user's choice, stored on this device only. Absent means off.
-    static let enabledKey = "crashReportsEnabled"
-
     /// Send-only client DSN, embedded per deployment (see Deployment.sentryDSN);
     /// the Info.plist "SENTRY_DSN" key overrides it for one build.
     /// Empty = Sentry off, which is logged at startup rather than failing quietly.
@@ -28,17 +25,15 @@ enum Observability {
 
     private static var running = false
 
-    /// Whether the user has turned crash reports on.
-    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
-
     /// Whether this build can send reports at all (a DSN is configured).
     static var isAvailable: Bool { !resolvedDSN().isEmpty }
 
     /// Call once at launch, before any app code runs, so a crash during startup
     /// is still captured. Starts Sentry only when the user opted in.
     static func start() {
-        removeLegacyCaches()
-        guard isEnabled else {
+        CrashReports.removeLegacyCaches()
+        CrashReports.stopReporter = { stopSDK() }
+        guard CrashReports.isEnabled else {
             Log.app.info("🛰️ crash reports off")
             return
         }
@@ -48,17 +43,20 @@ enum Observability {
     /// The Settings toggle. Turning it off stops the SDK and deletes every
     /// report it had not sent yet.
     static func setEnabled(_ on: Bool) {
-        UserDefaults.standard.set(on, forKey: enabledKey)
+        UserDefaults.standard.set(on, forKey: CrashReports.enabledKey)
         if on {
             startSDK()
         } else {
-            if running {
-                SentrySDK.close()
-                running = false
-            }
-            removeCache()
+            stopSDK()
+            CrashReports.deleteUnsent()
             Log.app.info("🛰️ crash reports turned off; unsent reports deleted")
         }
+    }
+
+    private static func stopSDK() {
+        guard running else { return }
+        SentrySDK.close()
+        running = false
     }
 
     private static func startSDK() {
@@ -76,7 +74,7 @@ enum Observability {
             if let release = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
                 options.releaseName = "hqchat@\(release)"
             }
-            options.cacheDirectoryPath = cacheURL.path
+            options.cacheDirectoryPath = CrashReports.cacheURL.path
             configureCrashOnly(options)
             configurePrivacy(options)
             configureReplay(options)
@@ -201,37 +199,6 @@ enum Observability {
             for ex in exceptions { ex.value = redact(ex.value) ?? ex.value }
         }
         return event
-    }
-
-    // MARK: - Report cache
-
-    /// The SDK's own folder: unsent envelopes and the crash recorder's files
-    /// both live under it, so deleting it removes every report not yet sent.
-    private static var cacheURL: URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return caches.appendingPathComponent("crash-reports", isDirectory: true)
-    }
-
-    private static func removeCache() {
-        remove(cacheURL)
-    }
-
-    /// Before crash reports were opt-in, the SDK kept its files at the top of
-    /// Caches. Anything left there was gathered without consent: delete it.
-    private static func removeLegacyCaches() {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        for name in ["io.sentry", "SentryCrash"] {
-            remove(caches.appendingPathComponent(name, isDirectory: true))
-        }
-    }
-
-    private static func remove(_ url: URL) {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
-        do {
-            try FileManager.default.removeItem(at: url)
-        } catch {
-            Log.storage.error("🛰️ could not delete \(url.lastPathComponent, privacy: .public): \(String(describing: error))")
-        }
     }
 
     // MARK: - Helpers
