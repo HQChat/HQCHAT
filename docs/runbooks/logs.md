@@ -123,9 +123,9 @@ Dashboards chart metrics, not raw lines. Set them up once:
    uptime by sim; round-trip p95, hqn/1 against WebSocket (`all`); lost, late
    and corrupted against pings sent (`all`); reconnect p95; real users echoed.
 
-3. Optionally, add Better Stack alerts on the same metrics: `all` uptime under
-   99 %, any `lost` or `corrupted` above 0 in an hour, or no `[sim] report`
-   line for 90 minutes (the sim node is down).
+3. Add the two alerts in [sim.md](sim.md#alerts): any `[sim] slo breach`
+   line, and no `[sim] report` line for 90 minutes (the sim node is down). The
+   sim node judges its objectives itself, so no alert needs thresholds here.
 
 ## Useful searches
 
@@ -138,3 +138,4 @@ Dashboards chart metrics, not raw lines. Set them up once:
 | Changes to secrets, SSH or the system profile (auditd) | `unit:"audisp-syslog"` |
 | Blocked outbound traffic | `"hqcat egress refused"` |
 | Sim hourly reports | `"[sim] report"` |
+| Sim objectives missed or met again | `"[sim] slo"` |

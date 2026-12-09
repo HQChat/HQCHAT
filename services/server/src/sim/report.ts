@@ -7,6 +7,7 @@
 
 import { logger } from "@hqchat/common/logger";
 import type { Sim } from "./sim";
+import { SloState } from "./slo";
 import { type Metrics, merge, summarise } from "./stats";
 
 export interface Row {
@@ -86,6 +87,7 @@ export async function insertRows(
 
 export class Reporter {
   private pending: Row[] = [];
+  private readonly slo = new SloState();
 
   constructor(
     private readonly sims: readonly Sim[],
@@ -104,7 +106,8 @@ export class Reporter {
 
   async report(): Promise<void> {
     const fresh = rows(this.sims, windowStart(this.now() + 1_000, this.periodMs));
-    const all = fresh.find((r) => r.sim === "all")?.metrics;
+    const allRow = fresh.find((r) => r.sim === "all");
+    const all = allRow?.metrics;
     if (all) {
       const c = all.counts;
       logger.info(
@@ -113,6 +116,12 @@ export class Reporter {
       );
     }
     for (const r of fresh) logger.info(logLine(r));
+    if (allRow) {
+      // After the report lines, so a breach is read next to the numbers it is about.
+      const { errors, infos } = this.slo.next(allRow.hour, allRow.metrics);
+      for (const line of errors) logger.error(line);
+      for (const line of infos) logger.info(line);
+    }
     const batch = [...this.pending, ...fresh];
     try {
       await this.write(batch);
