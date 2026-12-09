@@ -1,0 +1,46 @@
+hqcat log review: test-host, since 7 days ago
+journal: 20 lines, 2025-12-08 10:00 to 2025-12-08 10:13 UTC, 2 boot(s)
+
+SSH sign-ins (1)
+  2025-12-08 10:00  root from 203.0.113.7  ED25519 SHA256:abcDEF
+
+SSH attempts refused (3)
+  from 2 address(es); most: 198.51.100.9 ×2, 2001:db8::5 ×1
+
+sudo (1)
+  2025-12-08 10:03  root : TTY=pts/0 ; PWD=/root ; USER=root ; COMMAND=/run/current-system/sw/bin/true
+
+System switches, i.e. deploys and rollbacks (1)
+  2025-12-08 10:04  /nix/store/abc-nixos-system
+
+Secret bundle changes (1)
+  2025-12-08 10:05  updated log_ingest_token
+
+Units that failed
+  hqcat-server.service ×2
+
+Out-of-memory kills (1)
+  2025-12-08 10:08  Out of memory: Killed process 1234 (node) total-vm:1kB
+
+Outbound traffic refused (3)
+  192.0.2.10:443/TCP ×2
+  192.0.2.11:53/UDP ×1
+
+Broker watch alerts (2)
+  2025-12-08 10:11  [watch] emqx.authz unhealthy (unhealthy for 3m): status=disconnected
+  2025-12-08 10:11  [watch] emqx.authz unhealthy (unhealthy for 33m): status=disconnected
+
+Sim objectives missed (1)
+  2025-12-08 10:12  loss: 9 of 312 pings missing, 2.88% (objective ≤ 2%), hour from 2025-12-08T09:00:00.000Z
+
+Sign-in proof warnings ([auth]): 1
+
+Errors by unit
+  hqcat-server.service: 2
+    ×2 [watch] emqx.authz unhealthy (unhealthy for Nm): status=disconnected
+  systemd: 2
+    ×2 hqcat-server.service: Failed with result 'exit-code'.
+  hqcat-sim.service: 1
+    ×1 [sim] slo breach loss: N of N pings missing, N.N% (objective ≤ N%), hour from N-N-NTN:N:N.NZ
+  kernel: 1
+    ×1 Out of memory: Killed process N (node) total-vm:NkB

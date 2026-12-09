@@ -10,6 +10,8 @@ journal on each host still keeps everything.
 journald ──► Vector (scrub) ──HTTPS──► Better Stack source ──► search, dashboards
 ```
 
+The weekly review reads each host's own journal instead: [log review](log-review.md).
+
 The configuration is `infra/nixos/modules/logs.nix` and `logs-vector.nix`.
 `nix build .#checks.x86_64-linux.logs` runs its tests.
 

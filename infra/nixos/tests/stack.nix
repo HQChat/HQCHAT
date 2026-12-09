@@ -221,5 +221,13 @@ in
     with subtest("each closure's own health check passes"):
         app.succeed("hqcat-health-check")
         mqtt.succeed("hqcat-health-check")
+
+    with subtest("the log review reads the journal and auditd"):
+        for machine in (app, mqtt):
+            out = machine.succeed("hqcat-log-review --since '1 hour ago'")
+            assert "Errors by unit" in out, out
+            assert "Changes auditd watched" in out, out
+            assert "hqcat-secrets:" in out, out
+            assert "Units failed now" in out, out
   '';
 }
