@@ -1,0 +1,467 @@
+package hqchat.app
+
+import hqchat.core.Action
+import hqchat.core.ConnState
+import hqchat.core.CoreException
+import hqchat.core.Effect
+import hqchat.core.Engine
+import hqchat.core.FriendView
+import hqchat.core.InviteView
+import hqchat.core.Message
+import hqchat.core.PushToken
+import hqchat.core.ReportInput
+import hqchat.core.SentInviteView
+import hqchat.core.UnlockReason
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** A friend, a request either way, or an identity kept read-only, as the lists show it. */
+data class Contact(
+    /** The friend's or requester's id; for a request sent, the username it went to. */
+    val id: String,
+    val username: String,
+    val kind: Kind,
+    val online: Boolean = false,
+    val unread: UInt = 0u,
+    val lastMessage: Message? = null,
+    val hasKey: Boolean = false,
+    val verified: Boolean = false,
+    val blocked: Boolean = false,
+    /** Their account is gone: kept read-only until forgotten. */
+    val vanished: Boolean = false,
+) {
+    enum class Kind { FRIEND, INVITE_RECEIVED, INVITE_SENT }
+
+    /** Nothing can be sent: blocked, or the account is gone. */
+    val readOnly: Boolean get() = blocked || vanished
+
+    internal companion object {
+        fun of(
+            f: FriendView,
+            last: Message?,
+        ) = Contact(
+            id = f.id,
+            username = f.username ?: f.id.take(8),
+            kind = Kind.FRIEND,
+            online = f.online,
+            unread = f.unread,
+            lastMessage = last,
+            hasKey = f.hasKey,
+            verified = f.verified,
+            blocked = f.blockedAt != null,
+            vanished = f.vanishedAt != null,
+        )
+
+        fun of(i: InviteView) = Contact(i.id, i.username, Kind.INVITE_RECEIVED)
+
+        fun of(s: SentInviteView) = Contact(s.to, s.to, Kind.INVITE_SENT)
+    }
+}
+
+/** The engine's reads, which need no shell: the lists, the history, the safety number. */
+interface CoreReads {
+    fun friends(): List<FriendView>
+
+    fun invites(): List<InviteView>
+
+    fun sentInvites(): List<SentInviteView>
+
+    /** The last [limit] messages with [peer], oldest first; throws while locked. */
+    fun history(
+        peer: String,
+        limit: UInt,
+    ): List<Message>
+
+    fun myId(): String?
+
+    fun fingerprint(peer: String): String?
+}
+
+class EngineReads(private val engine: Engine) : CoreReads {
+    override fun friends() = engine.friends()
+
+    override fun invites() = engine.invites()
+
+    override fun sentInvites() = engine.sentInvites()
+
+    override fun history(
+        peer: String,
+        limit: UInt,
+    ) = engine.history(peer, null, limit)
+
+    override fun myId() = engine.myId()
+
+    override fun fingerprint(peer: String) = engine.fingerprint(peer)
+}
+
+/** What the screens read; one value, replaced whole on every change. */
+data class ChatState(
+    val contacts: List<Contact> = emptyList(),
+    val connection: ConnState = ConnState.OFFLINE,
+    /** The core holds its keys: history can be read and messages sent. */
+    val unlocked: Boolean = false,
+    /** The user declined the unlock; screens offer to ask again. */
+    val unlockDeclined: Boolean = false,
+    /** Messages of the conversations opened so far, oldest first, by peer. */
+    val conversations: Map<String, List<Message>> = emptyMap(),
+    val myId: String? = null,
+) {
+    val unread: UInt get() = contacts.filter { it.kind == Contact.Kind.FRIEND }.fold(0u) { sum, c -> sum + c.unread }
+}
+
+/**
+ * The open profile's conversations as the screens read them, and every action
+ * they take (the Apple ChatStore). Effects come in through [apply] and become
+ * [state]; taps become engine commands, run by the shell, and an action that
+ * the server answers waits for that answer. Nothing here touches key material.
+ */
+class ChatStore(
+    private val reads: CoreReads,
+    private val commands: Commands,
+    /** Asks the user to unlock (biometrics or the device credential); true to go ahead. */
+    private val askToUnlock: suspend (UnlockReason) -> Boolean,
+    private val notices: Notices,
+    private val answerTimeoutMs: Long = 30_000,
+) : AutoCloseable {
+    /** One engine command, by name (the log, tests) and body. */
+    class Command(val name: String, val body: (Engine, Long) -> List<Effect>)
+
+    /** Runs commands on the shell's thread; a [CoreException] comes back as thrown. */
+    fun interface Commands {
+        suspend fun run(command: Command): List<Effect>
+    }
+
+    /** The notifications the store raises itself (in front; FCM covers the background). */
+    interface Notices {
+        fun message(from: String)
+
+        fun firstContact()
+
+        fun invite(from: String)
+    }
+
+    private val _state = MutableStateFlow(ChatState(myId = runCatching { reads.myId() }.getOrNull()))
+    val state: StateFlow<ChatState> = _state.asStateFlow()
+
+    /** The profile's username, for the greeting a new friend gets. */
+    @Volatile var username: String? = null
+
+    var onAccountDeleted: (() -> Unit)? = null
+    var onLegacyIdentity: (() -> Unit)? = null
+    var onEffect: ((Effect) -> Unit)? = null
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val lock = Any()
+    private val lastMessages = HashMap<String, Message>()
+    private val waiters = HashMap<Action, ArrayDeque<CompletableDeferred<Unit>>>()
+    private val toGreet = HashSet<String>()
+
+    /** Requests already announced; null until the server's first list. */
+    private var knownInvites: Set<String>? = null
+
+    // Unlocking
+
+    /** Asks the user, then opens the core's keys; false if declined or it failed. */
+    suspend fun unlock(reason: UnlockReason = UnlockReason.READ): Boolean {
+        if (_state.value.unlocked) return true
+        if (!askToUnlock(reason)) {
+            _state.update { it.copy(unlockDeclined = true) }
+            return false
+        }
+        try {
+            commands.run(Command("unlock") { e, now -> e.unlock(now) })
+        } catch (e: CoreException.LegacyIdentity) {
+            onLegacyIdentity?.invoke()
+            return false
+        } catch (e: CoreException) {
+            return false
+        }
+        _state.update { it.copy(unlocked = true, unlockDeclined = false, myId = reads.myId()) }
+        synchronized(lock) {
+            reloadContacts()
+            _state.value.conversations.keys.forEach(::loadConversation)
+        }
+        return true
+    }
+
+    /** Makes the identity of a new profile; needs no prompt (sealed to the device key's public half). */
+    suspend fun createIdentity() {
+        run(Command("createIdentity") { e, _ -> e.createIdentity() })
+        _state.update { it.copy(unlocked = true, myId = reads.myId()) }
+    }
+
+    /** Drops the keys and every text on screen. */
+    suspend fun lock() {
+        runCatching { commands.run(Command("lock") { e, _ -> e.lock() }) }
+        synchronized(lock) {
+            lastMessages.clear()
+            _state.update { s ->
+                s.copy(
+                    unlocked = false,
+                    conversations = s.conversations.mapValues { emptyList() },
+                    contacts = s.contacts.map { it.copy(lastMessage = null) },
+                )
+            }
+        }
+    }
+
+    // Reads
+
+    /** Loads (or reloads) a conversation; it follows new messages from then on. */
+    fun open(peer: String) = synchronized(lock) { loadConversation(peer) }
+
+    fun safetyNumber(peer: String): String? = reads.fingerprint(peer)
+
+    // Actions
+
+    suspend fun send(
+        text: String,
+        peer: String,
+    ) {
+        if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
+        run(Command("sendText") { e, now -> e.sendText(peer, text, now) })
+    }
+
+    suspend fun retry(msgId: String) = runCatching { commands.run(Command("retry") { e, now -> e.retry(msgId, now) }) }
+
+    suspend fun invite(username: String) = perform(Action.INVITE, Command("invite") { e, _ -> e.invite(username) })
+
+    suspend fun accept(peer: String) {
+        synchronized(lock) { toGreet += peer }
+        perform(Action.ACCEPT, Command("accept") { e, _ -> e.accept(peer) })
+    }
+
+    /** Withdraws a request sent, or declines one received. */
+    suspend fun cancel(contact: Contact) = perform(Action.CANCEL, Command("cancel") { e, _ -> e.cancel(contact.id) })
+
+    suspend fun remove(contact: Contact) {
+        if (contact.vanished) {
+            run(Command("forget") { e, _ -> e.forget(contact.id) })
+        } else {
+            perform(Action.REMOVE, Command("remove") { e, _ -> e.remove(contact.id) })
+        }
+        synchronized(lock) {
+            lastMessages.remove(contact.id)
+            _state.update { it.copy(conversations = it.conversations - contact.id) }
+        }
+    }
+
+    suspend fun block(peer: String) = perform(Action.BLOCK, Command("block") { e, _ -> e.block(peer) })
+
+    suspend fun unblock(peer: String) = perform(Action.UNBLOCK, Command("unblock") { e, _ -> e.unblock(peer) })
+
+    suspend fun report(
+        peer: String,
+        category: String,
+        note: String?,
+        msgId: String?,
+        block: Boolean,
+    ) {
+        val input = ReportInput(peer = peer, reason = category, msgId = msgId, note = note, block = block)
+        if (!block) return perform(Action.REPORT, Command("report") { e, _ -> e.report(input) })
+        // The block follows the report; its answer refreshes the list.
+        val blocked = waiter(Action.BLOCK)
+        perform(Action.REPORT, Command("report") { e, _ -> e.report(input) })
+        await(Action.BLOCK, blocked)
+    }
+
+    suspend fun setUsername(name: String) {
+        perform(Action.SET_USERNAME, Command("setUsername") { e, _ -> e.setUsername(name) })
+        username = name
+    }
+
+    suspend fun deleteAccount() = perform(Action.DELETE_ACCOUNT, Command("deleteAccount") { e, _ -> e.deleteAccount() })
+
+    suspend fun registerPush(token: PushToken) = runCatching { commands.run(Command("registerPush") { e, _ -> e.registerPush(token) }) }
+
+    suspend fun markRead(peer: String) {
+        val unread = _state.value.contacts.any { it.id == peer && it.unread > 0u }
+        if (!_state.value.unlocked || !unread) return
+        runCatching { commands.run(Command("markRead") { e, _ -> e.markRead(peer) }) }
+    }
+
+    suspend fun setVerified(
+        peer: String,
+        verified: Boolean,
+    ) = run(Command("setVerified") { e, _ -> e.setVerified(peer, verified) })
+
+    suspend fun rotateKeys(peer: String) {
+        if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
+        run(Command("rotateKeys") { e, _ -> e.rotateKeys(peer) })
+    }
+
+    // Effects
+
+    /** Turns one effect into state; called on the shell's thread for every effect. */
+    fun apply(effect: Effect) {
+        synchronized(lock) { applyLocked(effect) }
+        onEffect?.invoke(effect)
+    }
+
+    private fun applyLocked(effect: Effect) {
+        when (effect) {
+            is Effect.MessageAdded -> {
+                val m = effect.message
+                _state.update { s ->
+                    val open = s.conversations[m.peer] ?: return@update s
+                    // Seen again (a status, an edit of the same id): updated where it is.
+                    val next = if (open.any { it.msgId == m.msgId }) open.map { if (it.msgId == m.msgId) m else it } else open + m
+                    s.copy(conversations = s.conversations + (m.peer to next))
+                }
+                lastMessages[m.peer] = m
+                reloadContacts()
+            }
+            is Effect.MessageStatus -> {
+                _state.update { s ->
+                    s.copy(
+                        conversations =
+                            s.conversations.mapValues { (_, list) ->
+                                list.map { if (it.msgId == effect.msgId) it.copy(delivery = effect.status) else it }
+                            },
+                    )
+                }
+                for ((peer, m) in lastMessages.entries.toList()) {
+                    if (m.msgId == effect.msgId) lastMessages[peer] = m.copy(delivery = effect.status)
+                }
+            }
+            is Effect.FriendsChanged -> {
+                reloadContacts()
+                greetNewFriends()
+            }
+            is Effect.InvitesChanged -> {
+                reloadContacts()
+                if (knownInvites == null) knownInvites = received()
+            }
+            is Effect.PresenceChanged ->
+                _state.update { s ->
+                    s.copy(contacts = s.contacts.map { if (it.id == effect.peer) it.copy(online = effect.online) else it })
+                }
+            is Effect.Connection -> {
+                _state.update { it.copy(connection = effect.state) }
+                // Signed in and synced: from here on a new request is announced.
+                if (effect.state == ConnState.CONNECTED && knownInvites == null) knownInvites = received()
+            }
+            is Effect.Notify -> {
+                // No peer: a first contact that arrived while locked, whose sender is not proven yet.
+                val peer = effect.peer
+                if (peer == null) {
+                    notices.firstContact()
+                } else {
+                    notices.message(_state.value.contacts.firstOrNull { it.id == peer }?.username ?: peer.take(8))
+                }
+            }
+            is Effect.ActionDone -> resume(effect.action, null)
+            is Effect.ActionFailed -> resume(effect.action, AppError.of(effect.action, effect.status, effect.code))
+            is Effect.AccountDeleted -> onAccountDeleted?.invoke()
+            else -> Unit
+        }
+    }
+
+    private fun received(): Set<String> = _state.value.contacts.filter { it.kind == Contact.Kind.INVITE_RECEIVED }.map { it.id }.toSet()
+
+    private fun reloadContacts() {
+        val unlocked = _state.value.unlocked
+        val friends =
+            reads.friends().map { f ->
+                if (lastMessages[f.id] == null && unlocked) {
+                    runCatching { reads.history(f.id, 1u).lastOrNull() }.getOrNull()?.let { lastMessages[f.id] = it }
+                }
+                Contact.of(f, lastMessages[f.id])
+            }
+        val known = friends.map { it.id }.toSet()
+        val received = reads.invites().map(Contact::of).filterNot { it.id in known }
+        val sent = reads.sentInvites().map(Contact::of)
+        // A request that arrives while the app runs is announced; those there at launch are not.
+        knownInvites?.let { before ->
+            received.filterNot { it.id in before }.forEach { notices.invite(it.username) }
+            knownInvites = received.map { it.id }.toSet()
+        }
+        _state.update { it.copy(contacts = friends + received + sent) }
+    }
+
+    private fun loadConversation(peer: String) {
+        if (peer.isEmpty()) return
+        val page = runCatching { reads.history(peer, 500u) }.getOrNull()
+        _state.update { s ->
+            if (page == null) {
+                if (s.conversations.containsKey(peer)) s else s.copy(conversations = s.conversations + (peer to emptyList()))
+            } else {
+                s.copy(conversations = s.conversations + (peer to page))
+            }
+        }
+        page?.lastOrNull()?.let { lastMessages[peer] = it }
+    }
+
+    /** A friend accepted here is greeted once their key is pinned, if the conversation is empty. */
+    private fun greetNewFriends() {
+        for (peer in toGreet.toList()) {
+            val c = _state.value.contacts.firstOrNull { it.id == peer && it.kind == Contact.Kind.FRIEND } ?: continue
+            if (!c.hasKey || c.readOnly) continue
+            toGreet -= peer
+            if (c.lastMessage != null || !_state.value.unlocked) continue
+            val me = username ?: "someone"
+            scope.launch { runCatching { send("hello @${c.username}, i'm @$me.", peer) } }
+        }
+    }
+
+    // Waiting for the server
+
+    private suspend fun run(command: Command) {
+        try {
+            commands.run(command)
+        } catch (e: CoreException) {
+            throw AppError.of(e)
+        }
+    }
+
+    private suspend fun perform(
+        action: Action,
+        command: Command,
+    ) {
+        val answer = waiter(action)
+        try {
+            commands.run(command)
+        } catch (e: CoreException) {
+            drop(action, answer)
+            throw AppError.of(e)
+        }
+        await(action, answer)
+    }
+
+    private fun waiter(action: Action): CompletableDeferred<Unit> =
+        CompletableDeferred<Unit>().also { synchronized(lock) { waiters.getOrPut(action) { ArrayDeque() }.addLast(it) } }
+
+    private suspend fun await(
+        action: Action,
+        answer: CompletableDeferred<Unit>,
+    ) {
+        if (withTimeoutOrNull(answerTimeoutMs) { answer.await() } == null) {
+            drop(action, answer)
+            throw AppError.noAnswer
+        }
+    }
+
+    private fun drop(
+        action: Action,
+        answer: CompletableDeferred<Unit>,
+    ) = synchronized(lock) { waiters[action]?.remove(answer) }
+
+    private fun resume(
+        action: Action,
+        error: AppError?,
+    ) {
+        val waiter = waiters[action]?.removeFirstOrNull() ?: return
+        if (error == null) waiter.complete(Unit) else waiter.completeExceptionally(error)
+    }
+
+    override fun close() = scope.cancel()
+}
