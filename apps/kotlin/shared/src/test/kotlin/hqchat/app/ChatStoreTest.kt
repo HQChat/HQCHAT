@@ -197,6 +197,20 @@ class ChatStoreTest {
         }
 
     @Test
+    fun anUnlockTheCoreRefusesSaysWhyAndASuccessClearsIt() =
+        runBlocking {
+            val s = store()
+            shell.fail = CoreException.Vault("the device key was invalidated: the screen lock or the biometrics changed")
+            assertFalse(s.unlock())
+            val why = s.state.value.unlockFailed
+            assertTrue(why != null && "invalidated" in why, why)
+            assertFalse(s.state.value.unlockDeclined, "the user said yes; the key said no")
+            shell.fail = null
+            assertTrue(s.unlock())
+            assertNull(s.state.value.unlockFailed)
+        }
+
+    @Test
     fun anAcceptedUnlockOpensTheCoreAndReloads() =
         runBlocking {
             val s = store()

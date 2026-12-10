@@ -111,6 +111,8 @@ data class ChatState(
     val unlocked: Boolean = false,
     /** The user declined the unlock; screens offer to ask again. */
     val unlockDeclined: Boolean = false,
+    /** The user said yes but the core could not open its keys (an invalidated key, a refused Keystore): why. */
+    val unlockFailed: String? = null,
     /** Messages of the conversations opened so far, oldest first, by peer. */
     val conversations: Map<String, List<Message>> = emptyMap(),
     val myId: String? = null,
@@ -183,9 +185,10 @@ class ChatStore(
             onLegacyIdentity?.invoke()
             return false
         } catch (e: CoreException) {
+            _state.update { it.copy(unlockDeclined = false, unlockFailed = AppError.of(e).message) }
             return false
         }
-        _state.update { it.copy(unlocked = true, unlockDeclined = false, myId = reads.myId()) }
+        _state.update { it.copy(unlocked = true, unlockDeclined = false, unlockFailed = null, myId = reads.myId()) }
         synchronized(lock) {
             reloadContacts()
             _state.value.conversations.keys.forEach(::loadConversation)
