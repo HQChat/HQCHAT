@@ -17,7 +17,11 @@ kotlin {
 
 dependencies {
     api("hqchat:hqchatcore")
+    api(libs.coroutines.core)
+    api(libs.okhttp)
     testImplementation(libs.kotlin.test.junit)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.okhttp.tls)
 }
 
 tasks.test {
