@@ -19,7 +19,7 @@ final class SecureEnclaveVault: KeyVault, @unchecked Sendable {
 
     func create() throws -> Tier {
         guard MessageKeyStore.devicePublicKey(for: profileID) != nil else {
-            throw VaultError.Unavailable(message: "the Secure Enclave key could not be created")
+            throw VaultError.Unavailable(reason: "the Secure Enclave key could not be created")
         }
         return tier()
     }
@@ -37,7 +37,7 @@ final class SecureEnclaveVault: KeyVault, @unchecked Sendable {
         } catch MessageKeyStore.AgreementError.missing {
             throw VaultError.Missing
         } catch {
-            throw VaultError.Unavailable(message: "the Secure Enclave refused the agreement: \(error)")
+            throw VaultError.Unavailable(reason: "the Secure Enclave refused the agreement: \(error)")
         }
     }
 
@@ -47,7 +47,7 @@ final class SecureEnclaveVault: KeyVault, @unchecked Sendable {
         do {
             return try MessageKeyStore.stateSecret(for: profileID)
         } catch {
-            throw VaultError.Unavailable(message: "the Keychain refused the state secret: \(error)")
+            throw VaultError.Unavailable(reason: "the Keychain refused the state secret: \(error)")
         }
     }
 
