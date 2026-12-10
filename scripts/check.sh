@@ -146,6 +146,7 @@ android() {
   run "core for android" "$root/core/hqchat-ffi/build-android.sh"
   run "kotlin bindings committed" git -C "$root" diff --exit-code -- core/kotlin/hqchatcore/src/main/kotlin
   run "kotlin core" gradle -p "$root/core/kotlin" --console=plain :hqchatcore:test :hqchatcore-android:assembleRelease
+  run "android app" gradle -p "$root/apps/kotlin" --console=plain :shared:test :android:assembleDebug :android:lintDebug
   finish
 }
 
@@ -155,6 +156,7 @@ android_device() {
   run "adb device" adb get-state
   run "hqc known answers" "$root/core/hqchat-ffi/test-android.sh"
   run "kotlin core on device" gradle -p "$root/core/kotlin" --console=plain :hqchatcore-android:connectedCheck
+  run "android app on device" gradle -p "$root/apps/kotlin" --console=plain :android:connectedDebugAndroidTest
   finish
 }
 
