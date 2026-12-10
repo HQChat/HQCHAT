@@ -32,7 +32,7 @@ is in [core-wiring.md](core-wiring.md).
 flowchart TB
     subgraph shells["Shells: UI, platform I/O, the vault; no protocol"]
         APL["Swift · iOS, macOS<br/>Secure Enclave · APNs"]
-        AND["Kotlin · Android<br/>StrongBox / TEE · FCM, UnifiedPush"]
+        AND["Kotlin · Android<br/>StrongBox / TEE · FCM"]
         DSK["Kotlin · Linux, Windows<br/>TPM 2.0 · desktop notifications"]
     end
     subgraph core["core/ (Rust)"]
@@ -268,7 +268,7 @@ main                       releases only
 | Area | Feature branches, in order |
 |---|---|
 | `lib` | **Done, in `lib/main`:** `lib/hqc-sys` → `lib/api-surface` → `lib/protocol-identity-topics` → `lib/protocol-aead-envelope` → `lib/protocol-handshake` → `lib/protocol-ratchet` → `lib/protocol-mqtt-proof` → `lib/protocol-noise` → `lib/protocol-mqtt-codec` → `lib/engine-at-rest` → `lib/engine-auth` → `lib/engine-prekeys-friends` → `lib/engine-mqtt-session` → `lib/engine-conversations` → `lib/node-binding` → `lib/ffi-binding` → `lib/hostile-input` → `lib/ci-core`. **Later:** `lib/vault-desktop` (phase 6), `lib/fuzz-differential` (cargo-fuzz needs a nightly toolchain the dev shell does not pin) |
-| `server` | **Done, in `server/main`:** `server/core-node-package` → `server/differential-rust-ts` → `server/napi-protocol` → `server/napi-gateway` → `server/engine-client` (bot, scenarios) → `server/remove-ts-protocol` → `server/push-inbox-wake` → `server/docs-phase2`. **Later:** `server/push-fcm-unifiedpush` (phase 4) |
+| `server` | **Done, in `server/main`:** `server/core-node-package` → `server/differential-rust-ts` → `server/napi-protocol` → `server/napi-gateway` → `server/engine-client` (bot, scenarios) → `server/remove-ts-protocol` → `server/push-inbox-wake` → `server/docs-phase2` → `server/push-fcm` (phase 4, into `dev`). **Later:** UnifiedPush, after the first Android release |
 | `bot` | **In `bot/main`:** `bot/secret-hygiene` → `bot/package` (`services/bot` and `services/common`, out of the server) → `bot/haiku` (opt-in AI replies) |
 | `apple` | **Done, merged:** `apple/core-xcframework` → `apple/effect-loop` → `apple/enclave-vault` → `apple/importer` → `apple/views-on-engine` → `apple/remove-swift-protocol` |
 | `android` | `android/scaffold` → `android/effect-loop` → `android/keystore-vault` → `android/push` → `android/ui` → `android/release` |
@@ -284,8 +284,8 @@ Each phase ships on its own and leaves every existing client working.
 | 1b | **Engine and bindings (built).** `hqchat-engine`, `hqchat-node`, `hqchat-ffi`; `scripts/check.sh core` in CI | `lib/engine-*`, `lib/*-binding`, `lib/ci-core` | two engines converse through a fake server and broker; Node and Swift run the bindings; the bot on staging comes with phase 2 |
 | 2 | **Server on the core (built, on `main`).** The napi binding replaces `src/protocol` and koffi in the server, gateway and bot; the bot imports its TS state into the core on its first start, keeping its seed-derived id and its sessions | `server/*` (done list above) | unit, integration and scenario layers green (done, locally and with the Swift live check); deployed to staging, then production |
 | 3 | **Apple on the core (built, on `main`; iOS 3.1.1 approved, release pending).** No flag: every earlier version is a Swift build and 3.1.1 runs on the core, with the Swift protocol, MQTT and session files deleted. On first launch the importer moves identity, prekeys, sessions, history (with read state) and blocked or vanished friends; it lives in `Migration/` and goes a few weeks later ([core-wiring.md](core-wiring.md#the-switch-phase-3)) | `apple/*` | an App Store update with no visible change |
-| 4 | **Server for new platforms.** Push bridge gains FCM and UnifiedPush; push tokens carry a platform | `server/push-fcm-unifiedpush` | scenarios cover each provider with a fake |
-| 5 | **Android.** Kotlin shell, Android target; Keystore vault; FCM + UnifiedPush + foreground-service fallback; `allowBackup=false`, `FLAG_SECURE` | `android/*` | Play internal testing; interop with iOS and the bot |
+| 4 | **Server for new platforms (built).** Push bridge gains FCM (`fcm.ts`); `push-send.ts` routes each wake by the platform the token was registered with. UnifiedPush is deferred: Android v1 ships on Google Play with FCM | `server/push-fcm` | unit tests drive each sender against a scripted provider (`fcm-send.test.ts`, `apns-send.test.ts`) and the router with fakes (`push-send.test.ts`); the Android route and migration in integration |
+| 5 | **Android.** Kotlin shell, Android target; Keystore vault; FCM + foreground-service fallback; `allowBackup=false`, `FLAG_SECURE` | `android/*` | Play internal testing; interop with iOS and the bot |
 | 6 | **Linux and Windows.** Desktop target of the same shell; `hqchat-vault-desktop` with TPM and fallback tiers | `lib/vault-desktop`, `desktop/*` | Flathub + Nix + AppImage; signed MSIX + winget |
 | 7 | **Release.** Export-compliance and ANSSI / BIS filings updated for the new platforms; Play listing, Data safety form; site download page | `dev` → `main` | stores approved |
 
@@ -298,7 +298,7 @@ Windows gets runner jobs for the vault and the MSIX; Apple stays on
 | Risk | Where | Mitigation |
 |---|---|---|
 | The Rust port behaves differently from the shipped Swift and TS | 1, 3 | the vectors are the contract; differential fuzzing against both before either is deleted |
-| Late messages on Android (Doze, OEM battery killers, FCM deprioritising silent pushes) | 5 | content-free visible notification on every push; UnifiedPush; foreground-service option; dontkillmyapp guidance in-app |
+| Late messages on Android (Doze, OEM battery killers, FCM deprioritising silent pushes) | 5 | content-free visible notification on every push; foreground-service option; UnifiedPush later; dontkillmyapp guidance in-app |
 | Ratchet state copied off the device by backup | 5, 6 | `allowBackup=false`; Store excluded from OneDrive / Windows backup paths; everything sealed regardless |
 | HQC on arm64 Android: build flags, 16 KB pages, constant time | 1, 5 | known-answer digests on device in CI; timing test on a real arm64 device |
 | HQC's large stack buffers on small thread stacks (512 KB on iOS secondary threads) | 1, 3, 5 | measured: about 205 KiB at peak with HQC v5.1 (`hqc_kem_decaps` → `hqc_pke_encrypt` → `vect_mul`), then the 256 KiB stack scrub after each call; under 512 KB, to confirm on device in phases 3 and 5 |
@@ -339,5 +339,7 @@ Windows gets runner jobs for the vault and the MSIX; Apple stays on
   (its Secure Enclave ECIES rows) is the importer's job
   (`apps/apple/HQChat/Migration/`), run once per profile on the first unlock
   after the update, then deleted a few weeks after that release.
-- The server accepts APNs tokens only; FCM and UnifiedPush registrations fail
-  until phase 4.
+- The server accepts APNs device tokens (`ios`, `macos`) and FCM registration
+  tokens (`android`, production only, kept as registered). FCM sends need
+  `FCM_SERVICE_ACCOUNT` (or `_FILE`), the Firebase service-account JSON;
+  without it the server boots and says no Android device will be woken.
