@@ -1,13 +1,15 @@
 import { logger } from "@hqchat/common/logger";
 import mqtt from "mqtt";
-import { ApnsService, keyProblem, type SendOutcome } from "./apns";
+import { keyProblem } from "./apns";
 import { apnsGaps, apnsIntended, apnsSummary } from "./apns-config";
 import { DB } from "./db/api";
+import { fcmGaps, fcmIntended, fcmSummary } from "./fcm-config";
+import { sendWake, type WakeOutcome } from "./push-send";
 
 /**
  * The push bridge: subscribes (as the internal superuser) to every presence
  * topic and, shared across replicas, every conversation topic and every
- * inbox, and sends a content-free APNs wake to each offline member of a
+ * inbox, and sends a content-free wake (APNs or FCM, push-send.ts) to each offline member of a
  * conversation and to the offline owner of an inbox (where a first message,
  * an `init`, arrives before the conversation topic is in use). The phone
  * shows that a message is waiting; opening it still needs the unlock. The
@@ -22,10 +24,10 @@ import { DB } from "./db/api";
 
 const SHARE_GROUP = process.env.PUSH_SHARE_GROUP || "pushbridge";
 
-/** What the bridge needs from the database and APNs, injectable for tests. */
+/** What the bridge needs from the database and the push services, injectable for tests. */
 export interface PushDeps {
   getTopicMembers: (convoId: string) => Promise<string[]>;
-  send: (id: string, title: string, body: string) => Promise<SendOutcome>;
+  send: (id: string, title: string, body: string) => Promise<WakeOutcome>;
 }
 
 /** How the bridge paces itself; injectable for tests. */
@@ -136,12 +138,13 @@ export function startPushBridge(opts: { brokerUrl: string; username: string; sec
   if (apnsGaps(process.env).length && apnsIntended(process.env)) {
     logger.error(`[push] ${apnsSummary(process.env)}; every wake will be dropped`);
   }
+  if (fcmGaps(process.env).length && fcmIntended(process.env)) logger.error(`[push] ${fcmSummary(process.env)}`);
 
   const presence = new Set<string>();
   const bridge = createPushBridge(
     {
       getTopicMembers: (convoId) => DB.getTopicMembers(convoId),
-      send: (id, title, body) => ApnsService.send(id, title, body),
+      send: (id, title, body) => sendWake(id, title, body),
     },
     presence,
   );
@@ -155,7 +158,9 @@ export function startPushBridge(opts: { brokerUrl: string; username: string; sec
     keepalive: 30,
   });
   client.on("connect", () => {
-    logger.startup(`[push] connected to EMQX at ${opts.brokerUrl}; ${apnsSummary(process.env)}`);
+    logger.startup(
+      `[push] connected to EMQX at ${opts.brokerUrl}; ${apnsSummary(process.env)}; ${fcmSummary(process.env)}`,
+    );
     for (const { topic, qos } of pushSubscriptions()) client.subscribe(topic, { qos });
   });
   client.on("error", (e) => logger.error(`[push] mqtt: ${e.message}`));
@@ -180,7 +185,7 @@ function sayOnce(key: string, message: string): void {
 }
 
 /** Logs a wake outcome; configuration problems once globally, device problems once per device. */
-function report(id: string, outcome: SendOutcome): void {
+function report(id: string, outcome: WakeOutcome): void {
   switch (outcome) {
     case "sent":
       logger.debug(`[push] woke ${short(id)}`);
@@ -193,6 +198,10 @@ function report(id: string, outcome: SendOutcome): void {
     case "no-topic-ios":
     case "no-topic-macos":
       sayOnce(outcome, `[push] waking nobody: ${outcome}. ${apnsSummary(process.env)}; see scripts/check-push.ts`);
+      return;
+    case "no-fcm-config":
+    case "bad-fcm-account":
+      sayOnce(outcome, `[push] waking no Android device: ${outcome}. ${fcmSummary(process.env)}`);
       return;
     case "rejected":
     case "error":
