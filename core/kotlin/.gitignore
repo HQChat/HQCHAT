@@ -1,0 +1,6 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# Written by core/hqchat-ffi/build-android.sh, never committed (as the xcframework).
+hqchatcore-android/src/main/jniLibs/

@@ -7,8 +7,11 @@
 #   scripts/check.sh scenarios        end-to-end user scenarios on a full local stack
 #   scripts/check.sh infra             Terraform policy tests and NixOS evaluation
 #   scripts/check.sh core              the Rust core: format, lints, tests, the Node addon
+#   scripts/check.sh android           the core for Android and the Kotlin builds, JVM tests
+#   scripts/check.sh android-device    the same on a running device or emulator
 #
-# Run inside `nix develop` so every tool is the pinned one.
+# Run inside `nix develop` so every tool is the pinned one; the two android
+# suites inside `nix develop .#android`.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -135,7 +138,27 @@ core() {
   finish
 }
 
-cmd="${1:?usage: scripts/check.sh lint|unit|integration|scenarios|infra|core}"
+# The core for Android (core/hqchat-ffi/build-android.sh: the .so for each ABI,
+# 16 KB pages, the Kotlin bindings, which must match the committed ones) and
+# the Kotlin builds with their JVM tests: the binding conformance tests
+# against the host core.
+android() {
+  run "core for android" "$root/core/hqchat-ffi/build-android.sh"
+  run "kotlin bindings committed" git -C "$root" diff --exit-code -- core/kotlin/hqchatcore/src/main/kotlin
+  run "kotlin core" gradle -p "$root/core/kotlin" --console=plain :hqchatcore:test :hqchatcore-android:assembleRelease
+  finish
+}
+
+# On the device or emulator `adb` sees: the HQC known answers built for its
+# ABI, and the binding conformance tests against the .so the app ships.
+android_device() {
+  run "adb device" adb get-state
+  run "hqc known answers" "$root/core/hqchat-ffi/test-android.sh"
+  run "kotlin core on device" gradle -p "$root/core/kotlin" --console=plain :hqchatcore-android:connectedCheck
+  finish
+}
+
+cmd="${1:?usage: scripts/check.sh lint|unit|integration|scenarios|infra|core|android|android-device}"
 shift
 case "$cmd" in
   lint) lint "$@" ;;
@@ -144,6 +167,8 @@ case "$cmd" in
   scenarios) scenarios ;;
   infra) infra ;;
   core) core ;;
+  android) android ;;
+  android-device) android_device ;;
   *)
     echo "unknown check: $cmd" >&2
     exit 2
