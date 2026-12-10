@@ -8,8 +8,6 @@
 
 package hqchat.app.android
 
-import android.app.KeyguardManager
-import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import hqchat.app.KeyProtection
@@ -37,63 +35,15 @@ class KeystoreVaultTest {
     private val keystore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private val vaults = mutableListOf<KeystoreVault>()
 
-    private fun shell(command: String): String =
-        instrumentation.uiAutomation.executeShellCommand(command).use { fd ->
-            java.io.FileInputStream(fd.fileDescriptor).readBytes().decodeToString()
-        }
-
     private fun vault(profile: String = "vault-test") = KeystoreVault(context, profile).also { vaults += it }
 
-    /** Turns the screen off and waits until Android counts the device as locked. */
-    private fun lockScreen() {
-        val keyguard = context.getSystemService(KeyguardManager::class.java)
-        shell("input keyevent ${KeyEvent.KEYCODE_SLEEP}")
-        repeat(100) {
-            if (keyguard.isDeviceLocked) return
-            Thread.sleep(100)
-        }
-        check(keyguard.isDeviceLocked) { "the device did not lock" }
-    }
-
-    /** Locks the screen, then unlocks it with the PIN: the user's authentication. */
-    private fun unlockWithPin() {
-        if (shell("locksettings get-disabled").trim() == "true" || !context.getSystemService(KeyguardManager::class.java).isDeviceSecure) {
-            shell("input keyevent ${KeyEvent.KEYCODE_WAKEUP}")
-            shell("wm dismiss-keyguard")
-            return
-        }
-        val keyguard = context.getSystemService(KeyguardManager::class.java)
-        lockScreen()
-        // The lock screen takes its time to come up and to take input: try a few times.
-        repeat(4) {
-            shell("input keyevent ${KeyEvent.KEYCODE_WAKEUP}")
-            Thread.sleep(500)
-            shell("wm dismiss-keyguard")
-            Thread.sleep(1200)
-            shell("input text $PIN")
-            shell("input keyevent ${KeyEvent.KEYCODE_ENTER}")
-            repeat(30) {
-                if (!keyguard.isDeviceLocked) return
-                Thread.sleep(100)
-            }
-        }
-        check(!keyguard.isDeviceLocked) { "the lock screen did not open" }
-    }
-
     @Before
-    fun setScreenLock() {
-        shell("locksettings set-pin $PIN")
-        // Locked as soon as the screen goes off, so the tests need not wait for the timeout.
-        shell("settings put secure lock_screen_lock_after_timeout 0")
-        unlockWithPin()
-    }
+    fun setScreenLock() = ScreenLock.set()
 
     @After
     fun clean() {
         vaults.forEach { it.destroy() }
-        // Leave the device as it was: awake, unlocked, no screen lock.
-        unlockWithPin()
-        shell("locksettings clear --old $PIN")
+        ScreenLock.clear()
     }
 
     @Test
@@ -120,7 +70,7 @@ class KeystoreVaultTest {
     fun anAgreementWithoutTheUserIsLocked() {
         val v = vault()
         v.create()
-        lockScreen()
+        ScreenLock.lock()
         assertFailsWith<VaultException.Locked> { v.agree(peerPublicKey()) }
         assertFailsWith<VaultException.Locked> { v.stateSecret() }
     }
@@ -161,11 +111,11 @@ class KeystoreVaultTest {
 
     @Test
     fun withoutAScreenLockNoKeyIsMade() {
-        shell("locksettings clear --old $PIN")
+        ScreenLock.shell("locksettings clear --old ${ScreenLock.PIN}")
         val refused = assertFailsWith<VaultException.Unavailable> { vault().create() }
         assertTrue(refused.reason.contains("screen lock"), refused.reason)
-        shell("locksettings set-pin $PIN")
-        unlockWithPin()
+        ScreenLock.shell("locksettings set-pin ${ScreenLock.PIN}")
+        ScreenLock.unlockWithPin()
     }
 
     @Test
@@ -188,9 +138,9 @@ class KeystoreVaultTest {
                 assertEquals(listOf<Effect>(Effect.TierChanged(v.tier())), engine.createIdentity())
             }
             Engine(config, vault(profile), hqchat.app.FileStore(root)).use { restarted ->
-                lockScreen()
+                ScreenLock.lock()
                 assertFailsWith<CoreException.Locked> { restarted.unlock(0) }
-                unlockWithPin()
+                ScreenLock.unlockWithPin()
                 assertEquals(listOf<Effect>(Effect.FriendsChanged), restarted.unlock(0))
             }
         } finally {
@@ -207,7 +157,4 @@ class KeystoreVaultTest {
         return KeystoreVault.uncompressed(pair.public as java.security.interfaces.ECPublicKey)
     }
 
-    private companion object {
-        const val PIN = "1357"
-    }
 }
