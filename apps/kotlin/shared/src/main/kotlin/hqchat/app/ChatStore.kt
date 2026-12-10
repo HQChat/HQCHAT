@@ -131,7 +131,7 @@ class ChatStore(
     private val askToUnlock: suspend (UnlockReason) -> Boolean,
     private val notices: Notices,
     private val answerTimeoutMs: Long = 30_000,
-) : AutoCloseable {
+) : Chat, AutoCloseable {
     /** One engine command, by name (the log, tests) and body. */
     class Command(val name: String, val body: (Engine, Long) -> List<Effect>)
 
@@ -150,7 +150,7 @@ class ChatStore(
     }
 
     private val _state = MutableStateFlow(ChatState(myId = runCatching { reads.myId() }.getOrNull()))
-    val state: StateFlow<ChatState> = _state.asStateFlow()
+    override val state: StateFlow<ChatState> = _state.asStateFlow()
 
     /** The profile's username, for the greeting a new friend gets. */
     @Volatile var username: String? = null
@@ -171,7 +171,7 @@ class ChatStore(
     // Unlocking
 
     /** Asks the user, then opens the core's keys; false if declined or it failed. */
-    suspend fun unlock(reason: UnlockReason = UnlockReason.READ): Boolean {
+    override suspend fun unlock(reason: UnlockReason): Boolean {
         if (_state.value.unlocked) return true
         if (!askToUnlock(reason)) {
             _state.update { it.copy(unlockDeclined = true) }
@@ -217,13 +217,13 @@ class ChatStore(
     // Reads
 
     /** Loads (or reloads) a conversation; it follows new messages from then on. */
-    fun open(peer: String) = synchronized(lock) { loadConversation(peer) }
+    override fun open(peer: String) = synchronized(lock) { loadConversation(peer) }
 
-    fun safetyNumber(peer: String): String? = reads.fingerprint(peer)
+    override fun safetyNumber(peer: String): String? = reads.fingerprint(peer)
 
     // Actions
 
-    suspend fun send(
+    override suspend fun send(
         text: String,
         peer: String,
     ) {
@@ -231,19 +231,21 @@ class ChatStore(
         run(Command("sendText") { e, now -> e.sendText(peer, text, now) })
     }
 
-    suspend fun retry(msgId: String) = runCatching { commands.run(Command("retry") { e, now -> e.retry(msgId, now) }) }
+    override suspend fun retry(msgId: String) {
+        runCatching { commands.run(Command("retry") { e, now -> e.retry(msgId, now) }) }
+    }
 
-    suspend fun invite(username: String) = perform(Action.INVITE, Command("invite") { e, _ -> e.invite(username) })
+    override suspend fun invite(username: String) = perform(Action.INVITE, Command("invite") { e, _ -> e.invite(username) })
 
-    suspend fun accept(peer: String) {
+    override suspend fun accept(peer: String) {
         synchronized(lock) { toGreet += peer }
         perform(Action.ACCEPT, Command("accept") { e, _ -> e.accept(peer) })
     }
 
     /** Withdraws a request sent, or declines one received. */
-    suspend fun cancel(contact: Contact) = perform(Action.CANCEL, Command("cancel") { e, _ -> e.cancel(contact.id) })
+    override suspend fun cancel(contact: Contact) = perform(Action.CANCEL, Command("cancel") { e, _ -> e.cancel(contact.id) })
 
-    suspend fun remove(contact: Contact) {
+    override suspend fun remove(contact: Contact) {
         if (contact.vanished) {
             run(Command("forget") { e, _ -> e.forget(contact.id) })
         } else {
@@ -255,11 +257,11 @@ class ChatStore(
         }
     }
 
-    suspend fun block(peer: String) = perform(Action.BLOCK, Command("block") { e, _ -> e.block(peer) })
+    override suspend fun block(peer: String) = perform(Action.BLOCK, Command("block") { e, _ -> e.block(peer) })
 
-    suspend fun unblock(peer: String) = perform(Action.UNBLOCK, Command("unblock") { e, _ -> e.unblock(peer) })
+    override suspend fun unblock(peer: String) = perform(Action.UNBLOCK, Command("unblock") { e, _ -> e.unblock(peer) })
 
-    suspend fun report(
+    override suspend fun report(
         peer: String,
         category: String,
         note: String?,
@@ -283,13 +285,13 @@ class ChatStore(
 
     suspend fun registerPush(token: PushToken) = runCatching { commands.run(Command("registerPush") { e, _ -> e.registerPush(token) }) }
 
-    suspend fun markRead(peer: String) {
+    override suspend fun markRead(peer: String) {
         val unread = _state.value.contacts.any { it.id == peer && it.unread > 0u }
         if (!_state.value.unlocked || !unread) return
         runCatching { commands.run(Command("markRead") { e, _ -> e.markRead(peer) }) }
     }
 
-    suspend fun setVerified(
+    override suspend fun setVerified(
         peer: String,
         verified: Boolean,
     ) = run(Command("setVerified") { e, _ -> e.setVerified(peer, verified) })
