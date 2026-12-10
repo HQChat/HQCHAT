@@ -35,6 +35,20 @@ class Notifier(private val context: Context) {
         manager.notify(notice.tag, WAKE_ID, notification)
     }
 
+    /** A message from a friend, while the app is not in front: their name, never the text. */
+    fun showMessage(from: String) = show(context.getString(R.string.notice_message_title), context.getString(R.string.notice_message_from, from), "message:$from")
+
+    /** A first contact whose sender is not proven yet: it names no one. */
+    fun showFirstContact() = show(context.getString(R.string.notice_message_title), context.getString(R.string.notice_first_contact), "first-contact")
+
+    fun showInvite(from: String) = show(context.getString(R.string.notice_invite_title), context.getString(R.string.notice_invite_from, from), "invite:$from")
+
+    private fun show(
+        title: String,
+        text: String,
+        tag: String,
+    ) = showWake(Push.Notice(title, text, tag))
+
     companion object {
         const val MESSAGES = "messages"
         const val CONNECTION = "connection"

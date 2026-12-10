@@ -1,6 +1,10 @@
 package hqchat.app.android
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import java.lang.ref.WeakReference
 import hqchat.app.Push
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -16,8 +20,45 @@ class HQChatApp : Application() {
     @Volatile var lastToken: String? = null
         private set
 
+    private var started = WeakReference<ComponentActivity>(null)
+
+    /** The activity on screen, for the unlock prompt; null in the background. */
+    fun currentActivity(): ComponentActivity? = started.get()
+
+    val inForeground: Boolean get() = started.get() != null
+
+    /** The app above the screens, made on first use (after the core check). */
+    val model: AppModel by lazy { AppModel(this) }
+
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(
+            object : ActivityLifecycleCallbacks {
+                override fun onActivityStarted(activity: Activity) {
+                    if (activity is ComponentActivity) started = WeakReference(activity)
+                }
+
+                override fun onActivityStopped(activity: Activity) {
+                    if (started.get() === activity) started = WeakReference(null)
+                }
+
+                override fun onActivityCreated(
+                    activity: Activity,
+                    state: Bundle?,
+                ) = Unit
+
+                override fun onActivityResumed(activity: Activity) = Unit
+
+                override fun onActivityPaused(activity: Activity) = Unit
+
+                override fun onActivitySaveInstanceState(
+                    activity: Activity,
+                    state: Bundle,
+                ) = Unit
+
+                override fun onActivityDestroyed(activity: Activity) = Unit
+            },
+        )
         Notifier.createChannels(this)
         Fcm.start(this)?.token?.addOnSuccessListener { pushToken(it) }
     }

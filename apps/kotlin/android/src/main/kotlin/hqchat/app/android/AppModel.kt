@@ -1,0 +1,229 @@
+package hqchat.app.android
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.SharedPreferences
+import hqchat.app.AppError
+import hqchat.app.ChatStore
+import hqchat.app.Deployment
+import hqchat.app.Profile
+import hqchat.app.Profiles
+import hqchat.app.android.ui.Account
+import hqchat.app.android.ui.AccountActions
+import hqchat.core.Action
+import hqchat.core.ConnState
+import hqchat.core.Effect
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * The app above the screens: which profile is open, making one, deleting the
+ * account, erasing the device, and the settings that are the app's rather
+ * than the profile's. One per process, so a session outlives its activity
+ * (a push wake, the keep-connected service).
+ */
+class AppModel(
+    private val app: HQChatApp,
+    private val serverUrl: String = Deployment.SERVER_URL,
+    prefsName: String = "profiles",
+) : AccountActions {
+    sealed interface Phase {
+        data object Onboarding : Phase
+
+        data class Ready(val session: Session) : Phase
+
+        data class Failed(val message: String) : Phase
+    }
+
+    private val prefs = app.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    private val settings = app.getSharedPreferences("$prefsName.settings", Context.MODE_PRIVATE)
+    val profiles = Profiles(Prefs(prefs))
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _phase = MutableStateFlow<Phase>(Phase.Onboarding)
+    val phase: StateFlow<Phase> = _phase.asStateFlow()
+    private val _account = MutableStateFlow(Account(null, "", softwareOnly = false, keepConnected = settings.getBoolean(KEEP_CONNECTED, false)))
+    val account: StateFlow<Account> = _account.asStateFlow()
+
+    /** The server refused this build (426): the app asks for an update. */
+    private val _updateRequired = MutableStateFlow(false)
+    val updateRequired: StateFlow<Boolean> = _updateRequired.asStateFlow()
+
+    private val session: Session? get() = (_phase.value as? Phase.Ready)?.session
+
+    @Volatile private var claiming = false
+
+    private val notices =
+        object : ChatStore.Notices {
+            private val notifier = Notifier(app)
+
+            // In front, the screens show it; a notification is for when the app is not.
+            override fun message(from: String) {
+                if (!app.inForeground) notifier.showMessage(from)
+            }
+
+            override fun firstContact() {
+                if (!app.inForeground) notifier.showFirstContact()
+            }
+
+            override fun invite(from: String) {
+                if (!app.inForeground) notifier.showInvite(from)
+            }
+        }
+
+    init {
+        profiles.current()?.let(::open)
+    }
+
+    /** Makes a profile and its identity, then opens it. Nothing is left behind if it fails. */
+    suspend fun create(username: String) {
+        val profile = profiles.create(username)
+        val s =
+            try {
+                Session(app, profile, serverUrl, notices).also { it.store.createIdentity() }
+            } catch (e: Exception) {
+                wipe(profile)
+                profiles.remove(profile.id)
+                throw e as? AppError ?: AppError(AppError.Kind.OTHER, "The profile couldn't be made: ${e.message}")
+            }
+        val made = profile.copy(clientId = s.store.state.value.myId)
+        profiles.update(made)
+        ready(s)
+    }
+
+    private fun open(profile: Profile) {
+        try {
+            ready(Session(app, profile, serverUrl, notices))
+        } catch (e: Exception) {
+            _phase.value = Phase.Failed("This profile couldn't be opened: ${e.message}")
+        }
+    }
+
+    private fun ready(s: Session) {
+        s.onEffect = { effect -> scope.launch { onEffect(s, effect) } }
+        s.store.onAccountDeleted = { scope.launch { forget(s.profile.id) } }
+        _phase.value = Phase.Ready(s)
+        refreshAccount()
+        s.start()
+    }
+
+    private suspend fun onEffect(
+        s: Session,
+        effect: Effect,
+    ) {
+        when {
+            effect is Effect.Connection && effect.state == ConnState.CONNECTED -> claimUsername(s)
+            effect is Effect.ActionFailed && effect.action == Action.SIGN_IN && effect.status.toInt() == 426 -> _updateRequired.value = true
+        }
+    }
+
+    /** The username asked for at onboarding, claimed at the first sign-in; a taken one is reported once. */
+    private suspend fun claimUsername(s: Session) {
+        val profile = profiles.all().firstOrNull { it.id == s.profile.id } ?: return
+        val desired = profile.desiredUsername ?: return
+        if (claiming) return
+        claiming = true
+        try {
+            s.store.setUsername(desired)
+            profiles.update(profile.copy(username = desired, desiredUsername = null))
+        } catch (e: AppError) {
+            // Anything but a taken name is transient: tried again at the next sign-in.
+            if (e.isUsernameTaken) {
+                profiles.update(profile.copy(desiredUsername = null))
+                _account.update { it.copy(usernameRejected = desired) }
+            }
+        } finally {
+            claiming = false
+            refreshAccount()
+        }
+    }
+
+    private fun refreshAccount() {
+        val s = session ?: return
+        val profile = profiles.all().firstOrNull { it.id == s.profile.id }
+        val (protection, softwareOnly) = s.protection()
+        _account.update { it.copy(username = profile?.username, protection = protection, softwareOnly = softwareOnly) }
+    }
+
+    fun foreground() {
+        session?.foreground()
+        if (settings.getBoolean(KEEP_CONNECTED, false)) KeepConnected.start(app)
+    }
+
+    fun background() {
+        session?.background()
+    }
+
+    override fun setKeepConnected(on: Boolean) {
+        settings.edit().putBoolean(KEEP_CONNECTED, on).apply()
+        if (on) KeepConnected.start(app) else KeepConnected.stop(app)
+        _account.update { it.copy(keepConnected = on) }
+    }
+
+    override suspend fun deleteAccount() {
+        val s = session ?: return
+        s.store.deleteAccount()
+        forget(s.profile.id)
+    }
+
+    override fun resetAllData() {
+        close()
+        profiles.all().forEach(::wipe)
+        prefs.edit().clear().apply()
+        settings.edit().clear().apply()
+        KeepConnected.stop(app)
+        _account.value = Account(null, "", softwareOnly = false, keepConnected = false)
+        _phase.value = Phase.Onboarding
+    }
+
+    override fun lock() {
+        val s = session ?: return
+        scope.launch { s.store.lock() }
+    }
+
+    /** The account is gone (deleted here, or the server says so): the profile goes, and the next one opens. */
+    private fun forget(profileId: String) {
+        val s = session?.takeIf { it.profile.id == profileId }
+        val profile = profiles.all().firstOrNull { it.id == profileId } ?: return
+        s?.close()
+        wipe(profile)
+        profiles.remove(profileId)
+        _phase.value = Phase.Onboarding
+        profiles.current()?.let(::open)
+    }
+
+    /** A profile's keys and files on this phone. */
+    private fun wipe(profile: Profile) {
+        runCatching { KeystoreVault(app, profile.id).destroy() }
+        runCatching { AppPaths.profile(app, profile.id).toFile().deleteRecursively() }
+    }
+
+    /** Closes the open session; the profiles stay. */
+    fun close() {
+        session?.close()
+        _phase.value = Phase.Onboarding
+    }
+
+    private class Prefs(private val prefs: SharedPreferences) : Profiles.Storage {
+        override fun read(key: String): String? = prefs.getString(key, null)
+
+        @SuppressLint("ApplySharedPref")
+        override fun write(
+            key: String,
+            value: String?,
+        ) {
+            // Committed, not applied: a profile made is on disk before its keys are used.
+            prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.commit()
+        }
+    }
+
+    private companion object {
+        const val KEEP_CONNECTED = "keep_connected"
+    }
+}
