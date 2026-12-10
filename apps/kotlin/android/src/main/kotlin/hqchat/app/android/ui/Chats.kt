@@ -2,6 +2,7 @@ package hqchat.app.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -134,6 +136,8 @@ fun ConversationScreen(
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var reporting by remember { mutableStateOf(false) }
+    // A message of theirs, long-pressed: reported with its text.
+    var reportingMsg by remember { mutableStateOf<String?>(null) }
     var blocking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val name = contact?.username ?: peer.take(8)
@@ -172,6 +176,7 @@ fun ConversationScreen(
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Unlock to read your messages.", style = MaterialTheme.typography.bodyLarge)
             if (state.unlockDeclined) Text("You declined the unlock.", color = MaterialTheme.colorScheme.outline)
+            state.unlockFailed?.let { Text(it, Modifier.padding(top = 8.dp).testTag("unlock-failed"), color = MaterialTheme.colorScheme.error) }
             Button(onClick = { scope.launch { chat.unlock() } }, Modifier.padding(top = 12.dp)) { Text("unlock") }
         }
         return
@@ -181,7 +186,9 @@ fun ConversationScreen(
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) list.animateScrollToItem(messages.size - 1) }
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
-            items(messages, key = { it.msgId }) { m -> Bubble(m, retry = { scope.launch { chat.retry(m.msgId) } }) }
+            items(messages, key = { it.msgId }) { m ->
+                Bubble(m, retry = { scope.launch { chat.retry(m.msgId) } }, report = if (m.outgoing) null else ({ reportingMsg = m.msgId }))
+            }
         }
         ErrorText(error)
         when {
@@ -200,9 +207,16 @@ fun ConversationScreen(
         }
     }
 
-    if (reporting) ReportDialog(name, onDismiss = { reporting = false }) { category, note, alsoBlock ->
-        reporting = false
-        scope.launch { runCatching { chat.report(peer, category, note, null, alsoBlock) }.onFailure { error = it.message } }
+    if (reporting || reportingMsg != null) {
+        val msgId = reportingMsg
+        val close = {
+            reporting = false
+            reportingMsg = null
+        }
+        ReportDialog(name, uploadsText = msgId != null, onDismiss = close) { category, note, alsoBlock ->
+            close()
+            scope.launch { runCatching { chat.report(peer, category, note, msgId, alsoBlock) }.onFailure { error = it.message } }
+        }
     }
     if (blocking) {
         Confirm(
@@ -222,6 +236,8 @@ fun ConversationScreen(
 private fun Bubble(
     m: Message,
     retry: () -> Unit,
+    /** Theirs only: a long press reports it. */
+    report: (() -> Unit)?,
 ) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = if (m.outgoing) Arrangement.End else Arrangement.Start) {
         Column(horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
@@ -229,6 +245,7 @@ private fun Bubble(
                 m.text,
                 Modifier
                     .widthIn(max = 300.dp)
+                    .then(if (report != null) Modifier.pointerInput(m.msgId) { detectTapGestures(onLongPress = { report() }) } else Modifier)
                     .background(
                         if (m.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                         RoundedCornerShape(14.dp),

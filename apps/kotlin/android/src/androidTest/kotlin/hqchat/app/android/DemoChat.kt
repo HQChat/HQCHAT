@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 class DemoChat(unlocked: Boolean = true, private val unlockAccepted: Boolean = true) : Chat {
-    data class Report(val peer: String, val category: String, val note: String?, val block: Boolean)
+    data class Report(val peer: String, val category: String, val note: String?, val block: Boolean, val msgId: String? = null)
 
     val reports = mutableListOf<Report>()
     val sent = mutableListOf<Pair<String, String>>()
@@ -115,7 +115,7 @@ class DemoChat(unlocked: Boolean = true, private val unlockAccepted: Boolean = t
         msgId: String?,
         block: Boolean,
     ) {
-        reports += Report(peer, category, note, block)
+        reports += Report(peer, category, note, block, msgId)
         if (block) block(peer)
     }
 

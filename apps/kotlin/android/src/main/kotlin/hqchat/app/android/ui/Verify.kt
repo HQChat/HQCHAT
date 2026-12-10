@@ -73,6 +73,8 @@ private val CATEGORIES = listOf("spam", "harassment", "impersonation", "illegal 
 @Composable
 fun ReportDialog(
     name: String,
+    /** A message is reported: its text goes with the report. */
+    uploadsText: Boolean,
     onDismiss: () -> Unit,
     onSend: (category: String, note: String?, block: Boolean) -> Unit,
 ) {
@@ -81,10 +83,17 @@ fun ReportDialog(
     var block by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Report $name") },
+        title = { Text(if (uploadsText) "Report this message" else "Report $name") },
         text = {
             Column {
-                Text("The report goes to HQChat's moderators with $name's username. Your messages stay encrypted.")
+                if (uploadsText) {
+                    Text(
+                        "This message's text is sent to HQChat's moderators with your report, and can't be taken back. Your other messages stay encrypted.",
+                        Modifier.testTag("report-uploads-text"),
+                    )
+                } else {
+                    Text("The report goes to HQChat's moderators with $name's username. Your messages stay encrypted.")
+                }
                 for (c in CATEGORIES) {
                     Row(Modifier.fillMaxWidth().selectable(selected = c == category, onClick = { category = c }), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = c == category, onClick = null)

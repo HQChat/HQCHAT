@@ -12,7 +12,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import hqchat.app.Contact
 import hqchat.app.android.ui.Account
@@ -179,6 +181,29 @@ class ChatScreensTest {
         assertEquals(DemoChat.Report(DemoChat.SARAH, "spam", null, true), chat.reports.single())
         assertTrue(chat.state.value.contacts.first { it.id == DemoChat.SARAH }.blocked)
         rule.onNodeWithText("blocked").assertIsDisplayed()
+    }
+
+    @Test
+    fun aMessageTheyFiledIsReportedByLongPressSayingItsTextIsUploaded() {
+        val chat = launch()
+        rule.onNodeWithText("sarah_k").performClick()
+        rule.onNodeWithText("Standing by 👍").performTouchInput { longClick() }
+        rule.onNodeWithTag("report-uploads-text").assertIsDisplayed()
+        rule.onNodeWithText("harassment").performClick()
+        rule.onNodeWithText("send report").performClick()
+        rule.waitUntil { chat.reports.isNotEmpty() }
+        val report = chat.reports.single()
+        assertEquals("harassment", report.category)
+        val reported = chat.state.value.conversations.getValue(DemoChat.SARAH).last()
+        assertEquals(reported.msgId, report.msgId)
+    }
+
+    @Test
+    fun aMessageISentCannotBeReported() {
+        launch()
+        rule.onNodeWithText("sarah_k").performClick()
+        rule.onNodeWithText("On my way").performTouchInput { longClick() }
+        rule.onNodeWithText("send report").assertDoesNotExist()
     }
 
     @Test
