@@ -4,7 +4,12 @@
 hqn/1 gateway and the helper bot run on it (phase 2, built and merged to
 `main`), and so do the Apple apps (phase 3, built and merged to `main`; iOS
 3.1.1, the first release on the core, built from source at 7788ea2 by the
-Apple release workflow, was approved on 2026-10-24). Phases 4 to 7 (Android, Linux, Windows) have not started.** How HQChat goes from two Apple targets to
+Apple release workflow, was approved on 2026-10-24). Phase 4's FCM path is on
+`dev` (Android tokens and content-free wakes). Phase 5, the Android app, is
+built on `android/main` (2026-12): it runs end to end on the emulator and,
+on the JVM, against the local e2e stack and the helper bot; its Play release
+waits for the Google Play and Firebase accounts. Phases 6 and 7 (Linux,
+Windows) have not started.** How HQChat goes from two Apple targets to
 iOS, macOS, Android, Linux and Windows without a second or third copy of the
 protocol. Moving an account between devices is a separate plan, built on top
 of this one. The flow of one message through the core, function by function,
@@ -229,7 +234,7 @@ The fallback tier:
 | `core/` | Rust workspace: `hqc-sys`, `hqc`, `hqchat-protocol`, `hqchat-engine`, `hqchat-ffi` (uniffi), `hqchat-node` (napi); `hqchat-vault-desktop` in phase 6 | AGPL-3.0 |
 | `native/hqc/` | the C wrapper, unchanged, consumed by `hqc-sys` | AGPL-3.0 |
 | `apps/apple/` | Swift shell; `Services/` keeps the vault, byte pipes, push and UI glue, loses the protocol, MQTT and session code | PolyForm Strict |
-| `apps/kotlin/` | `shared/` (Compose UI, view models, the effect loop), `android/`, `desktop/` | PolyForm Strict |
+| `apps/kotlin/` | `shared/` (plain JVM: the effect loop, the chat store the screens read, transports, profiles), `android/` (Compose UI, Keystore vault, FCM), `desktop/` later | PolyForm Strict |
 | `services/server/` | the server on the napi binding; `src/protocol` and `src/client` moved to `test/reference/` (test-only); koffi and `HQC_LIB` dropped; mqtt.js kept for the push bridge and the reference client | AGPL-3.0 |
 
 The core is AGPL for everyone else; the official apps link it because the
@@ -343,3 +348,14 @@ Windows gets runner jobs for the vault and the MSIX; Apple stays on
   tokens (`android`, production only, kept as registered). FCM sends need
   `FCM_SERVICE_ACCOUNT` (or `_FILE`), the Firebase service-account JSON;
   without it the server boots and says no Android device will be woken.
+- The Android app's `shared` module is plain JVM, not Kotlin Multiplatform:
+  the uniffi bindings are JVM code over JNA and cannot sit in `commonMain`.
+  The Compose screens live in `android/` until the desktop app shares them.
+- The Android app is checked at four levels: `shared` on the host JVM
+  against a host build of the core; instrumented tests on the emulator (the
+  Keystore vault behind a real screen lock, FCM wakes, the screens over an
+  in-memory profile, onboarding through the real core); the minified,
+  signed release reaching onboarding (`apps/kotlin/release-check.sh`); and
+  the app's store live against the local e2e stack, the helper bot
+  included (`apps/kotlin/e2e/run-live.sh`, from
+  `services/server/test/scenarios/run-local.sh`).

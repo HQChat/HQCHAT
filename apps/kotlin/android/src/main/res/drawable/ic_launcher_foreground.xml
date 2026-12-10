@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The speech bubble, centred in the adaptive icon's 72 dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="30" android:translateY="30">
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M8,6h32a4,4 0,0 1,4 4v22a4,4 0,0 1,-4 4H18l-10,8v-8H8a4,4 0,0 1,-4 -4V10a4,4 0,0 1,4 -4z" />
+    </group>
+</vector>
