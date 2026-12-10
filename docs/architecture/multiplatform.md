@@ -172,10 +172,14 @@ the core (`hqchat-verdict`), as they compare it with the Swift app.
 | Server | `x86_64-unknown-linux-gnu` (droplets), `aarch64-apple-darwin` (dev) | `.node` addon from Nix; no npm prebuild |
 
 Kotlin loads the native library through JNA, as uniffi does, on Android and on
-desktop. Each artifact has one entry point (`.#hqchat-node` today; `.#core-aar`
-and `.#core-jar` with their phases); the xcframework builds on a Mac
-(`core/hqchat-ffi/build-apple.sh`, from `verify.sh` and from the Apple release
-workflow) and is never committed.
+desktop. Each artifact has one entry point: `.#hqchat-node`;
+`core/hqchat-ffi/build-android.sh` for Android (the `.so` per ABI, linked for
+16 KB pages, into the Gradle build `core/kotlin`, whose `hqchatcore-android`
+module is the AAR; built in `nix develop .#android`); `.#core-jar` with its
+phase; the xcframework builds on a Mac (`core/hqchat-ffi/build-apple.sh`, from
+`verify.sh` and from the Apple release workflow). Libraries are never
+committed; the generated Swift and Kotlin bindings are, and CI fails when they
+differ from what the core generates.
 
 ### Proving it on every architecture
 
@@ -323,8 +327,14 @@ Windows gets runner jobs for the vault and the MSIX; Apple stays on
   more: the server and the apps reach HQC only through the core, and the
   standalone Apple HQC build is deleted. The C reference itself stays
   untouched: it is the standard.
-- The Kotlin bindings generate but are first compiled in phase 5; the Swift
-  ones are compiled and run by `core/hqchat-ffi/swift/run.sh`.
+- The binding conformance tests are the same three cases in Swift
+  (`core/swift/HQChatCore/Tests`, `swift test`) and Kotlin
+  (`core/kotlin/hqchatcore/src/test`): on the host JVM in
+  `scripts/check.sh android`, and on a device or emulator against the shipped
+  `.so` in `scripts/check.sh android-device`, with the HQC known answers built
+  for the device's ABI (`core/hqchat-ffi/test-android.sh`). Compiling the
+  Kotlin bindings first found error fields named `message`, which clash with
+  `Throwable.message`: they are `reason` in every binding.
 - The at-rest format is the core's own: opening what the Apple app sealed
   (its Secure Enclave ECIES rows) is the importer's job
   (`apps/apple/HQChat/Migration/`), run once per profile on the first unlock

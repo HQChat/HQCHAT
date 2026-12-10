@@ -4269,7 +4269,7 @@ enum CoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case Vault(
         /**
          * Why.
-         */message: String
+         */reason: String
     )
     /**
      * The store refused.
@@ -4277,7 +4277,7 @@ enum CoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case Store(
         /**
          * Why.
-         */message: String
+         */reason: String
     )
     /**
      * The profile's identity predates HQC v5.1: explain, then `rekey_legacy`.
@@ -4289,7 +4289,7 @@ enum CoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case State(
         /**
          * Why.
-         */message: String
+         */reason: String
     )
     /**
      * A protocol operation failed.
@@ -4297,7 +4297,7 @@ enum CoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case Protocol(
         /**
          * Why.
-         */message: String
+         */reason: String
     )
 
     
@@ -4333,17 +4333,17 @@ public struct FfiConverterTypeCoreError: FfiConverterRustBuffer {
         case 3: return .NoPrekeys
         case 4: return .Locked
         case 5: return .Vault(
-            message: try FfiConverterString.read(from: &buf)
+            reason: try FfiConverterString.read(from: &buf)
             )
         case 6: return .Store(
-            message: try FfiConverterString.read(from: &buf)
+            reason: try FfiConverterString.read(from: &buf)
             )
         case 7: return .LegacyIdentity
         case 8: return .State(
-            message: try FfiConverterString.read(from: &buf)
+            reason: try FfiConverterString.read(from: &buf)
             )
         case 9: return .Protocol(
-            message: try FfiConverterString.read(from: &buf)
+            reason: try FfiConverterString.read(from: &buf)
             )
 
          default: throw UniffiInternalError.unexpectedEnumCase
@@ -4373,28 +4373,28 @@ public struct FfiConverterTypeCoreError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(4))
         
         
-        case let .Vault(message):
+        case let .Vault(reason):
             writeInt(&buf, Int32(5))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
             
         
-        case let .Store(message):
+        case let .Store(reason):
             writeInt(&buf, Int32(6))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
             
         
         case .LegacyIdentity:
             writeInt(&buf, Int32(7))
         
         
-        case let .State(message):
+        case let .State(reason):
             writeInt(&buf, Int32(8))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
             
         
-        case let .Protocol(message):
+        case let .Protocol(reason):
             writeInt(&buf, Int32(9))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
             
         }
     }
@@ -5304,7 +5304,7 @@ enum StoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case Write(
         /**
          * Why.
-         */message: String
+         */reason: String
     )
 
     
@@ -5336,7 +5336,7 @@ public struct FfiConverterTypeStoreError: FfiConverterRustBuffer {
 
         
         case 1: return .Write(
-            message: try FfiConverterString.read(from: &buf)
+            reason: try FfiConverterString.read(from: &buf)
             )
 
          default: throw UniffiInternalError.unexpectedEnumCase
@@ -5350,9 +5350,9 @@ public struct FfiConverterTypeStoreError: FfiConverterRustBuffer {
 
         
         
-        case let .Write(message):
+        case let .Write(reason):
             writeInt(&buf, Int32(1))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
             
         }
     }
@@ -5566,7 +5566,7 @@ enum VaultError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     case Unavailable(
         /**
          * Why, for logs.
-         */message: String
+         */reason: String
     )
 
     
@@ -5600,7 +5600,7 @@ public struct FfiConverterTypeVaultError: FfiConverterRustBuffer {
         case 1: return .Locked
         case 2: return .Missing
         case 3: return .Unavailable(
-            message: try FfiConverterString.read(from: &buf)
+            reason: try FfiConverterString.read(from: &buf)
             )
 
          default: throw UniffiInternalError.unexpectedEnumCase
@@ -5622,9 +5622,9 @@ public struct FfiConverterTypeVaultError: FfiConverterRustBuffer {
             writeInt(&buf, Int32(2))
         
         
-        case let .Unavailable(message):
+        case let .Unavailable(reason):
             writeInt(&buf, Int32(3))
-            FfiConverterString.write(message, into: &buf)
+            FfiConverterString.write(reason, into: &buf)
             
         }
     }

@@ -12,6 +12,7 @@ final class SoftwareVault: KeyVault, @unchecked Sendable {
     private let lock = NSLock()
     private var key: P256.KeyAgreement.PrivateKey?
     private var isLocked = false
+    private var secret: Data?
 
     var locked: Bool {
         get { lock.withLock { isLocked } }
@@ -19,7 +20,12 @@ final class SoftwareVault: KeyVault, @unchecked Sendable {
     }
 
     func create() throws -> Tier {
-        lock.withLock { if key == nil { key = P256.KeyAgreement.PrivateKey() } }
+        lock.withLock {
+            if key == nil {
+                key = P256.KeyAgreement.PrivateKey()
+                secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+            }
+        }
         return .software
     }
 
@@ -34,6 +40,12 @@ final class SoftwareVault: KeyVault, @unchecked Sendable {
         let peer = try P256.KeyAgreement.PublicKey(x963Representation: ephemeralPublic)
         let shared = try key.sharedSecretFromKeyAgreement(with: peer)
         return shared.withUnsafeBytes { Data($0) }
+    }
+
+    func stateSecret() throws -> Data {
+        guard let secret = lock.withLock({ secret }) else { throw VaultError.Missing }
+        if locked { throw VaultError.Locked }
+        return secret
     }
 
     func tier() -> Tier { .software }
@@ -51,7 +63,7 @@ final class DictionaryStore: Store, @unchecked Sendable {
 }
 
 final class HQChatCoreTests: XCTestCase {
-    private let config = Config(serverUrl: "https://hqchat.test", profileId: "p1", device: .ios)
+    private let config = Config(serverUrl: "https://hqchat.test", profileId: "p1", device: .ios, hqnPins: [])
     private let peerA = String(repeating: "a", count: 64)
 
     func testTheApiVersionMatchesTheBindings() {
@@ -69,7 +81,7 @@ final class HQChatCoreTests: XCTestCase {
             guard case let .http(_, method, path, _, body) = effect, method == .post else { return nil }
             return path + " " + String(decoding: body, as: UTF8.self).prefix(7)
         }
-        XCTAssertEqual(posts.first, "/auth/init {\"pk\":\"")
+        XCTAssertEqual(posts.first, "/auth/init {\"kem\":")
     }
 
     func testTheUnlockGoesThroughTheVaultAndLockingClosesTheState() throws {
