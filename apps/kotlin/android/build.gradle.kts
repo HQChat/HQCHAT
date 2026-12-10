@@ -19,6 +19,14 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        // FCM's settings for this app (Firebase console › Project settings),
+        // from Gradle properties or the environment; empty leaves FCM off and the
+        // keep-connected service as the only way to be reached.
+        for (name in listOf("APP_ID", "API_KEY", "PROJECT_ID", "SENDER_ID")) {
+            val value = (project.findProperty("hqchat.firebase.${name.lowercase()}") as String?) ?: System.getenv("HQCHAT_FIREBASE_$name") ?: ""
+            require(value.all { it.isLetterOrDigit() || it in "-_:." }) { "bad Firebase $name" }
+            buildConfigField("String", "FIREBASE_$name", "\"$value\"")
+        }
     }
     buildTypes {
         release {
@@ -29,7 +37,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     packaging {
         // The .so stays uncompressed and page-aligned in the APK, as Play's
         // 16 KB page rule needs.
@@ -49,11 +60,15 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.activity.compose)
+    implementation(libs.coroutines.android)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.kotlin.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.rules)
     debugImplementation(libs.compose.ui.test.manifest)
 }

@@ -4,4 +4,8 @@
     <string name="core_mismatch">This build of HQChat is broken: its encryption core (version %2$d) is not the one it was made for (version %1$d). Reinstall HQChat from Google Play.</string>
     <string name="core_unloadable">This build of HQChat is broken: its encryption core did not load on this device. Reinstall HQChat from Google Play.</string>
     <string name="unlock_title">Unlock HQChat</string>
+    <string name="channel_messages">Messages</string>
+    <string name="channel_connection">Staying connected</string>
+    <string name="keep_connected_title">HQChat stays connected</string>
+    <string name="keep_connected_text">So messages arrive even when push is late. Turn it off in the app.</string>
 </resources>
