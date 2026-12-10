@@ -1,0 +1,4 @@
+# The Kotlin bindings' package; Swift's module name is set by build-apple.sh.
+[bindings.kotlin]
+package_name = "hqchat.core"
+cdylib_name = "hqchat_ffi"
