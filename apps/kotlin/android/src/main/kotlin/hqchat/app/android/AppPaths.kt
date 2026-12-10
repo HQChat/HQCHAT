@@ -14,4 +14,7 @@ object AppPaths {
         require(profileId.isNotEmpty() && profileId.all { it.isLetterOrDigit() || it == '-' || it == '_' }) { "bad profile id" }
         return context.noBackupFilesDir.toPath().resolve("profiles").resolve(profileId)
     }
+
+    /** A profile's sealed state secret ([KeystoreVault]), beside its blobs but outside the store. */
+    fun vault(context: Context, profileId: String): Path = context.noBackupFilesDir.toPath().resolve("vault").resolve("$profileId.secret")
 }

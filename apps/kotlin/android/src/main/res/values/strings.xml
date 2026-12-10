@@ -3,4 +3,5 @@
     <string name="app_name">HQChat</string>
     <string name="core_mismatch">This build of HQChat is broken: its encryption core (version %2$d) is not the one it was made for (version %1$d). Reinstall HQChat from Google Play.</string>
     <string name="core_unloadable">This build of HQChat is broken: its encryption core did not load on this device. Reinstall HQChat from Google Play.</string>
+    <string name="unlock_title">Unlock HQChat</string>
 </resources>
