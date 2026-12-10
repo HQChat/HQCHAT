@@ -15,8 +15,9 @@ android {
         applicationId = "martin.rougeron.dissqus"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI numbers each build it uploads; Play refuses a code it has seen.
+        versionCode = (System.getenv("HQCHAT_VERSION_CODE") ?: "1").toInt()
+        versionName = providers.gradleProperty("hqchat.versionName").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         // FCM's settings for this app (Firebase console › Project settings),
@@ -28,9 +29,26 @@ android {
             buildConfigField("String", "FIREBASE_$name", "\"$value\"")
         }
     }
+    // The upload key (Play App Signing re-signs for devices), from the
+    // environment; without it the release is built unsigned.
+    val upload = System.getenv("HQCHAT_UPLOAD_KEYSTORE")?.takeIf { it.isNotEmpty() }
+    signingConfigs {
+        if (upload != null) {
+            create("upload") {
+                storeFile = file(upload)
+                storePassword = System.getenv("HQCHAT_UPLOAD_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("HQCHAT_UPLOAD_KEY_ALIAS")
+                keyPassword = System.getenv("HQCHAT_UPLOAD_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (upload != null) signingConfig = signingConfigs.getByName("upload")
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
         }
     }
     compileOptions {
