@@ -3,12 +3,13 @@ import "@hqchat/common/file-env";
 import { apnsGaps, apnsIntended, apnsSummary } from "../server/apns-config";
 import { clusterCa, isLocal } from "../server/db/ssl";
 import { donationGaps, donationSummary, resolvePrices } from "../server/donations-config";
+import { fcmGaps, fcmIntended, fcmSummary } from "../server/fcm-config";
 import { TRUSTED_PROXY_MODES } from "../server/http";
 
 /** Whether this deployment takes donations through Stripe. */
 export const DONATIONS_ENABLED = /^(1|true|yes)$/i.test(process.env.DONATIONS_ENABLED || "");
 
-export type ConfigNeed = "stripe" | "apns" | "proxy";
+export type ConfigNeed = "stripe" | "apns" | "fcm" | "proxy";
 
 /**
  * Validates the configuration a service needs and exits with every problem
@@ -36,6 +37,14 @@ export function assertConfig(needs: ConfigNeed[] = []): void {
       apnsIntended(process.env)
         ? `APNs is partially configured, missing ${apnsGaps(process.env).join(", ")}`
         : apnsSummary(process.env),
+    );
+  }
+
+  if (needs.includes("fcm") && fcmGaps(process.env).length) {
+    warnings.push(
+      fcmIntended(process.env)
+        ? `FCM is partially configured: ${fcmGaps(process.env).join(", ")}`
+        : fcmSummary(process.env),
     );
   }
 
