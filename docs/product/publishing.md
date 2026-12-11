@@ -245,15 +245,19 @@ minified bundle, and `scripts/check.sh android` runs it (see
   once uploaded), free, no ads.
 - ☐ **Play App Signing** on. Google holds the app signing key; we keep only
   the **upload key**: a PKCS#12 keystore, RSA 3072, generated offline and
-  stored in the password manager. CI gets it as the `HQCHAT_UPLOAD_*`
-  secrets. A lost upload key is reset through Play support, not lost for good.
+  stored in the password manager. CI gets it as the `production`
+  environment's secrets `HQCHAT_UPLOAD_KEYSTORE_B64` (the keystore, base64),
+  `HQCHAT_UPLOAD_KEYSTORE_PASSWORD`, `HQCHAT_UPLOAD_KEY_ALIAS` and
+  `HQCHAT_UPLOAD_KEY_PASSWORD`. A lost upload key is reset through Play support, not lost for good.
 - ☐ **Firebase project** for FCM: add the Android app
   (`martin.rougeron.dissqus`). Its app id, API key, project id and sender id
-  become the `HQCHAT_FIREBASE_*` build settings (not secret: they ship in
-  the app). A service account with the *Firebase Cloud Messaging API Admin*
+  become the `production` environment's variables `HQCHAT_FIREBASE_APP_ID`,
+  `_API_KEY`, `_PROJECT_ID` and `_SENDER_ID` (not secret: they ship in the
+  app). A service account with the *Firebase Cloud Messaging API Admin*
   role becomes the server's `FCM_SERVICE_ACCOUNT` secret.
 - ☐ **Google Play Console API** service account (release manager on this
-  app only), for CI uploads to the internal track.
+  app only), for CI uploads to the internal track: its JSON key is the
+  `production` secret `PLAY_SERVICE_ACCOUNT_JSON`.
 
 ### A2. The listing — ☐
 
@@ -296,7 +300,13 @@ receives the FCM token and nothing else.
 
 ### A4. Testing tracks — ☐
 
-1. ☐ **Internal testing:** CI uploads every build from `main`; install
+1. ☐ **Internal testing:** the **Android release** workflow, run by hand
+   from `main` and approved like Deploy, builds the signed bundle, takes the
+   version code one above every bundle in Play and uploads it with its R8
+   mapping (`apps/kotlin/play-upload.mjs`). The first upload, before the
+   app's first review, must be a `draft` release (rolled out in the
+   Console); later ones can be `completed`. It refuses to run while a secret
+   or variable above is missing. Install
    through the Play Store on a real arm64 phone, and run the smoke test from
    section 4 there (onboarding, a request, a conversation, a wake with the
    app closed, keep-connected, delete account).

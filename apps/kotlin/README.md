@@ -38,8 +38,11 @@ the environment:
 | `HQCHAT_VERSION_CODE` | the build number, rising with every upload |
 | `HQCHAT_FIREBASE_APP_ID`, `_API_KEY`, `_PROJECT_ID`, `_SENDER_ID` | FCM; without them the build runs with push off |
 
-The version users see is `hqchat.versionName` in `gradle.properties`. Play
-steps: [docs/product/publishing.md](../../docs/product/publishing.md#android).
+The version users see is `hqchat.versionName` in `gradle.properties`. The
+**Android release** workflow (`.github/workflows/android-release.yml`, by hand
+from `main`) builds it with the real key and uploads it to Play's internal
+track through `play-upload.mjs`, which calls the Play Developer API itself.
+Play steps: [docs/product/publishing.md](../../docs/product/publishing.md#android).
 
 PolyForm Strict 1.0.0 ([LICENSE.md](LICENSE.md)); third-party components in
 [third-party.md](third-party.md).
