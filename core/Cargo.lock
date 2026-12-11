@@ -917,6 +917,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hqchat-desktop"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hex",
+ "hqchat-engine",
+ "hqchat-ffi",
+ "hqchat-vault-desktop",
+ "thiserror",
+ "uniffi",
+]
+
+[[package]]
 name = "hqchat-engine"
 version = "0.1.0"
 dependencies = [

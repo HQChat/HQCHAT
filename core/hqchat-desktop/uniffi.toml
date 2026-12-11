@@ -1,0 +1,5 @@
+# The desktop library's own Kotlin package. The core's bindings (hqchat.core)
+# load this library too: the app sets uniffi.component.hqchat_ffi.libraryOverride.
+[bindings.kotlin]
+package_name = "hqchat.desktop"
+cdylib_name = "hqchat_desktop"
