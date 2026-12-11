@@ -237,6 +237,12 @@ On the desktop (`core/hqchat-vault-desktop`):
   copy of the file on another machine does not open with the passphrase
   alone. A denied TPM (Linux `tss` group, a Flatpak) is reported with the
   command that fixes it.
+- **The Linux TPM** is reached through tpm2-tss (ESAPI) at `/dev/tpmrm0`.
+  Every command runs in a salted HMAC session with parameter encryption,
+  so neither the PIN nor the shared secret crosses the bus to a discrete
+  TPM in clear. The storage primary is derived again on each use, so
+  nothing is written to the TPM's NV memory. The tests run the same
+  commands against swtpm, a software TPM.
 - The state secret is sealed to the TPM, or sits under the passphrase:
   the engine reads it only once the vault is unlocked.
 - The record is `vault.bin` in the profile directory, owner-only and

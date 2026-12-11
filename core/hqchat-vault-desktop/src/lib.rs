@@ -13,6 +13,8 @@
 //! appears later is offered as an upgrade. The passphrase tier is also bound
 //! to the machine (DPAPI, the Secret Service) when the machine has one.
 
+#[cfg(target_os = "linux")]
+mod linux;
 mod platform;
 mod record;
 
@@ -24,6 +26,8 @@ use p256::SecretKey;
 use p256::elliptic_curve::sec1::ToSec1Point;
 use zeroize::Zeroizing;
 
+#[cfg(target_os = "linux")]
+pub use linux::{LinuxTpm, TPM_DEVICE};
 pub use platform::{
     Binding, BindingError, Platform, Tpm, TpmAuth, TpmError, TpmKey, TpmSession, TpmStatus,
 };
