@@ -18,7 +18,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 app=martin.rougeron.dissqus
 out=$here/android/build/outputs
 tools=$ANDROID_HOME/build-tools/36.0.0
-fail() { echo "release check: $*" >&2; exit 1; }
+fail() {
+  echo "release check: $*" >&2
+  exit 1
+}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -53,7 +56,10 @@ adb shell am start -W -n "$app/hqchat.app.android.MainActivity" >/dev/null
 for _ in $(seq 1 30); do
   screen=$(adb exec-out uiautomator dump /dev/tty 2>/dev/null || true)
   case "$screen" in
-    *"new profile"*) echo "release check: the release app loads the core and reaches onboarding"; exit 0 ;;
+    *"new profile"*)
+      echo "release check: the release app loads the core and reaches onboarding"
+      exit 0
+      ;;
     *"is broken"*) fail "the release app refused its core: R8 stripped part of the binding" ;;
   esac
   sleep 1
