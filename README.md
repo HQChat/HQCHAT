@@ -51,7 +51,7 @@ server sees the graph, topic names, sizes and timing, never plaintext.
 | `infra/nixos/` | the hosts: NixOS modules per role, the disk image, the host agent, the two-VM stack test |
 | `infra/emqx/` | the broker's configuration and ACL |
 | `infra/scripts/` | the deploy steps |
-| `.github/workflows/` | `ci.yml` and `scan.yml` (secrets, advisories) on every pull request, `codeql.yml`, `deploy.yml` (the one-click Deploy), `apple-release.yml` and `app-store.yml` (App Store uploads and releases), `hqc-upstream.yml` |
+| `.github/workflows/` | `ci.yml` and `scan.yml` (secrets, advisories) on every pull request, `codeql.yml`, `deploy.yml` (the one-click Deploy), `apple-release.yml` and `app-store.yml` (App Store uploads and releases), `android-release.yml` (Play uploads), `hqc-upstream.yml` |
 | `docs/` | architecture, runbooks, product |
 
 ## Getting started
