@@ -172,30 +172,38 @@
             }).androidsdk;
           home = "${sdk}/libexec/android-sdk";
         in
-        p.mkShellNoCC {
-          HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
-          ANDROID_HOME = home;
-          ANDROID_SDK_ROOT = home;
-          ANDROID_NDK_HOME = "${home}/ndk/28.2.13676358";
-          JAVA_HOME = p.jdk17.home;
-          # Gradle fetches aapt2 from Google's Maven for the host; on Linux that
-          # binary cannot run under Nix, so the SDK's own is used everywhere.
-          GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${home}/build-tools/36.0.0/aapt2";
-          packages = [
-            (p.rust-bin.stable."1.95.0".minimal.override {
-              extensions = [ "clippy" ];
-              targets = [
-                "aarch64-linux-android"
-                "x86_64-linux-android"
-              ];
-            })
-            p.cargo-ndk
-            p.jq
-            p.jdk17
-            p.gradle
-            sdk
-          ];
-        };
+        p.mkShellNoCC (
+          {
+            HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
+            ANDROID_HOME = home;
+            ANDROID_SDK_ROOT = home;
+            ANDROID_NDK_HOME = "${home}/ndk/28.2.13676358";
+            JAVA_HOME = p.jdk17.home;
+            # Gradle fetches aapt2 from Google's Maven for the host; on Linux that
+            # binary cannot run under Nix, so the SDK's own is used everywhere.
+            GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${home}/build-tools/36.0.0/aapt2";
+            packages = [
+              (p.rust-bin.stable."1.95.0".minimal.override {
+                extensions = [ "clippy" ];
+                targets = [
+                  "aarch64-linux-android"
+                  "x86_64-linux-android"
+                ];
+              })
+              p.cargo-ndk
+              p.jq
+              p.jdk17
+              p.gradle
+              sdk
+            ]
+            # The desktop core (core/hqchat-desktop) links tpm2-tss on Linux.
+            ++ lib.optional p.stdenv.hostPlatform.isLinux p.pkg-config;
+          }
+          // lib.optionalAttrs p.stdenv.hostPlatform.isLinux {
+            PKG_CONFIG_PATH = "${p.tpm2-tss.dev}/lib/pkgconfig";
+            LD_LIBRARY_PATH = "${p.tpm2-tss}/lib";
+          }
+        );
     in
     {
       nixosConfigurations = systems;

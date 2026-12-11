@@ -20,4 +20,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "HQChatCore"
-include(":hqchatcore", ":hqchatcore-android")
+include(":hqchatcore", ":hqchatcore-android", ":hqchatcore-desktop")
