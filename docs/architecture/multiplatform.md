@@ -227,6 +227,34 @@ The fallback tier:
   launch (a TPM that appears later offers an upgrade; one that disappears is an
   error, never a silent downgrade).
 
+On the desktop (`core/hqchat-vault-desktop`):
+
+- **Windows with a TPM** is `Hardware`: the key is in the TPM and Windows
+  Hello gates it. Hello is asked once per unlock: the backend keeps the
+  authorised key until lock, so a conversation does not prompt per message.
+- **Linux with a TPM** is `HardwarePasscode`: Linux has no system
+  biometric gate, so the key has its own PIN (its TPM authValue, at least
+  6 characters), and the TPM's dictionary-attack lockout limits guesses.
+- **No TPM, or one this user may not open**, is `Software`: the device key
+  and the state secret are sealed under Argon2id(passphrase, at least 8
+  characters; 64 MiB, 3 passes) and ChaCha20-Poly1305. Where the machine
+  has DPAPI or a Secret Service, the result is also wrapped by it, so a
+  copy of the file on another machine does not open with the passphrase
+  alone. A denied TPM (Linux `tss` group, a Flatpak) is reported with the
+  command that fixes it.
+- **The Linux TPM** is reached through tpm2-tss (ESAPI) at `/dev/tpmrm0`.
+  Every command runs in a salted HMAC session with parameter encryption,
+  so neither the PIN nor the shared secret crosses the bus to a discrete
+  TPM in clear. The storage primary is derived again on each use, so
+  nothing is written to the TPM's NV memory. The tests run the same
+  commands against swtpm, a software TPM.
+- The state secret is sealed to the TPM, or sits under the passphrase:
+  the engine reads it only once the vault is unlocked.
+- The record is `vault.bin` in the profile directory, owner-only and
+  replaced atomically. Its key derivation is named by an id, so a damaged
+  or forged file cannot ask for a weaker one.
+
+
 ## Repository after the change
 
 | Path | Contents | Licence |

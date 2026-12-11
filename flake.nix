@@ -83,38 +83,51 @@
             config.allowUnfreePredicate = pkg: lib.getName pkg == "terraform";
           };
         in
-        p.mkShellNoCC {
-          # The prepared HQC tree that core/hqc-sys compiles: the same bytes as
-          # the Nix library and the Apple builds.
-          HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
-          packages =
-            with p;
-            [
-              rustc
-              cargo
-              clippy
-              rustfmt
-              cargo-deny
-            ]
-            # cc for core/hqc-sys; macOS uses the Xcode toolchain already on PATH.
-            ++ lib.optional stdenv.hostPlatform.isLinux gcc
-            ++ [
-              nodejs_22
-              (callPackage ./infra/nixos/pkgs/terraform-bin.nix { })
-              tflint
-              shellcheck
-              shfmt
-              actionlint
-              biome
-              nixfmt
-              statix
-              deadnix
-              jq
-              age
-              awscli2
-              gitleaks
-            ];
-        };
+        p.mkShellNoCC (
+          {
+            # The prepared HQC tree that core/hqc-sys compiles: the same bytes as
+            # the Nix library and the Apple builds.
+            HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
+            packages =
+              with p;
+              [
+                rustc
+                cargo
+                clippy
+                rustfmt
+                cargo-deny
+              ]
+              # cc for core/hqc-sys; macOS uses the Xcode toolchain already on PATH.
+              ++ lib.optional stdenv.hostPlatform.isLinux gcc
+              ++ [
+                nodejs_22
+                (callPackage ./infra/nixos/pkgs/terraform-bin.nix { })
+                tflint
+                shellcheck
+                shfmt
+                actionlint
+                biome
+                nixfmt
+                statix
+                deadnix
+                jq
+                age
+                awscli2
+                gitleaks
+              ]
+              # core/hqchat-vault-desktop on Linux: tpm2-tss to link, swtpm to
+              # test against a software TPM.
+              ++ lib.optionals stdenv.hostPlatform.isLinux [
+                pkg-config
+                swtpm
+              ];
+          }
+          // lib.optionalAttrs p.stdenv.hostPlatform.isLinux {
+            PKG_CONFIG_PATH = "${p.tpm2-tss.dev}/lib/pkgconfig";
+            # The ESAPI and the TCTI modules tpm2-tss loads at run time.
+            LD_LIBRARY_PATH = "${p.tpm2-tss}/lib";
+          }
+        );
       # The core for Android and the Kotlin app (apps/kotlin, core/kotlin):
       # core/hqchat-ffi/build-android.sh, then Gradle. Same Rust release as the
       # Apple shell, plus the two Android targets; a JDK, Gradle, and an Android
@@ -159,30 +172,38 @@
             }).androidsdk;
           home = "${sdk}/libexec/android-sdk";
         in
-        p.mkShellNoCC {
-          HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
-          ANDROID_HOME = home;
-          ANDROID_SDK_ROOT = home;
-          ANDROID_NDK_HOME = "${home}/ndk/28.2.13676358";
-          JAVA_HOME = p.jdk17.home;
-          # Gradle fetches aapt2 from Google's Maven for the host; on Linux that
-          # binary cannot run under Nix, so the SDK's own is used everywhere.
-          GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${home}/build-tools/36.0.0/aapt2";
-          packages = [
-            (p.rust-bin.stable."1.95.0".minimal.override {
-              extensions = [ "clippy" ];
-              targets = [
-                "aarch64-linux-android"
-                "x86_64-linux-android"
-              ];
-            })
-            p.cargo-ndk
-            p.jq
-            p.jdk17
-            p.gradle
-            sdk
-          ];
-        };
+        p.mkShellNoCC (
+          {
+            HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
+            ANDROID_HOME = home;
+            ANDROID_SDK_ROOT = home;
+            ANDROID_NDK_HOME = "${home}/ndk/28.2.13676358";
+            JAVA_HOME = p.jdk17.home;
+            # Gradle fetches aapt2 from Google's Maven for the host; on Linux that
+            # binary cannot run under Nix, so the SDK's own is used everywhere.
+            GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${home}/build-tools/36.0.0/aapt2";
+            packages = [
+              (p.rust-bin.stable."1.95.0".minimal.override {
+                extensions = [ "clippy" ];
+                targets = [
+                  "aarch64-linux-android"
+                  "x86_64-linux-android"
+                ];
+              })
+              p.cargo-ndk
+              p.jq
+              p.jdk17
+              p.gradle
+              sdk
+            ]
+            # The desktop core (core/hqchat-desktop) links tpm2-tss on Linux.
+            ++ lib.optional p.stdenv.hostPlatform.isLinux p.pkg-config;
+          }
+          // lib.optionalAttrs p.stdenv.hostPlatform.isLinux {
+            PKG_CONFIG_PATH = "${p.tpm2-tss.dev}/lib/pkgconfig";
+            LD_LIBRARY_PATH = "${p.tpm2-tss}/lib";
+          }
+        );
     in
     {
       nixosConfigurations = systems;
