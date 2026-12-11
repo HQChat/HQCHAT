@@ -1,5 +1,8 @@
 (* Storage at rest: slot names do not say who the user talks to.
 
+   T1. Two stores whose contacts differ are indistinguishable, to the disk image
+   with the state secret and to the disk image with P-256 broken.
+
    Sources:
      slot names  core/hqchat-engine/src/persist.rs SlotNames :55-101, pending_slot :107
      sealing     core/hqchat-engine/src/persist.rs seal_state :179, seal_data :255, seal_device :125
