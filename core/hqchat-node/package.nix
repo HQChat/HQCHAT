@@ -33,6 +33,8 @@ rustPlatform.buildRustPackage {
       (root + "/hqchat-ffi/src")
       (root + "/hqchat-verdict/Cargo.toml")
       (root + "/hqchat-verdict/src")
+      (root + "/hqchat-vault-desktop/Cargo.toml")
+      (root + "/hqchat-vault-desktop/src")
     ];
   };
 
