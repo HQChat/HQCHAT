@@ -107,23 +107,27 @@ def describe(q):
     """(id, kind, summary) from a query's comment: "Q1. …", "R1, R2. …",
     "EXPECTED ATTACK", or a sanity block, whose queries are named by their events."""
     text = re.sub(r"^──\s*", "", q["comment"])
-    if "reported false" in text.lower():
+    m = re.match(r"([A-Z]\d+(?:, [A-Z]\d+)*)\.\s*(.*)", text, re.S)
+    if not m and "reported false" in text.lower():
         goal, _, unless = q["query"].partition("==>")
         events = lambda t: " ∧ ".join(dict.fromkeys(re.findall(r"event\((\w+)", t)))
         summary = "reachable: " + events(goal)
         if unless:
             summary += ", with none of " + events(unless).replace(" ∧ ", ", ")
         return "sanity", "sanity", summary
-    m = re.match(r"([A-Z]\d+(?:, [A-Z]\d+)*)\.\s*(.*)", text)
-    if not m:
-        return "", "property", first_sentence(text)
-    ids, rest = m.groups()
-    ids = ids.split(", ")
-    qid = ids[min(q["nth"], len(ids) - 1)]
+    if m:
+        ids, rest = m.groups()
+        ids = ids.split(", ")
+        qid = ids[min(q["nth"], len(ids) - 1)]
+    else:
+        qid, rest = "", text
     kind = "property"
-    if rest.startswith("EXPECTED ATTACK"):
+    # "EXPECTED ATTACK.", "EXPECTED ATTACK (Q).", "EXPECTED ATTACK, D3 (reported false):",
+    # "EXPECTED (the bound of the hybrid).": a result that must come out false.
+    e = re.match(r"EXPECTED( ATTACK)?[^.:(]*(\([^)]*\))?\s*[.:]\s*", rest)
+    if e:
         kind = "expected attack"
-        rest = re.sub(r"^EXPECTED ATTACK(\s*\([^)]*\))?\.\s*", "", rest)
+        rest = rest[e.end():]
     return qid, kind, first_sentence(rest)
 
 
@@ -485,8 +489,21 @@ def generate():
         for pv in sorted(HERE.glob("*.pv")):
             model = pv.stem
             out_dir, results = run_model(model, work)
+            # "RESULT (but <the non-injective form> is true.)" follows a false injective
+            # query: a note on the result before it, not a query of its own.
+            results = [r for r in results if not r.startswith("RESULT (but ")]
             queries = queries_of(pv.read_text())
             traces = traces_by_query(out_dir)
+            if not queries and len(results) == 1 and results[0].startswith("RESULT Observational equivalence"):
+                # A choice model: one equivalence, no query, named by its "T1." line.
+                m = re.search(r"\b([A-Z]\d+)\. (.*?[^.][.])(\s|$)", pv.read_text(), re.S)
+                if not m:
+                    sys.exit(f"✗ {model}: an equivalence needs an 'ID. summary.' line")
+                verdict = re.search(r"is (true|false|cannot be proved)\.$", results[0]).group(1)
+                models.append({"model": model, "queries": [{"id": m.group(1), "kind": "property",
+                               "summary": " ".join(m.group(2).split()), "result": verdict}]})
+                print(f"✓ {model}: 1 equivalence as expected")
+                continue
             if not (len(queries) == len(traces) == len(results)):
                 sys.exit(f"✗ {model}: {len(queries)} queries, {len(traces)} in index.html, {len(results)} results")
             rows = []
