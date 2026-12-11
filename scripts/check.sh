@@ -145,7 +145,10 @@ core() {
 android() {
   run "core for android" "$root/core/hqchat-ffi/build-android.sh"
   run "kotlin bindings committed" git -C "$root" diff --exit-code -- core/kotlin/hqchatcore/src/main/kotlin
-  run "kotlin core" gradle -p "$root/core/kotlin" --console=plain :hqchatcore:test :hqchatcore-android:assembleRelease
+  run "desktop core" "$root/core/hqchat-desktop/build-host.sh"
+  run "desktop bindings committed" git -C "$root" diff --exit-code -- core/kotlin/hqchatcore-desktop/src/main/kotlin
+  run "kotlin core" gradle -p "$root/core/kotlin" --console=plain :hqchatcore:test :hqchatcore-android:assembleRelease \
+    :hqchatcore-desktop:test
   finish
 }
 

@@ -132,7 +132,11 @@ fn machine() -> vault::Platform {
     let tpm: Option<Box<dyn vault::Tpm>> = Some(Box::new(vault::LinuxTpm::device()));
     #[cfg(not(target_os = "linux"))]
     let tpm: Option<Box<dyn vault::Tpm>> = None;
-    vault::Platform { tpm, binding: None, hello: false }
+    vault::Platform {
+        tpm,
+        binding: None,
+        hello: false,
+    }
 }
 
 /// The device key of one desktop profile.
@@ -144,7 +148,9 @@ pub struct DesktopVault {
 impl DesktopVault {
     fn on(dir: &str, platform: vault::Platform) -> Result<Arc<Self>, DesktopVaultError> {
         let inner = vault::DesktopVault::open(Path::new(dir), platform)?;
-        Ok(Arc::new(DesktopVault { inner: Arc::new(inner) }))
+        Ok(Arc::new(DesktopVault {
+            inner: Arc::new(inner),
+        }))
     }
 }
 
@@ -160,7 +166,14 @@ impl DesktopVault {
     /// tier. For development builds and tests; the app uses `open`.
     #[uniffi::constructor]
     pub fn open_without_tpm(dir: String) -> Result<Arc<Self>, DesktopVaultError> {
-        DesktopVault::on(&dir, vault::Platform { tpm: None, binding: None, hello: false })
+        DesktopVault::on(
+            &dir,
+            vault::Platform {
+                tpm: None,
+                binding: None,
+                hello: false,
+            },
+        )
     }
 
     /// What setting the vault up here will ask for and give.
@@ -218,7 +231,9 @@ struct EngineVault(Arc<vault::DesktopVault>);
 
 impl KeyVault for EngineVault {
     fn create(&self) -> Result<Tier, VaultError> {
-        hqchat_engine::KeyVault::create(self.0.as_ref()).map(Into::into).map_err(vault_error)
+        hqchat_engine::KeyVault::create(self.0.as_ref())
+            .map(Into::into)
+            .map_err(vault_error)
     }
     fn device_public_key(&self) -> Result<Vec<u8>, VaultError> {
         self.0.device_public_key().map_err(vault_error)
