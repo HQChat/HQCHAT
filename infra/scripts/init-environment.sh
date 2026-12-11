@@ -21,7 +21,7 @@
 # Certificates: Edit), Account (Workers Scripts, R2: Edit). Optional secrets
 # set by hand afterwards: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, APNS_KEY_P8,
 # ASC_SALES_KEY_P8 (docs/runbooks/usage.md), ANTHROPIC_API_KEY
-# (docs/runbooks/anthropic-key.md).
+# (docs/runbooks/anthropic-key.md), LOG_INGEST_TOKEN (docs/runbooks/logs.md).
 set -euo pipefail
 
 ENVIRONMENT="${1:?usage: init-environment.sh <environment>}"

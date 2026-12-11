@@ -1,0 +1,31 @@
+[package]
+name = "hqchat-vault-desktop"
+description = "The desktop KeyVault: a TPM behind Windows Hello or a PIN, else a key sealed under a passphrase"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+chacha20poly1305 = "0.10"
+getrandom = "0.3"
+hqchat-engine = { path = "../hqchat-engine" }
+p256 = { version = "0.14", features = ["ecdh"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+zeroize = { version = "1", features = ["derive"] }
+
+# Linux: the TPM through tpm2-tss (the system's libtss2, or the one the
+# package bundles).
+[target.'cfg(target_os = "linux")'.dependencies]
+tss-esapi = "7.6"
+
+[dev-dependencies]
+hex = "0.4"
+
+[lints]
+workspace = true

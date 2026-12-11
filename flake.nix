@@ -83,38 +83,127 @@
             config.allowUnfreePredicate = pkg: lib.getName pkg == "terraform";
           };
         in
-        p.mkShellNoCC {
-          # The prepared HQC tree that core/hqc-sys compiles: the same bytes as
-          # the Nix library and the Apple builds.
-          HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
-          packages =
-            with p;
-            [
-              rustc
-              cargo
-              clippy
-              rustfmt
-              cargo-deny
+        p.mkShellNoCC (
+          {
+            # The prepared HQC tree that core/hqc-sys compiles: the same bytes as
+            # the Nix library and the Apple builds.
+            HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
+            packages =
+              with p;
+              [
+                rustc
+                cargo
+                clippy
+                rustfmt
+                cargo-deny
+              ]
+              # cc for core/hqc-sys; macOS uses the Xcode toolchain already on PATH.
+              ++ lib.optional stdenv.hostPlatform.isLinux gcc
+              ++ [
+                nodejs_22
+                (callPackage ./infra/nixos/pkgs/terraform-bin.nix { })
+                tflint
+                shellcheck
+                shfmt
+                actionlint
+                biome
+                nixfmt
+                statix
+                deadnix
+                jq
+                age
+                awscli2
+                gitleaks
+              ]
+              # core/hqchat-vault-desktop on Linux: tpm2-tss to link, swtpm to
+              # test against a software TPM.
+              ++ lib.optionals stdenv.hostPlatform.isLinux [
+                pkg-config
+                swtpm
+              ];
+          }
+          // lib.optionalAttrs p.stdenv.hostPlatform.isLinux {
+            PKG_CONFIG_PATH = "${p.tpm2-tss.dev}/lib/pkgconfig";
+            # The ESAPI and the TCTI modules tpm2-tss loads at run time.
+            LD_LIBRARY_PATH = "${p.tpm2-tss}/lib";
+          }
+        );
+      # The core for Android and the Kotlin app (apps/kotlin, core/kotlin):
+      # core/hqchat-ffi/build-android.sh, then Gradle. Same Rust release as the
+      # Apple shell, plus the two Android targets; a JDK, Gradle, and an Android
+      # SDK with the NDK the core is linked by and an arm64 emulator image.
+      # Google's SDK license is accepted here (approved 2026-12-10).
+      androidShellFor =
+        system:
+        let
+          p = import nixpkgs {
+            inherit system;
+            overlays = [ rust-overlay.overlays.default ];
+            config.android_sdk.accept_license = true;
+            config.allowUnfreePredicate =
+              pkg:
+              lib.hasPrefix "android" (lib.getName pkg)
+              || lib.hasPrefix "system-image" (lib.getName pkg)
+              || lib.elem (lib.getName pkg) [
+                "build-tools"
+                "cmake"
+                "cmdline-tools"
+                "emulator"
+                "ndk"
+                "platform-tools"
+                "platforms"
+                "tools"
+              ];
+          };
+          sdk =
+            (p.androidenv.composeAndroidPackages {
+              platformVersions = [ "36" ];
+              buildToolsVersions = [
+                "35.0.0"
+                "36.0.0"
+              ];
+              includeNDK = true;
+              ndkVersions = [ "28.2.13676358" ];
+              includeEmulator = true;
+              includeSystemImages = true;
+              systemImageTypes = [ "google_apis" ];
+              abiVersions = [ (if p.stdenv.hostPlatform.isAarch64 then "arm64-v8a" else "x86_64") ];
+              platformToolsVersion = "37.0.0";
+            }).androidsdk;
+          home = "${sdk}/libexec/android-sdk";
+        in
+        p.mkShellNoCC (
+          {
+            HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
+            ANDROID_HOME = home;
+            ANDROID_SDK_ROOT = home;
+            ANDROID_NDK_HOME = "${home}/ndk/28.2.13676358";
+            JAVA_HOME = p.jdk17.home;
+            # Gradle fetches aapt2 from Google's Maven for the host; on Linux that
+            # binary cannot run under Nix, so the SDK's own is used everywhere.
+            GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${home}/build-tools/36.0.0/aapt2";
+            packages = [
+              (p.rust-bin.stable."1.95.0".minimal.override {
+                extensions = [ "clippy" ];
+                targets = [
+                  "aarch64-linux-android"
+                  "x86_64-linux-android"
+                ];
+              })
+              p.cargo-ndk
+              p.jq
+              p.jdk17
+              p.gradle
+              sdk
             ]
-            # cc for core/hqc-sys; macOS uses the Xcode toolchain already on PATH.
-            ++ lib.optional stdenv.hostPlatform.isLinux gcc
-            ++ [
-              nodejs_22
-              (callPackage ./infra/nixos/pkgs/terraform-bin.nix { })
-              tflint
-              shellcheck
-              shfmt
-              actionlint
-              biome
-              nixfmt
-              statix
-              deadnix
-              jq
-              age
-              awscli2
-              gitleaks
-            ];
-        };
+            # The desktop core (core/hqchat-desktop) links tpm2-tss on Linux.
+            ++ lib.optional p.stdenv.hostPlatform.isLinux p.pkg-config;
+          }
+          // lib.optionalAttrs p.stdenv.hostPlatform.isLinux {
+            PKG_CONFIG_PATH = "${p.tpm2-tss.dev}/lib/pkgconfig";
+            LD_LIBRARY_PATH = "${p.tpm2-tss}/lib";
+          }
+        );
     in
     {
       nixosConfigurations = systems;
@@ -167,17 +256,22 @@
           );
         };
 
-      checks.${hostSystem}.stack = pkgs.testers.runNixOSTest ./infra/nixos/tests/stack.nix;
+      checks.${hostSystem} = {
+        stack = pkgs.testers.runNixOSTest ./infra/nixos/tests/stack.nix;
+        logs = import ./infra/nixos/tests/logs.nix { inherit pkgs; };
+      };
 
       devShells =
         lib.genAttrs devSystems (system: {
           default = devShellFor system;
+          android = androidShellFor system;
         })
         // {
           # The core for iOS and macOS: core/hqchat-ffi/build-apple.sh. Same Rust
           # release as the default shell, plus the Apple targets.
           aarch64-darwin = {
             default = devShellFor "aarch64-darwin";
+            android = androidShellFor "aarch64-darwin";
             apple =
               let
                 p = import nixpkgs {

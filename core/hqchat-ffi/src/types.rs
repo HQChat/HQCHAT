@@ -44,16 +44,16 @@ pub enum VaultError {
     #[error("no device key")]
     Missing,
     /// The platform refused the key.
-    #[error("unavailable: {message}")]
+    #[error("unavailable: {reason}")]
     Unavailable {
         /// Why, for logs.
-        message: String,
+        reason: String,
     },
 }
 
 impl From<uniffi::UnexpectedUniFFICallbackError> for VaultError {
     fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        VaultError::Unavailable { message: e.reason }
+        VaultError::Unavailable { reason: e.reason }
     }
 }
 
@@ -62,7 +62,7 @@ impl From<VaultError> for core::VaultError {
         match e {
             VaultError::Locked => core::VaultError::Locked,
             VaultError::Missing => core::VaultError::Missing,
-            VaultError::Unavailable { message } => core::VaultError::Unavailable(message),
+            VaultError::Unavailable { reason } => core::VaultError::Unavailable(reason),
         }
     }
 }
@@ -71,16 +71,16 @@ impl From<VaultError> for core::VaultError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum StoreError {
     /// The write did not happen.
-    #[error("write failed: {message}")]
+    #[error("write failed: {reason}")]
     Write {
         /// Why.
-        message: String,
+        reason: String,
     },
 }
 
 impl From<uniffi::UnexpectedUniFFICallbackError> for StoreError {
     fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
-        StoreError::Write { message: e.reason }
+        StoreError::Write { reason: e.reason }
     }
 }
 
@@ -100,31 +100,31 @@ pub enum CoreError {
     #[error("locked")]
     Locked,
     /// The vault refused for another reason.
-    #[error("vault: {message}")]
+    #[error("vault: {reason}")]
     Vault {
         /// Why.
-        message: String,
+        reason: String,
     },
     /// The store refused.
-    #[error("store: {message}")]
+    #[error("store: {reason}")]
     Store {
         /// Why.
-        message: String,
+        reason: String,
     },
     /// The profile's identity predates HQC v5.1: explain, then `rekey_legacy`.
     #[error("legacy identity")]
     LegacyIdentity,
     /// Stored state could not be read.
-    #[error("state: {message}")]
+    #[error("state: {reason}")]
     State {
         /// Why.
-        message: String,
+        reason: String,
     },
     /// A protocol operation failed.
-    #[error("protocol: {message}")]
+    #[error("protocol: {reason}")]
     Protocol {
         /// Why.
-        message: String,
+        reason: String,
     },
 }
 
@@ -137,13 +137,11 @@ impl From<core::CoreError> for CoreError {
             core::CoreError::LegacyIdentity => CoreError::LegacyIdentity,
             core::CoreError::Vault(core::VaultError::Locked) => CoreError::Locked,
             core::CoreError::Vault(v) => CoreError::Vault {
-                message: format!("{v:?}"),
+                reason: format!("{v:?}"),
             },
-            core::CoreError::Store(core::StoreError::Write(message)) => {
-                CoreError::Store { message }
-            }
-            core::CoreError::State(message) => CoreError::State { message },
-            core::CoreError::Protocol(message) => CoreError::Protocol { message },
+            core::CoreError::Store(core::StoreError::Write(reason)) => CoreError::Store { reason },
+            core::CoreError::State(reason) => CoreError::State { reason },
+            core::CoreError::Protocol(reason) => CoreError::Protocol { reason },
         }
     }
 }

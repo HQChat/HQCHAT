@@ -141,6 +141,13 @@ resource "cloudflare_workers_script" "site" {
     namespace_id = cloudflare_workers_kv_namespace.announcements[0].id
   }
 
+  # The front page's people-online line (GET /usage/online on the server). The
+  # API host never reaches the Worker, so the subrequest goes to the origin.
+  plain_text_binding {
+    name = "ONLINE_URL"
+    text = "https://${try(local.env.apiHost, local.env.domain)}/usage/online"
+  }
+
   # Without the hash the editor answers 503; the page and feed still work.
   dynamic "secret_text_binding" {
     for_each = var.announce_password_hash == "" ? [] : [var.announce_password_hash]
