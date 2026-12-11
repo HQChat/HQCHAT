@@ -34,8 +34,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import hqchat.app.CoreVersion
-import hqchat.app.android.ui.ChatApp
-import hqchat.app.android.ui.Onboarding
+import hqchat.app.ui.ChatApp
+import hqchat.app.ui.Onboarding
 
 /** The one activity. It checks the core before anything else touches it. */
 class MainActivity : ComponentActivity() {
