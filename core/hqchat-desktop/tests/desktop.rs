@@ -14,7 +14,9 @@ impl Store for Blobs {
         hqchat_engine::Store::get(&self.0, key)
     }
     fn put(&self, key: String, value: Vec<u8>) -> Result<(), StoreError> {
-        hqchat_engine::Store::put(&self.0, key, value).map_err(|_| StoreError::Write { reason: "full".into() })
+        hqchat_engine::Store::put(&self.0, key, value).map_err(|_| StoreError::Write {
+            reason: "full".into(),
+        })
     }
     fn delete(&self, key: String) {
         hqchat_engine::Store::delete(&self.0, key)
@@ -52,18 +54,29 @@ fn an_identity_lives_on_the_desktop_vault_across_restarts() {
     // A machine with no TPM for this user: CI runners, VMs, macOS in development.
     let vault = DesktopVault::open_without_tpm(path.clone()).unwrap();
     let setup = vault.setup();
-    assert_eq!((setup.needs, setup.tier), (Needs::Passphrase, Tier::Software));
+    assert_eq!(
+        (setup.needs, setup.tier),
+        (Needs::Passphrase, Tier::Software)
+    );
     assert!(!vault.is_set_up());
     assert_eq!(vault.create(Some(PASS.into())).unwrap(), Tier::Software);
     let engine = Engine::new(config(), vault.key_vault(), store.clone()).unwrap();
-    assert_eq!(engine.create_identity().unwrap(), vec![Effect::TierChanged { tier: Tier::Software }]);
+    assert_eq!(
+        engine.create_identity().unwrap(),
+        vec![Effect::TierChanged {
+            tier: Tier::Software
+        }]
+    );
     drop(engine);
 
     let vault = DesktopVault::open_without_tpm(path).unwrap();
     assert!(vault.is_set_up());
     let engine = Engine::new(config(), vault.key_vault(), store).unwrap();
     assert!(engine.unlock(0).is_err(), "locked until the passphrase");
-    assert_eq!(vault.unlock(Some("wrong passphrase".into())), Err(DesktopVaultError::WrongSecret));
+    assert_eq!(
+        vault.unlock(Some("wrong passphrase".into())),
+        Err(DesktopVaultError::WrongSecret)
+    );
     vault.unlock(Some(PASS.into())).unwrap();
     assert_eq!(engine.unlock(0).unwrap(), vec![Effect::FriendsChanged]);
     vault.lock();
@@ -74,10 +87,19 @@ fn an_identity_lives_on_the_desktop_vault_across_restarts() {
 fn the_shell_is_told_what_failed() {
     let dir = temp_dir();
     let vault = DesktopVault::open_without_tpm(dir.to_string_lossy().into_owned()).unwrap();
-    assert_eq!(vault.create(Some("short".into())), Err(DesktopVaultError::WeakSecret));
-    assert_eq!(vault.unlock(Some(PASS.into())), Err(DesktopVaultError::NotSetUp));
+    assert_eq!(
+        vault.create(Some("short".into())),
+        Err(DesktopVaultError::WeakSecret)
+    );
+    assert_eq!(
+        vault.unlock(Some(PASS.into())),
+        Err(DesktopVaultError::NotSetUp)
+    );
     vault.create(Some(PASS.into())).unwrap();
-    assert_eq!(vault.create(Some(PASS.into())), Err(DesktopVaultError::AlreadySetUp));
+    assert_eq!(
+        vault.create(Some(PASS.into())),
+        Err(DesktopVaultError::AlreadySetUp)
+    );
     std::fs::write(dir.join("vault.bin"), b"not a vault").unwrap();
     assert!(matches!(
         DesktopVault::open_without_tpm(dir.to_string_lossy().into_owned()),
