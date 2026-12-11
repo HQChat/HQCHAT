@@ -19,6 +19,11 @@ serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 zeroize = { version = "1", features = ["derive"] }
 
+# Linux: the TPM through tpm2-tss (the system's libtss2, or the one the
+# package bundles).
+[target.'cfg(target_os = "linux")'.dependencies]
+tss-esapi = "7.6"
+
 [dev-dependencies]
 hex = "0.4"
 

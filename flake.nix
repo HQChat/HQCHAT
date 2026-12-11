@@ -83,38 +83,51 @@
             config.allowUnfreePredicate = pkg: lib.getName pkg == "terraform";
           };
         in
-        p.mkShellNoCC {
-          # The prepared HQC tree that core/hqc-sys compiles: the same bytes as
-          # the Nix library and the Apple builds.
-          HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
-          packages =
-            with p;
-            [
-              rustc
-              cargo
-              clippy
-              rustfmt
-              cargo-deny
-            ]
-            # cc for core/hqc-sys; macOS uses the Xcode toolchain already on PATH.
-            ++ lib.optional stdenv.hostPlatform.isLinux gcc
-            ++ [
-              nodejs_22
-              (callPackage ./infra/nixos/pkgs/terraform-bin.nix { })
-              tflint
-              shellcheck
-              shfmt
-              actionlint
-              biome
-              nixfmt
-              statix
-              deadnix
-              jq
-              age
-              awscli2
-              gitleaks
-            ];
-        };
+        p.mkShellNoCC (
+          {
+            # The prepared HQC tree that core/hqc-sys compiles: the same bytes as
+            # the Nix library and the Apple builds.
+            HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
+            packages =
+              with p;
+              [
+                rustc
+                cargo
+                clippy
+                rustfmt
+                cargo-deny
+              ]
+              # cc for core/hqc-sys; macOS uses the Xcode toolchain already on PATH.
+              ++ lib.optional stdenv.hostPlatform.isLinux gcc
+              ++ [
+                nodejs_22
+                (callPackage ./infra/nixos/pkgs/terraform-bin.nix { })
+                tflint
+                shellcheck
+                shfmt
+                actionlint
+                biome
+                nixfmt
+                statix
+                deadnix
+                jq
+                age
+                awscli2
+                gitleaks
+              ]
+              # core/hqchat-vault-desktop on Linux: tpm2-tss to link, swtpm to
+              # test against a software TPM.
+              ++ lib.optionals stdenv.hostPlatform.isLinux [
+                pkg-config
+                swtpm
+              ];
+          }
+          // lib.optionalAttrs p.stdenv.hostPlatform.isLinux {
+            PKG_CONFIG_PATH = "${p.tpm2-tss.dev}/lib/pkgconfig";
+            # The ESAPI and the TCTI modules tpm2-tss loads at run time.
+            LD_LIBRARY_PATH = "${p.tpm2-tss}/lib";
+          }
+        );
       # The core for Android and the Kotlin app (apps/kotlin, core/kotlin):
       # core/hqchat-ffi/build-android.sh, then Gradle. Same Rust release as the
       # Apple shell, plus the two Android targets; a JDK, Gradle, and an Android
