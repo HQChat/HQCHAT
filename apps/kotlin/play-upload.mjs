@@ -30,13 +30,14 @@ export function serviceAccount(json) {
   } catch {
     throw new Error("PLAY_SERVICE_ACCOUNT is not JSON: give it the service account's JSON key");
   }
-  if (key?.type !== "service_account") throw new Error(`PLAY_SERVICE_ACCOUNT is a "${key?.type}" key, not a service account`);
+  // Errors name fields, never their values: CI logs them.
+  if (key?.type !== "service_account") throw new Error("PLAY_SERVICE_ACCOUNT is not a service account key");
   for (const field of ["client_email", "private_key"]) {
     if (typeof key[field] !== "string" || !key[field]) throw new Error(`PLAY_SERVICE_ACCOUNT has no ${field}`);
   }
   // The signed assertion is a credential for an hour: it goes to Google only.
   if (key.token_uri !== undefined && key.token_uri !== TOKEN_URI) {
-    throw new Error(`PLAY_SERVICE_ACCOUNT's token_uri is ${key.token_uri}, not ${TOKEN_URI}`);
+    throw new Error(`PLAY_SERVICE_ACCOUNT's token_uri is not ${TOKEN_URI}`);
   }
   return { clientEmail: key.client_email, privateKey: key.private_key };
 }

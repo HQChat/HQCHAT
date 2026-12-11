@@ -43,6 +43,14 @@ test("a signed assertion is never sent anywhere but Google's token endpoint", ()
   assert.throws(() => serviceAccount(elsewhere), /token_uri/);
 });
 
+test("nothing read from the key is repeated in an error, which CI logs", () => {
+  const leaks = [
+    JSON.stringify({ ...JSON.parse(account), token_uri: "https://k3y-material.example/token" }),
+    JSON.stringify({ type: "k3y-material", client_email: "a@b", private_key: pem }),
+  ];
+  for (const key of leaks) assert.throws(() => serviceAccount(key), (err) => !err.message.includes("k3y-material"));
+});
+
 test("the assertion is an RS256 JWT for the publisher scope, valid one hour", () => {
   const jwt = assertion({ clientEmail: "uploader@x", privateKey: pem, now: 1_000 });
   const [head, claims, sig] = jwt.split(".");
