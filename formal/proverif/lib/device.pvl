@@ -1,0 +1,72 @@
+(* The device: the hardware key, sealing at rest, and slot names.
+   core/hqchat-engine/src/persist.rs, core/hqchat-engine/src/ports.rs KeyVault. *)
+
+(* P-256 ECDH (persist.rs:144, :196 to seal; KeyVault::agree ports.rs:40 to
+   open). A prime-order group, symbolically: the one equation of Diffie-Hellman.
+   The hardware key d is never output: the app reaches it only as ecdh(d, ·),
+   one call per opening. A quantum attacker (Q) is modelled by revealing d;
+   every ephemeral secret then follows from the equation, since each blob
+   carries its ephemeral public key. *)
+fun p256_pub(bitstring): bitstring.
+fun ecdh(bitstring, bitstring): bitstring.
+equation forall x: bitstring, y: bitstring;
+  ecdh(x, p256_pub(y)) = ecdh(y, p256_pub(x)).
+
+(* HKDF constants. All public. *)
+const L_at_rest_v1: bitstring.        (* "hqchat/at-rest/v1", info prefix     persist.rs:114 *)
+const L_at_rest_v2: bitstring.        (* "hqchat/at-rest/v2", salt            persist.rs:174 *)
+const L_at_rest_v2_state: bitstring.  (* "hqchat/at-rest/v2/state", info      persist.rs:171 *)
+const L_names_salt: bitstring.        (* "hqchat/v1/at-rest", salt            persist.rs:60 *)
+const L_slot_names: bitstring.        (* "hqchat/v1/slot-names", info         persist.rs:62 *)
+const L_slot_peer: bitstring.         (* "hqchat/v1/slot/peer"                persist.rs:77 *)
+const L_slot_message: bitstring.      (* "hqchat/v1/slot/message"             persist.rs:99 *)
+
+(* The first byte of a device-sealed blob (persist.rs:43-44). *)
+const seal_v1: bitstring.             (* SEAL_VERSION = 1: the device key alone *)
+const seal_v2: bitstring.             (* STATE_SEAL_VERSION = 2: joined with the state secret *)
+
+(* persist.rs:113 device_kdf. The info is label ‖ ephemeral ‖ device: both
+   points are 65 bytes, so the tuple is unambiguous. *)
+letfun device_kdf(shared: bitstring, eph: bitstring, dev: bitstring) =
+  hkdf(salt, shared, (L_at_rest_v1, eph, dev)).
+
+(* persist.rs:157 state_kdf. The ikm is shared ‖ state secret, 32 bytes each. *)
+letfun state_kdf(shared: bitstring, ss: bitstring, eph: bitstring, dev: bitstring) =
+  hkdf(L_at_rest_v2, (shared, ss), (L_at_rest_v2_state, eph, dev)).
+
+(* Slot names (persist.rs:47-50, :74-109). Data constructors: the prefixes
+   "state", "session/", "msg/", "pending/" differ and every field has a fixed
+   width, so two slots of different kinds or fields never share a name. *)
+const slot_state: bitstring.
+fun session_slot(bitstring): bitstring [data].                        (* peer tag *)
+fun msg_slot(bitstring, bitstring, bitstring): bitstring [data].      (* peer tag, time, id tag *)
+fun pending_slot(bitstring, bitstring): bitstring [data].             (* time, seq *)
+
+(* persist.rs:58 SlotNames::of and :66 tag. The 16-byte truncation of a tag
+   is not modelled. *)
+letfun names_key(dk: bitstring) = hkdf(L_names_salt, dk, L_slot_names).
+letfun tag(nk: bitstring, what: bitstring, value: bitstring) = hkdf(nk, value, what).
+
+(* persist.rs:125 seal_device and :235 open_device: ECIES to the device key,
+   the slot name as AAD. Sealing needs the public key only. *)
+letfun seal_device(e: bitstring, dev: bitstring, slot: bitstring, m: bitstring) =
+  (seal_v1, p256_pub(e), aead_enc(device_kdf(ecdh(e, dev), p256_pub(e), dev), slot, m)).
+letfun open_device(d: bitstring, dev: bitstring, slot: bitstring, blob: bitstring) =
+  let (=seal_v1, eph: bitstring, ct: bitstring) = blob in
+  aead_dec(device_kdf(ecdh(d, eph), eph, dev), slot, ct).
+
+(* persist.rs:179 seal_state and :215 open_state: the same, with the vault's
+   state secret in the KDF. open_state refuses a version-1 blob (:221). *)
+letfun seal_state(e: bitstring, dev: bitstring, ss: bitstring, m: bitstring) =
+  (seal_v2, p256_pub(e), aead_enc(state_kdf(ecdh(e, dev), ss, p256_pub(e), dev), slot_state, m)).
+letfun open_state(d: bitstring, dev: bitstring, ss: bitstring, blob: bitstring) =
+  let (=seal_v2, eph: bitstring, ct: bitstring) = blob in
+  aead_dec(state_kdf(ecdh(d, eph), ss, eph, dev), slot_state, ct).
+
+(* The records (persist.rs:313 StoredState, :405 StoredSession, :351
+   StoredMessage, :382 StoredPending), as postcard encodes them: anyone can
+   build and parse one. *)
+fun st(bitstring, bitstring, bitstring, bitstring): bitstring [data].  (* identity secret, data key, directory, the rest *)
+fun sess(bitstring): bitstring [data].                                 (* root, chains, ratchet secret *)
+fun msg(bitstring, bitstring, bitstring): bitstring [data].            (* id, text, time *)
+fun pend(bitstring, bitstring): bitstring [data].                      (* topic, frame *)

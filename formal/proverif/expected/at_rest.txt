@@ -1,0 +1,24 @@
+RESULT not event(UnlockedLatest) is false.
+RESULT not event(SessionLatest) is false.
+RESULT not event(MessageRead) is false.
+RESULT not event(Drained(m_pending[])) is false.
+RESULT attacker(m_stored[]) ==> event(QBreak) && event(LeakKeychain) is true.
+RESULT attacker(m_pending[]) ==> event(QBreak) && event(LeakKeychain) is true.
+RESULT attacker(ck_old[]) ==> event(QBreak) && event(LeakKeychain) is true.
+RESULT attacker(ck_new[]) ==> event(QBreak) && event(LeakKeychain) is true.
+RESULT attacker(idsk[]) ==> event(QBreak) && event(LeakKeychain) is true.
+RESULT attacker(dk[]) ==> event(QBreak) && event(LeakKeychain) is true.
+RESULT not attacker(m_stored[]) is false.
+RESULT not attacker(m_pending[]) is false.
+RESULT not attacker(idsk[]) is false.
+RESULT attacker(cv[]) ==> event(QBreak) || event(RamDump) is true.
+RESULT attacker(cv[]) ==> event(RamDump) is false.
+RESULT attacker(hkdf(L_names_salt,dk[],L_slot_names)) ==> event(QBreak) && event(LeakKeychain) is false.
+RESULT attacker(hkdf(L_names_salt,dk[],L_slot_names)) ==> event(RamDump) || (event(QBreak) && event(LeakKeychain)) is true.
+RESULT event(OpenedData(s,r)) ==> event(SealedData(s,r)) || (event(QBreak) && event(LeakKeychain)) is true.
+RESULT event(PendingMoved) ==> event(QBreak) || event(RamDump) is true.
+RESULT not event(PendingMoved) is false.
+RESULT event(AdoptedState(x)) ==> event(SealedState(x)) || event(LeakKeychain) is true.
+RESULT event(OpenedPending(s,st(i,k,v,e))) && event(SealedState(st(i,k,v,e))) ==> event(QBreak) && event(LeakKeychain) is true.
+RESULT not event(StateRolledBack) is false.
+RESULT not event(SessionRolledBack) is false.
