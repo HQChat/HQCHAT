@@ -82,6 +82,7 @@ unit() {
   run "site" bash -c "cd '$site' && node --test test/*.test.mjs"
   run "log review" "$root/infra/nixos/log-review/test.sh"
   run "ios versions" node --test "$root/apps/apple/asc-next.test.mjs"
+  run "play upload" node --test "$root/apps/kotlin/play-upload.test.mjs"
   finish
 }
 
@@ -141,7 +142,8 @@ core() {
 # The core for Android (core/hqchat-ffi/build-android.sh: the .so for each ABI,
 # 16 KB pages, the Kotlin bindings, which must match the committed ones) and
 # the Kotlin builds with their JVM tests: the binding conformance tests
-# against the host core.
+# against the host core; the release bundle signed, minified and aligned
+# (apps/kotlin/release-check.sh).
 android() {
   run "core for android" "$root/core/hqchat-ffi/build-android.sh"
   run "kotlin bindings committed" git -C "$root" diff --exit-code -- core/kotlin/hqchatcore/src/main/kotlin
@@ -149,15 +151,21 @@ android() {
   run "desktop bindings committed" git -C "$root" diff --exit-code -- core/kotlin/hqchatcore-desktop/src/main/kotlin
   run "kotlin core" gradle -p "$root/core/kotlin" --console=plain :hqchatcore:test :hqchatcore-android:assembleRelease \
     :hqchatcore-desktop:test
+  run "android app" gradle -p "$root/apps/kotlin" --console=plain :shared:test :android:assembleDebug :android:lintDebug
+  run "android release" "$root/apps/kotlin/release-check.sh"
   finish
 }
 
 # On the device or emulator `adb` sees: the HQC known answers built for its
-# ABI, and the binding conformance tests against the .so the app ships.
+# ABI, the binding conformance tests against the .so the app ships, the
+# app's instrumented tests, and the minified release app reaching onboarding.
 android_device() {
   run "adb device" adb get-state
   run "hqc known answers" "$root/core/hqchat-ffi/test-android.sh"
   run "kotlin core on device" gradle -p "$root/core/kotlin" --console=plain :hqchatcore-android:connectedCheck
+  run "android app on device" gradle -p "$root/apps/kotlin" --console=plain :android:connectedDebugAndroidTest
+  # Last: it swaps the debug app for the release one, and removes it after.
+  run "android release on device" "$root/apps/kotlin/release-check.sh"
   finish
 }
 
