@@ -36,13 +36,13 @@ product does not claim it; stated in the docs) · — not applicable.
 | Ratchet, 3 steps (P3) | ✅ | ✅ | ✅ | ✅ FS, PCS, KCI bounds | — | `proverif/ratchet.pv` |
 | Ratchet, **any number** of steps; turn rule, crossing steps, skipped keys, commit-after-authentication, chain-id memory | 🔶 | 🔶 | 🔶 | 🔶 | — | Tamarin, brief F1 |
 | First-contact **state**: glare (lower id keeps), replay without a one-time prekey, one-time consumption, challenge bounds, proven-transcript memory | 🔶 | 🔶 | 🔶 | 🔶 | — | Tamarin, brief F2 |
-| **Computational** security of init, handshake and a ratchet step (bounds, not symbolic) | 🔶 | 🔶 | 🔶 | 🔶 | 🔶 | CryptoVerif, brief F3 |
+| **Computational** security of init, handshake, sign-in and a ratchet step (bounds, not symbolic) | ✅ | ✅ | ✅ | ✅ forward secrecy, PCS | — (classical reductions: HQC IND-CCA2, HKDF as a PRF) | `cryptoverif/`, with negative controls |
 | Session credentials: signing-key registration, refresh, MQTT CONNECT proof | ✅ | ✅ | ✅ N · ⬜ a bad TLS edge (attack found, documented) | ✅ | ⬜ Ed25519 forged (attack found: access control only) | `proverif/access.pv` C1–C4 |
 | CONNECT replay (spent nonce) | 🔶 | 🔶 | 🔶 | 🔶 | — | Tamarin, brief F2 |
 | Topic capabilities (`cv/`, `hs/` ids) | ✅ | ⬜ a friend holds them (by design) | ✅ N | ✅ | ✅ | `proverif/access.pv` C5–C6 |
 | Receipts | ✅ | ✅ | ✅ | ✅ | — | messages on the ratchet's chains: `proverif/ratchet.pv` R10–R12 |
-| hqn/1 transport (Noise pqNK, hybrid) | 🔶 | — | 🔶 | 🔶 | 🔶 (must hold if X25519 **or** HQC holds) | ProVerif, brief F4 |
-| Storage at rest (sealed state, sessions, messages, pending frames, tags) | — | — | — | 🔶 | 🔶 (P-256 joined with the state secret) | ProVerif, brief F5 |
+| hqn/1 transport (Noise pqNK, hybrid) | ✅ | — | ✅ pinned key | ✅ · ⬜ msg1 forward secrecy and replay (attacks found, documented in `noise.rs`) | ✅ holds if X25519 **or** HQC holds | `proverif/hqn.pv` H1–H13, `hqn_weak.pv` |
+| Storage at rest (sealed state, sessions, messages, pending frames, tags) | — | — | — | ✅ D1–D5 with the Keychain intact · ⬜ rollback (EN-7) | ✅ P-256 alone opens no message · ⬜ a pending frame's envelope (documented) | `proverif/at_rest.pv` S1–S11, `at_rest_tags.pv` |
 | Byte codecs (frame, handshake, `lp`, padding, MQTT): no panic, canonical, round trip | 🔶 | 🔶 | 🔶 | — | — | Kani, brief F6 |
 | Model ↔ code correspondence, every model | 🔶 | 🔶 | 🔶 | 🔶 | 🔶 | review, brief F7 |
 | Metadata: who talks to whom, sizes, timing | ⬜ | ⬜ | ⬜ (the server holds the friend graph: `apps/site` "what the server holds") | ⬜ | ⬜ | not claimed |
@@ -58,5 +58,6 @@ product does not claim it; stated in the docs) · — not applicable.
 | `core/*/src` `#[cfg(kani)]` | Kani (F6) | `cargo kani` in `core/` |
 
 Each tool's directory has its own `expected/` results and `run.sh`, and its
-own CI job, report-only. A row turns ✅ when its proof is merged, its expected
-results are pinned, and F7 has checked it against the code.
+own CI job, report-only. A row turns ✅ when its proof is merged and its
+expected results are pinned. Every model is written by hand from the code:
+checking each one against the code is the F7 row, still open.

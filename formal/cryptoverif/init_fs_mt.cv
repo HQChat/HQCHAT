@@ -1,0 +1,88 @@
+(* G1c: forward secrecy of the first message, resting on the medium-term prekey alone.
+
+   Sources: as init_secrecy.cv, and
+     core/hqchat-protocol/src/ratchet.rs:289  the medium-term encapsulation
+     core/hqchat-protocol/src/ratchet.rs:337  the medium-term decapsulation
+   The symbolic twin: none. formal/proverif/first_contact.pv Q3 is the other
+   side of this claim: once the medium-term secret leaks too, a first message
+   sent without a one-time prekey is read (init_control.cv).
+
+   This is what "forward secrecy then rests on the medium-term key's deletion"
+   (docs/architecture/e2ee-protocol.md, Prekeys) means, as a proof: an honest
+   responder with NK medium-term prekeys (one per rotation), whose secrets are
+   never output. The initiator encapsulates to one of them, with or without a
+   one-time prekey, and seals one of two messages of the adversary's choice.
+
+   The responder's identity key and every one-time prekey belong to the
+   adversary FROM THE START, as in init_fs.cv: it hands the initiator the pairs
+   (ciphertext, secret) and the responder the secrets. A medium-term key
+   serves any number of inits.
+
+   The hypothesis is that the initiator used a GENUINE medium-term prekey. The
+   bundle is not signed, so the server can substitute it: then this game does
+   not apply, and init_secrecy.cv does, as long as the identity key holds.
+
+   HKDF is keyed here by ss_mt, the SECOND component of the ikm: the
+   constructors are ikm2m and ikm3m (lib/hqchat.cvl).
+
+   Proved by CryptoVerif with no guidance. Expected: expected/init_fs_mt.txt. *)
+
+param NK, NI, NR.
+
+channel c_start, c_pub, cK1, cK2, cI1, cI2, cR1, cR2.
+
+(* G1c. The adversary cannot tell which message was sealed, although it holds
+   the responder's identity secret and every one-time secret.
+   Attackers: S, F, SV, N; D on the identity key, the one-time prekeys and the
+   sender's later state, at any time; not on the medium-term secret before it
+   is deleted. Q: HQC, HKDF and AES-GCM only. *)
+query secret b public_vars root0S, ck1S [cv_bit].
+
+(* G1c-2, G1c-3. The sender's state after the first message (the root and the
+   next chain key of the init chain) is a fresh uniform pair: each is
+   indistinguishable from a uniform key even when the other is given away.
+   That is the hypothesis of ratchet_step_root.cv (the root) and of chain.cv
+   (the chain key). README.md, "Any number of steps". *)
+query secret root0S public_vars ck1S.
+query secret ck1S public_vars root0S.
+
+let Initiator(pk_mt: pkey, b0: bool) =
+  ! iI <= NI
+  in(cI1, (idA: id, idB: id, pkA: pkey, rk: pkey, ct_id: kemct, ss_id: sec, ot: onetime, ss_ot: sec,
+           m0: bitstring, m1: bitstring));
+  if Z(m0) = Z(m1) then
+  let kempair(ss_mt, ct_mt) = encap(pk_mt) in                          (* ratchet.rs:289 *)
+  let ikm_root = (let ot_some(c: kemct, i: otid) = ot in ikm3m(ss_id, ss_ot, L_init_root)
+                  else ikm2m(ss_id, L_init_root)) in
+  let ikm_chain = (let ot_some(c2: kemct, i2: otid) = ot in ikm3m(ss_id, ss_ot, L_init_chain)
+                   else ikm2m(ss_id, L_init_chain)) in
+  let root0S: sec = kdf(ss_mt, ikm_root) in                            (* ratchet.rs:218 *)
+  let ck0 = kdf(ss_mt, ikm_chain) in                                   (* ratchet.rs:219 *)
+  let mk = kdf(ck0, lbl(L_msg)) in                                     (* ratchet.rs:421 *)
+  let ck1S: sec = kdf(ck0, lbl(L_ck)) in                               (* ratchet.rs:422 *)
+  let hdr = init_hdr(idA, idB, rk, pkA, ct_id, ct_mt, ot) in
+  let m = if_fun(b0, m1, m0) in
+  out(cI2, (hdr, enc(m, hdr, mk))).
+
+let Responder(sk_mt: skey) =
+  ! iR <= NR
+  in(cR1, (hdr: bitstring, payload: bitstring, ss_id: sec, ss_ot: sec));
+  let init_hdr(idA: id, idB: id, rk: pkey, pkA: pkey, ct_id: kemct, ct_mt: kemct, ot: onetime) = hdr in
+  let kem_injbot(ss_mt) = decap(ct_mt, sk_mt) in                       (* ratchet.rs:337 *)
+  let ikm_chain = (let ot_some(c: kemct, i: otid) = ot in ikm3m(ss_id, ss_ot, L_init_chain)
+                   else ikm2m(ss_id, L_init_chain)) in
+  let ck0 = kdf(ss_mt, ikm_chain) in
+  let mk = kdf(ck0, lbl(L_msg)) in
+  let injbot(m) = dec(payload, hdr, mk) in out(cR2, true) else out(cR2, false).
+
+process
+  in(c_start, ());
+  new b: bool;
+  out(c_pub, ());
+  ! iK <= NK
+  in(cK1, ());
+  new s_mt: keyseed;
+  let pk_mt = pkgen(s_mt) in
+  let sk_mt = skgen(s_mt) in
+  out(cK2, pk_mt);
+  (Initiator(pk_mt, b) | Responder(sk_mt))

@@ -47,6 +47,8 @@ waits on it.
 | `handshake_v1.pv` | The version-1 handshake (regression: must find its attack) | the v1 description in `e2ee-protocol.md` |
 | `ratchet.pv` | **P3** the KEM ratchet: init chain plus three steps | `ratchet.rs` `init_root`, `root_step`, `message_key`, `chain_next` |
 | `access.pv` (+ `lib/sig.pvl`) | Session credentials, MQTT CONNECT, topic capabilities | `auth.rs`, `mqtt_proof.rs`, `topics.rs`, `auth-flow.md` |
+| `hqn.pv`, `hqn_weak.pv` (+ `lib/noise.pvl`, `lib/hqn.pvl`) | The hqn/1 transport, Noise pqNK hybrid: H1–H13, and the controls without a pinned key. Results and write-up: [hqn.md](hqn.md) | `noise.rs`, `services/server/src/gateway/` |
+| `at_rest.pv`, `at_rest_tags.pv` (+ `lib/device.pvl`) | Storage at rest against the device attackers D1–D5: S1–S11, and the slot tags T1. Results and write-up: [README-at-rest.md](README-at-rest.md) | `persist.rs`, `core.rs`, `convo.rs` |
 
 P1, P2 and P4 share one model because they share one key: the HQC identity key
 is the target of the init (`ss_id`), of a peer's handshake challenge, and of

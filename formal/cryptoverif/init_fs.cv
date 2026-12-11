@@ -1,0 +1,83 @@
+(* G1b: forward secrecy of the first message, resting on the one-time prekey alone.
+
+   Sources: as init_secrecy.cv, and
+     core/hqchat-protocol/src/ratchet.rs:290-294  the one-time encapsulation
+     core/hqchat-protocol/src/ratchet.rs:338-341  the one-time decapsulation
+   The symbolic twin: formal/proverif/first_contact.pv, Q1.
+
+   An honest responder with any number of honest one-time prekeys. The
+   initiator encapsulates to one of them (the hypothesis "honest one-time
+   prekey", ProVerif's HonestOt) and seals one of two messages of the
+   adversary's choice, picked by the secret bit b.
+
+   The responder's identity key and medium-term prekey belong to the adversary
+   FROM THE START: it hands the initiator the pairs (ciphertext, secret) for
+   both, and hands the responder the two secrets. "Revealed after the session"
+   (forward secrecy) is the special case where it uses them late. A reveal at
+   any time is covered, with no need for an oracle that reveals a KEM key
+   (CryptoVerif's IND-CCA2 KEM macro has none).
+
+   The one-time secret key is never output: the code deletes it once used
+   (PrekeySecrets::one_time_sk gives None for a spent id, ratchet.rs:339). The
+   model lets the responder use one key NR times, which is more than the code
+   allows. The sender's state after the message (root0, the next chain key) is
+   given to the adversary of the secrecy query (its public variables).
+
+   HKDF is keyed here by ss_ot, the LAST component of the ikm: the constructor
+   is ikm3o, not ikm3 (lib/hqchat.cvl).
+
+   Proved by CryptoVerif with no guidance. Expected: expected/init_fs.txt. *)
+
+param NK, NI, NR.
+
+channel c_start, c_pub, cK1, cK2, cI1, cI2, cR1, cR2.
+
+(* G1b. The adversary cannot tell which message was sealed, although it holds
+   the responder's identity and medium-term secrets.
+   Attackers: S, F, SV, N; D on the identity key, the medium-term prekey and
+   the sender's later state, at any time. Q: HQC, HKDF and AES-GCM only. *)
+query secret b public_vars root0S, ck1S [cv_bit].
+
+(* G1b-2, G1b-3. The sender's state after the first message (the root and the
+   next chain key of the init chain) is a fresh uniform pair: each is
+   indistinguishable from a uniform key even when the other is given away.
+   That is the hypothesis of ratchet_step_root.cv (the root) and of chain.cv
+   (the chain key). README.md, "Any number of steps". *)
+query secret root0S public_vars ck1S.
+query secret ck1S public_vars root0S.
+
+let Initiator(pk_ot: pkey, b0: bool) =
+  ! iI <= NI
+  in(cI1, (idA: id, idB: id, pkA: pkey, rk: pkey, ct_id: kemct, ss_id: sec, ct_mt: kemct, ss_mt: sec,
+           oid: otid, m0: bitstring, m1: bitstring));
+  if Z(m0) = Z(m1) then
+  let kempair(ss_ot, ct_ot) = encap(pk_ot) in                          (* ratchet.rs:291 *)
+  let root0S: sec = kdf(ss_ot, ikm3o(ss_id, ss_mt, L_init_root)) in    (* ratchet.rs:218 *)
+  let ck0 = kdf(ss_ot, ikm3o(ss_id, ss_mt, L_init_chain)) in           (* ratchet.rs:219 *)
+  let mk = kdf(ck0, lbl(L_msg)) in                                     (* ratchet.rs:421 *)
+  let ck1S: sec = kdf(ck0, lbl(L_ck)) in                               (* ratchet.rs:422 *)
+  let hdr = init_hdr(idA, idB, rk, pkA, ct_id, ct_mt, ot_some(ct_ot, oid)) in
+  let m = if_fun(b0, m1, m0) in
+  out(cI2, (hdr, enc(m, hdr, mk))).
+
+let Responder(sk_ot: skey) =
+  ! iR <= NR
+  in(cR1, (hdr: bitstring, payload: bitstring, ss_id: sec, ss_mt: sec));
+  let init_hdr(idA: id, idB: id, rk: pkey, pkA: pkey, ct_id: kemct, ct_mt: kemct,
+               ot_some(ct_ot: kemct, oid: otid)) = hdr in
+  let kem_injbot(ss_ot) = decap(ct_ot, sk_ot) in                       (* ratchet.rs:339 *)
+  let ck0 = kdf(ss_ot, ikm3o(ss_id, ss_mt, L_init_chain)) in
+  let mk = kdf(ck0, lbl(L_msg)) in
+  let injbot(m) = dec(payload, hdr, mk) in out(cR2, true) else out(cR2, false).
+
+process
+  in(c_start, ());
+  new b: bool;
+  out(c_pub, ());
+  ! iK <= NK
+  in(cK1, ());
+  new s_ot: keyseed;
+  let pk_ot = pkgen(s_ot) in
+  let sk_ot = skgen(s_ot) in
+  out(cK2, pk_ot);
+  (Initiator(pk_ot, b) | Responder(sk_ot))

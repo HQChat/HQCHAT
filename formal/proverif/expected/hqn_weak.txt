@@ -1,0 +1,6 @@
+RESULT not (event(ClientDone(nopin,v,k,h,kc,kg)) && event(GwDone(real,v,k,h,kc,kg))) is false.
+RESULT not (event(ClientDone(unbound,v,k,h,kc,kg)) && event(GwDone(unbound,v,k,h,kc,kg))) is false.
+RESULT not (event(ClientMsg1(nopin,e,m)) && attacker_p1(m)) is false.
+RESULT not (event(ClientT(nopin,m)) && attacker_p1(m)) is false.
+RESULT not (event(GwT(real,e,p,m)) && event(ClientMsg1(nopin,e,p)) && attacker_p1(m)) is true.
+RESULT event(ClientDone(unbound,v,k,h,kc,kg)) && event(GwDone(unbound,w,j,i,kc,kg)) ==> v = w && k = j is false.

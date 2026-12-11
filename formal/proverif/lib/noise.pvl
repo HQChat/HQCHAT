@@ -1,0 +1,55 @@
+(* The Noise primitives of hqn/1 (core/hqchat-protocol/src/noise.rs), next to
+   lib/primitives.pvl (H is SHA-256) and the KEM library. *)
+
+(* X25519 (noise.rs:90 dh). The usual symbolic Diffie-Hellman: one generator,
+   and the only equation is commutativity of the two exponents. A public key
+   is exp(g, x). There are no low-order points here: the code refuses the
+   all-zero result they would give (noise.rs:93 was_contributory). *)
+const g: bitstring.
+fun exp(bitstring, bitstring): bitstring.
+equation forall x: bitstring, y: bitstring; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+(* The Q switch. A quantum attacker takes the discrete logarithm of any X25519
+   public key, static or ephemeral, and so computes every DH output. qk is
+   the token of that power: it is private, and a model hands it to the
+   attacker, with an event, at the point where X25519 breaks. Every process
+   that draws an X25519 secret x then offers  in(c, =qk); out(c, x) : whoever
+   holds qk gets the secret of every honest public key. The attacker already
+   knows the secrets of its own keys, so this is the discrete logarithm on
+   every key in a model. (A destructor  qdlog(qk, exp(g, x)) = x  says the
+   same, and ProVerif does not terminate on it.) *)
+const qk: bitstring [private].
+
+(* ChaCha20-Poly1305 with a counter nonce and additional data
+   (noise.rs:142 encrypt_with_ad, :163 decrypt_with_ad): key, nonce, AD,
+   plaintext. Opening fails unless all three are the ones used to seal. *)
+fun cc_enc(bitstring, bitstring, bitstring, bitstring): bitstring.
+reduc forall k: bitstring, n: bitstring, ad: bitstring, m: bitstring;
+  cc_dec(k, n, ad, cc_enc(k, n, ad, m)) = m.
+
+(* The counter: every key starts at 0 (noise.rs:117 CipherState::new). The
+   handshake seals once under each key; the models send two transport frames
+   in each direction. *)
+const n0: bitstring.
+const n1: bitstring.
+
+(* The Noise HKDF with two outputs (noise.rs:202 hkdf2): chaining key and
+   input in, two independent 32-byte values out. A random oracle. *)
+fun hk1(bitstring, bitstring): bitstring.
+fun hk2(bitstring, bitstring): bitstring.
+
+(* SHA-256("Noise_pqNK_25519+HQC256_ChaChaPoly_SHA256"): the name is longer
+   than 32 bytes, so it is hashed (noise.rs:244-258). Both h and ck start
+   from it. *)
+const h_name: bitstring.
+
+(* "hqchat-noise/1", the prologue label (noise.rs:42, :344 prologue). *)
+const L_prologue: bitstring.
+
+(* The empty input of Split and the empty AD of a transport frame
+   (noise.rs:292, :186). *)
+const empty: bitstring.
+
+(* MixHash: h = SHA-256(h ‖ data) (noise.rs:269). The pair is unambiguous:
+   h is always 32 bytes. *)
+letfun mix_hash(h: bitstring, data: bitstring) = H((h, data)).

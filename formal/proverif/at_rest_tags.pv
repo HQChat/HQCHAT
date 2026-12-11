@@ -1,0 +1,85 @@
+(* Storage at rest: slot names do not say who the user talks to.
+
+   Sources:
+     slot names  core/hqchat-engine/src/persist.rs SlotNames :55-101, pending_slot :107
+     sealing     core/hqchat-engine/src/persist.rs seal_state :179, seal_data :255, seal_device :125
+     spec        docs/architecture/e2ee-protocol.md "At rest on the device"
+
+   Observational equivalence (`choice`): the attacker is given two stores and
+   cannot tell which one it holds. On the left the user talks to p1 and p2, on
+   the right to q1 and q2. Everything that depends on the contact differs with
+   it: the peer tag in the slot names, the directory in `state`, the session
+   secrets, the message ids and texts, the topic and the frame kept while
+   locked. The attacker KNOWS all the candidates (the four ids, the message
+   ids, the texts, the topics, the frames): ids are public and the server saw
+   the rest. It still cannot tell.
+
+   What is the same on both sides is what the claim leaves in clear, by
+   design: the shape of the store (how many contacts, how many messages with
+   each) and the time of each message and frame (persist.rs:27).
+
+   Two devices, one equivalence:
+     device 1  D1 and D2: the disk image and the state secret from the Keychain
+     device 2  D1 and D4: the disk image and the hardware key (P-256 broken).
+               It has no frame kept while locked: a break of P-256 opens that
+               envelope, and the topic inside names the conversation
+               (at_rest.pv S4)
+   The attacker reads; it does not write the disk here (at_rest.pv does that).
+   The 12-byte IV of AES-GCM is not modelled: no record is sealed twice at
+   one slot here, so nothing repeats that an IV would hide.
+
+   Expected results: expected/at_rest_tags.txt. *)
+
+(* The candidates, all public. *)
+free p1, p2, q1, q2: bitstring.                (* contact ids *)
+free ip1, ip2, ip3, iq1, iq2, iq3: bitstring.  (* message ids *)
+free xp1, xp2, xp3, xq1, xq2, xq3: bitstring.  (* message texts *)
+free tp, tq, fp, fq: bitstring.                (* the topic and the frame kept while locked *)
+free dirp, dirq: bitstring.                    (* the friend directory *)
+(* In clear by design: the times, the pending sequence number. *)
+free t1, t2, t3, t4, sq: bitstring.
+
+(* One store. `leak_d` is true for the device whose P-256 key is broken. *)
+let Store(leak_ss: bool, leak_d: bool) =
+  new d: bitstring;
+  new ss: bitstring;
+  new idsk: bitstring;
+  new dk: bitstring;
+  new cka: bitstring; new ckb: bitstring;      (* left: sessions with p1, p2 *)
+  new ckc: bitstring; new ckd: bitstring;      (* right: sessions with q1, q2 *)
+  new e1: bitstring; new e2: bitstring;
+  let dev = p256_pub(d) in
+  out(c, dev);
+  let nk = names_key(dk) in
+  (* The contacts: the first has two messages, the second has one. *)
+  let c1 = choice[p1, q1] in
+  let c2 = choice[p2, q2] in
+  let g1 = tag(nk, L_slot_peer, c1) in
+  let g2 = tag(nk, L_slot_peer, c2) in
+  (* state: the identity, the data key, the directory (persist.rs:179). *)
+  out(c, (slot_state, seal_state(e1, dev, ss, st(idsk, dk, choice[dirp, dirq], choice[cka, ckc]))));
+  (* session/{peer tag} (persist.rs:74). *)
+  out(c, (session_slot(g1), aead_enc(dk, session_slot(g1), sess(choice[cka, ckc]))));
+  out(c, (session_slot(g2), aead_enc(dk, session_slot(g2), sess(choice[ckb, ckd]))));
+  (* msg/{peer tag}/{time}/{id tag} (persist.rs:89). *)
+  let i1 = choice[ip1, iq1] in
+  let i2 = choice[ip2, iq2] in
+  let i3 = choice[ip3, iq3] in
+  let s1 = msg_slot(g1, t1, tag(nk, L_slot_message, i1)) in
+  let s2 = msg_slot(g1, t2, tag(nk, L_slot_message, i2)) in
+  let s3 = msg_slot(g2, t3, tag(nk, L_slot_message, i3)) in
+  out(c, (s1, aead_enc(dk, s1, msg(i1, choice[xp1, xq1], t1))));
+  out(c, (s2, aead_enc(dk, s2, msg(i2, choice[xp2, xq2], t2))));
+  out(c, (s3, aead_enc(dk, s3, msg(i3, choice[xp3, xq3], t3))));
+  (* The leaks. *)
+  if leak_ss then
+    (* D2. pending/{time}/{seq} (persist.rs:107), sealed to the device key. *)
+    out(c, ss);
+    out(c, (pending_slot(t4, sq),
+            seal_device(e2, dev, pending_slot(t4, sq), pend(choice[tp, tq], choice[fp, fq]))))
+  else if leak_d then
+    (* D4. *)
+    out(c, d).
+
+process
+  Store(true, false) | Store(false, true)
