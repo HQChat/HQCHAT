@@ -82,6 +82,7 @@ unit() {
   run "site" bash -c "cd '$site' && node --test test/*.test.mjs"
   run "log review" "$root/infra/nixos/log-review/test.sh"
   run "ios versions" node --test "$root/apps/apple/asc-next.test.mjs"
+  run "play upload" node --test "$root/apps/kotlin/play-upload.test.mjs"
   finish
 }
 

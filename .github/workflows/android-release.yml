@@ -1,0 +1,129 @@
+# The Android app to Google Play: run by hand from main, behind the production
+# environment's approval, as Deploy and the Apple release are.
+#
+# Builds the signed, minified bundle (apps/kotlin/release-check.sh) and uploads
+# it to the internal track with apps/kotlin/play-upload.mjs, which calls the
+# Play Developer API itself: no third-party action holds the service account.
+# Closed testing and production are promoted in the Play Console, where
+# managed publishing holds them for the joint launch.
+#
+# Secrets (production environment): HQCHAT_UPLOAD_KEYSTORE_B64 (the PKCS12
+# upload key, base64), HQCHAT_UPLOAD_KEYSTORE_PASSWORD, HQCHAT_UPLOAD_KEY_ALIAS,
+# HQCHAT_UPLOAD_KEY_PASSWORD, PLAY_SERVICE_ACCOUNT_JSON. Variables: the four
+# HQCHAT_FIREBASE_* values of the Android app in Firebase.
+name: Android release
+
+on:
+  workflow_dispatch:
+    inputs:
+      track:
+        description: Play track to upload to (promote further in the Play Console)
+        type: choice
+        options: [internal]
+        default: internal
+      status:
+        description: Release status; draft until the app's first review, then completed
+        type: choice
+        options: [draft, completed]
+        default: draft
+
+permissions:
+  contents: read
+
+# Runs queue rather than race, so two never pick the same version code.
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: production
+    env:
+      PACKAGE: martin.rougeron.dissqus
+    steps:
+      - name: The ref is main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Android releases run from main, not $GITHUB_REF"
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      # Without these the release check signs with a throwaway key and the app
+      # builds without push: refuse rather than upload either.
+      - name: Every secret and variable is set
+        env:
+          KEYSTORE_B64: ${{ secrets.HQCHAT_UPLOAD_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.HQCHAT_UPLOAD_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.HQCHAT_UPLOAD_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.HQCHAT_UPLOAD_KEY_PASSWORD }}
+          PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_APP_ID: ${{ vars.HQCHAT_FIREBASE_APP_ID }}
+          FIREBASE_API_KEY: ${{ vars.HQCHAT_FIREBASE_API_KEY }}
+          FIREBASE_PROJECT_ID: ${{ vars.HQCHAT_FIREBASE_PROJECT_ID }}
+          FIREBASE_SENDER_ID: ${{ vars.HQCHAT_FIREBASE_SENDER_ID }}
+        run: |
+          missing=()
+          for name in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD PLAY_SERVICE_ACCOUNT \
+            FIREBASE_APP_ID FIREBASE_API_KEY FIREBASE_PROJECT_ID FIREBASE_SENDER_ID; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if ((${#missing[@]})); then
+            echo "::error::not set in the production environment: ${missing[*]}"
+            exit 1
+          fi
+      - name: Next version code
+        id: version
+        env:
+          PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: echo "code=$(node apps/kotlin/play-upload.mjs next "$PACKAGE")" >>"$GITHUB_OUTPUT"
+      - uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = false
+      - uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-android-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix') }}
+          restore-prefixes-first-match: nix-android-${{ runner.os }}-
+      # From source on this runner: what ships is what this commit's core
+      # compiles to.
+      - name: Core for Android
+        run: nix develop .#android --command core/hqchat-ffi/build-android.sh
+      - name: Upload key
+        env:
+          KEYSTORE_B64: ${{ secrets.HQCHAT_UPLOAD_KEYSTORE_B64 }}
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 -d >"$RUNNER_TEMP/upload.p12"
+          echo "HQCHAT_UPLOAD_KEYSTORE=$RUNNER_TEMP/upload.p12" >>"$GITHUB_ENV"
+      - name: Signed, minified, checked bundle
+        env:
+          HQCHAT_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.HQCHAT_UPLOAD_KEYSTORE_PASSWORD }}
+          HQCHAT_UPLOAD_KEY_ALIAS: ${{ secrets.HQCHAT_UPLOAD_KEY_ALIAS }}
+          HQCHAT_UPLOAD_KEY_PASSWORD: ${{ secrets.HQCHAT_UPLOAD_KEY_PASSWORD }}
+          HQCHAT_VERSION_CODE: ${{ steps.version.outputs.code }}
+          HQCHAT_FIREBASE_APP_ID: ${{ vars.HQCHAT_FIREBASE_APP_ID }}
+          HQCHAT_FIREBASE_API_KEY: ${{ vars.HQCHAT_FIREBASE_API_KEY }}
+          HQCHAT_FIREBASE_PROJECT_ID: ${{ vars.HQCHAT_FIREBASE_PROJECT_ID }}
+          HQCHAT_FIREBASE_SENDER_ID: ${{ vars.HQCHAT_FIREBASE_SENDER_ID }}
+        run: nix develop .#android --command apps/kotlin/release-check.sh
+      - name: Forget the upload key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.p12"
+      - name: Upload to Play
+        env:
+          PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          TRACK: ${{ inputs.track }}
+          STATUS: ${{ inputs.status }}
+          CODE: ${{ steps.version.outputs.code }}
+        run: |
+          out=apps/kotlin/android/build/outputs
+          node apps/kotlin/play-upload.mjs upload "$PACKAGE" "$TRACK" "$STATUS" \
+            "$out/bundle/release/android-release.aab" "$out/mapping/release/mapping.txt" "$CODE"
