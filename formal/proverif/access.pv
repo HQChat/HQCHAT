@@ -1,0 +1,209 @@
+(* Access: session credentials, the MQTT CONNECT proof, and topic capabilities.
+
+   Sources:
+     sign-in      core/hqchat-protocol/src/auth_proof.rs, core/hqchat-engine/src/auth.rs (verify, refresh)
+     CONNECT      core/hqchat-protocol/src/mqtt_proof.rs proof_message, sign_connect, verify_signature
+     capabilities core/hqchat-protocol/src/topics.rs (cv/{convoId}, hs/{handshakeId} minted per friendship)
+     spec         docs/architecture/auth-flow.md, docs/architecture/emqx-acl.md
+
+   Here the server and the broker are HONEST: access control is a property
+   against everyone but the operator. Against the operator (SV), the
+   end-to-end models are what matter, and they do not rely on anything here.
+
+   Attackers:
+     S, F   any number of accounts of the attacker's own (keys it generated); an
+            honest user may befriend them (F), or not (S)
+     N      the network between the client and the TLS edge: HTTPS and WSS are
+            secure channels to it
+     edge   the TLS edge (Cloudflare) of one client, turned bad: that client's
+            HTTPS and WSS traffic goes through the attacker, read and rewritten
+     D      a client's MQTT signing key, or its identity key, revealed
+     Q      Ed25519 broken: every signing key revealed (the global QBreak)
+   hqn/1 is modelled as the honest secure transport; its own proof is F4.
+
+   Expected results: expected/access.txt. *)
+
+const origin_honest: bitstring.
+const L_connect: bitstring.          (* "hqchat-mqtt-connect/1" *)
+const leak_signing: bitstring.
+const leak_identity: bitstring.
+const qbreak: bitstring.
+const edge_ok: bitstring.
+const edge_bad: bitstring.
+
+
+table signing_keys(bitstring, bitstring, bitstring).   (* id, key id, Ed25519 public key *)
+table bearers(bitstring, bitstring).                   (* bearer, id *)
+table friendships(bitstring, bitstring, bitstring).    (* id, peer id, convo id *)
+
+event HonestId(bitstring).
+event EdgeSees(bitstring).                              (* this client's edge is the attacker's *)
+event LeakSigning(bitstring).
+event LeakIdentity(bitstring).
+event QBreak.
+event ClientConnect(bitstring, bitstring, bitstring).   (* id, key id, nonce *)
+event BrokerAccept(bitstring, bitstring, bitstring).    (* id, key id, nonce *)
+event AttackerSession(bitstring).                       (* the broker accepted a CONNECT as id from the attacker *)
+event Registered(bitstring, bitstring).                 (* id, key id *)
+event Convo(bitstring, bitstring, bitstring).           (* convo id, id, peer id *)
+
+(* ── Sanity (reported false): an honest client connects; the attacker connects
+   as its own account; a friendship reaches the attacker through its own account. *)
+query x: bitstring, k: bitstring, n: bitstring;
+  event(BrokerAccept(x, k, n)) && event(HonestId(x)).
+query x: bitstring; event(AttackerSession(x)).
+
+(* ── C1. Nobody gets a broker session as an honest client without that
+   client's signing key, its identity key, its TLS edge, or a break of Ed25519.
+   S, F, N and the ±60 s capture are all covered by the absence of the rest. *)
+query x: bitstring;
+  event(AttackerSession(x)) && event(HonestId(x))
+  ==> event(LeakSigning(x)) || event(LeakIdentity(x)) || event(EdgeSees(x)) || event(QBreak).
+
+(* C2. EXPECTED ATTACK. A bad TLS edge gets a session as the client: it uses a
+   captured CONNECT first, steals the bearer and refreshes, or swaps the signing
+   key in /auth/verify (the sign-in proof does not cover it). auth-flow.md and
+   e2ee-protocol.md: "The CONNECT proof is not bound to the TLS channel". *)
+query x: bitstring;
+  event(AttackerSession(x)) && event(HonestId(x))
+  ==> event(LeakSigning(x)) || event(LeakIdentity(x)) || event(QBreak).
+
+(* C3. EXPECTED ATTACK (Q). A quantum attacker forges CONNECTs: access control
+   only. No end-to-end model uses Ed25519, and C5 shows capabilities hold. *)
+query x: bitstring;
+  event(AttackerSession(x)) && event(HonestId(x))
+  ==> event(LeakSigning(x)) || event(LeakIdentity(x)) || event(EdgeSees(x)).
+
+(* C4. The broker accepts a CONNECT for an honest id only if that client
+   produced it for that id and key, or a signing key in that id's name came from
+   somewhere else (a leak, the edge, or a forgery). A proof cannot be moved to
+   another client id. *)
+query x: bitstring, k: bitstring, n: bitstring;
+  event(BrokerAccept(x, k, n)) && event(HonestId(x))
+  ==> event(ClientConnect(x, k, n)) || event(LeakSigning(x)) || event(LeakIdentity(x))
+      || event(EdgeSees(x)) || event(QBreak).
+
+(* C5. A conversation id between two honest users stays secret: a stranger
+   cannot publish to or read cv/ or hs/. Only a member, its device or its edge
+   reveals it. Ed25519 breaking (Q) does not. *)
+query cv: bitstring, x: bitstring, y: bitstring;
+  event(Convo(cv, x, y)) && event(HonestId(x)) && event(HonestId(y)) && attacker(cv)
+  ==> event(LeakIdentity(x)) || event(LeakIdentity(y)) || event(EdgeSees(x)) || event(EdgeSees(y)).
+
+(* C6. EXPECTED ATTACK. A friend (an account of the attacker's own that an
+   honest user befriended) holds the conversation id. *)
+query cv: bitstring, x: bitstring, y: bitstring;
+  event(Convo(cv, x, y)) && event(HonestId(x)) && attacker(cv) ==> false.
+
+(* ── Processes. Fresh values are drawn before inputs (first_contact.pv explains why). *)
+
+letfun connect_message(x: bitstring, key_id: bitstring, nonce: bitstring) =
+  (L_connect, x, key_id, nonce).
+
+(* /auth/init then /auth/verify, as reached by the attacker: its own accounts,
+   or a client behind a bad edge. *)
+let AuthServer(ch: channel) =
+  new m_s: bitstring; new s_s: bitstring; new bearer: bitstring; new key_id: bitstring;
+  in(ch, (pk_x: bitstring, origin: bitstring));
+  if origin = origin_honest then
+  let ct = kemct(pk_x, m_s, s_s) in
+  out(ch, ct);
+  in(ch, (=pk_x, answer: bitstring, signing_pk: bitstring));
+  if answer = hkdf(L_signin, kemK(pk_x, m_s, s_s), (L_signin, origin_honest, H(pk_x), H(ct))) then
+  let x = H(pk_x) in
+  insert bearers(bearer, x);
+  insert signing_keys(x, key_id, signing_pk);
+  event Registered(x, key_id);
+  out(c, key_id);
+  out(ch, (x, bearer, key_id)).
+
+(* /auth/refresh: the bearer alone registers a new signing key. *)
+let RefreshServer(ch: channel) =
+  new key_id: bitstring;
+  in(ch, (bearer: bitstring, signing_pk: bitstring));
+  get bearers(=bearer, x) in
+  insert signing_keys(x, key_id, signing_pk);
+  event Registered(x, key_id);
+  out(c, key_id);
+  out(ch, key_id).
+
+(* GET /friends: the conversation ids of the bearer's friendships. *)
+let FriendsServer(ch: channel) =
+  in(ch, bearer: bitstring);
+  get bearers(=bearer, x) in
+  get friendships(=x, y, cv) in
+  out(ch, (y, cv)).
+
+(* /mqtt/authn: the broker's check of a CONNECT that came from the attacker
+   (a session it then holds). An honest client's own CONNECT is inlined. *)
+let Broker(ch: channel) =
+  in(ch, (x: bitstring, key_id: bitstring, nonce: bitstring, sig: bitstring));
+  get signing_keys(=x, =key_id, signing_pk) in
+  if verify(signing_pk, connect_message(x, key_id, nonce), sig) then
+  event BrokerAccept(x, key_id, nonce);
+  event AttackerSession(x).
+
+(* A friendship, accepted by both sides, at the attacker's choice of pair
+   (an honest user may accept an invite from the attacker's account: F). *)
+let Befriend =
+  in(c, (x: bitstring, y: bitstring));
+  new cv: bitstring;                (* after the pair: one id per friendship *)
+  insert friendships(x, y, cv);
+  insert friendships(y, x, cv);
+  event Convo(cv, x, y).
+
+(* A client behind an honest edge. Its HTTPS exchanges are secure calls to the
+   honest server, so they are inlined: the client runs the server's step
+   itself (same tables, same checks), which is what a TLS channel to an honest
+   server gives. Its MQTT runs over hqn/1 or WSS to the honest broker, inlined
+   the same way. Modelled through private channels instead, ProVerif cannot
+   rebuild its attack traces. *)
+let HonestClient(sk_id: bitstring) =
+  new sig_k: bitstring; new sig_k2: bitstring; new nonce: bitstring; new nonce2: bitstring;
+  new bearer: bitstring; new key_id: bitstring; new key_id2: bitstring;
+  let x = H(pk(sk_id)) in
+  (* /auth/init and /auth/verify: the sign-in proof is first_contact.pv's Q7. *)
+  insert bearers(bearer, x);
+  insert signing_keys(x, key_id, spk(sig_k));
+  event Registered(x, key_id);
+  out(c, key_id);
+  event ClientConnect(x, key_id, nonce);
+  event BrokerAccept(x, key_id, nonce);
+  ( (in(c, =leak_signing); event LeakSigning(x); out(c, sig_k))
+  | (in(c, =qbreak); event QBreak; out(c, (sig_k, sig_k2)))
+  | (get friendships(=x, y, cv) in 0)
+  | (insert signing_keys(x, key_id2, spk(sig_k2));
+     event Registered(x, key_id2);
+     out(c, key_id2);
+     event ClientConnect(x, key_id2, nonce2);
+     event BrokerAccept(x, key_id2, nonce2)) ).
+
+(* A client behind a bad edge: every HTTPS and MQTT message goes through the
+   attacker, to the servers on the public channel. *)
+let EdgeClient(sk_id: bitstring) =
+  new sig_k: bitstring; new sig_k2: bitstring; new nonce: bitstring; new nonce2: bitstring;
+  let pk_id = pk(sk_id) in
+  let x = H(pk_id) in
+  event EdgeSees(x);
+  out(c, (pk_id, origin_honest));
+  in(c, ct: bitstring);
+  out(c, (pk_id, hkdf(L_signin, decaps(sk_id, ct), (L_signin, origin_honest, x, H(ct))), spk(sig_k)));
+  in(c, (=x, bearer: bitstring, key_id: bitstring));
+  event ClientConnect(x, key_id, nonce);
+  out(c, (x, key_id, nonce, sign(sig_k, connect_message(x, key_id, nonce))));
+  out(c, bearer);
+  out(c, (bearer, spk(sig_k2)));
+  in(c, key_id2: bitstring);
+  event ClientConnect(x, key_id2, nonce2);
+  out(c, (x, key_id2, nonce2, sign(sig_k2, connect_message(x, key_id2, nonce2)))).
+
+process
+  ( ! new sk_id: bitstring;
+      let x = H(pk(sk_id)) in
+      event HonestId(x);
+      out(c, pk(sk_id));
+      ( (! HonestClient(sk_id))
+      | (! EdgeClient(sk_id))
+      | (in(c, =leak_identity); event LeakIdentity(x); out(c, sk_id)) ) )
+  | (! AuthServer(c)) | (! RefreshServer(c)) | (! FriendsServer(c)) | (! Broker(c))
+  | (! Befriend)

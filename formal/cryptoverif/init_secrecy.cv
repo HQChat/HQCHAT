@@ -1,0 +1,101 @@
+(* G1a: secrecy of the first message, resting on the responder's identity key alone.
+
+   Sources:
+     core/hqchat-protocol/src/ratchet.rs:284-324  start_as_initiator
+     core/hqchat-protocol/src/ratchet.rs:330-361  start_as_responder
+     core/hqchat-protocol/src/ratchet.rs:206-221  init_root
+     core/hqchat-protocol/src/ratchet.rs:236-243  message_key, chain_next
+     core/hqchat-protocol/src/aead.rs:17-47       seal_payload, open_payload (the header is the AAD)
+   The symbolic twin: formal/proverif/first_contact.pv, Q2.
+
+   One honest responder B. The initiator holds B's genuine identity key (the
+   "verified" mode: safety number or QR code) and sends one of two messages of
+   the adversary's choice, of equal length, picked by the secret bit b.
+
+   Everything else is the adversary's:
+   - the medium-term and one-time prekeys. The adversary does not just choose
+     them in the bundle, it hands the initiator the pair (ciphertext, secret)
+     and hands B the secrets B would decapsulate. That covers a substituted or
+     withheld prekey, and B's own prekey secrets being known from the start;
+   - the initiator's id, identity key and ratchet key in the header;
+   - the initiator's state after the first message: root0 and the next chain
+     key are public variables of the secrecy query (a device compromise right
+     after sending).
+   So: the first message is secret as long as B's IDENTITY key is, whatever
+   happens to every prekey and to the sender's state afterwards.
+
+   B's identity key has other users (the handshake proof, the sign-in proof):
+   the oracle OtherUses gives the adversary HKDF over the decapsulation of ANY
+   ciphertext on ANY input that is not an init derivation.
+
+   Proved by CryptoVerif with no guidance. Expected: expected/init_secrecy.txt. *)
+
+param NI, NR, NO.
+
+channel c_start, c_pub, cI1, cI2, cR1, cR2, cO1, cO2.
+
+(* G1a. The adversary cannot tell which of its two messages was sealed.
+   Attackers: S, F, SV (the bundle), N; D on the prekeys and on the sender's
+   later state. Not D on B's identity key: with it and no one-time prekey the
+   message is read (init_fs_control.cv). Q: HQC, HKDF and AES-GCM only. *)
+query secret b public_vars root0S, ck1S [cv_bit].
+
+(* G1a-2, G1a-3. The sender's state after the first message (the root and the
+   next chain key of the init chain) is a fresh uniform pair: each is
+   indistinguishable from a uniform key even when the other is given away.
+   That is the hypothesis of ratchet_step_root.cv (the root) and of chain.cv
+   (the chain key). README.md, "Any number of steps". *)
+query secret root0S public_vars ck1S.
+query secret ck1S public_vars root0S.
+
+(* ratchet.rs:284-324, then seal (ratchet.rs:391-439) for n = 0. *)
+let Initiator(pkB: pkey, idB: id, b0: bool) =
+  ! iI <= NI
+  in(cI1, (idA: id, pkA: pkey, rk: pkey, ct_mt: kemct, ss_mt: sec, ot: onetime, ss_ot: sec,
+           m0: bitstring, m1: bitstring));
+  if Z(m0) = Z(m1) then
+  let kempair(ss_id, ct_id) = encap(pkB) in                            (* ratchet.rs:288 *)
+  let ikm_chain = (let ot_some(c: kemct, i: otid) = ot in ikm3(ss_mt, ss_ot, L_init_chain)
+                   else ikm2(ss_mt, L_init_chain)) in
+  let ikm_root = (let ot_some(c2: kemct, i2: otid) = ot in ikm3(ss_mt, ss_ot, L_init_root)
+                  else ikm2(ss_mt, L_init_root)) in
+  let root0S: sec = kdf(ss_id, ikm_root) in                            (* ratchet.rs:218 *)
+  let ck0 = kdf(ss_id, ikm_chain) in                                   (* ratchet.rs:219 *)
+  let mk = kdf(ck0, lbl(L_msg)) in                                     (* ratchet.rs:421 *)
+  let ck1S: sec = kdf(ck0, lbl(L_ck)) in                               (* ratchet.rs:422 *)
+  let hdr = init_hdr(idA, idB, rk, pkA, ct_id, ct_mt, ot) in
+  let m = if_fun(b0, m1, m0) in
+  out(cI2, (hdr, enc(m, hdr, mk))).
+
+(* ratchet.rs:330-361, then open for n = 0. The adversary sees whether the
+   payload authenticated. *)
+let Responder(skB: skey, idB: id) =
+  ! iR <= NR
+  in(cR1, (hdr: bitstring, payload: bitstring, ss_mt: sec, ss_ot: sec));
+  let init_hdr(idA: id, =idB, rk: pkey, pkA: pkey, ct_id: kemct, ct_mt: kemct, ot: onetime) = hdr in
+  let kem_injbot(ss_id) = decap(ct_id, skB) in                         (* ratchet.rs:336 *)
+  let ikm_chain = (let ot_some(c: kemct, i: otid) = ot in ikm3(ss_mt, ss_ot, L_init_chain)
+                   else ikm2(ss_mt, L_init_chain)) in
+  let ck0 = kdf(ss_id, ikm_chain) in
+  let mk = kdf(ck0, lbl(L_msg)) in
+  let injbot(m) = dec(payload, hdr, mk) in out(cR2, true) else out(cR2, false).
+
+(* Every other use of B's identity key. *)
+let OtherUses(skB: skey) =
+  ! iO <= NO
+  in(cO1, (ct: kemct, y: kdfinput));
+  let ikm2(a: sec, l: label) = y in yield else
+  let ikm3(a3: sec, b3: sec, l3: label) = y in yield else
+  let kem_injbot(ss) = decap(ct, skB) in
+  out(cO2, kdf(ss, y)).
+
+process
+  in(c_start, ());
+  new b: bool;
+  new hk: hashkey;
+  new sB: keyseed;
+  let pkB = pkgen(sB) in
+  let skB = skgen(sB) in
+  let idB = Hid(hk, pkB) in
+  out(c_pub, (hk, pkB));
+  (Initiator(pkB, idB, b) | Responder(skB, idB) | OtherUses(skB))

@@ -1,0 +1,165 @@
+(* hqn/1: MQTT inside Noise_pqNK_25519+HQC256_ChaChaPoly_SHA256, with pinned
+   gateway keys, under every compromise of the gateway's keys and of X25519.
+
+   The roles and their sources are in lib/hqn.pvl; the primitives in
+   lib/noise.pvl. Spec: docs/architecture/transport.md "hqn/1".
+
+   The gateway is the operator's own: the operator reads the MQTT stream by
+   construction, and the end-to-end models are what holds against it. The
+   properties here are against everyone else on the path.
+
+   Attackers:
+     N, SV   the network to the gateway, and the server acting as network: a
+             CDN, an ISP, the TLS edge that carries /auth/transport. It reads,
+             drops, replays and rewrites everything, and runs clients of its
+             own (the client is anonymous at this layer).
+     D       the gateway's static secrets revealed: while sessions run
+             (LeakSX0, LeakSQ0), or after they all ended (LeakSX1, LeakSQ1)
+     Q       X25519 broken: the secret of every X25519 public key, static and
+             ephemeral, while sessions run (Q0) or afterwards (Q1)
+   "Afterwards" is phase 1: no session takes a step there.
+
+   Without pins, and without the prologue: hqn_weak.pv.
+   Expected results: expected/hqn.txt. *)
+
+const leak_sx: bitstring.
+const leak_sq: bitstring.
+const qbreak: bitstring.
+
+event LeakSX0.                  (* the gateway's X25519 static, while sessions run *)
+event LeakSQ0.                  (* the gateway's HQC static, while sessions run *)
+event Q0.                       (* X25519 broken while sessions run *)
+event LeakSX1.                  (* the same three, after every session ended *)
+event LeakSQ1.
+event Q1.
+
+(* ── Sanity (reported false: the run exists). The honest handshake completes
+   and frames flow both ways, with no key leaked and X25519 whole. *)
+query h: bitstring, m: bitstring;
+  event(ClientRecvT(pinned, h, n1, m)) ==> event(LeakSX0) || event(LeakSQ0) || event(Q0).
+query m: bitstring;
+  event(GwRecvT(real, m)) && event(ClientT(pinned, m)) ==> event(LeakSX0) || event(LeakSQ0) || event(Q0).
+(* EXPECTED (by design: Noise NK). The client is anonymous: the gateway opens
+   a frame no honest client sent,
+   in a handshake the attacker ran as a client of its own. *)
+query m: bitstring;
+  event(GwRecvT(real, m)) ==> event(ClientT(pinned, m)) || event(LeakSX0) || event(LeakSQ0) || event(Q0).
+
+(* ── H1. Secrecy of what a pinned client sends in transport frames, with the
+   exact conditions under which it is lost. Attackers: N, SV, D, Q.
+   Reading needs either
+     - the HQC static and a break of X25519, each at any time (record now,
+       decrypt later: es, the HQC secret and ee are all needed); or
+     - both statics while the session runs (the attacker answers as the gateway).
+   So it holds against N and SV alone (query 1 of the brief); against Q with
+   HQC whole, and against a leaked HQC static with X25519 whole (query 2, the
+   hybrid); and when both statics leak afterwards (query 4, forward secrecy).
+   noise.rs:386-422. *)
+query m: bitstring;
+  attacker(m) && event(ClientT(pinned, m))
+  ==> ((event(LeakSQ0) || event(LeakSQ1)) && (event(Q0) || event(Q1)))
+      || (event(LeakSQ0) && event(LeakSX0)).
+
+(* ── H2. Secrecy of what the gateway sends back to a pinned client, that is
+   in the session where it opened that client's CONNECT under that client's
+   ephemeral: msg2's payload and its transport frames. Attackers: N, SV, D, Q.
+   Only the HQC static together with a break of X25519 reads them: the
+   gateway's own ephemeral is in ee, so no static key answers in its place.
+   This is query 1 (the other direction), 2 and 4. noise.rs:499-523. *)
+query e: bitstring, p: bitstring, m: bitstring;
+  attacker(m) && event(GwT(real, e, p, m)) && event(ClientMsg1(pinned, e, p))
+  ==> (event(LeakSQ0) || event(LeakSQ1)) && (event(Q0) || event(Q1)).
+
+(* ── H3. Secrecy of msg1's payload (the CONNECT): reading it needs the HQC
+   static and one of the X25519 static or a break of X25519. Attackers: N,
+   SV, D, Q. So it is hybrid too. noise.rs:393-397. *)
+query e: bitstring, m: bitstring;
+  attacker(m) && event(ClientMsg1(pinned, e, m))
+  ==> (event(LeakSQ0) || event(LeakSQ1))
+      && (event(LeakSX0) || event(LeakSX1) || event(Q0) || event(Q1)).
+
+(* ── H4. EXPECTED ATTACK. msg1's payload has no forward secrecy: both
+   statics, leaked after the session, open a recorded CONNECT (noise.rs:18-20,
+   transport.md). The CONNECT is a single-use, timestamped proof. *)
+query e: bitstring, m: bitstring;
+  attacker(m) && event(ClientMsg1(pinned, e, m))
+  ==> event(LeakSX0) || event(LeakSQ0) || event(Q0) || event(Q1).
+
+(* ── H5. EXPECTED (the bound of the hybrid). With the HQC static leaked AND
+   X25519 broken, both after the session, recorded frames open. Nothing is
+   claimed past this point: it shows the Q switch and the leaks are effective. *)
+query m: bitstring;
+  attacker(m) && event(ClientT(pinned, m))
+  ==> event(LeakSX0) || event(LeakSQ0) || event(Q0).
+
+(* ── H6. Gateway authentication (query 3), and with it agreement on the
+   version, the key id, the whole transcript and both transport keys (query 6,
+   downgrade). A pinned client that completes msg2 does so with exactly one
+   gateway session, holding the pinned statics and the same view of all of
+   these, unless the attacker held the HQC static and the X25519 static (or a
+   break of X25519) before that. Attackers: N, SV, D, Q. noise.rs:402-422. *)
+query v: bitstring, k: bitstring, h: bitstring, kc: bitstring, kg: bitstring;
+  inj-event(ClientDone(pinned, v, k, h, kc, kg))
+  ==> inj-event(GwDone(real, v, k, h, kc, kg))
+      || (event(LeakSQ0) && (event(LeakSX0) || event(Q0))).
+
+(* ── H7. EXPECTED (the bound of H6). With both statics the attacker answers
+   as the gateway, X25519 whole. *)
+query v: bitstring, k: bitstring, h: bitstring, kc: bitstring, kg: bitstring;
+  event(ClientDone(pinned, v, k, h, kc, kg))
+  ==> event(GwDone(real, v, k, h, kc, kg)) || event(Q0).
+
+(* ── H8. The stream from the gateway is authentic and in order: a pinned
+   client opens msg2's payload, and frame n as plaintext m, only if the gateway
+   sent exactly that in the session with the same transcript. Attackers: N,
+   SV, D, Q. noise.rs:163-182 (the counter is the nonce), :413. *)
+query h: bitstring, m: bitstring;
+  event(ClientRecv2(pinned, h, m))
+  ==> event(GwSend2(h, m)) || (event(LeakSQ0) && (event(LeakSX0) || event(Q0))).
+query h: bitstring, n: bitstring, m: bitstring;
+  event(ClientRecvT(pinned, h, n, m))
+  ==> event(GwSendT(h, n, m)) || (event(LeakSQ0) && (event(LeakSX0) || event(Q0))).
+
+(* ── H9. msg1 is authentic as a whole: under an honest client's ephemeral,
+   the gateway opens only the CONNECT that client sealed, unless the attacker
+   has the es key (the X25519 static, or a break of X25519). The HQC static
+   does not help. Attackers: N, SV, D. noise.rs:468-496. *)
+query e: bitstring, m: bitstring;
+  event(GwAccept1(real, e, m)) && event(ClientEph(e))
+  ==> event(ClientMsg1(pinned, e, m)) || event(LeakSX0) || event(Q0).
+
+(* ── H10. EXPECTED ATTACK. msg1 is replayable (noise.rs:18-20): the same
+   msg1 is accepted by two gateway sessions, so the injective form of H9
+   fails. The model's gateway has no memory. The code's has one: it refuses a
+   client ephemeral it saw in the last two minutes, before any other work
+   (gateway.ts:212, admission.ts:70), and the CONNECT inside is a single-use,
+   timestamped proof (access.pv, and brief F2 for the spent nonce). *)
+query e: bitstring, m: bitstring;
+  inj-event(GwAccept1(real, e, m)) && event(ClientEph(e))
+  ==> inj-event(ClientMsg1(pinned, e, m)) || event(LeakSX0) || event(Q0).
+
+(* ── H13. Downgrade (query 6), from both sides at once. A client and a
+   gateway that hold the same transport keys agree on the version, the key id
+   and the transcript, whatever leaked, unless both primitives were broken
+   while the session ran. The gateway here answers under ANY version byte and
+   ANY key id with one key pair, so only the prologue tells them apart
+   (noise.rs:344-357). hqn_weak.pv W3 is the same query without the prologue.
+   Attackers: N, SV, D, Q. *)
+query v: bitstring, k: bitstring, h: bitstring, w: bitstring, j: bitstring, i: bitstring,
+      kc: bitstring, kg: bitstring;
+  event(ClientDone(pinned, v, k, h, kc, kg)) && event(GwDone(real, w, j, i, kc, kg))
+  ==> (v = w && k = j && h = i) || (event(LeakSQ0) && event(Q0)).
+
+process
+  new sx: bitstring; new sq: bitstring;          (* the gateway's statics *)
+  out(c, (exp(g, sx), pk(sq)));
+  ( (!Gateway(real, sx, sq))
+  | (!PinnedClient(pinned, v1, fingerprint(kid1, exp(g, sx), pk(sq))))
+  (* D and Q while sessions run. Q also gives each ephemeral's secret: lib/hqn.pvl. *)
+  | (in(c, =leak_sx); event LeakSX0; out(c, sx))
+  | (in(c, =leak_sq); event LeakSQ0; out(c, sq))
+  | (in(c, =qbreak); event Q0; out(c, (qk, sx)))
+  (* D and Q after every session ended *)
+  | (phase 1; in(c, =leak_sx); event LeakSX1; out(c, sx))
+  | (phase 1; in(c, =leak_sq); event LeakSQ1; out(c, sq))
+  | (phase 1; in(c, =qbreak); event Q1; out(c, (qk, sx))) )

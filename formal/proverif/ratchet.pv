@@ -1,0 +1,279 @@
+(* P3: the KEM ratchet, unrolled over the init chain and three steps.
+
+   Sources: core/hqchat-protocol/src/ratchet.rs (init_root, root_step,
+   message_key, chain_next, start_as_initiator, start_as_responder),
+   envelope.rs (the header is the AAD). e2ee-protocol.md, "The double ratchet".
+
+   One session between an honest initiator A and an honest responder B:
+
+     chain 0  A → B   init chain:  mA0 (n=0), mA0b (n=1)        carries A's ratchet key a1
+     step 1   B → A   ct1 = Encaps(a1), B's key b1:  mB1        root1 = KDF(root0 ‖ ss1)
+     step 2   A → B   ct2 = Encaps(b1), A's key a2:  mA2        root2 = KDF(root1 ‖ ss2)
+     step 3   B → A   ct3 = Encaps(a2), B's key b3:  mB3        root3 = KDF(root2 ‖ ss3)
+
+   The steps alternate, as the turn rule makes them (a side steps only after a
+   step from the peer). Three steps are enough for every property below: the
+   first heals a compromise of A, the second one of B, and the third shows that
+   a healed session stays healed.
+
+   The handshake (P2) is abstracted: B opens an init only if A sent it, the
+   property first_contact.pv proves (Q5). It is a private table the attacker
+   cannot write.
+
+   Compromise, at the attacker's choice, in any session:
+     LeakLT(b)   B's identity and medium-term secrets (the device, at any time)
+     LeakA0(h)   A's state after chain 0:  root0, the next chain key, a1
+     LeakB0(h)   B's state after chain 0:  root0, the next chain key
+     LeakB1(h)   B's state after step 1:   root1, the next chain key, b1
+     LeakA2(h)   A's state after step 2:   root2, the next chain key, a2
+     LeakB3(h)   B's state after step 3:   root3, the next chain key, b3
+   h is the session's init header. Each query names the leaks that may break a
+   property; "true" proves no other leak can.
+
+   Two kinds of session run side by side:
+     active   the attacker may forge any step it can compute (R1–R4, R6, R8–R14);
+     healing  A takes only B's genuine step 1 and B only A's genuine step 2
+              (R5, R7). Post-compromise security is defined against an attacker
+              who does not forge the step that heals: an attacker who holds the
+              state at that moment can always stay in the middle (R9 shows it).
+   ProVerif needs the split: the fresh values of a step are indexed by the
+   session header only, so that forged steps cannot nest without bound, and
+   within one session a forged and a genuine step would then share them.
+   The kind is carried in the model's init header h (it is not on the wire):
+   B reads it from h, which it accepts only as A sent it. A table lookup with
+   an else branch would not do: ProVerif assumes the else may always run.
+
+   Expected results: expected/ratchet.txt.
+
+   Not modelled (README): the turn rule's liveness, crossing steps, the
+   skipped-key cache and its bounds, the 32-message / 15-minute step bounds,
+   commit-after-authentication, chain-id replay memory, receipts. *)
+
+const leaklt: bitstring.
+const leaka0: bitstring.
+const leakb0: bitstring.
+const leakb1: bitstring.
+const leaka2: bitstring.
+const leakb3: bitstring.
+const n0: bitstring.
+const n1: bitstring.
+const active: bitstring.
+const healing: bitstring.
+
+table honest_pk(bitstring).
+table proven(bitstring).                       (* inits A sent: the handshake's guarantee *)
+table sent_b1(bitstring, bitstring).           (* h, step-1 header: for healing sessions *)
+table sent_a2(bitstring, bitstring).           (* h, step-2 header: for healing sessions *)
+
+event Kind(bitstring, bitstring).                             (* h, active or healing *)
+event SentA0(bitstring, bitstring, bitstring).                (* b, h, m *)
+event SentA0b(bitstring, bitstring, bitstring).
+event RecvB0(bitstring, bitstring, bitstring).
+event RecvB0b(bitstring, bitstring, bitstring).
+event SentB1(bitstring, bitstring, bitstring, bitstring).     (* b, h, step header, m *)
+event RecvA1(bitstring, bitstring, bitstring, bitstring).
+event SentA2(bitstring, bitstring, bitstring, bitstring).
+event RecvB2(bitstring, bitstring, bitstring, bitstring).
+event SentB3(bitstring, bitstring, bitstring, bitstring).
+event RecvA3(bitstring, bitstring, bitstring, bitstring).
+event LeakLT(bitstring).
+event LeakA0(bitstring).
+event LeakB0(bitstring).
+event LeakB1(bitstring).
+event LeakA2(bitstring).
+event LeakB3(bitstring).
+
+(* ── Sanity: both kinds of session run to the end (reported false). *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring; event(RecvA3(b, h, x, m)).
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring; event(RecvA3(b, h, x, m)) && event(Kind(h, healing)).
+query b: bitstring, h: bitstring, m: bitstring; event(RecvB0b(b, h, m)).
+
+(* ── Secrecy, forward secrecy, post-compromise security *)
+
+(* R1, R2. The init chain: only B's long-term secrets open it. No later state
+   (root, chain keys, ratchet keys) reaches back to it: forward secrecy. *)
+query b: bitstring, h: bitstring, m: bitstring;
+  event(SentA0(b, h, m)) && attacker(m) ==> event(LeakLT(b)).
+query b: bitstring, h: bitstring, m: bitstring;
+  event(SentA0b(b, h, m)) && attacker(m) ==> event(LeakLT(b)).
+
+(* R3. Step 1 is encapsulated to A's a1: only A's own state before it opens
+   mB1. Neither B's long-term secrets nor any state of B does. *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(SentB1(b, h, x, m)) && attacker(m) ==> event(LeakA0(h)).
+
+(* R4. mA2, against an active attacker: B's step-1 state, or anything that
+   lets the attacker forge step 1 to A (root0, with A's a1 or without it). *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(SentA2(b, h, x, m)) && attacker(m)
+  ==> event(LeakB1(h)) || event(LeakA0(h)) || event(LeakB0(h)) || event(LeakLT(b)).
+
+(* R5. Post-compromise security, A's side: in a healing session, nothing leaked
+   before step 1 (A's state, B's chain-0 state, B's long-term secrets) opens
+   mA2. Only B's step-1 state does. *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(SentA2(b, h, x, m)) && event(Kind(h, healing)) && attacker(m) ==> event(LeakB1(h)).
+
+(* R6. mB3, against an active attacker. *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(SentB3(b, h, x, m)) && attacker(m)
+  ==> event(LeakA2(h)) || event(LeakB1(h)) || event(LeakA0(h)) || event(LeakB0(h)) || event(LeakLT(b)).
+
+(* R7. Post-compromise security, B's side: in a healing session, only A's
+   step-2 state opens mB3. *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(SentB3(b, h, x, m)) && event(Kind(h, healing)) && attacker(m) ==> event(LeakA2(h)).
+
+(* R8. EXPECTED ATTACK. Leaks are effective: A's state opens mB1. *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(SentB1(b, h, x, m)) && attacker(m) ==> false.
+
+(* R9. EXPECTED ATTACK. Healing needs the genuine step: in an active session,
+   an attacker holding the state before step 1 forges it and stays in the middle. *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(SentA2(b, h, x, m)) && attacker(m) ==> event(LeakB1(h)).
+
+(* ── Authentication of every message, header included (the header is the AAD) *)
+
+(* R10. A takes step 1 as B's only if B sent it, unless the attacker could
+   compute root0 and A's key, or is B (its long-term secrets). *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(RecvA1(b, h, x, m))
+  ==> event(SentB1(b, h, x, m)) || event(LeakA0(h)) || event(LeakB0(h)) || event(LeakLT(b)).
+
+(* R11. B takes step 2 as A's only if A sent it, unless root1 leaked. B's
+   long-term secrets are not enough: key-compromise impersonation ends at the
+   first step (e2ee-protocol.md, "First messages and key compromise"). *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(RecvB2(b, h, x, m))
+  ==> event(SentA2(b, h, x, m)) || event(LeakB1(h)) || event(LeakA0(h)).
+
+(* R12. A takes step 3 as B's only if B sent it, or a leak let the attacker in. *)
+query b: bitstring, h: bitstring, x: bitstring, m: bitstring;
+  event(RecvA3(b, h, x, m))
+  ==> event(SentB3(b, h, x, m)) || event(LeakA2(h)) || event(LeakB1(h)) || event(LeakA0(h))
+      || event(LeakB0(h)) || event(LeakLT(b)).
+
+(* R13. EXPECTED ATTACK (accepted, L1). Key-compromise impersonation on the
+   init chain: with B's long-term secrets, the attacker writes on A's init
+   chain in A's name. *)
+query b: bitstring, h: bitstring, m: bitstring;
+  event(RecvB0b(b, h, m)) ==> event(SentA0b(b, h, m)).
+
+(* R14. ... and only with them. *)
+query b: bitstring, h: bitstring, m: bitstring;
+  event(RecvB0b(b, h, m)) ==> event(SentA0b(b, h, m)) || event(LeakLT(b)).
+
+(* ── Processes *)
+
+letfun root_of(root: bitstring, ss: bitstring) = kdf((root, ss), L_root).
+letfun chain_of(root: bitstring, ss: bitstring) = kdf((root, ss), L_chain).
+
+(* A from step 1 on: open B's step, step to B's key, open B's step 3. *)
+let AStep(id_a: bitstring, id_b: bitstring, h: bitstring, root0: bitstring, a1: bitstring,
+          x1: bitstring, c1: bitstring) =
+  let (=id_b, =id_a, rk_b1: bitstring, ct1: bitstring, =n0) = x1 in
+  let ss1 = decaps(a1, ct1) in
+  let root1 = root_of(root0, ss1) in
+  let mB1 = aead_dec(message_key(chain_of(root0, ss1)), x1, c1) in
+  event RecvA1(id_b, h, x1, mB1);
+  new m2[h]: bitstring; new s2[h]: bitstring; new a2[h]: bitstring; new mA2[h]: bitstring;
+  let ct2 = kemct(rk_b1, m2, s2) in
+  let ss2 = kemK(rk_b1, m2, s2) in
+  let root2 = root_of(root1, ss2) in
+  let ck2 = chain_of(root1, ss2) in
+  let x2 = (id_a, id_b, pk(a2), ct2, n0) in
+  insert sent_a2(h, x2);
+  event SentA2(id_b, h, x2, mA2);
+  out(c, (x2, aead_enc(message_key(ck2), x2, mA2)));
+  ( (in(c, =leaka2); event LeakA2(h); out(c, (root2, chain_next(ck2), a2)))
+  | (in(c, (x3: bitstring, c3: bitstring));
+     let (=id_b, =id_a, rk_b3: bitstring, ct3: bitstring, =n0) = x3 in
+     let ss3 = decaps(a2, ct3) in
+     let mB3 = aead_dec(message_key(chain_of(root2, ss3)), x3, c3) in
+     event RecvA3(id_b, h, x3, mB3)) ).
+
+let A(sk_a: bitstring, pk_b: bitstring, kind: bitstring) =
+  let pk_a = pk(sk_a) in
+  let id_a = H(pk_a) in
+  let id_b = H(pk_b) in
+  in(c, pk_mt: bitstring);                                   (* the bundle: server-chosen *)
+  new m_id: bitstring; new s_id: bitstring; new m_mt: bitstring; new s_mt: bitstring;
+  new a1: bitstring; new mA0: bitstring; new mA0b: bitstring;
+  let ct_id = kemct(pk_b, m_id, s_id) in
+  let ct_mt = kemct(pk_mt, m_mt, s_mt) in
+  let ikm = (kemK(pk_b, m_id, s_id), kemK(pk_mt, m_mt, s_mt)) in
+  let root0 = kdf(ikm, L_init_root) in
+  let ck0 = kdf(ikm, L_init_chain) in
+  let h = (id_a, id_b, pk(a1), pk_a, ct_id, ct_mt, kind) in
+  insert proven(h);
+  event Kind(h, kind);
+  let ck1 = chain_next(ck0) in
+  event SentA0(id_b, h, mA0);
+  out(c, ((h, n0), aead_enc(message_key(ck0), (h, n0), mA0)));
+  event SentA0b(id_b, h, mA0b);
+  out(c, ((h, n1), aead_enc(message_key(ck1), (h, n1), mA0b)));
+  ( (in(c, =leaka0); event LeakA0(h); out(c, (root0, chain_next(ck1), a1)))
+  | (in(c, (x1: bitstring, c1: bitstring));
+     if kind = healing then (get sent_b1(=h, =x1) in AStep(id_a, id_b, h, root0, a1, x1, c1))
+     else AStep(id_a, id_b, h, root0, a1, x1, c1)) ).
+
+(* B from step 2 on: open A's step, step to A's key. *)
+let BStep(id_a: bitstring, id_b: bitstring, h: bitstring, root1: bitstring, b1: bitstring,
+          x2: bitstring, c2: bitstring) =
+  let (=id_a, =id_b, rk_a2: bitstring, ct2: bitstring, =n0) = x2 in
+  let ss2 = decaps(b1, ct2) in
+  let root2 = root_of(root1, ss2) in
+  let mA2 = aead_dec(message_key(chain_of(root1, ss2)), x2, c2) in
+  event RecvB2(id_b, h, x2, mA2);
+  new m3[h]: bitstring; new s3[h]: bitstring; new b3[h]: bitstring; new mB3[h]: bitstring;
+  let ct3 = kemct(rk_a2, m3, s3) in
+  let ss3 = kemK(rk_a2, m3, s3) in
+  let root3 = root_of(root2, ss3) in
+  let ckb3 = chain_of(root2, ss3) in
+  let x3 = (id_b, id_a, pk(b3), ct3, n0) in
+  event SentB3(id_b, h, x3, mB3);
+  out(c, (x3, aead_enc(message_key(ckb3), x3, mB3)));
+  (in(c, =leakb3); event LeakB3(h); out(c, (root3, chain_next(ckb3), b3))).
+
+let B(sk_b: bitstring, sk_mt: bitstring) =
+  let id_b = H(pk(sk_b)) in
+  in(c, (x0: bitstring, c0: bitstring));
+  let (h: bitstring, =n0) = x0 in
+  let (id_a: bitstring, =id_b, rk_a1: bitstring, pk_a: bitstring, ct_id: bitstring, ct_mt: bitstring,
+       kind: bitstring) = h in
+  get proven(=h) in
+  let ikm = (decaps(sk_b, ct_id), decaps(sk_mt, ct_mt)) in
+  let root0 = kdf(ikm, L_init_root) in
+  let ck0 = kdf(ikm, L_init_chain) in
+  let mA0 = aead_dec(message_key(ck0), x0, c0) in
+  event RecvB0(id_b, h, mA0);
+  in(c, (x0b: bitstring, c0b: bitstring));
+  let (=h, =n1) = x0b in
+  let ck1 = chain_next(ck0) in
+  let mA0b = aead_dec(message_key(ck1), x0b, c0b) in
+  event RecvB0b(id_b, h, mA0b);
+  new m1[h]: bitstring; new s1[h]: bitstring; new b1[h]: bitstring; new mB1[h]: bitstring;
+  ( (in(c, =leakb0); event LeakB0(h); out(c, (root0, chain_next(ck1))))
+  | (let ct1 = kemct(rk_a1, m1, s1) in
+     let ss1 = kemK(rk_a1, m1, s1) in
+     let root1 = root_of(root0, ss1) in
+     let ckb1 = chain_of(root0, ss1) in
+     let x1 = (id_b, id_a, pk(b1), ct1, n0) in
+     insert sent_b1(h, x1);
+     event SentB1(id_b, h, x1, mB1);
+     out(c, (x1, aead_enc(message_key(ckb1), x1, mB1)));
+     ( (in(c, =leakb1); event LeakB1(h); out(c, (root1, chain_next(ckb1), b1)))
+     | (in(c, (x2: bitstring, c2: bitstring));
+        if kind = healing then (get sent_a2(=h, =x2) in BStep(id_a, id_b, h, root1, b1, x2, c2))
+        else BStep(id_a, id_b, h, root1, b1, x2, c2)) ) ) ).
+
+process
+  ! new sk_id: bitstring; new sk_mt: bitstring;
+    let pk_id = pk(sk_id) in
+    insert honest_pk(pk_id);
+    out(c, (pk_id, pk(sk_mt)));
+    ( (! get honest_pk(pk_b) in A(sk_id, pk_b, active))
+    | (! get honest_pk(pk_b) in A(sk_id, pk_b, healing))
+    | (! B(sk_id, sk_mt))
+    | (in(c, =leaklt); event LeakLT(H(pk_id)); out(c, (sk_id, sk_mt))) )

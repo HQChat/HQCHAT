@@ -1,0 +1,67 @@
+(* Regression: the version-1 handshake, which bound the proof only to the
+   nonce and the two ids. e2ee-protocol.md, "Proving the initiator":
+
+     A forged init naming a contact (anyone who can publish to the inbox and
+     claim the prekeys: a friend, or the server) was then released by the
+     contact's proof for its own, genuine init.
+
+   This model must FIND that attack (Q1 false). It is first_contact.pv cut to
+   the handshake, with the v1 proof. If this query ever comes out true, the
+   model has lost the attacker's power to forge an init, and the v2 result in
+   first_contact.pv (Q5) means nothing. Expected results: expected/handshake_v1.txt. *)
+
+table honest_pk(bitstring).
+
+event HonestAgent(bitstring).
+event InitSent(bitstring, bitstring, bitstring, bitstring).    (* a, b, init header, m *)
+event RespAccept(bitstring, bitstring, bitstring, bitstring).  (* b, a, init header, m *)
+
+(* Sanity: an honest init is accepted (reported false). *)
+query a: bitstring, b: bitstring, h: bitstring, m: bitstring;
+  event(RespAccept(b, a, h, m)) && event(HonestAgent(a)).
+
+(* Q1. EXPECTED ATTACK. The responder opens a message under an honest a's
+   name that a never sent. *)
+query a: bitstring, b: bitstring, h: bitstring, m: bitstring;
+  event(RespAccept(b, a, h, m)) && event(HonestAgent(a)) ==> event(InitSent(a, b, h, m)).
+
+letfun proof_v1(ss: bitstring, nonce: bitstring, challenger: bitstring, prover: bitstring) =
+  hkdf(salt, ss, (L_hs_v1, nonce, challenger, prover)).
+
+let Initiator(sk_a: bitstring, pk_b: bitstring) =
+  let pk_a = pk(sk_a) in
+  let id_a = H(pk_a) in
+  let id_b = H(pk_b) in
+  in(c, pk_mt: bitstring);
+  new m_id: bitstring; new s_id: bitstring; new m_mt: bitstring; new s_mt: bitstring;
+  new rk_sk: bitstring; new m: bitstring;
+  let ct_id = kemct(pk_b, m_id, s_id) in
+  let ct_mt = kemct(pk_mt, m_mt, s_mt) in
+  let ck0 = kdf((kemK(pk_b, m_id, s_id), kemK(pk_mt, m_mt, s_mt)), L_init_chain) in
+  let hdr = (id_a, id_b, pk(rk_sk), pk_a, ct_id, ct_mt) in
+  event InitSent(id_a, id_b, hdr, m);
+  out(c, (hdr, aead_enc(message_key(ck0), hdr, m)));
+  ! in(c, (=hs_challenge, =id_b, =id_a, nonce: bitstring, ct_c: bitstring));
+  out(c, (hs_proof, id_a, id_b, nonce, proof_v1(decaps(sk_a, ct_c), nonce, id_b, id_a))).
+
+let Responder(sk_b: bitstring, sk_mt: bitstring) =
+  new nonce: bitstring; new m_c: bitstring; new s_c: bitstring;
+  let id_b = H(pk(sk_b)) in
+  in(c, (hdr: bitstring, payload: bitstring));
+  let (id_a: bitstring, =id_b, rk: bitstring, pk_a: bitstring, ct_id: bitstring, ct_mt: bitstring) = hdr in
+  if id_a = H(pk_a) then
+  let ck0 = kdf((decaps(sk_b, ct_id), decaps(sk_mt, ct_mt)), L_init_chain) in
+  out(c, (hs_challenge, id_b, id_a, nonce, kemct(pk_a, m_c, s_c)));
+  in(c, (=hs_proof, =id_a, =id_b, =nonce, answer: bitstring));
+  if answer = proof_v1(kemK(pk_a, m_c, s_c), nonce, id_b, id_a) then
+  let m = aead_dec(message_key(ck0), hdr, payload) in
+  event RespAccept(id_b, id_a, hdr, m).
+
+process
+  ! new sk_id: bitstring; new sk_mt: bitstring;
+    let pk_id = pk(sk_id) in
+    insert honest_pk(pk_id);
+    event HonestAgent(H(pk_id));
+    out(c, (pk_id, pk(sk_mt)));
+    ( (! get honest_pk(pk_b) in Initiator(sk_id, pk_b))
+    | (! Responder(sk_id, sk_mt)) )

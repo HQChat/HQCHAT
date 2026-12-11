@@ -1,0 +1,38 @@
+(* NEGATIVE CONTROL for G4: a ratchet step when the adversary knows the old
+   root AND owns the ratchet key the sender steps to.
+
+   This is the documented limit of post-compromise security
+   (formal/proverif/ratchet.pv R8: a leaked state opens the next message; R9:
+   without the genuine healing step, an attacker who holds the state stays in
+   the middle). It is ratchet_step_pcs.cv without its hypothesis: the sender
+   takes the pair (ciphertext, secret) from the adversary, as it would after
+   encapsulating to a key the adversary substituted.
+
+   CryptoVerif does not search for attacks: the expected result is "Could not
+   prove", and it shows only that the queries of the G4 games are not provable
+   for free. The attack itself is ProVerif's (R8, R9), and it is immediate:
+   the adversary computes the message key.
+
+   Expected: expected/ratchet_control.txt. *)
+
+param NS.
+
+channel c_start, c_pub, cS1, cS2.
+
+(* EXPECTED UNPROVED. *)
+query secret b [cv_bit].
+
+let Sender(b0: bool) =
+  ! iS <= NS
+  in(cS1, (root: sec, hx: bitstring, rk_new: pkey, ct: kemct, ss: sec, m0: bitstring, m1: bitstring));
+  if Z(m0) = Z(m1) then
+  let ck = kdf(ss, st_r(root, L_chain)) in                             (* ratchet.rs:231 *)
+  let mk = kdf(ck, lbl(L_msg)) in                                      (* ratchet.rs:421 *)
+  let hdr = step_hdr(hx, rk_new, ct) in
+  out(cS2, (hdr, enc(if_fun(b0, m1, m0), hdr, mk))).
+
+process
+  in(c_start, ());
+  new b: bool;
+  out(c_pub, ());
+  Sender(b)

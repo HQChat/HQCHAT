@@ -1,0 +1,151 @@
+(* G5: executability. The honest run of every role completes.
+
+   CryptoVerif proves correspondences and secrecy, not reachability. So each
+   honest run is written here as ONE sequential process with no adversary
+   between the steps, in which every step that could fail (a parse, a
+   decapsulation, a proof check, an AEAD opening, the plaintext differing from
+   what was sealed) goes to the event Bad. CryptoVerif proves Bad is never
+   executed. A run then has no way to stop before its last line: it completes,
+   with probability 1, whatever the adversary chose as inputs.
+
+   This uses no cryptographic assumption: only that decapsulation inverts
+   encapsulation and that AEAD opening inverts sealing (the equations of the
+   KEM and AEAD macros), and that the two sides compute the same derivations.
+
+   The runs use the same functions, constructors and labels as the games, and
+   follow the same code lines:
+     RunInit      init without a one-time prekey, then handshake v2    (init_secrecy.cv, hs_auth.cv)
+     RunInitOt    the same through a one-time prekey                   (init_fs.cv, hs_auth.cv)
+     RunSignIn    the sign-in proof                                    (signin.cv)
+     RunStep      one ratchet step, then a second message on its chain (ratchet_step_*.cv, chain.cv)
+   This file mentions both names of one HKDF call (ikm3 and ikm3o, st and
+   st_r): the "same value on both sides" checks are made once per name. It has
+   no secrecy or authentication query, so lib/hqchat.cvl's RULE is not at stake.
+
+   Expected: expected/sanity.txt. *)
+
+param N1, N2, N3, N4.
+
+channel c_start, c_pub, cA1, cA2, cB1, cB2, cC1, cC2, cD1, cD2.
+
+event Bad.
+
+(* G5. No honest run fails. Attackers: none (the runs are internal); the
+   adversary chooses the messages, the origin and the public header fields. *)
+query event(Bad) ==> false.
+
+let RunInit(hk1: hashkey, hk2: hashkey) =
+  ! i1 <= N1
+  in(cA1, m: bitstring);
+  new sA: keyseed; new sB: keyseed; new sMT: keyseed; new sRK: keyseed;
+  let pkA = pkgen(sA) in let idA = Hid(hk1, pkA) in
+  let pkB = pkgen(sB) in let idB = Hid(hk1, pkB) in
+  let rk = pkgen(sRK) in
+  (* A: ratchet.rs:284-324, seal for n = 0 *)
+  let kempair(ss_id, ct_id) = encap(pkB) in
+  let kempair(ss_mt, ct_mt) = encap(pkgen(sMT)) in
+  let mk = kdf(kdf(ss_id, ikm2(ss_mt, L_init_chain)), lbl(L_msg)) in
+  let t = Htr(hk2, idA, idB, rk, ct_id, ct_mt, ot_none) in
+  let hdr = init_hdr(idA, idB, rk, pkA, ct_id, ct_mt, ot_none) in
+  let payload = enc(m, hdr, mk) in
+  (* B: ratchet.rs:330-361, then the challenge *)
+  let init_hdr(id_a: id, =idB, rk_b: pkey, pk_a: pkey, ct_id_b: kemct, ct_mt_b: kemct, =ot_none) = hdr in (
+  let kem_injbot(ss_id_b) = decap(ct_id_b, skgen(sB)) in (
+  let kem_injbot(ss_mt_b) = decap(ct_mt_b, skgen(sMT)) in (
+  let mk_b = kdf(kdf(ss_id_b, ikm2(ss_mt_b, L_init_chain)), lbl(L_msg)) in
+  let t_b = Htr(hk2, id_a, idB, rk_b, ct_id_b, ct_mt_b, ot_none) in
+  new n: nonce;
+  let kempair(ss_c, ct_c) = encap(pk_a) in
+  (* A: the proof, handshake.rs:122-136 *)
+  let kem_injbot(ss_c_a) = decap(ct_c, skgen(sA)) in (
+  let answer = kdf(ss_c_a, in_hs(n, idB, idA, t)) in
+  (* B: handshake.rs:139, then the message *)
+  if id_a = Hid(hk1, pk_a) && answer = kdf(ss_c, in_hs(n, idB, id_a, t_b))
+     && dec(payload, hdr, mk_b) = injbot(m)
+  then out(cA2, ()) else event Bad
+  ) else event Bad ) else event Bad ) else event Bad ) else event Bad.
+
+let RunInitOt(hk1: hashkey, hk2: hashkey) =
+  ! i2 <= N2
+  in(cB1, (m: bitstring, oid: otid));
+  new sA: keyseed; new sB: keyseed; new sMT: keyseed; new sOT: keyseed; new sRK: keyseed;
+  let pkA = pkgen(sA) in let idA = Hid(hk1, pkA) in
+  let pkB = pkgen(sB) in let idB = Hid(hk1, pkB) in
+  let rk = pkgen(sRK) in
+  let kempair(ss_id, ct_id) = encap(pkB) in
+  let kempair(ss_mt, ct_mt) = encap(pkgen(sMT)) in
+  let kempair(ss_ot, ct_ot) = encap(pkgen(sOT)) in
+  let root0 = kdf(ss_id, ikm3(ss_mt, ss_ot, L_init_root)) in
+  let root0o = kdf(ss_ot, ikm3o(ss_id, ss_mt, L_init_root)) in
+  let mk = kdf(kdf(ss_id, ikm3(ss_mt, ss_ot, L_init_chain)), lbl(L_msg)) in
+  let mko = kdf(kdf(ss_ot, ikm3o(ss_id, ss_mt, L_init_chain)), lbl(L_msg)) in
+  let ot = ot_some(ct_ot, oid) in
+  let t = Htr(hk2, idA, idB, rk, ct_id, ct_mt, ot) in
+  let hdr = init_hdr(idA, idB, rk, pkA, ct_id, ct_mt, ot) in
+  let payload = enc(m, hdr, mk) in
+  let payloado = enc(m, hdr, mko) in
+  let init_hdr(id_a: id, =idB, rk_b: pkey, pk_a: pkey, ct_id_b: kemct, ct_mt_b: kemct,
+               ot_some(ct_ot_b: kemct, =oid)) = hdr in (
+  let kem_injbot(ss_id_b) = decap(ct_id_b, skgen(sB)) in (
+  let kem_injbot(ss_mt_b) = decap(ct_mt_b, skgen(sMT)) in (
+  let kem_injbot(ss_ot_b) = decap(ct_ot_b, skgen(sOT)) in (
+  let mk_b = kdf(kdf(ss_id_b, ikm3(ss_mt_b, ss_ot_b, L_init_chain)), lbl(L_msg)) in
+  let mko_b = kdf(kdf(ss_ot_b, ikm3o(ss_id_b, ss_mt_b, L_init_chain)), lbl(L_msg)) in
+  let t_b = Htr(hk2, id_a, idB, rk_b, ct_id_b, ct_mt_b, ot_some(ct_ot_b, oid)) in
+  new n: nonce;
+  let kempair(ss_c, ct_c) = encap(pk_a) in
+  let kem_injbot(ss_c_a) = decap(ct_c, skgen(sA)) in (
+  let answer = kdf(ss_c_a, in_hs(n, idB, idA, t)) in
+  if id_a = Hid(hk1, pk_a) && answer = kdf(ss_c, in_hs(n, idB, id_a, t_b))
+     && dec(payload, hdr, mk_b) = injbot(m) && dec(payloado, hdr, mko_b) = injbot(m)
+     && root0 = kdf(ss_id_b, ikm3(ss_mt_b, ss_ot_b, L_init_root))
+     && root0o = kdf(ss_ot_b, ikm3o(ss_id_b, ss_mt_b, L_init_root))
+  then out(cB2, ()) else event Bad
+  ) else event Bad ) else event Bad ) else event Bad ) else event Bad ) else event Bad.
+
+let RunSignIn(hk1: hashkey) =
+  ! i3 <= N3
+  in(cC1, o: origin);
+  new sA: keyseed;
+  let pkA = pkgen(sA) in let idA = Hid(hk1, pkA) in
+  (* the server: auth_proof.rs:62-66 *)
+  let kempair(ss_s, ct_s) = encap(pkA) in
+  let expected = kdf(ss_s, in_signin(o, Hid(hk1, pkA), Hct(ct_s))) in
+  (* the client: auth_proof.rs:46-58 *)
+  let kem_injbot(ss) = decap(ct_s, skgen(sA)) in (
+  if kdf(ss, in_signin(o, idA, Hct(ct_s))) = expected
+  then out(cC2, ()) else event Bad
+  ) else event Bad.
+
+let RunStep() =
+  ! i4 <= N4
+  in(cD1, (hx: bitstring, hdr2: bitstring, m: bitstring, m2: bitstring));
+  new root: sec; new sR: keyseed; new sNew: keyseed;
+  (* the sender: ratchet.rs:398-411, 417-423 *)
+  let kempair(ss, ct) = encap(pkgen(sR)) in
+  let root1 = kdf(root, st(ss, L_root)) in
+  let root1r = kdf(ss, st_r(root, L_root)) in
+  let ck = kdf(root, st(ss, L_chain)) in
+  let ckr = kdf(ss, st_r(root, L_chain)) in
+  let hdr = step_hdr(hx, pkgen(sNew), ct) in
+  let payload = enc(m, hdr, kdf(ck, lbl(L_msg))) in
+  let payloadr = enc(m, hdr, kdf(ckr, lbl(L_msg))) in
+  let payload2 = enc(m2, hdr2, kdf(kdf(ck, lbl(L_ck)), lbl(L_msg))) in
+  (* the receiver: ratchet.rs:454-479, then walk_chain (248-272) for n = 0, 1 *)
+  let step_hdr(hx_b: bitstring, rk_b: pkey, ct_b: kemct) = hdr in (
+  let kem_injbot(ss_b) = decap(ct_b, skgen(sR)) in (
+  let ck_b = kdf(root, st(ss_b, L_chain)) in
+  let ckr_b = kdf(ss_b, st_r(root, L_chain)) in
+  if dec(payload, hdr, kdf(ck_b, lbl(L_msg))) = injbot(m)
+     && dec(payloadr, hdr, kdf(ckr_b, lbl(L_msg))) = injbot(m)
+     && dec(payload2, hdr2, kdf(kdf(ck_b, lbl(L_ck)), lbl(L_msg))) = injbot(m2)
+     && root1 = kdf(root, st(ss_b, L_root)) && root1r = kdf(ss_b, st_r(root, L_root))
+  then out(cD2, ()) else event Bad
+  ) else event Bad ) else event Bad.
+
+process
+  in(c_start, ());
+  new hk1: hashkey;
+  new hk2: hashkey;
+  out(c_pub, (hk1, hk2));
+  (RunInit(hk1, hk2) | RunInitOt(hk1, hk2) | RunSignIn(hk1) | RunStep())

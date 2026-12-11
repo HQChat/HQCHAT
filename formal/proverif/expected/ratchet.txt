@@ -1,0 +1,17 @@
+RESULT not event(RecvA3(b,h,x,m)) is false.
+RESULT not (event(RecvA3(b,h,x,m)) && event(Kind(h,healing))) is false.
+RESULT not event(RecvB0b(b,h,m)) is false.
+RESULT event(SentA0(b,h,m)) && attacker(m) ==> event(LeakLT(b)) is true.
+RESULT event(SentA0b(b,h,m)) && attacker(m) ==> event(LeakLT(b)) is true.
+RESULT event(SentB1(b,h,x,m)) && attacker(m) ==> event(LeakA0(h)) is true.
+RESULT event(SentA2(b,h,x,m)) && attacker(m) ==> event(LeakB1(h)) || event(LeakA0(h)) || event(LeakB0(h)) || event(LeakLT(b)) is true.
+RESULT event(SentA2(b,h,x,m)) && event(Kind(h,healing)) && attacker(m) ==> event(LeakB1(h)) is true.
+RESULT event(SentB3(b,h,x,m)) && attacker(m) ==> event(LeakA2(h)) || event(LeakB1(h)) || event(LeakA0(h)) || event(LeakB0(h)) || event(LeakLT(b)) is true.
+RESULT event(SentB3(b,h,x,m)) && event(Kind(h,healing)) && attacker(m) ==> event(LeakA2(h)) is true.
+RESULT not (event(SentB1(b,h,x,m)) && attacker(m)) is false.
+RESULT event(SentA2(b,h,x,m)) && attacker(m) ==> event(LeakB1(h)) is false.
+RESULT event(RecvA1(b,h,x,m)) ==> event(SentB1(b,h,x,m)) || event(LeakA0(h)) || event(LeakB0(h)) || event(LeakLT(b)) is true.
+RESULT event(RecvB2(b,h,x,m)) ==> event(SentA2(b,h,x,m)) || event(LeakB1(h)) || event(LeakA0(h)) is true.
+RESULT event(RecvA3(b,h,x,m)) ==> event(SentB3(b,h,x,m)) || event(LeakA2(h)) || event(LeakB1(h)) || event(LeakA0(h)) || event(LeakB0(h)) || event(LeakLT(b)) is true.
+RESULT event(RecvB0b(b,h,m)) ==> event(SentA0b(b,h,m)) is false.
+RESULT event(RecvB0b(b,h,m)) ==> event(SentA0b(b,h,m)) || event(LeakLT(b)) is true.
