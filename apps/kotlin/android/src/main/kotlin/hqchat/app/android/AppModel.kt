@@ -8,8 +8,8 @@ import hqchat.app.ChatStore
 import hqchat.app.Deployment
 import hqchat.app.Profile
 import hqchat.app.Profiles
-import hqchat.app.android.ui.Account
-import hqchat.app.android.ui.AccountActions
+import hqchat.app.ui.Account
+import hqchat.app.ui.AccountActions
 import hqchat.core.Action
 import hqchat.core.ConnState
 import hqchat.core.Effect

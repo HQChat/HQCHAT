@@ -17,10 +17,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import hqchat.app.Contact
-import hqchat.app.android.ui.Account
-import hqchat.app.android.ui.AccountActions
-import hqchat.app.android.ui.ChatApp
-import hqchat.app.android.ui.Onboarding
+import hqchat.app.ui.Account
+import hqchat.app.ui.AccountActions
+import hqchat.app.ui.ChatApp
+import hqchat.app.ui.Onboarding
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith

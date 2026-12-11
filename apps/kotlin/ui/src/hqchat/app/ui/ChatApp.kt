@@ -1,6 +1,5 @@
-package hqchat.app.android.ui
+package hqchat.app.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -17,9 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import hqchat.app.Chat
-import hqchat.app.android.R
 
 /** What Settings shows of the open profile. */
 data class Account(
@@ -52,10 +50,10 @@ private sealed interface Route {
     data object AddContact : Route
 }
 
-private enum class Tab(val icon: Int) {
-    chats(R.drawable.ic_notification),
-    contacts(R.drawable.ic_tab_contacts),
-    settings(R.drawable.ic_tab_settings),
+private enum class Tab(val icon: ImageVector) {
+    chats(Icons.chats),
+    contacts(Icons.contacts),
+    settings(Icons.settings),
 }
 
 /** The signed-in app: three tabs, and the screens pushed over them. */
@@ -69,7 +67,7 @@ fun ChatApp(
     var stack by remember { mutableStateOf(listOf<Route>()) }
     val push = { r: Route -> stack = stack + r }
     val pop = { stack = stack.dropLast(1) }
-    BackHandler(enabled = stack.isNotEmpty()) { pop() }
+    SystemBack(enabled = stack.isNotEmpty()) { pop() }
 
     when (val top = stack.lastOrNull()) {
         is Route.Conversation ->
@@ -88,7 +86,7 @@ fun ChatApp(
                             NavigationBarItem(
                                 selected = t == tab,
                                 onClick = { tab = t },
-                                icon = { Icon(painterResource(t.icon), contentDescription = null) },
+                                icon = { Icon(t.icon, contentDescription = null) },
                                 label = { Text(t.name) },
                                 modifier = Modifier.testTag("tab:${t.name}"),
                             )
