@@ -39,7 +39,8 @@ query h: bitstring, m: bitstring;
   event(ClientRecvT(pinned, h, n1, m)) ==> event(LeakSX0) || event(LeakSQ0) || event(Q0).
 query m: bitstring;
   event(GwRecvT(real, m)) && event(ClientT(pinned, m)) ==> event(LeakSX0) || event(LeakSQ0) || event(Q0).
-(* The client is anonymous: the gateway opens a frame no honest client sent,
+(* EXPECTED (by design: Noise NK). The client is anonymous: the gateway opens
+   a frame no honest client sent,
    in a handshake the attacker ran as a client of its own. *)
 query m: bitstring;
   event(GwRecvT(real, m)) ==> event(ClientT(pinned, m)) || event(LeakSX0) || event(LeakSQ0) || event(Q0).
