@@ -1,4 +1,4 @@
-package hqchat.app.android.ui
+package hqchat.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
