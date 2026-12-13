@@ -85,9 +85,9 @@ chmod +x "$work/bin/"*
 jq -n '{project_info: {project_number: "123456789012", project_id: "hqchat-test"},
   client: [
     {client_info: {mobilesdk_app_id: "1:123456789012:android:other", android_client_info: {package_name: "com.example.other"}},
-      api_key: [{current_key: "AIzaOther"}]},
+      api_key: [{current_key: "other-api-key"}]},
     {client_info: {mobilesdk_app_id: "1:123456789012:android:abc123", android_client_info: {package_name: "martin.rougeron.dissqus"}},
-      api_key: [{current_key: "AIzaSyTestKey_1"}]}]}' >"$work/google-services.json"
+      api_key: [{current_key: "fixture-api-key"}]}]}' >"$work/google-services.json"
 
 run() {
   PATH="$work/bin:$PATH" HQCHAT_RELEASE_DIR="$STATE/release" \
@@ -118,7 +118,7 @@ grep -q -- "-storetype PKCS12" "$STATE/calls" && grep -q -- "-keysize 3072" "$ST
 [[ "$(stat -c %a "$STATE/release" 2>/dev/null || stat -f %Lp "$STATE/release")" == 700 ]] ||
   fail "the keystore folder is readable by others"
 
-for pair in APP_ID=1:123456789012:android:abc123 API_KEY=AIzaSyTestKey_1 \
+for pair in APP_ID=1:123456789012:android:abc123 API_KEY=fixture-api-key \
   PROJECT_ID=hqchat-test SENDER_ID=123456789012; do
   [[ "$(cat "$STATE/var.HQCHAT_FIREBASE_${pair%%=*}")" == "${pair#*=}" ]] ||
     fail "HQCHAT_FIREBASE_${pair%%=*} is not ${pair#*=}"
