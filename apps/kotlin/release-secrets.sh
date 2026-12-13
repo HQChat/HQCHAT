@@ -166,7 +166,9 @@ gcloud_() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 if ((need_gcloud)); then
-  [[ -n "$(gcloud_ auth list --filter=status:ACTIVE --format='value(account)')" ]] || gcloud_ auth login --brief
+  # An account can be listed as active with an expired sign-in Google refuses
+  # (invalid_grant): only a token it hands out proves the sign-in still works.
+  gcloud_ auth print-access-token >/dev/null 2>&1 || gcloud_ auth login --brief
   gcloud_ services enable fcm.googleapis.com androidpublisher.googleapis.com --project "$project"
 fi
 # Makes the account if needed and a new key for it in $tmp; prints the key's path.
