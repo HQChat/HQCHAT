@@ -83,6 +83,7 @@ unit() {
   run "log review" "$root/infra/nixos/log-review/test.sh"
   run "ios versions" node --test "$root/apps/apple/asc-next.test.mjs"
   run "play upload" node --test "$root/apps/kotlin/play-upload.test.mjs"
+  run "release secrets" "$root/apps/kotlin/release-secrets.test.sh"
   finish
 }
 

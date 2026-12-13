@@ -238,6 +238,13 @@ minified bundle, and `scripts/check.sh android` runs it (see
 
 ### A1. Accounts and keys — ☐
 
+`apps/kotlin/release-secrets.sh` stores everything below in the `production`
+environment in one run: it makes the upload key (password in the macOS
+Keychain), reads the Firebase values from `google-services.json`, and makes
+the two service-account keys with gcloud. What it leaves for you is listed at
+the end of its output: back up the upload key, and invite the Play account in
+Play Console. Running it again changes nothing already stored.
+
 - ☐ **Google Play developer account**, identity verified. A new personal
   account must run a **closed test with at least 12 testers for 14 days**
   before production is unlocked; start it as soon as a build exists.
