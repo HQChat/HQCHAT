@@ -62,6 +62,7 @@ let
     "stripe_secret_key"
     "stripe_webhook_secret"
     "apns_key_p8"
+    "fcm_service_account"
     "emqx_api_secret"
     "bot_seed"
     "bot_id"
@@ -99,6 +100,7 @@ let
     "stripe_secret_key"
     "stripe_webhook_secret"
     "apns_key_p8"
+    "fcm_service_account"
     "emqx_api_secret"
     "bot_id"
   ];
@@ -128,6 +130,7 @@ let
       APNS_TOPIC_IOS = env.apns.topicIos;
       APNS_TOPIC_MACOS = env.apns.topicMacos;
       APNS_KEY_P8_FILE = "%d/apns_key_p8";
+      FCM_SERVICE_ACCOUNT_FILE = "%d/fcm_service_account";
     };
 
   # App Store Connect sales reports, read by `hqcat-ops usage` only: the key
