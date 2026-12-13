@@ -307,6 +307,13 @@ receives the FCM token and nothing else.
 
 ### A4. Testing tracks — ☐
 
+0. **Preview for friends, before Play:** the **Android preview** workflow,
+   run by hand from `main` and approved like Deploy, builds the same signed,
+   checked release APK and replaces the GitHub prerelease `android-preview`
+   with it. <https://hqchat.app/android> (unlisted) links to it and says how
+   to install it. Each preview installs over the last one; the Play build
+   does not (Play App Signing signs it with its own key), so a friend moving
+   to Play uninstalls the preview and starts a new profile.
 1. ☐ **Internal testing:** the **Android release** workflow, run by hand
    from `main` and approved like Deploy, builds the signed bundle, takes the
    version code one above every bundle in Play and uploads it with its R8
