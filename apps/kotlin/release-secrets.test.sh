@@ -68,8 +68,12 @@ cat >"$work/bin/gcloud" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 echo "gcloud $*" >>"$STATE/calls"
+# An expired sign-in: listed as active, refused by everything that needs a token.
+if [[ -e "$STATE/expired" && "$1" != auth ]]; then echo "invalid_grant: Bad Request" >&2; exit 1; fi
 case "$*" in
   "auth list"*) echo "someone@example.com" ;;
+  "auth print-access-token"*) [[ ! -e "$STATE/expired" ]] || { echo "invalid_grant" >&2; exit 1; } ;;
+  "auth login"*) rm -f "$STATE/expired" ;;
   "iam service-accounts describe "*) [[ -e "$STATE/sa.$4" ]] ;;
   "iam service-accounts create "*) touch "$STATE/sa.$4@hqchat-test.iam.gserviceaccount.com" ;;
   "iam service-accounts keys create "*)
@@ -181,5 +185,12 @@ run --fcm-key "$work/mine.json" --play-key "$work/mine.json" >/dev/null 2>&1 || 
 grep -q "keys create" "$STATE/calls" && fail "gcloud made a key although files were given"
 jq -e '.client_email == "mine@hqchat-test.iam.gserviceaccount.com"' "$STATE/secret.FCM_SERVICE_ACCOUNT" >/dev/null ||
   fail "the given FCM key was not stored"
+
+# --- an expired gcloud sign-in is renewed, not used ------------------------
+fresh expired
+touch "$STATE/expired"
+run >/dev/null 2>&1 || fail "a run with an expired gcloud sign-in failed"
+grep -q "gcloud auth login" "$STATE/calls" || fail "an expired gcloud sign-in was not renewed"
+[[ -s "$STATE/secret.FCM_SERVICE_ACCOUNT" ]] || fail "the FCM key was not stored after signing in again"
 
 echo "release secrets: ok"
