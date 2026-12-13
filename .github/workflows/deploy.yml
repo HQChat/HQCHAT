@@ -27,7 +27,8 @@
 # R2_SECRET_ACCESS_KEY, NIX_CACHE_SIGNING_KEY, BOT_SEED, NOISE_KEYS,
 # AGE_IDENTITY_APP, AGE_IDENTITY_MQTT (the hosts' age post-quantum identities),
 # with a sim node SIM_SEEDS and AGE_IDENTITY_SIM, and, optionally,
-# STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, APNS_KEY_P8, ASC_SALES_KEY_P8,
+# STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, APNS_KEY_P8, FCM_SERVICE_ACCOUNT
+# (Android push; apps/kotlin/release-secrets.sh sets it), ASC_SALES_KEY_P8,
 # ANTHROPIC_API_KEY (the helper's AI replies; docs/runbooks/anthropic-key.md),
 # LOG_INGEST_TOKEN (log shipping; docs/runbooks/logs.md)
 # (infra/scripts/init-environment.sh sets the generated ones); for the apple job,
@@ -256,6 +257,7 @@ jobs:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
           APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
+          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
           ASC_SALES_KEY_P8: ${{ secrets.ASC_SALES_KEY_P8 }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           LOG_INGEST_TOKEN: ${{ secrets.LOG_INGEST_TOKEN }}
