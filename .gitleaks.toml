@@ -38,4 +38,7 @@ regexes = [
   # The PEM armour constants the key parser checks against.
   '''-----BEGIN PRIVATE KEY-----''',
   '''-----END PRIVATE KEY-----''',
+  # A made-up Firebase API key in the first commit of the release-secrets test
+  # (7afb709); the file now uses fixture-api-key, but the commit stays.
+  '''AIzaSyTestKey_1''',
 ]
