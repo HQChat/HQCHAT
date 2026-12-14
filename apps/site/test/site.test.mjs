@@ -286,7 +286,10 @@ test("every routed page is also routed AT THE EDGE", async () => {
   // And the other direction, which is the cheaper mistake: a path routed to the
   // Worker that the Worker does not serve is a 404 the edge could have avoided.
   for (const path of routed) {
-    assert.ok([...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID].includes(path), `worker_paths routes ${path}, which this Worker 404s`);
+    assert.ok(
+      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID].includes(path),
+      `worker_paths routes ${path}, which this Worker 404s`,
+    );
   }
 });
 
