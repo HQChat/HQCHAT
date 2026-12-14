@@ -15,8 +15,16 @@ case "$(uname -m)" in
 esac
 image="system-images;android-36;google_apis;$abi"
 
+# One AVD folder for both tools: unset, avdmanager and the emulator from the
+# Nix SDK default to different ones on Linux, and the emulator finds no AVD.
+export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+mkdir -p "$ANDROID_AVD_HOME"
 if ! emulator -list-avds | grep -qx "$name"; then
   echo no | avdmanager -s create avd -n "$name" -k "$image" -d pixel_6 >/dev/null
+fi
+if [[ ! -e "$ANDROID_AVD_HOME/$name.ini" ]]; then
+  echo "android-emulator: no AVD $name in $ANDROID_AVD_HOME after avdmanager created it" >&2
+  exit 1
 fi
 
 log="${TMPDIR:-/tmp}/hqchat-emulator.log"

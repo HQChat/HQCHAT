@@ -14,12 +14,19 @@ fail() {
 }
 
 # --- stand-ins -------------------------------------------------------------
-# $MODE: boots (ready on the second poll), dies (exits at once), hangs (never boots).
+# $MODE: boots (ready on the second poll), dies (exits at once), hangs (never
+# boots), lost (avdmanager reports success but writes no AVD). The emulator
+# finds an AVD only in $ANDROID_AVD_HOME and avdmanager writes to its own
+# default unless that is set, as the two tools from the Nix SDK do on Linux.
 mkdir -p "$work/bin"
 cat >"$work/bin/emulator" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$1" == -list-avds ]] && exit 0
+if [[ "$1" == -list-avds ]]; then
+  for f in "${ANDROID_AVD_HOME:-$STATE/nowhere}"/*.ini; do [[ -e "$f" ]] && basename "$f" .ini; done
+  exit 0
+fi
+[[ -e "${ANDROID_AVD_HOME:-$STATE/nowhere}/$2.ini" ]] || { echo "ERROR | Unknown AVD name [$2]"; exit 1; }
 case "$MODE" in
   boots) touch "$STATE/started"; exec sleep 60 ;;
   dies) echo "PANIC: Missing emulator engine program for 'x86_64' CPU."; exit 1 ;;
@@ -41,15 +48,22 @@ esac
 EOF
 cat >"$work/bin/avdmanager" <<'EOF'
 #!/usr/bin/env bash
+set -euo pipefail
 cat >/dev/null
+[[ "$MODE" == lost ]] && exit 0
+name=""
+while (($#)); do [[ "$1" == -n ]] && name="$2"; shift; done
+dir="${ANDROID_AVD_HOME:-$HOME/.android/avd-default}"
+mkdir -p "$dir"
+touch "$dir/$name.ini"
 EOF
 chmod +x "$work/bin"/*
 
 # Runs the script in $1's mode; fails the test if it takes more than 30 s.
 run() {
   local state="$work/state.$1"
-  mkdir -p "$state" "$work/tmp.$1"
-  MODE="$1" STATE="$state" PATH="$work/bin:$PATH" ANDROID_HOME="$work" TMPDIR="$work/tmp.$1" \
+  mkdir -p "$state" "$work/tmp.$1" "$work/home.$1"
+  MODE="$1" STATE="$state" HOME="$work/home.$1" PATH="$work/bin:$PATH" ANDROID_HOME="$work" TMPDIR="$work/tmp.$1" \
     HQCHAT_EMULATOR_BOOT_SECONDS=4 HQCHAT_EMULATOR_POLL_SECONDS=1 \
     "$here/android-emulator.sh" >"$work/out.$1" 2>&1 &
   local pid=$! start=$SECONDS
@@ -76,5 +90,10 @@ grep -q "PANIC: Missing emulator engine" "$work/out.dies" || fail "dies: the emu
 if run hangs; then fail "hangs: reported success"; fi
 grep -q "no boot within 4 s" "$work/out.hangs" || fail "hangs: no timeout message"
 grep -q "still loading" "$work/out.hangs" || fail "hangs: the emulator's log is not shown"
+
+# --- avdmanager that leaves no AVD -----------------------------------------
+if run lost; then fail "lost: reported success"; fi
+grep -q "no AVD hqchat-test" "$work/out.lost" || fail "lost: does not say the AVD is missing"
+if grep -q "emulator starting" "$work/out.lost"; then fail "lost: started the emulator anyway"; fi
 
 echo "android emulator test: ok"
