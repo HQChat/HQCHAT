@@ -1,0 +1,151 @@
+(* G2: handshake v2, the responder authenticates the initiator, computationally.
+
+   Sources:
+     core/hqchat-protocol/src/handshake.rs:95-118   init_transcript
+     core/hqchat-protocol/src/handshake.rs:122-136  handshake_proof
+     core/hqchat-protocol/src/handshake.rs:139-141  proof_matches
+     core/hqchat-engine/src/convo.rs                challenge, proof, accept_init (as first_contact.pv models them)
+     core/hqchat-protocol/src/ratchet.rs:284-361    the init itself
+   The symbolic twin: formal/proverif/first_contact.pv, Q5 and Q6.
+
+   Two honest users. A initiates, to B or to any key the adversary names (its
+   own accounts: F), and answers handshake challenges about each init it sent,
+   from the peer it sent it to, for as long as the adversary likes. B responds
+   to inits from anyone: it challenges the sender's identity key and opens the
+   init's message only once the proof matches.
+
+   The prekeys are the adversary's, as in init_secrecy.cv: it hands A the pairs
+   (ciphertext, secret) and hands B the secrets. The ratchet key in A's header
+   is the adversary's choice too. Both only add behaviours.
+
+   Each identity key has other users. OtherUsesA: HKDF over the decapsulation
+   of any ciphertext under A's key, on any input that is not a handshake proof
+   (A as a responder, A's sign-in). OtherUsesB: the same under B's key, on any
+   input that is not an init derivation (B as a prover, B's sign-in).
+
+   Proved by CryptoVerif with no guidance. Expected: expected/hs_auth.txt. *)
+
+param NI, NP, NR, NRO, NOA, NOB.
+
+channel c_start, c_pub, cI1, cI2, cP1, cP2, cR1, cR2, cR3, cR4, cT1, cT2, cT3, cT4, cT5, cOA1, cOA2,
+        cOB1, cOB2.
+
+event InitSent(id, id, transcript, bitstring).        (* a, b, transcript, m *)
+event RespAccept(id, id, transcript, bitstring).      (* b, a, transcript, m: no one-time prekey *)
+event RespAcceptOt(id, id, transcript, bitstring).    (* the same, through a one-time prekey *)
+
+(* G2a. B opens an init's message as coming from A only if A sent that very
+   init (the transcript: ids, ratchet key, every ciphertext, the one-time id)
+   to B, with that very message.
+   Attackers: S, F (A initiates to the adversary's accounts and proves to
+   them), SV, N; D on every prekey. Not D on the identity keys: with A's the
+   adversary is A, and with B's it writes the init chain in A's name (the
+   accepted KCI, ratchet.pv R13). Q: HQC, HKDF, AES-GCM and SHA-256 only. *)
+query a: id, b: id, t: transcript, m: bitstring;
+  event(RespAccept(b, a, t, m)) ==> event(InitSent(a, b, t, m)).
+
+(* G2b. Through a one-time prekey the correspondence is injective: each
+   acceptance has its own init. Without one, a replayed init is accepted again
+   by this model (A proves about a pending init as often as asked); the engine
+   stops it with state (a session that exists is never replaced), which is
+   Tamarin's part (brief F2). *)
+query a: id, b: id, t: transcript, m: bitstring;
+  inj-event(RespAcceptOt(b, a, t, m)) ==> inj-event(InitSent(a, b, t, m)).
+
+(* A: the init (ratchet.rs:284-324), then the prover (convo.rs; the proof is
+   handshake.rs:122-136). *)
+let Initiator(hk1: hashkey, hk2: hashkey, skA: skey, pkA: pkey, idA: id) =
+  ! iI <= NI
+  in(cI1, (pk_peer: pkey, rk: pkey, ct_mt: kemct, ss_mt: sec, ot: onetime, ss_ot: sec, m: bitstring));
+  let id_peer = Hid(hk1, pk_peer) in
+  let kempair(ss_id, ct_id) = encap(pk_peer) in                        (* ratchet.rs:288 *)
+  let ikm_chain = (let ot_some(c: kemct, i: otid) = ot in ikm3(ss_mt, ss_ot, L_init_chain)
+                   else ikm2(ss_mt, L_init_chain)) in
+  let ck0 = kdf(ss_id, ikm_chain) in                                   (* ratchet.rs:219 *)
+  let mk = kdf(ck0, lbl(L_msg)) in                                     (* ratchet.rs:421 *)
+  let t = Htr(hk2, idA, id_peer, rk, ct_id, ct_mt, ot) in              (* handshake.rs:95 *)
+  let hdr = init_hdr(idA, id_peer, rk, pkA, ct_id, ct_mt, ot) in
+  event InitSent(idA, id_peer, t, m);
+  out(cI2, (hdr, enc(m, hdr, mk)));
+  ! iP <= NP
+  in(cP1, (n: nonce, ct_c: kemct));
+  let kem_injbot(ss_c) = decap(ct_c, skA) in
+  out(cP2, kdf(ss_c, in_hs(n, id_peer, idA, t))).                      (* handshake.rs:135 *)
+
+(* B, an init without a one-time prekey: ratchet.rs:330-361, the challenge,
+   then the message once the proof matches. *)
+let Responder(hk1: hashkey, hk2: hashkey, skB: skey, idB: id, idA: id) =
+  ! iR <= NR
+  in(cR1, (hdr: bitstring, payload: bitstring, ss_mt: sec));
+  let init_hdr(id_a: id, =idB, rk: pkey, pk_a: pkey, ct_id: kemct, ct_mt: kemct, =ot_none) = hdr in
+  if id_a = Hid(hk1, pk_a) then
+  let kem_injbot(ss_id) = decap(ct_id, skB) in                         (* ratchet.rs:336 *)
+  let ck0 = kdf(ss_id, ikm2(ss_mt, L_init_chain)) in
+  let t = Htr(hk2, id_a, idB, rk, ct_id, ct_mt, ot_none) in
+  new n: nonce;                                                        (* handshake.rs:80 *)
+  let kempair(ss_c, ct_c) = encap(pk_a) in
+  out(cR2, (n, ct_c));
+  in(cR3, answer: sec);
+  if answer = kdf(ss_c, in_hs(n, idB, id_a, t)) then                   (* handshake.rs:139 *)
+  let injbot(m) = dec(payload, hdr, kdf(ck0, lbl(L_msg))) in
+  if id_a = idA then
+  event RespAccept(idB, idA, t, m);
+  out(cR4, ()).
+
+(* B, an init through one one-time prekey. One session per prekey id: the
+   secret is consumed (ratchet.rs:339). *)
+let ResponderOt(hk1: hashkey, hk2: hashkey, skB: skey, idB: id, idA: id) =
+  ! iRO <= NRO
+  in(cT1, ());
+  new oid: otid;
+  out(cT2, oid);
+  in(cT3, (hdr: bitstring, payload: bitstring, ss_mt: sec, ss_ot: sec));
+  let init_hdr(id_a: id, =idB, rk: pkey, pk_a: pkey, ct_id: kemct, ct_mt: kemct,
+               ot_some(ct_ot: kemct, =oid)) = hdr in
+  if id_a = Hid(hk1, pk_a) then
+  let kem_injbot(ss_id) = decap(ct_id, skB) in
+  let ck0 = kdf(ss_id, ikm3(ss_mt, ss_ot, L_init_chain)) in
+  let t = Htr(hk2, id_a, idB, rk, ct_id, ct_mt, ot_some(ct_ot, oid)) in
+  new n: nonce;
+  let kempair(ss_c, ct_c) = encap(pk_a) in
+  out(cT4, (n, ct_c));
+  in(cT5, answer: sec);
+  if answer = kdf(ss_c, in_hs(n, idB, id_a, t)) then
+  let injbot(m) = dec(payload, hdr, kdf(ck0, lbl(L_msg))) in
+  if id_a = idA then
+  event RespAcceptOt(idB, idA, t, m);
+  out(cR4, ()).
+
+let OtherUsesA(skA: skey) =
+  ! iOA <= NOA
+  in(cOA1, (ct: kemct, y: kdfinput));
+  let in_hs(n: nonce, c: id, p: id, t: transcript) = y in yield else
+  let kem_injbot(ss) = decap(ct, skA) in
+  out(cOA2, kdf(ss, y)).
+
+let OtherUsesB(skB: skey) =
+  ! iOB <= NOB
+  in(cOB1, (ct: kemct, y: kdfinput));
+  let ikm2(a: sec, l: label) = y in yield else
+  let ikm3(a3: sec, b3: sec, l3: label) = y in yield else
+  let kem_injbot(ss) = decap(ct, skB) in
+  out(cOB2, kdf(ss, y)).
+
+process
+  in(c_start, ());
+  new hk1: hashkey;
+  new hk2: hashkey;
+  new sA: keyseed;
+  new sB: keyseed;
+  let pkA = pkgen(sA) in
+  let skA = skgen(sA) in
+  let idA = Hid(hk1, pkA) in
+  let pkB = pkgen(sB) in
+  let skB = skgen(sB) in
+  let idB = Hid(hk1, pkB) in
+  out(c_pub, (hk1, hk2, pkA, pkB));
+  ( Initiator(hk1, hk2, skA, pkA, idA)
+  | Responder(hk1, hk2, skB, idB, idA)
+  | ResponderOt(hk1, hk2, skB, idB, idA)
+  | OtherUsesA(skA)
+  | OtherUsesB(skB) )

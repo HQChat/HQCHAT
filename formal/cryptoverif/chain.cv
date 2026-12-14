@@ -1,0 +1,64 @@
+(* G4c: one step of a symmetric chain (one message).
+
+   Sources:
+     core/hqchat-protocol/src/ratchet.rs:236-243  message_key, chain_next
+     core/hqchat-protocol/src/ratchet.rs:417-423  seal: the key at n, then the next chain key
+     core/hqchat-protocol/src/ratchet.rs:248-272  walk_chain: the receiver's side
+   The symbolic twin: formal/proverif/ratchet.pv, R1, R2 (messages n = 0, 1 of a chain).
+
+   N chains. Each starts from a chain key that is uniform and unknown to the
+   adversary: the hypothesis, which init_secrecy.cv, init_fs.cv and both
+   ratchet_step games establish for a chain's first key, and this game for
+   every later one. The sender seals one of two messages of the adversary's
+   choice under the message key, with a header of the adversary's choice as
+   AAD. The receiver opens any number of candidates.
+
+   Proved by CryptoVerif with no guidance. Expected: expected/chain.txt. *)
+
+param N, NR.
+
+channel c1, c2, c_start, c_pub, cS1, cS2, cR1, cR2.
+
+(* G4c-1. The message is secret, even from an adversary that is later given
+   the next chain key (forward secrecy inside a chain).
+   Attackers: S, F, SV, N; D on the chain's later state. Q: HKDF and AES-GCM only. *)
+query secret b public_vars cknS [cv_bit].
+
+(* G4c-2. The next chain key is indistinguishable from a fresh uniform key:
+   the hypothesis again, for message n + 1. *)
+query secret cknS.
+
+(* G4c-3. The receiver opens a message only as the sender of that chain sealed
+   it, header included. sid is a label of the model, public: it names the
+   chain in the events and is not on the wire. Attackers: as G4c-1. *)
+event SentMsg(nonce, bitstring, bitstring).       (* chain, header, message *)
+event RecvMsg(nonce, bitstring, bitstring).
+query s: nonce, h: bitstring, m: bitstring;
+  event(RecvMsg(s, h, m)) ==> event(SentMsg(s, h, m)).
+
+let Sender(sid: nonce, ck: sec, b0: bool) =
+  in(cS1, (hdr: bitstring, m0: bitstring, m1: bitstring));
+  if Z(m0) = Z(m1) then
+  let mk = kdf(ck, lbl(L_msg)) in                                      (* ratchet.rs:421 *)
+  let cknS: sec = kdf(ck, lbl(L_ck)) in                                (* ratchet.rs:422 *)
+  let mb = if_fun(b0, m1, m0) in
+  event SentMsg(sid, hdr, mb);
+  out(cS2, enc(mb, hdr, mk)).
+
+let Receiver(sid: nonce, ck: sec) =
+  ! iR <= NR
+  in(cR1, (hdr: bitstring, payload: bitstring));
+  let mk = kdf(ck, lbl(L_msg)) in                                      (* ratchet.rs:268 *)
+  let injbot(m) = dec(payload, hdr, mk) in (event RecvMsg(sid, hdr, m); out(cR2, true))
+  else out(cR2, false).
+
+process
+  in(c_start, ());
+  new b: bool;
+  out(c_pub, ());
+  ! i <= N
+  in(c1, ());
+  new ck: sec;
+  new sid: nonce;
+  out(c2, sid);
+  (Sender(sid, ck, b) | Receiver(sid, ck))

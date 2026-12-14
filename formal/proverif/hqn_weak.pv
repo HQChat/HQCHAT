@@ -1,0 +1,54 @@
+(* hqn/1 without two of its protections: regression models, like
+   handshake_v1.pv. Each must FIND its attack, or hqn.pv proves nothing.
+
+   Nothing leaks here and X25519 is whole: the attacker is the network (N),
+   or the server acting as network (SV: the TLS edge of /auth/transport).
+
+     W1  a client with NO PINS: the documented weakness (transport.md, "With no
+         pins, a key that arrives over HTTPS is only as good as that TLS")
+     W3  a copy of the protocol whose prologue leaves out the version and the
+         key id: NOT the protocol. It shows that hqn.pv H13 means something.
+
+   The two systems have gateway keys of their own. Roles: lib/hqn.pvl.
+   Expected results: expected/hqn_weak.txt. *)
+
+(* ── Sanity (reported false: the run exists). With the genuine keys served,
+   a client without pins completes with the gateway; so does the unbound copy,
+   with both ends on the same version and key id. *)
+query v: bitstring, k: bitstring, h: bitstring, kc: bitstring, kg: bitstring;
+  event(ClientDone(nopin, v, k, h, kc, kg)) && event(GwDone(real, v, k, h, kc, kg)).
+query v: bitstring, k: bitstring, h: bitstring, kc: bitstring, kg: bitstring;
+  event(ClientDone(unbound, v, k, h, kc, kg)) && event(GwDone(unbound, v, k, h, kc, kg)).
+
+(* ── W1. EXPECTED ATTACK. No pins: the edge that carries /auth/transport
+   serves keys of its own, and reads the CONNECT and every frame
+   (net.rs:143-156 checks pins only when the list is not empty). *)
+query e: bitstring, m: bitstring; attacker(m) && event(ClientMsg1(nopin, e, m)).
+query m: bitstring; attacker(m) && event(ClientT(nopin, m)).
+
+(* ── W2. What a client without pins still has: when the keys served were
+   the genuine ones, nobody else reads what the gateway sends back. *)
+query e: bitstring, p: bitstring, m: bitstring;
+  attacker(m) && event(GwT(real, e, p, m)) && event(ClientMsg1(nopin, e, p)).
+
+(* ── W3. EXPECTED (not the protocol). Without the version and the key id
+   in the prologue, the two ends complete with the same keys and different
+   ideas of both: the attacker rewrites the two cleartext bytes. The client
+   here is pinned, so the keys are genuine. *)
+query v: bitstring, k: bitstring, h: bitstring, w: bitstring, j: bitstring, i: bitstring,
+      kc: bitstring, kg: bitstring;
+  event(ClientDone(unbound, v, k, h, kc, kg)) && event(GwDone(unbound, w, j, i, kc, kg))
+  ==> v = w && k = j.
+
+let NoPinClient(ver: bitstring) =
+  in(c, (kid: bitstring, sxp: bitstring, sqp: bitstring));
+  Client(nopin, ver, kid, sxp, sqp).
+
+process
+  new sx: bitstring; new sq: bitstring;          (* the gateway's statics *)
+  new sxU: bitstring; new sqU: bitstring;        (* the unbound copy's own *)
+  out(c, (exp(g, sx), pk(sq), exp(g, sxU), pk(sqU)));
+  ( (!Gateway(real, sx, sq))
+  | (!NoPinClient(v1))
+  | (!Gateway(unbound, sxU, sqU))
+  | (!PinnedClient(unbound, v1, fingerprint(kid1, exp(g, sxU), pk(sqU)))) )

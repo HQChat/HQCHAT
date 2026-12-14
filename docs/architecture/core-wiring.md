@@ -140,7 +140,7 @@ sequenceDiagram
 | hqn/1 | `gateway.ts` decrypts and pipes to EMQX | the same, with `HqnTransport.open` / `seal` |
 | Topic policy | EMQX ACL (`infra/emqx/acl.conf`) | unchanged |
 | Offline queue | EMQX persistent session | unchanged |
-| Push wake | `push.ts` → `apns.ts` (content-free) | the same, and an `init` on an offline user's inbox wakes them too (one wake per recipient per interval, over one APNs connection); FCM and UnifiedPush are added in phase 4 |
+| Push wake | `push.ts` → `apns.ts` (content-free) | the same, and an `init` on an offline user's inbox wakes them too (one wake per recipient per interval, over one APNs connection); `push-send.ts` sends Android wakes through FCM (`fcm.ts`) |
 
 ### 6. Bob receives (server → Engine → UI)
 

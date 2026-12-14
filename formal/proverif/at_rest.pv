@@ -1,0 +1,237 @@
+(* Storage at rest: what a copy of the device's store, its Keychain, its memory
+   after a lock, a break of P-256, or a writer of the disk can do.
+
+   Sources:
+     sealing     core/hqchat-engine/src/persist.rs (the whole file)
+     state       core/hqchat-engine/src/core.rs save_state :213, open_state :282
+     sessions    core/hqchat-engine/src/core.rs :473 (get_data), :487 (put_data)
+     messages    core/hqchat-engine/src/core.rs :511, :546 (put_data), :562 (get_data)
+     pending     core/hqchat-engine/src/convo.rs store_pending :682, drain_pending :702
+     lock        core/hqchat-engine/src/engine.rs lock :127, unlock :97; core.rs Unlocked :94, names :135
+     the vault   core/hqchat-engine/src/ports.rs KeyVault :30;
+                 apps/apple/HQChat/Services/MessageKeyStore.swift stateSecret :627, agree :658,
+                 createKeyPair :406 (Secure Enclave), clearCache :367
+     spec        docs/architecture/e2ee-protocol.md "At rest on the device"
+
+   The disk is the public channel c. Every blob the app writes is output with
+   its slot name (a disk image, D1), and every blob the app reads is input (a
+   disk the attacker writes, D5: it swaps, rolls back, moves and forges blobs).
+
+   Attackers, each a leak the attacker may trigger, in any combination:
+     D1  the disk image: everything on c
+     D2  D1 and the Keychain item: the state secret (LeakKeychain)
+     D3  D1 and the memory of the locked app (RamDump): what Engine::lock keeps.
+         `unlocked` is dropped and wiped (engine.rs:128, core.rs:93); the
+         slot-name key stays (persist.rs:52-54, core.rs:135), and so does the
+         friend directory (core.rs:112), which holds the topic ids
+     D4  D1 and a break of P-256 (QBreak): the hardware key itself. This is
+         also every attacker that could call the hardware ECDH, which is weaker
+     D5  writes the disk: always on
+   The hardware key is the Secure Enclave tier: the state secret is
+   independent of it. The app is honest: an attacker inside the unlocked app is
+   not claimed (formal/README.md).
+
+   One device, one contact, one session written twice, one stored message, one
+   frame that arrived while locked. Every reader is replicated: the attacker
+   presents any blob at any slot, any number of times.
+
+   Expected results: expected/at_rest.txt. *)
+
+const epoch_old: bitstring.
+const epoch_new: bitstring.
+
+(* The device's secrets. *)
+free d: bitstring [private].          (* the hardware key (Secure Enclave), MessageKeyStore.swift:406 *)
+free ss: bitstring [private].         (* the state secret (Keychain), MessageKeyStore.swift:627 *)
+free idsk: bitstring [private].       (* the HQC identity secret, with the prekey secrets beside it (persist.rs:316, :329) *)
+free dk: bitstring [private].         (* the data key, core.rs:195 *)
+free cv: bitstring [private].         (* the friend directory: a conversation topic id (persist.rs:339) *)
+free ck_old: bitstring [private].     (* the session with the contact, as first written (persist.rs:405) *)
+free ck_new: bitstring [private].     (* the same session, written again after a ratchet step *)
+free m_stored: bitstring [private].   (* a message in the history *)
+free m_pending: bitstring [private].  (* a message that arrived while locked *)
+
+(* Public: ids, times and the frame header. The contact's id and the message
+   ids are what the server saw; the times are in the slot names in clear. *)
+free peer: bitstring.
+free id_stored: bitstring.
+free id_pending: bitstring.
+free t_stored: bitstring.
+free t_pending: bitstring.
+free seq: bitstring.
+free hdr: bitstring.
+
+event LeakKeychain.
+event RamDump.
+event QBreak.
+event SealedState(bitstring).
+event AdoptedState(bitstring).
+event SealedData(bitstring, bitstring).      (* slot, record *)
+event OpenedData(bitstring, bitstring).      (* slot, record *)
+event OpenedPending(bitstring, bitstring).   (* slot, record *)
+event UnlockedLatest.
+event SessionLatest.
+event MessageRead.
+event Drained(bitstring).
+event StateRolledBack.
+event SessionRolledBack.
+event PendingMoved.
+
+(* ── Sanity (reported false): the honest run completes. An unlock opens the
+   latest state; the session and the message open under the data key; the
+   frame kept while locked is opened and its message read. *)
+query event(UnlockedLatest).
+query event(SessionLatest).
+query event(MessageRead).
+query event(Drained(m_pending)).
+
+(* ── S1. D1, D2, D3, D4, D5: no message, no session secret, no identity
+   secret, and not the data key, unless the attacker has BOTH the state secret
+   and a break of P-256. Neither alone opens `state` (persist.rs:155-156); the
+   memory of a locked app opens nothing; a frame kept while locked is ratchet
+   ciphertext under its envelope (persist.rs:12-13). *)
+query attacker(m_stored) ==> event(QBreak) && event(LeakKeychain).
+query attacker(m_pending) ==> event(QBreak) && event(LeakKeychain).
+query attacker(ck_old) ==> event(QBreak) && event(LeakKeychain).
+query attacker(ck_new) ==> event(QBreak) && event(LeakKeychain).
+query attacker(idsk) ==> event(QBreak) && event(LeakKeychain).
+query attacker(dk) ==> event(QBreak) && event(LeakKeychain).
+
+(* ── S2. EXPECTED ATTACK (reported false): with both, everything opens. The
+   two leaks are effective, so S1 is not vacuous. *)
+query attacker(m_stored).
+query attacker(m_pending).
+query attacker(idsk).
+
+(* ── S3. A frame kept while locked opens only with the hardware ECDH: its
+   topic reaches the attacker only through a break of P-256, or from the
+   directory in the memory of the locked app, which holds it anyway. *)
+query attacker(cv) ==> event(QBreak) || event(RamDump).
+
+(* ── S4. EXPECTED ATTACK (reported false): a break of P-256 alone opens the
+   envelope of a pending frame, and shows its topic. Documented: pending frames
+   "need no more than the device key" (persist.rs:12-13). The message inside
+   stays closed (S1). *)
+query attacker(cv) ==> event(RamDump).
+
+(* ── S5. EXPECTED ATTACK, D3 (reported false): the memory of a locked app
+   holds the slot-name key. Kept by design (persist.rs:52-54): the app names
+   and deletes slots while locked. It opens no blob (S1); it lets its holder
+   compute the tag of any friend id or message id, and so link slot names. *)
+query attacker(hkdf(L_names_salt, dk, L_slot_names)) ==> event(QBreak) && event(LeakKeychain).
+
+(* ── S6. ... and only the memory does, short of opening `state`. *)
+query attacker(hkdf(L_names_salt, dk, L_slot_names))
+  ==> event(RamDump) || (event(QBreak) && event(LeakKeychain)).
+
+(* ── S7. D5, the AAD binding under the data key: the app opens a record at a
+   slot only if that record was sealed for that very slot. A session or a
+   message moved to another slot name does not open (persist.rs:19-20, :264). *)
+query s: bitstring, r: bitstring;
+  event(OpenedData(s, r)) ==> event(SealedData(s, r)) || (event(QBreak) && event(LeakKeychain)).
+
+(* ── S8. D5, pending frames: the frame kept at one slot does not open at
+   another, unless the attacker could seal that record itself: it then knows
+   the record, from a break of P-256 or from the topic in memory. Sealing to
+   the device key is public by design; a pending frame is network input, and
+   the ratchet authenticates it. *)
+query event(PendingMoved) ==> event(QBreak) || event(RamDump).
+(* The test is live (reported false): whoever knows the record seals it anew. *)
+query event(PendingMoved).
+
+(* ── S9. D5, `state`: the app adopts a state only as the app sealed it, while
+   the Keychain is intact. A pending frame or a blob sealed to the device key
+   alone, moved to `state`, does not open (persist.rs:212-214). *)
+query x: bitstring;
+  event(AdoptedState(x)) ==> event(SealedState(x)) || event(LeakKeychain).
+
+(* ── S10. ... and `state` is never opened as a pending frame. *)
+query s: bitstring, i: bitstring, k: bitstring, v: bitstring, e: bitstring;
+  event(OpenedPending(s, st(i, k, v, e))) && event(SealedState(st(i, k, v, e)))
+  ==> event(QBreak) && event(LeakKeychain).
+
+(* ── S11. EXPECTED ATTACK, D5 (reported false): rollback. Nothing binds a
+   blob to its age: after the app wrote a newer `state`, the older blob still
+   opens at the next unlock, and the same holds for a session. Known and
+   accepted (EN-7 in the October ledger). *)
+query event(StateRolledBack).
+query event(SessionRolledBack).
+
+(* The leaks. *)
+let Leaks =
+    (event LeakKeychain; out(c, ss))
+  | (event QBreak; out(c, d))
+  | (event RamDump; out(c, (names_key(dk), cv))).
+
+(* Readers, after an unlock. *)
+
+(* core.rs:282 open_state: one hardware ECDH and the state secret. *)
+let Unlock(dev: bitstring, st_old: bitstring, st_new: bitstring) =
+  in(c, b: bitstring);
+  let st(i, k, v, e) = open_state(d, dev, ss, b) in
+  event AdoptedState(st(i, k, v, e));
+  if st(i, k, v, e) = st_old then event StateRolledBack
+  else if st(i, k, v, e) = st_new then event UnlockedLatest.
+
+(* persist.rs:297 get_data, under the data key of the genuine state. *)
+let ReadData(s_slot: bitstring, m_slot: bitstring) =
+  in(c, (s: bitstring, b: bitstring));
+  let r = aead_dec(dk, s, b) in
+  event OpenedData(s, r);
+  if s = s_slot && r = sess(ck_old) then event SessionRolledBack
+  else if s = s_slot && r = sess(ck_new) then event SessionLatest
+  else if s = m_slot && r = msg(id_stored, m_stored, t_stored) then event MessageRead.
+
+(* convo.rs:702 drain_pending: one hardware ECDH per frame, then the frame goes
+   to the ratchet (on_frame, convo.rs:714), and what opens is stored under the
+   data key. *)
+let Drain(dev: bitstring, nk: bitstring, p_slot: bitstring, rec: bitstring) =
+  in(c, (s: bitstring, b: bitstring));
+  let pending_slot(at, q) = s in
+  let pend(topic, frame) = open_device(d, dev, s, b) in
+  event OpenedPending(s, pend(topic, frame));
+  if pend(topic, frame) = rec && s <> p_slot then event PendingMoved
+  else
+    let m = aead_dec(message_key(ck_new), hdr, frame) in
+    event Drained(m);
+    let slot = msg_slot(tag(nk, L_slot_peer, peer), t_pending, tag(nk, L_slot_message, id_pending)) in
+    event SealedData(slot, msg(id_pending, m, t_pending));
+    out(c, (slot, aead_enc(dk, slot, msg(id_pending, m, t_pending)))).
+
+let Device(dev: bitstring) =
+  let nk = names_key(dk) in
+  let s_slot = session_slot(tag(nk, L_slot_peer, peer)) in
+  let m_slot = msg_slot(tag(nk, L_slot_peer, peer), t_stored, tag(nk, L_slot_message, id_stored)) in
+  let p_slot = pending_slot(t_pending, seq) in
+  let st_old = st(idsk, dk, cv, epoch_old) in
+  let st_new = st(idsk, dk, cv, epoch_new) in
+  (* Unlocked. core.rs:213 save_state, twice: a fresh ephemeral key each time. *)
+  new e1: bitstring;
+  event SealedState(st_old);
+  out(c, seal_state(e1, dev, ss, st_old));
+  new e2: bitstring;
+  event SealedState(st_new);
+  out(c, seal_state(e2, dev, ss, st_new));
+  (* persist.rs:285 put_data: the session, written twice, and a message. *)
+  event SealedData(s_slot, sess(ck_old));
+  out(c, (s_slot, aead_enc(dk, s_slot, sess(ck_old))));
+  event SealedData(s_slot, sess(ck_new));
+  out(c, (s_slot, aead_enc(dk, s_slot, sess(ck_new))));
+  event SealedData(m_slot, msg(id_stored, m_stored, t_stored));
+  out(c, (m_slot, aead_enc(dk, m_slot, msg(id_stored, m_stored, t_stored))));
+  (* Locked. A frame arrives from the network, which saw it; convo.rs:682
+     store_pending seals it to the device public key. *)
+  let frame = aead_enc(message_key(ck_new), hdr, m_pending) in
+  out(c, frame);
+  let rec = pend(cv, frame) in
+  new e3: bitstring;
+  out(c, (p_slot, seal_device(e3, dev, p_slot, rec)));
+  (* The next unlocks read whatever the disk holds by then. *)
+  ( (! Unlock(dev, st_old, st_new))
+  | (! ReadData(s_slot, m_slot))
+  | (! Drain(dev, nk, p_slot, rec)) ).
+
+process
+  let dev = p256_pub(d) in
+  out(c, dev);
+  ( Leaks | Device(dev) )

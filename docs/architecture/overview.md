@@ -111,4 +111,4 @@ configured by hand. See [the deploy runbook](../runbooks/deploy.md).
 | `infra/emqx/` | Broker configuration and ACL |
 | `infra/scripts/` | Deploy steps: Terraform wrapper and guard, secret publishing, release, environment bootstrap |
 | `scripts/` | `check.sh` (every test and lint layer), `lint-text.sh`, `compute-spki-pins.sh` |
-| `.github/workflows/` | `ci.yml`, `scan.yml` (gitleaks, npm audit, cargo deny), `codeql.yml`, `deploy.yml`, `apple-release.yml`, `app-store.yml`, `hqc-upstream.yml` (weekly notice when the pinned HQC upstream moves) |
+| `.github/workflows/` | `ci.yml`, `scan.yml` (gitleaks, npm audit, cargo deny), `codeql.yml`, `deploy.yml`, `apple-release.yml`, `app-store.yml`, `android-release.yml` (by hand, to Play's internal track), `hqc-upstream.yml` (weekly notice when the pinned HQC upstream moves) |

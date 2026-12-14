@@ -1,0 +1,81 @@
+(* G3: the sign-in proof (P4), computationally.
+
+   Sources:
+     core/hqchat-protocol/src/auth_proof.rs:46-58  sign_in_proof
+     core/hqchat-protocol/src/auth_proof.rs:62-66  challenge (the server: /auth/init)
+     core/hqchat-protocol/src/auth_proof.rs:70-72  proof_matches (/auth/verify)
+   The symbolic twin: formal/proverif/first_contact.pv, Q7.
+
+   One honest client A with an HQC identity key, and the honest server at
+   origin_honest. The adversary is the network, every other server (it sends
+   A any challenge, for any origin A believes it is signing in to), and any
+   number of accounts of its own (the server challenges any key it is given).
+
+   The identity key has other users (the init's ss_id, the handshake proof).
+   They are the oracle OtherUses: HKDF over the decapsulation of ANY
+   ciphertext, on ANY input that is not a sign-in input, handed to the
+   adversary. That is more than the real roles give (a responder never outputs
+   its chain key), so it covers them.
+
+   Proved by CryptoVerif with no guidance. Expected: expected/signin.txt. *)
+
+param NC, NS, NO.
+
+channel c_start, c_pub, cC1, cC2, cS1, cS2, cS3, cS4, cO1, cO2.
+
+const origin_honest: origin.
+
+event ClientProof(origin, id, kemct).     (* origin, id, challenge: A answered it *)
+event ServerAccept(origin, id, kemct).    (* origin, id, challenge: the server accepted it for A *)
+
+(* G3. The honest server accepts a sign-in as A only for a challenge that A
+   answered, believing it was signing in at that server's origin; and each
+   acceptance has its own answer.
+   Attackers: S, F, SV (other servers), N. D: A's key is not revealed (with it
+   the adversary is A). Q: rests on HQC and HKDF only. *)
+query o: origin, i: id, x: kemct;
+  inj-event(ServerAccept(o, i, x)) ==> inj-event(ClientProof(o, i, x)).
+
+(* The client: answers any challenge from any server, at the origin it
+   believes it is signing in to.  auth_proof.rs:46-58 *)
+let Client(skA: skey, idA: id) =
+  ! iC <= NC
+  in(cC1, (o: origin, ct: kemct));
+  let kem_injbot(ss) = decap(ct, skA) in
+  event ClientProof(o, idA, ct);
+  out(cC2, kdf(ss, in_signin(o, idA, Hct(ct)))).
+
+(* The honest server: /auth/init for any public key, then /auth/verify.
+   auth_proof.rs:62-66, 70-72 *)
+let Server(hk: hashkey, idA: id) =
+  ! iS <= NS
+  in(cS1, pk_x: pkey);
+  let kempair(ss_s, ct_s) = encap(pk_x) in
+  out(cS2, ct_s);
+  in(cS3, answer: sec);
+  (* The code derives the expected proof with the challenge and keeps only it
+     (auth_proof.rs:64). It is the same value; deriving it here, after the
+     answer is in, is what lets CryptoVerif see that an answer nobody computed
+     is a guess. *)
+  if answer = kdf(ss_s, in_signin(origin_honest, Hid(hk, pk_x), Hct(ct_s))) then
+  if Hid(hk, pk_x) = idA then
+  event ServerAccept(origin_honest, idA, ct_s);
+  out(cS4, ()).
+
+(* Every other use of A's identity key. *)
+let OtherUses(skA: skey) =
+  ! iO <= NO
+  in(cO1, (ct: kemct, y: kdfinput));
+  let in_signin(o: origin, i: id, h: cthash) = y in yield else
+  let kem_injbot(ss) = decap(ct, skA) in
+  out(cO2, kdf(ss, y)).
+
+process
+  in(c_start, ());
+  new hk: hashkey;
+  new sA: keyseed;
+  let pkA = pkgen(sA) in
+  let skA = skgen(sA) in
+  let idA = Hid(hk, pkA) in
+  out(c_pub, (hk, pkA));
+  (Client(skA, idA) | Server(hk, idA) | OtherUses(skA))

@@ -1,0 +1,54 @@
+(* Symbolic primitives shared by every HQChat model.
+
+   Each declaration names the Rust function it stands for. The models are
+   symbolic (Dolev-Yao): a primitive is perfect, and the attacker can compute
+   only what the constructors and destructors below let it compute. *)
+
+(* The network. Every MQTT topic (u/{id}/inbox, cv/, hs/) and every HTTP answer
+   is this one public channel: the attacker is the server, the broker and the
+   TLS edge, so it reads, drops, reorders, replays and injects anything. *)
+free c: channel.
+
+(* SHA-256. One-way and collision-free.
+   Client ids:  id = SHA-256(public key)       core/hqchat-protocol/src/identity.rs
+   Chain ids:   cid = SHA-256(rk)[..16]         ratchet.rs chain_id
+   Transcript:  SHA-256(label ‖ fields)         handshake.rs init_transcript *)
+fun H(bitstring): bitstring.
+
+(* HKDF-SHA256(salt, ikm, info), 32 bytes: a random oracle.
+   kdf.rs hkdf_sha256. Concatenations of fixed-length inputs (ikm = ss_id ‖ ss_mt
+   ‖ ss_ot, root ‖ ss) are tuples: their lengths make them unambiguous, so a
+   2-tuple and a 3-tuple (with or without a one-time prekey) never collide. *)
+fun hkdf(bitstring, bitstring, bitstring): bitstring.
+
+(* AES-256-GCM with the frame header as AAD (aead.rs). The random 12-byte IV
+   is left out: it changes nothing symbolically. Decryption fails unless the
+   key and the AAD are the ones used to seal. *)
+fun aead_enc(bitstring, bitstring, bitstring): bitstring.
+reduc forall k: bitstring, ad: bitstring, m: bitstring;
+  aead_dec(k, ad, aead_enc(k, ad, m)) = m.
+
+(* HKDF constants. All public. *)
+const salt: bitstring.                          (* b"salt", ratchet.rs kdf, handshake.rs *)
+const L_init_root: bitstring.                   (* "hqchat/v2/init/root" *)
+const L_init_chain: bitstring.                  (* "hqchat/v2/init/chain" *)
+const L_root: bitstring.                        (* "hqchat/v2/root" *)
+const L_chain: bitstring.                       (* "hqchat/v2/chain" *)
+const L_msg: bitstring.                         (* "hqchat/v2/msg" *)
+const L_ck: bitstring.                          (* "hqchat/v2/ck" *)
+const L_hs: bitstring.                          (* "hqchat/handshake/v2" *)
+const L_hs_v1: bitstring.                       (* the version-1 handshake label *)
+const L_transcript: bitstring.                  (* "hqchat/handshake/v2/init" *)
+const L_signin: bitstring.                      (* "hqchat/v2/sign-in", salt and info prefix *)
+
+(* Handshake frame kinds (handshake.rs). *)
+const hs_challenge: bitstring.
+const hs_proof: bitstring.
+
+(* No one-time prekey: the transcript's empty ctOt and otId 0xffffffff. *)
+const no_ot: bitstring.
+
+(* Key derivations, as ratchet.rs spells them. *)
+letfun kdf(ikm: bitstring, info: bitstring) = hkdf(salt, ikm, info).
+letfun message_key(ck: bitstring) = kdf(ck, L_msg).
+letfun chain_next(ck: bitstring) = kdf(ck, L_ck).

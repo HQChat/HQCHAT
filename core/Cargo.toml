@@ -2,7 +2,7 @@
 # See docs/architecture/multiplatform.md and docs/architecture/core-wiring.md.
 [workspace]
 resolver = "3"
-members = ["hqc-sys", "hqc", "hqchat-protocol", "hqchat-engine", "hqchat-node", "hqchat-ffi", "hqchat-verdict"]
+members = ["hqc-sys", "hqc", "hqchat-protocol", "hqchat-engine", "hqchat-node", "hqchat-ffi", "hqchat-verdict", "hqchat-vault-desktop", "hqchat-desktop"]
 
 [workspace.package]
 version = "0.1.0"
@@ -64,3 +64,11 @@ codegen-units = 1
 # Stripping them breaks the build on macOS: the Nix shell's `strip` corrupts
 # proc-macro dylibs, and rustc then cannot load zeroize_derive.
 strip = "none"
+
+# Argon2id at 64 MiB is the passphrase tier's whole cost; unoptimised, the
+# tests that unlock would take minutes.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

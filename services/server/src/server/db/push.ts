@@ -1,9 +1,9 @@
 import { one, q } from "./pg";
 
-export type PushPlatform = "ios" | "macos";
+export type PushPlatform = "ios" | "macos" | "android";
 export type PushEnvironment = "production" | "sandbox";
 
-/** APNs device tokens. */
+/** Push tokens: an APNs device token, or an FCM registration token on Android. */
 export const push = {
   async setPushToken(id: string, platform: PushPlatform, environment: PushEnvironment, token: string): Promise<void> {
     await q(

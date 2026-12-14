@@ -14,7 +14,6 @@ import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
 import { once } from "node:events";
 import * as http2 from "node:http2";
-import Module from "node:module";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { logger, setLogLevel } from "@hqchat/common/logger";
@@ -98,38 +97,13 @@ test.after(async () => {
 
 // --- loading the module under test ----------------------------------------------------
 
-/** A mutable stand-in for the push-token table. */
-let pushToken: { token: string; platform: string; environment: string } | null = null;
-let pushTokenError: Error | null = null;
-
-const dbPath = require.resolve("../../src/server/db/api");
-
-const dbStub = {
-  DB: {
-    async getPushToken(_id: string) {
-      if (pushTokenError) throw pushTokenError;
-      return pushToken;
-    },
-  },
-};
-const dbCalls: string[] = [];
-const realGetPushToken = dbStub.DB.getPushToken;
-dbStub.DB.getPushToken = async (id: string) => {
-  dbCalls.push(id);
-  return realGetPushToken(id);
-};
-
-{
-  const m = new Module(dbPath, module);
-  m.filename = dbPath;
-  m.loaded = true;
-  m.exports = dbStub;
-  require.cache[dbPath] = m;
-}
+/** The device the test sends to; the wake router (push-send.ts) looked it up. */
+let pushToken: ApnsDevice = { token: "00".repeat(32), platform: "ios", environment: "production" };
 
 const apnsPath = require.resolve("../../src/server/apns");
 
 type Apns = typeof import("../../src/server/apns");
+type ApnsDevice = import("../../src/server/apns").ApnsDevice;
 
 const ENV_KEYS = ["APNS_KEY_ID", "APNS_TEAM_ID", "APNS_KEY_P8", "APNS_TOPIC_IOS", "APNS_TOPIC_MACOS"] as const;
 
@@ -181,7 +155,6 @@ async function withApns(
 
   seen.length = 0;
   authorities.length = 0;
-  dbCalls.length = 0;
   replies = [];
 
   const apns = require(apnsPath) as Apns;
@@ -290,7 +263,7 @@ test("no key material reaches the log or the message", async () => {
 test("the provider token is a real ES256 JWT over the configured ids", async () => {
   await withApns(FULL, async (apns) => {
     pushToken = { token: "aa".repeat(32), platform: "ios", environment: "production" };
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "sent");
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "sent");
 
     const jwt = lastJwt();
     assert.equal(jwt.split(".").length, 3);
@@ -328,14 +301,14 @@ test("the token is reused within its window and refreshed past it", async () => 
       let clock = 1_700_000_000_000;
       Date.now = () => clock;
 
-      await apns.ApnsService.send("u1", "t", "b");
+      await apns.ApnsService.sendTo(pushToken, "t", "b");
       const first = lastJwt();
       clock += 2999 * 1000;
-      await apns.ApnsService.send("u1", "t", "b");
+      await apns.ApnsService.sendTo(pushToken, "t", "b");
       assert.equal(lastJwt(), first, "the token was re-signed inside its window");
 
       clock += 2 * 1000; // now 3001s old
-      await apns.ApnsService.send("u1", "t", "b");
+      await apns.ApnsService.sendTo(pushToken, "t", "b");
       assert.notEqual(lastJwt(), first, "the token was not refreshed past the window");
       assert.equal(part(lastJwt(), 1).iat, Math.floor(clock / 1000));
     } finally {
@@ -346,32 +319,22 @@ test("the token is reused within its window and refreshed past it", async () => 
 
 // --- every outcome ---------------------------------------------------------------------
 
-test("no configuration is reported as no-config, and nothing is looked up", async () => {
+test("no configuration is reported as no-config, and nothing is sent", async () => {
   await withApns({ ...FULL, APNS_KEY_ID: undefined }, async (apns) => {
     pushToken = { token: "cc".repeat(32), platform: "ios", environment: "production" };
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "no-config");
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "no-config");
     assert.equal(apns.ApnsService.enabled(), false);
     assert.equal(seen.length, 0);
   });
 });
 
-test("an unusable key is reported before the recipient is looked up", async () => {
-  // The order is load-bearing and stated in the source: a key OpenSSL cannot
-  // load is a property of the deployment, not of this recipient. Querying first
-  // would make a deploy mistake look like a per-user problem.
+test("an unusable key is reported as bad-key, and nothing is sent", async () => {
+  // A key OpenSSL cannot load is a property of the deployment, not of this
+  // recipient: the outcome says so rather than looking like Apple's refusal.
   await withApns({ ...FULL, APNS_KEY_P8: RSA_PEM }, async (apns) => {
     pushToken = { token: "dd".repeat(32), platform: "ios", environment: "production" };
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "bad-key");
-    assert.deepEqual(dbCalls, [], "the database was queried for a push that could never be signed");
-  });
-});
-
-test("a peer with no registered device is an ordinary no-token", async () => {
-  await withApns(FULL, async (apns) => {
-    pushToken = null;
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "no-token");
-    assert.deepEqual(dbCalls, ["u1"]);
-    assert.equal(seen.length, 0);
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "bad-key");
+    assert.equal(seen.length, 0, "a push that could never be signed was sent");
   });
 });
 
@@ -380,12 +343,12 @@ test("a missing topic is named per platform", async () => {
   // delivers to nowhere.
   await withApns({ ...FULL, APNS_TOPIC_IOS: undefined }, async (apns) => {
     pushToken = { token: "ee".repeat(32), platform: "ios", environment: "production" };
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "no-topic-ios");
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "no-topic-ios");
     assert.equal(seen.length, 0, "nothing may be sent without a topic");
   });
   await withApns({ ...FULL, APNS_TOPIC_MACOS: undefined }, async (apns) => {
     pushToken = { token: "ee".repeat(32), platform: "macos", environment: "production" };
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "no-topic-macos");
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "no-topic-macos");
   });
 });
 
@@ -393,7 +356,7 @@ test("a rejection from Apple is reported as rejected, not as success", async () 
   await withApns(FULL, async (apns) => {
     pushToken = { token: "ff".repeat(32), platform: "ios", environment: "production" };
     replies = [{ status: 403, body: '{"reason":"ExpiredProviderToken"}' }];
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "rejected");
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "rejected");
   });
 });
 
@@ -404,21 +367,7 @@ test("a 410 Unregistered is a rejection like any other", async () => {
   await withApns(FULL, async (apns) => {
     pushToken = { token: "ab".repeat(32), platform: "ios", environment: "production" };
     replies = [{ status: 410, body: '{"reason":"Unregistered"}' }];
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "rejected");
-    assert.deepEqual(dbCalls, ["u1"], "no token is deleted on 410 today");
-  });
-});
-
-test("a database failure is an error outcome, never a throw", async () => {
-  // `send` is called from the message path. A throw here would turn a push
-  // problem into a delivery problem.
-  await withApns(FULL, async (apns) => {
-    pushTokenError = new Error("connection terminated");
-    try {
-      assert.equal(await apns.ApnsService.send("u1", "t", "b"), "error");
-    } finally {
-      pushTokenError = null;
-    }
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "rejected");
   });
 });
 
@@ -430,7 +379,7 @@ test("a host that will not answer is a rejection, not a hang", async () => {
     // and the promise must still resolve.
     redirectTo = () => `http://127.0.0.1:1`;
     try {
-      assert.equal(await apns.ApnsService.send("u1", "t", "b"), "rejected");
+      assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "rejected");
     } finally {
       redirectTo = saved;
     }
@@ -443,7 +392,7 @@ test("the push is addressed to the device and typed as an alert", async () => {
   await withApns(FULL, async (apns) => {
     const device = "0123456789abcdef".repeat(4);
     pushToken = { token: device, platform: "ios", environment: "production" };
-    assert.equal(await apns.ApnsService.send("u1", "New message", "from Ada"), "sent");
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "New message", "from Ada"), "sent");
 
     const req = seen[0]!;
     assert.equal(req.headers[":method"], "POST");
@@ -464,7 +413,7 @@ test("a macOS device is sent to the macOS topic", async () => {
   // delivers nothing — the same silent failure as an unset topic.
   await withApns(FULL, async (apns) => {
     pushToken = { token: "cd".repeat(32), platform: "macos", environment: "production" };
-    await apns.ApnsService.send("u1", "t", "b");
+    await apns.ApnsService.sendTo(pushToken, "t", "b");
     assert.equal(seen[0]!.headers["apns-topic"], FULL.APNS_TOPIC_MACOS);
   });
 });
@@ -473,7 +422,7 @@ test("the message body is carried verbatim, however it is written", async () => 
   await withApns(FULL, async (apns) => {
     pushToken = { token: "de".repeat(32), platform: "ios", environment: "production" };
     const body = `"quotes", <tags>, emoji 🔒👨‍👩‍👧‍👦, and a\nnewline`;
-    await apns.ApnsService.send("u1", "Ada — 🎉", body);
+    await apns.ApnsService.sendTo(pushToken, "Ada — 🎉", body);
     const sent = JSON.parse(seen[0]!.body);
     assert.equal(sent.aps.alert.body, body);
     assert.equal(sent.aps.alert.title, "Ada — 🎉");
@@ -489,7 +438,7 @@ test("each device is sent to the APNs environment it registered with", async () 
   ] as const) {
     await withApns(FULL, async (apns) => {
       pushToken = { token: "ef".repeat(32), platform: "ios", environment };
-      await apns.ApnsService.send("u1", "t", "b");
+      await apns.ApnsService.sendTo(pushToken, "t", "b");
       assert.deepEqual(authorities, [`https://${expected}`], environment);
     });
   }
@@ -499,7 +448,7 @@ test("a rejection is not retried elsewhere", async () => {
   await withApns(FULL, async (apns) => {
     pushToken = { token: "fd".repeat(32), platform: "ios", environment: "production" };
     replies = [{ status: 400, body: '{"reason":"BadDeviceToken"}' }];
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "rejected");
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "rejected");
     assert.equal(authorities.length, 1);
   });
 });
@@ -513,7 +462,7 @@ test("a rejection logs Apple's reason and not the device token", async () => {
     const device = "9".repeat(64);
     pushToken = { token: device, platform: "ios", environment: "production" };
     replies = [{ status: 403, body: '{"reason":"ExpiredProviderToken"}' }];
-    await apns.ApnsService.send("u1", "t", "b");
+    await apns.ApnsService.sendTo(pushToken, "t", "b");
     assert.match(handed.join("\n"), /ExpiredProviderToken/, "the reason should survive");
     assert.ok(!handed.join("\n").includes(device), `the device token was handed to the logger:\n${handed.join("\n")}`);
     // And the console line is clean too — the scrubber is the second net, not
@@ -528,7 +477,7 @@ test("neither the title nor the body of a message is logged", async () => {
   await withApns(FULL, async (apns, log) => {
     pushToken = { token: "1".repeat(64), platform: "ios", environment: "production" };
     replies = [{ status: 500, body: '{"reason":"InternalServerError"}' }];
-    await apns.ApnsService.send("u1", "Ada Lovelace", "meet me at midnight");
+    await apns.ApnsService.sendTo(pushToken, "Ada Lovelace", "meet me at midnight");
     const all = `${handed.join("\n")}\n${log.join("\n")}`;
     assert.ok(!all.includes("midnight"), `the message body was logged:\n${all}`);
     assert.ok(!all.includes("Ada Lovelace"), `the sender was logged:\n${all}`);
@@ -572,7 +521,7 @@ test("one topic set and the other missing IS reported as a gap", async () => {
     assert.match(gaps[0]!, /iPhone/, "…and the devices it costs");
     pushToken = { token: "11".repeat(32), platform: "ios", environment: "production" };
     assert.equal(
-      await apns.ApnsService.send("u1", "t", "b"),
+      await apns.ApnsService.sendTo(pushToken, "t", "b"),
       "no-topic-ios",
       "…which is what send has always done about it",
     );
@@ -596,8 +545,8 @@ test("pushes share one connection per APNs host", async () => {
   // wakes would otherwise be a flood of TLS handshakes.
   await withApns(FULL, async (apns) => {
     pushToken = { token: "ac".repeat(32), platform: "ios", environment: "production" };
-    for (let i = 0; i < 5; i++) assert.equal(await apns.ApnsService.send("u1", "t", "b"), "sent");
-    await Promise.all(Array.from({ length: 5 }, () => apns.ApnsService.send("u1", "t", "b")));
+    for (let i = 0; i < 5; i++) assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "sent");
+    await Promise.all(Array.from({ length: 5 }, () => apns.ApnsService.sendTo(pushToken, "t", "b")));
     assert.equal(seen.length, 10);
     assert.deepEqual(authorities, ["https://api.push.apple.com"], "a connection was opened per push");
   });
@@ -609,11 +558,11 @@ test("a dead connection is replaced on the next push", async () => {
     const saved = redirectTo;
     redirectTo = () => `http://127.0.0.1:1`;
     try {
-      assert.equal(await apns.ApnsService.send("u1", "t", "b"), "rejected");
+      assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "rejected");
     } finally {
       redirectTo = saved;
     }
-    assert.equal(await apns.ApnsService.send("u1", "t", "b"), "sent", "the failed connection was reused");
+    assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "sent", "the failed connection was reused");
     assert.equal(authorities.length, 2);
   });
 });
@@ -631,7 +580,7 @@ test("a request APNs never answers is given up on", async () => {
     redirectTo = () => `http://127.0.0.1:${(silent.address() as AddressInfo).port}`;
     try {
       const started = Date.now();
-      assert.equal(await apns.ApnsService.send("u1", "t", "b"), "rejected");
+      assert.equal(await apns.ApnsService.sendTo(pushToken, "t", "b"), "rejected");
       assert.ok(Date.now() - started < 15_000);
     } finally {
       redirectTo = saved;

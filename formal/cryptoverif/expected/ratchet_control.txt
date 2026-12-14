@@ -1,0 +1,1 @@
+RESULT Could not prove bit secrecy of b.

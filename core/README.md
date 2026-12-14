@@ -14,7 +14,9 @@ the flow of one message through it in
 | `hqchat-protocol` | the wire protocol: ids, topics, payload encryption, frames, ratchet, handshake, proofs, hqn/1, MQTT |
 | `hqchat-engine` | the client as a sans-IO `Engine`: commands in, `Effect`s out, `KeyVault` and `Store` callbacks; sign-in, friends, prekeys, the broker session over hqn/1 or WSS, conversations, state sealed at rest |
 | `hqchat-node` | the server's binding (napi): the protocol functions, the hqn/1 gateway, the `Engine` for the bot |
-| `hqchat-ffi` | the apps' binding (uniffi, Swift and Kotlin); the Swift package it generates is `core/swift/HQChatCore` |
+| `hqchat-ffi` | the apps' binding (uniffi, Swift and Kotlin); what it generates is the Swift package `core/swift/HQChatCore` and the Gradle build `core/kotlin` |
+| `hqchat-vault-desktop` | the desktop `KeyVault` (Windows, Linux): a TPM key behind Windows Hello or its own PIN, else a key sealed under a passphrase (Argon2id), also bound to DPAPI or the Secret Service where there is one |
+| `hqchat-desktop` | the Linux and Windows apps' library: the engine and the desktop vault in one, the vault's Kotlin bindings in `core/kotlin/hqchatcore-desktop` (`hqchat-desktop/build-host.sh`) |
 | `hqchat-verdict` | a test tool: the Rust side of the differential fuzzers in `services/server/test/fuzz` |
 
 ## Safety rules
@@ -75,6 +77,10 @@ scripts/check.sh core
 The Swift package for the apps is built on a Mac (`nix develop .#apple
 --command core/hqchat-ffi/build-apple.sh`, which `apps/apple/verify.sh` runs);
 its generated bindings are committed and must match what the core generates.
+The Android library and Kotlin bindings are built the same way, in `nix
+develop .#android` (`core/hqchat-ffi/build-android.sh`; `scripts/check.sh
+android` builds and tests them, `scripts/check.sh android-device` on an
+emulator from `scripts/android-emulator.sh`).
 See [the HQC library runbook](../docs/runbooks/hqc-native-library.md).
 
 AGPL-3.0, like the server ([LICENSING.md](../LICENSING.md)).

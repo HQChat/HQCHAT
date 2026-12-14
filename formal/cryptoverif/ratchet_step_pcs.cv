@@ -1,0 +1,72 @@
+(* G4b: one ratchet step heals a compromised root (post-compromise security).
+
+   Sources: as ratchet_step_root.cv, and
+     core/hqchat-protocol/src/ratchet.rs:398      the step's encapsulation to the peer's ratchet key
+     core/hqchat-protocol/src/ratchet.rs:468      the decapsulation
+     core/hqchat-protocol/src/ratchet.rs:295, 343, 400  where ratchet keys are generated
+   The symbolic twin: formal/proverif/ratchet.pv, R5, R7.
+
+   N fresh ratchet keys of the receiver, generated after the compromise and
+   unknown to the adversary. The sender encapsulates to that genuine key: this
+   is the hypothesis of post-compromise security ("the peer's ratchet key is
+   fresh"). An adversary that holds the state and substitutes the key stays in
+   the middle (ratchet.pv R9; ratchet_control.cv is the game without the
+   hypothesis).
+
+   The root is the adversary's: it CHOOSES the old root on both sides, which
+   covers a root that leaked at any time before the step. The receiver
+   decapsulates any number of candidate steps under one key, as compute_step
+   does before it commits one.
+
+   HKDF is keyed here by the step's shared secret, the LAST component of the
+   ikm: the constructor is st_r, not st (lib/hqchat.cvl).
+
+   Proved by CryptoVerif with no guidance. Expected: expected/ratchet_step_pcs.txt. *)
+
+param N, NS, NR.
+
+channel c1, c2, c_start, c_pub, cS1, cS2, cR1, cR2.
+
+(* G4b-1. The step's message is secret although the adversary knows the old
+   root, and stays so when the new root and next chain key leak later.
+   Attackers: S, F, SV, N; D on the whole state BEFORE the step and on the
+   state after it, not on the receiver's fresh ratchet secret. Q: HQC, HKDF and
+   AES-GCM only. *)
+query secret b public_vars root1S, cknS [cv_bit].
+
+(* G4b-2, G4b-3. The state after the step is a fresh uniform pair again. *)
+query secret root1S public_vars cknS.
+query secret cknS public_vars root1S.
+
+let Sender(pk: pkey, b0: bool) =
+  ! iS <= NS
+  in(cS1, (root: sec, hx: bitstring, rk_new: pkey, m0: bitstring, m1: bitstring));
+  if Z(m0) = Z(m1) then
+  let kempair(ss, ct) = encap(pk) in                                   (* ratchet.rs:398 *)
+  let root1S: sec = kdf(ss, st_r(root, L_root)) in                     (* ratchet.rs:230 *)
+  let ck = kdf(ss, st_r(root, L_chain)) in                             (* ratchet.rs:231 *)
+  let mk = kdf(ck, lbl(L_msg)) in                                      (* ratchet.rs:421 *)
+  let cknS: sec = kdf(ck, lbl(L_ck)) in                                (* ratchet.rs:422 *)
+  let hdr = step_hdr(hx, rk_new, ct) in
+  out(cS2, (hdr, enc(if_fun(b0, m1, m0), hdr, mk))).
+
+let Receiver(sk: skey) =
+  ! iR <= NR
+  in(cR1, (root: sec, hdr: bitstring, payload: bitstring));
+  let step_hdr(hx: bitstring, rk_new: pkey, ct: kemct) = hdr in
+  let kem_injbot(ss) = decap(ct, sk) in                                (* ratchet.rs:468 *)
+  let ck = kdf(ss, st_r(root, L_chain)) in                             (* ratchet.rs:469 *)
+  let mk = kdf(ck, lbl(L_msg)) in
+  let injbot(m) = dec(payload, hdr, mk) in out(cR2, true) else out(cR2, false).
+
+process
+  in(c_start, ());
+  new b: bool;
+  out(c_pub, ());
+  ! i <= N
+  in(c1, ());
+  new s: keyseed;
+  let pk = pkgen(s) in
+  let sk = skgen(s) in
+  out(c2, pk);
+  (Sender(pk, b) | Receiver(sk))

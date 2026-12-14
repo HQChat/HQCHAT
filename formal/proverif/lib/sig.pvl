@@ -1,0 +1,9 @@
+(* Ed25519, the MQTT signing key (core/hqchat-protocol/src/mqtt_proof.rs).
+   Unforgeable symbolically: a signature verifies only under the public key of
+   the secret that made it. A quantum attacker (Q) is modelled by revealing the
+   secret, which gives it every forgery. *)
+
+fun spk(bitstring): bitstring.
+fun sign(bitstring, bitstring): bitstring.
+fun verify(bitstring, bitstring, bitstring): bool
+reduc forall k: bitstring, m: bitstring; verify(spk(k), m, sign(k, m)) = true.

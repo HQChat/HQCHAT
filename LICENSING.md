@@ -5,9 +5,9 @@ published to be read and checked, not to be reused.
 
 | Path | Licence | In short |
 |---|---|---|
-| `apps/apple/` | [PolyForm Strict 1.0.0](apps/apple/LICENSE.md) | Read it, build it and run it for any noncommercial purpose. No changes, no redistribution, no apps built from it. |
+| `apps/apple/`, `apps/kotlin/` | PolyForm Strict 1.0.0 ([apple](apps/apple/LICENSE.md), [kotlin](apps/kotlin/LICENSE.md)) | Read it, build it and run it for any noncommercial purpose. No changes, no redistribution, no apps built from it. |
 | everything else: `core/`, `services/server/`, `native/hqc/`, `infra/`, `apps/site/`, `docs/`, `scripts/` | [AGPL-3.0](LICENSE) | Free for everyone to use, modify and run, including as a service, as long as your changes stay AGPL. |
-| third-party components | their own terms | [apps/apple/third-party.md](apps/apple/third-party.md) |
+| third-party components | their own terms | [apps/apple/third-party.md](apps/apple/third-party.md), [apps/kotlin/third-party.md](apps/kotlin/third-party.md) |
 
 The name, the icon and the domain are covered by neither licence; see
 [TRADEMARK.md](TRADEMARK.md).
@@ -30,7 +30,7 @@ service, not this file. What stops them using its name is [TRADEMARK.md](TRADEMA
 
 ## Contributions
 
-A contribution under `apps/apple/` or `core/` is accepted only if its author
+A contribution under `apps/apple/`, `apps/kotlin/` or `core/` is accepted only if its author
 agrees that the maintainer may distribute it under any terms, including in the
 official app and under a different licence. For `core/` this is what lets the
 PolyForm Strict apps link an AGPL core: the core stays AGPL for everyone else,
