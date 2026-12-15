@@ -84,20 +84,15 @@ class Session(
 
     fun start() = shell.start(network.current())
 
-    /** The app came to the front: online, and the engine looks at its timers now. */
+    /** The app came to the front: the engine looks at its timers now, then online and the unlock. */
     fun foreground() {
-        scope.launch {
-            runCatching { shell.perform { e, now -> e.setPresence(true, now) } }
-            shell.timerFired()
-        }
+        shell.timerFired()
+        scope.launch { store.enterForeground() }
     }
 
     /** The app left the front: offline, and the keys are dropped until the next unlock. */
     fun background() {
-        scope.launch {
-            runCatching { shell.perform { e, now -> e.setPresence(false, now) } }
-            store.lock()
-        }
+        scope.launch { store.enterBackground() }
     }
 
     /** Where the key lives and what unlocks it, in words; whether that is software only. */

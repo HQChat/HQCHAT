@@ -187,6 +187,67 @@ class ChatStoreTest {
         }
 
     @Test
+    fun comingBackToTheFrontOpensWhatArrivedWhileAway() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            s.enterBackground()
+            assertFalse(s.state.value.unlocked, "the keys go with the app")
+            assertEquals(listOf("unlock", "setPresence", "lock"), shell.ran)
+            val asked = mutableListOf<UnlockReason>()
+            prompt = { asked += it; true }
+            s.enterForeground()
+            assertTrue(s.state.value.unlocked, "frames that came while away stay sealed until an unlock")
+            assertEquals(listOf(UnlockReason.READ), asked)
+            assertEquals(listOf("setPresence", "unlock"), shell.ran.drop(3))
+        }
+
+    @Test
+    fun anUnlockDeclinedAtLaunchIsAskedAgainOnReturn() =
+        runBlocking {
+            val s = store()
+            prompt = { false }
+            assertFalse(s.unlock())
+            prompt = { true }
+            s.enterForeground()
+            assertTrue(s.state.value.unlocked)
+            assertFalse(s.state.value.unlockDeclined)
+        }
+
+    @Test
+    fun comingBackStillUnlockedAsksNothing() =
+        runBlocking {
+            val s = store()
+            assertTrue(s.unlock())
+            var asked = 0
+            prompt = { asked++; true }
+            s.enterForeground()
+            assertEquals(0, asked)
+            assertTrue(s.state.value.unlocked)
+        }
+
+    @Test
+    fun twoUnlocksAtOnceAskOnce() =
+        runBlocking {
+            val s = store()
+            var asked = 0
+            prompt = {
+                asked++
+                Thread.sleep(200)
+                true
+            }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val launch = scope.async { s.unlock() }
+            val back = scope.async { s.enterForeground() }
+            assertTrue(launch.await())
+            back.await()
+            scope.cancel()
+            assertEquals(1, asked, "the launch and the return to the front each asked")
+            assertEquals(1, shell.ran.count { it == "unlock" })
+        }
+
+    @Test
     fun aDeclinedUnlockRunsNothingAndSaysSo() =
         runBlocking {
             val s = store()
