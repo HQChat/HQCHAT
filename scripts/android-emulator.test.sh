@@ -36,6 +36,7 @@ EOF
 cat >"$work/bin/adb" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+echo "adb $*" >>"$STATE/calls"
 case "$*" in
   "wait-for-device") exec sleep 60 ;;
   "shell getprop sys.boot_completed")
@@ -80,6 +81,8 @@ run() {
 # --- an emulator that boots ------------------------------------------------
 run boots || fail "boots: failed: $(cat "$work/out.boots")"
 grep -q "emulator ready: 16" "$work/out.boots" || fail "boots: no ready line"
+grep -q "adb shell settings put global hide_error_dialogs 1" "$work/state.boots/calls" ||
+  fail "boots: error dialogs are left on, and one in front hides the app under test"
 
 # --- an emulator that dies at start ----------------------------------------
 if run dies; then fail "dies: reported success"; fi

@@ -56,4 +56,7 @@ done
 for s in window_animation_scale transition_animation_scale animator_duration_scale; do
   adb shell settings put global "$s" 0
 done
+# No crash or ANR dialogs: System UI freezing under load would cover the app
+# under test; a crash or hang of the app still shows in its tests and logs.
+adb shell settings put global hide_error_dialogs 1
 echo "emulator ready: $(adb shell getprop ro.build.version.release | tr -d '\r') on $abi"

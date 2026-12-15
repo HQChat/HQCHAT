@@ -3,8 +3,8 @@
 #   · minified by R8, and still able to load the core through JNA and uniffi;
 #   · the bundle and the APK signed with the upload key;
 #   · every .so uncompressed on a 16 KB boundary (Play's page-size rule).
-# With a device or emulator attached (adb), the release APK is installed and
-# must reach the onboarding screen: a stripped binding would show the core
+# With a device or emulator attached (adb), the release APK must reach the
+# onboarding screen (launch-check.sh): a stripped binding would show the core
 # refusal instead.
 #
 # The upload key comes from HQCHAT_UPLOAD_KEYSTORE, _KEYSTORE_PASSWORD,
@@ -15,7 +15,6 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-app=martin.rougeron.dissqus
 out=$here/android/build/outputs
 tools=$ANDROID_HOME/build-tools/36.0.0
 fail() {
@@ -48,21 +47,4 @@ if ! adb get-state >/dev/null 2>&1; then
   echo "release check: no device attached, the launch is not checked"
   exit 0
 fi
-# A debug build signed with another key cannot be replaced in place.
-adb uninstall "$app" >/dev/null 2>&1 || true
-adb install "$apk" >/dev/null
-trap 'adb uninstall "$app" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
-adb shell am start -W -n "$app/hqchat.app.android.MainActivity" >/dev/null
-for _ in $(seq 1 30); do
-  screen=$(adb exec-out uiautomator dump /dev/tty 2>/dev/null || true)
-  case "$screen" in
-    *"new profile"*)
-      echo "release check: the release app loads the core and reaches onboarding"
-      exit 0
-      ;;
-    *"is broken"*) fail "the release app refused its core: R8 stripped part of the binding" ;;
-  esac
-  sleep 1
-done
-adb logcat -d -t 200 | grep -E "AndroidRuntime|$app" | tail -20 >&2 || true
-fail "the release app did not reach onboarding"
+"$here/launch-check.sh" "$apk"
