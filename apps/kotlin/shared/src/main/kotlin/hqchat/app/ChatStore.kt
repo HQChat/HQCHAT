@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A friend, a request either way, or an identity kept read-only, as the lists show it. */
@@ -172,8 +174,13 @@ class ChatStore(
 
     // Unlocking
 
+    /** One unlock at a time: the launch and the return to the front both ask, and the user sees one prompt. */
+    private val unlocking = Mutex()
+
     /** Asks the user, then opens the core's keys; false if declined or it failed. */
-    override suspend fun unlock(reason: UnlockReason): Boolean {
+    override suspend fun unlock(reason: UnlockReason): Boolean = unlocking.withLock { unlockNow(reason) }
+
+    private suspend fun unlockNow(reason: UnlockReason): Boolean {
         if (_state.value.unlocked) return true
         if (!askToUnlock(reason)) {
             _state.update { it.copy(unlockDeclined = true) }
@@ -200,6 +207,22 @@ class ChatStore(
     suspend fun createIdentity() {
         run(Command("createIdentity") { e, _ -> e.createIdentity() })
         _state.update { it.copy(unlocked = true, myId = reads.myId()) }
+    }
+
+    /**
+     * Back in front (the Apple app's enterForeground): online again, and the
+     * unlock that opens what arrived while away. The core keeps those frames
+     * sealed until an unlock and never asks for one itself.
+     */
+    suspend fun enterForeground() {
+        runCatching { commands.run(Command("setPresence") { e, now -> e.setPresence(true, now) }) }
+        unlock(UnlockReason.READ)
+    }
+
+    /** Leaving the front: offline, so the server's push wakes this device, and the keys are dropped. */
+    suspend fun enterBackground() {
+        runCatching { commands.run(Command("setPresence") { e, now -> e.setPresence(false, now) }) }
+        lock()
     }
 
     /** Drops the keys and every text on screen. */
