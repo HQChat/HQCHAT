@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Installs the release APK on the attached device or emulator and checks it
 # reaches the onboarding screen: a stripped binding would show the core refusal
-# instead. When it does not get there, prints what was on screen, the focused
-# window and the crash log. Called by release-check.sh.
+# instead. Another app's "isn't responding" dialog in front (System UI on a
+# loaded emulator) is waited out; one for HQChat fails. When it does not get
+# there, prints what was on screen, the focused window and the crash log.
+# Called by release-check.sh.
 #
 # Usage: launch-check.sh <apk>
 set -euo pipefail
@@ -14,6 +16,16 @@ poll=${HQCHAT_LAUNCH_POLL_SECONDS:-1}
 fail() {
   echo "release check: $*" >&2
   exit 1
+}
+
+# Presses the Wait button of the "isn't responding" dialog in the dump $1.
+press_wait() {
+  local node bounds x1 y1 x2 y2
+  node=$(grep -o '<node[^>]*text="Wait"[^>]*>' <<<"$1" | head -1 || true)
+  bounds=$(grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' <<<"$node" || true)
+  [[ -n "$bounds" ]] || return 0
+  read -r x1 y1 x2 y2 <<<"$(tr -c '0-9' ' ' <<<"$bounds")"
+  adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2)) >/dev/null
 }
 
 # A debug build signed with another key cannot be replaced in place.
@@ -32,6 +44,8 @@ while ((SECONDS <= deadline)); do
       exit 0
       ;;
     *"is broken"*) fail "the release app refused its core: R8 stripped part of the binding" ;;
+    *"HQChat isn&apos;t responding"* | *"HQChat isn't responding"*) fail "the release app is not responding: Android shows its ANR dialog" ;;
+    *"isn&apos;t responding"* | *"isn't responding"*) press_wait "$screen" ;;
   esac
   sleep "$poll"
 done

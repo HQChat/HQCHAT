@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # launch-check.sh against a stand-in for adb: the release app reaching
-# onboarding passes, the core refusal fails as a stripped binding, and a screen
-# that never shows onboarding fails within the limit with what was on screen,
-# the focused window and the crash log, so a CI failure says why.
+# onboarding passes, the core refusal fails as a stripped binding, a system
+# "isn't responding" dialog in front is waited out, one naming HQChat fails,
+# and a screen that never shows onboarding fails within the limit with what
+# was on screen, the focused window and the crash log, so a CI failure says why.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
@@ -14,8 +15,9 @@ fail() {
 }
 
 # --- stand-in ----------------------------------------------------------------
-# $MODE: onboarding (on the second look), broken (the core refusal), stuck (a
-# system dialog stays in front).
+# $MODE: onboarding (on the second look), broken (the core refusal), anr (a
+# System UI dialog that Wait dismisses), stuck (a System UI dialog that stays),
+# hang (a dialog for HQChat itself).
 mkdir -p "$work/bin"
 cat >"$work/bin/adb" <<'EOF'
 #!/usr/bin/env bash
@@ -34,8 +36,16 @@ case "$*" in
           exit 1
         fi ;;
       broken) echo '<hierarchy><node text="HQChat is broken" /></hierarchy>' ;;
-      stuck) echo '<hierarchy><node text="System UI isn&apos;t responding" /><node text="Wait" /></hierarchy>' ;;
+      anr)
+        if [[ -e "$STATE/tapped" ]]; then
+          echo '<hierarchy><node text="Create a new profile" /></hierarchy>'
+        else
+          echo '<hierarchy><node text="System UI isn&apos;t responding" bounds="[60,1000][1020,1100]" /><node index="2" text="Wait" class="android.widget.Button" bounds="[540,1200][780,1320]" /></hierarchy>'
+        fi ;;
+      stuck) echo '<hierarchy><node text="System UI isn&apos;t responding" /><node text="Wait" bounds="[540,1200][780,1320]" /></hierarchy>' ;;
+      hang) echo '<hierarchy><node text="HQChat isn'"'"'t responding" /><node text="Wait" bounds="[540,1200][780,1320]" /></hierarchy>' ;;
     esac ;;
+  "shell input tap "*) touch "$STATE/tapped" ;;
   "shell dumpsys window windows") echo "  mCurrentFocus=Window{1 u0 Application Not Responding: com.android.systemui}" ;;
   "shell pidof "*) echo 4242 ;;
   "logcat -d -b crash -t 50") echo "E AndroidRuntime: FATAL EXCEPTION: main" ;;
@@ -72,6 +82,16 @@ grep -q "adb uninstall martin.rougeron.dissqus" "$work/state.onboarding/calls" |
 # --- the core refusal --------------------------------------------------------
 if run broken; then fail "broken: reported success"; fi
 grep -q "R8 stripped part of the binding" "$work/out.broken" || fail "broken: no binding message"
+
+# --- a System UI dialog in front -------------------------------------------
+run anr || fail "anr: failed: $(cat "$work/out.anr")"
+grep -q "reaches onboarding" "$work/out.anr" || fail "anr: no success line"
+grep -q "adb shell input tap 660 1260" "$work/state.anr/calls" || fail "anr: Wait was not pressed"
+
+# --- HQChat itself not responding -------------------------------------------
+if run hang; then fail "hang: reported success"; fi
+grep -q "the release app is not responding" "$work/out.hang" || fail "hang: no ANR message"
+if grep -q "input tap" "$work/state.hang/calls"; then fail "hang: waited out the app's own ANR"; fi
 
 # --- a screen that never shows onboarding -----------------------------------
 if run stuck; then fail "stuck: reported success"; fi
