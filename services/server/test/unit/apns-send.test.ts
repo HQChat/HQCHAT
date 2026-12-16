@@ -274,10 +274,11 @@ test("the provider token is a real ES256 JWT over the configured ids", async () 
 
     // The signature must be the raw r‖s pair, not DER. Node's default for
     // `crypto.sign` on an EC key IS DER, and APNs rejects it — `dsaEncoding:
-    // 'ieee-p1363'` is the whole difference and nothing was holding it.
+    // 'ieee-p1363'` is the whole difference and nothing was holding it. The
+    // length and the raw-format verify below tell the two apart; the first
+    // byte cannot, since r starts with 0x30 one time in 256.
     const sig = Buffer.from(jwt.split(".")[2]!, "base64url");
     assert.equal(sig.length, 64, `ES256 is 64 raw bytes; got ${sig.length} (DER starts 0x30: ${sig[0]?.toString(16)})`);
-    assert.notEqual(sig[0], 0x30, "the signature is DER-encoded");
 
     // And it verifies. A well-formed JWT signed with the wrong bytes would pass
     // every assertion above.
