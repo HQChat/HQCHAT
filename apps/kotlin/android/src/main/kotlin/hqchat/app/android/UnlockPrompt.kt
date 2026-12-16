@@ -42,7 +42,11 @@ class UnlockPrompt(private val activity: () -> ComponentActivity?, private val g
         }
 
     companion object {
-        /** The system prompt for [gate]: exactly what the key accepts. */
+        /**
+         * The system prompt for [gate]: exactly what the key accepts. A prompt
+         * without the screen lock needs its own way out, or Android refuses to
+         * build it: a biometric-only key gets a cancel button, which declines.
+         */
         fun prompt(
             context: Context,
             reason: UnlockReason,
@@ -54,7 +58,11 @@ class UnlockPrompt(private val activity: () -> ComponentActivity?, private val g
                 .setSubtitle(reasonText(reason))
                 .setAllowedAuthenticators(KeystoreVault.promptAuthenticators(gate))
                 .setConfirmationRequired(false)
-                .build()
+                .apply {
+                    if (gate == KeyProtection.Gate.BIOMETRIC) {
+                        setNegativeButton(context.getString(R.string.unlock_cancel), context.mainExecutor) { _, _ -> onCancel() }
+                    }
+                }.build()
 
         fun reasonText(reason: UnlockReason): String =
             when (reason) {
