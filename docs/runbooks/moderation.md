@@ -7,6 +7,26 @@ to replace. This is the procedure.
 
 Every step is a real command, run as root on the app host (`ssh root@<app host>`).
 
+## The admin dashboard: the everyday way
+
+The same queue, and the same decisions, are on a web page that names accounts by
+username: open reports, users (search, delete, ban) and bans (ban by username,
+lift a ban). It runs on the app host as `hqcat-admin`, listening on a unix
+socket only root can open, so it is reached through your SSH tunnel and from
+nowhere else:
+
+```bash
+scripts/dashboards.sh <app host ip>     # then open http://127.0.0.1:8082
+```
+
+or by hand: `ssh -N -L 8082:/run/hqcat-admin/admin.sock root@<app host>`.
+
+It has no login of its own: reaching the socket already takes root's SSH key.
+Every delete and ban asks once more before it acts. Deleting or banning there
+does what the app's own "delete account" does: the rows go in one transaction,
+the live session is disconnected, and former friends are taken off the shared
+topics. The commands below do the same from a shell.
+
 ## What a report is, and what it is not
 
 A report carries the reporter's own **plaintext copy** of one message, uploaded
@@ -76,7 +96,9 @@ dispositions act on the reported account as they are recorded:
 | `ejected` | disconnects their live MQTT session now. Blocking already revoked the pair's topics; this ends a connection that is still open. |
 | `banned` | records the id in `banned_ids`, deletes the account (friendships, invites, prekeys, push tokens, sessions) and disconnects it. The same key is refused at sign-in from then on. Reports filed against it, and blocks other people placed on it, are kept. |
 
-A ban is lifted by hand, and only on purpose:
+A ban keeps the username the account had (`banned_ids.username`), so the
+dashboard's Bans page can list it by name; the name itself is free for anyone
+to take. A ban is lifted on that page ("Lift ban"), or by hand, and only on purpose:
 `DELETE FROM banned_ids WHERE id = '<id>';`
 
 ### ⚠️ What a ban cannot do
