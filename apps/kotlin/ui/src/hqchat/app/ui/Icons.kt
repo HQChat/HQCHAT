@@ -19,6 +19,12 @@ object Icons {
     /** A person. */
     val contacts = icon("contacts", "M12,12a4,4 0,1 0,0 -8a4,4 0,1 0,0 8zM4,20c0,-3.3 3.6,-6 8,-6s8,2.7 8,6v1H4z")
 
+    /** A padlock. */
+    val lock = icon("lock", "M6,10V8a6,6 0,0 1,12 0v2h1a1,1 0,0 1,1 1v10a1,1 0,0 1,-1 1H5a1,1 0,0 1,-1 -1V11a1,1 0,0 1,1 -1zM8.5,10h7V8a3.5,3.5 0,0 0,-7 0z")
+
+    /** A key: a ring and a toothed shaft. */
+    val key = icon("key", "M8,5a5,5 0,1 1,0 10a5,5 0,1 1,0 -10zM8,8.5a1.5,1.5 0,1 0,0 3a1.5,1.5 0,1 0,0 -3zM12.5,11h9.5v2.5h-2v3h-2.5v-3h-5z")
+
     /** Three sliders. */
     val settings =
         icon(

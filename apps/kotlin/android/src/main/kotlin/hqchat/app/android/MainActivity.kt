@@ -8,9 +8,9 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,8 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,6 +33,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import hqchat.app.CoreVersion
 import hqchat.app.ui.ChatApp
+import hqchat.app.ui.HQColor
+import hqchat.app.ui.HQTheme
 import hqchat.app.ui.Onboarding
 
 /** The one activity. It checks the core before anything else touches it. */
@@ -46,11 +46,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // No screenshots, recents thumbnails or screen recording of messages.
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        enableEdgeToEdge()
+        // Always the dark hqchat look, as on iOS: light system-bar icons.
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val core = core
         setContent {
             HQChatTheme {
-                Surface(Modifier.fillMaxSize().testTag("app")) {
+                Surface(Modifier.fillMaxSize().testTag("app"), color = HQColor.bgTop) {
                     when (core) {
                         CoreVersion.Compatible -> AppRoot((application as HQChatApp).model)
                         is CoreVersion.Mismatch ->
@@ -74,9 +75,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun HQChatTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme(), content = content)
-}
+fun HQChatTheme(content: @Composable () -> Unit) = HQTheme(content)
 
 @Composable
 private fun AppRoot(model: AppModel) {
