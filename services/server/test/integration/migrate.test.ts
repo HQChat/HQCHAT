@@ -91,6 +91,7 @@ test("a fresh database migrates, and every migration is recorded", async () => {
         "006_usage_counts.sql",
         "007_hqc_5_1.sql",
         "008_push_android.sql",
+        "009_banned_usernames.sql",
       ],
     );
   });
