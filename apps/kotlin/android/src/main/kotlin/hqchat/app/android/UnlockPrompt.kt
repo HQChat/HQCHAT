@@ -1,5 +1,6 @@
 package hqchat.app.android
 
+import android.content.Context
 import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
 import androidx.activity.ComponentActivity
@@ -23,13 +24,7 @@ class UnlockPrompt(private val activity: () -> ComponentActivity?, private val g
             suspendCancellableCoroutine { cont ->
                 val cancel = CancellationSignal()
                 cont.invokeOnCancellation { cancel.cancel() }
-                val prompt =
-                    BiometricPrompt.Builder(host)
-                        .setTitle(host.getString(R.string.unlock_title))
-                        .setSubtitle(reasonText(reason))
-                        .setAllowedAuthenticators(KeystoreVault.promptAuthenticators(gate()))
-                        .setConfirmationRequired(false)
-                        .build()
+                val prompt = prompt(host, reason, gate()) { if (cont.isActive) cont.resume(false) }
                 prompt.authenticate(
                     cancel,
                     host.mainExecutor,
@@ -47,6 +42,20 @@ class UnlockPrompt(private val activity: () -> ComponentActivity?, private val g
         }
 
     companion object {
+        /** The system prompt for [gate]: exactly what the key accepts. */
+        fun prompt(
+            context: Context,
+            reason: UnlockReason,
+            gate: KeyProtection.Gate,
+            onCancel: () -> Unit,
+        ): BiometricPrompt =
+            BiometricPrompt.Builder(context)
+                .setTitle(context.getString(R.string.unlock_title))
+                .setSubtitle(reasonText(reason))
+                .setAllowedAuthenticators(KeystoreVault.promptAuthenticators(gate))
+                .setConfirmationRequired(false)
+                .build()
+
         fun reasonText(reason: UnlockReason): String =
             when (reason) {
                 UnlockReason.SIGN_IN -> "to sign in to your account"
