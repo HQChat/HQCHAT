@@ -34,6 +34,7 @@
  *   /terms        terms of service
  *   /eula         the custom EULA given to App Store Connect
  *   /support      support + contact (App Store requires a support URL)
+ *   /android      the Android preview for friends (noindex, unlisted)
  *   /robots.txt   crawl policy for the WHOLE host, API paths included
  *   /sitemap.xml  the HTML routes above, and nothing the origin serves
  *
@@ -124,6 +125,18 @@ const ONE_TIME = { label: "€10 once" };
 const CONTACT_EMAIL = "support@martinrougeron.me";
 
 /**
+ * ── The Android preview ───────────────────────────────────────────────────
+ * Before Google Play's testing, friends install the app from an APK that
+ * .github/workflows/android-preview.yml builds from main and publishes as the
+ * GitHub release `android-preview`, replaced on every run, so this link never
+ * changes. android.test.mjs checks that the workflow names the same tag and
+ * file. The page is unlisted: noindex, out of the sitemap and the nav.
+ */
+const ANDROID_PREVIEW_TAG = "android-preview";
+const ANDROID_PREVIEW_APK = "hqchat-android-preview.apk";
+const ANDROID_MIN = "12";
+
+/**
  * ── Where the code is ─────────────────────────────────────────────────────
  * Both halves are public, in one repository: two builds, two toolchains, only
  * the wire format in common. Every link on the site is built from these three
@@ -136,6 +149,8 @@ const CONTACT_EMAIL = "support@martinrougeron.me";
  * together.
  */
 const ORG_URL = "https://github.com/HQChat/HQCHAT";
+const ANDROID_APK_URL = `${ORG_URL}/releases/download/${ANDROID_PREVIEW_TAG}/${ANDROID_PREVIEW_APK}`;
+const ANDROID_RELEASE_URL = `${ORG_URL}/releases/tag/${ANDROID_PREVIEW_TAG}`;
 const CLIENT_REPO = `${ORG_URL}/tree/main/apps/apple`;
 const SERVER_REPO = `${ORG_URL}/tree/main/services/server`;
 const LAST_UPDATED = "December 8, 2026";
@@ -1946,6 +1961,37 @@ ${sec(
  */
 const SITEMAP_PATHS = ["/", "/crypto", "/donate", "/privacy", "/terms", "/eula", "/support"];
 
+const androidPage = shell(
+  {
+    title: "android preview",
+    path: "android",
+    desc: "An early build of hqchat for Android, for friends trying it before it reaches Google Play.",
+    indexable: false,
+  },
+  `<div class="doc">
+  <h1>android preview</h1>
+  <p class="updated">an early build, for friends, before the app reaches Google Play.</p>
+
+  <div class="card acc"><span class="lbl">get the apk</span>
+    <p><a class="btn" href="${ANDROID_APK_URL}">download hqchat for android</a></p>
+    <p class="note">Android ${ANDROID_MIN} or later. The <a href="${ANDROID_RELEASE_URL}">release page</a>
+    lists the file's SHA-256 and the commit it was built from.</p></div>
+
+  <h2>install it</h2>
+  <p>Open this page on the phone and tap the download. When Android asks, let your browser
+  install unknown apps (Settings → Apps → your browser → Install unknown apps), then open the
+  downloaded file. Each new preview installs over the last one and keeps your profile.</p>
+
+  <h2>before you start</h2>
+  <p><strong>This is a preview.</strong> It talks to the same server and the same people as the
+  iPhone app, and things may still break: tell us at
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
+  <p><strong>Moving to Google Play later.</strong> The Play version is signed differently, so
+  it cannot install over this one: you will uninstall the preview first. Your identity key lives
+  only on the phone, so uninstalling removes your profile and you start a new one.</p>
+</div>`,
+);
+
 const ROBOTS_TXT = `User-agent: *
 Allow: /
 
@@ -2291,6 +2337,8 @@ export default {
         return respond(eulaPage);
       case "/support":
         return respond(supportPage);
+      case "/android":
+        return respond(androidPage);
       case "/robots.txt":
         return respondText(ROBOTS_TXT, "text/plain");
       case "/sitemap.xml":

@@ -1,0 +1,1 @@
+RESULT Could not prove forall m: bitstring, t: transcript, a, b: id; event(RespAccept(b, a, t, m)) ==> event(InitSent(a, b, t, m)).

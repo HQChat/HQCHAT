@@ -1,0 +1,10 @@
+RESULT not (event(RespAccept(b,a,t,m)) && event(HonestAgent(a))) is false.
+RESULT not (event(RespAcceptOt(b,a,t,m)) && event(HonestAgent(a))) is false.
+RESULT not (event(ServerAccept(o,i,x)) && event(HonestAgent(i))) is false.
+RESULT not (event(SentFirst(a,b,o,m,verified)) && event(HonestOt(o)) && attacker_p1(m)) is true.
+RESULT not (event(SentFirst(a,b,o,m,verified)) && attacker(m)) is true.
+RESULT not (event(SentFirst(a,b,no_ot,m,verified)) && attacker_p1(m)) is false.
+RESULT not (event(SentFirst(a,b,o,m,tofu)) && attacker(m)) is false.
+RESULT event(RespAccept(b,a,t,m)) && event(HonestAgent(a)) ==> event(InitSent(a,b,t,m)) is true.
+RESULT inj-event(RespAcceptOt(b,a,t,m)) && event(HonestAgent(a)) ==> inj-event(InitSent(a,b,t,m)) is true.
+RESULT inj-event(ServerAccept(o,i,x)) && event(HonestAgent(i)) ==> inj-event(ClientProof(o,i,x)) is true.

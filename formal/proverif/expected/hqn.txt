@@ -1,0 +1,16 @@
+RESULT event(ClientRecvT(pinned,h,n1,m)) ==> event(LeakSX0) || event(LeakSQ0) || event(Q0) is false.
+RESULT event(GwRecvT(real,m)) && event(ClientT(pinned,m)) ==> event(LeakSX0) || event(LeakSQ0) || event(Q0) is false.
+RESULT event(GwRecvT(real,m)) ==> event(ClientT(pinned,m)) || event(LeakSX0) || event(LeakSQ0) || event(Q0) is false.
+RESULT event(ClientT(pinned,m)) && attacker_p1(m) ==> ((event(LeakSQ0) || event(LeakSQ1)) && (event(Q0) || event(Q1))) || (event(LeakSQ0) && event(LeakSX0)) is true.
+RESULT event(GwT(real,e,p,m)) && event(ClientMsg1(pinned,e,p)) && attacker_p1(m) ==> (event(LeakSQ0) || event(LeakSQ1)) && (event(Q0) || event(Q1)) is true.
+RESULT event(ClientMsg1(pinned,e,m)) && attacker_p1(m) ==> (event(LeakSQ0) || event(LeakSQ1)) && (event(LeakSX0) || event(LeakSX1) || event(Q0) || event(Q1)) is true.
+RESULT event(ClientMsg1(pinned,e,m)) && attacker_p1(m) ==> event(LeakSX0) || event(LeakSQ0) || event(Q0) || event(Q1) is false.
+RESULT event(ClientT(pinned,m)) && attacker_p1(m) ==> event(LeakSX0) || event(LeakSQ0) || event(Q0) is false.
+RESULT inj-event(ClientDone(pinned,v,k,h,kc,kg)) ==> inj-event(GwDone(real,v,k,h,kc,kg)) || (event(LeakSQ0) && (event(LeakSX0) || event(Q0))) is true.
+RESULT event(ClientDone(pinned,v,k,h,kc,kg)) ==> event(GwDone(real,v,k,h,kc,kg)) || event(Q0) is false.
+RESULT event(ClientRecv2(pinned,h,m)) ==> event(GwSend2(h,m)) || (event(LeakSQ0) && (event(LeakSX0) || event(Q0))) is true.
+RESULT event(ClientRecvT(pinned,h,n,m)) ==> event(GwSendT(h,n,m)) || (event(LeakSQ0) && (event(LeakSX0) || event(Q0))) is true.
+RESULT event(GwAccept1(real,e,m)) && event(ClientEph(e)) ==> event(ClientMsg1(pinned,e,m)) || event(LeakSX0) || event(Q0) is true.
+RESULT inj-event(GwAccept1(real,e,m)) && event(ClientEph(e)) ==> inj-event(ClientMsg1(pinned,e,m)) || event(LeakSX0) || event(Q0) is false.
+RESULT (but event(GwAccept1(real,e,m)) && event(ClientEph(e)) ==> event(ClientMsg1(pinned,e,m)) || event(LeakSX0) || event(Q0) is true.)
+RESULT event(ClientDone(pinned,v,k,h,kc,kg)) && event(GwDone(real,w,j,i,kc,kg)) ==> (v = w && k = j && h = i) || (event(LeakSQ0) && event(Q0)) is true.

@@ -4,7 +4,12 @@
 hqn/1 gateway and the helper bot run on it (phase 2, built and merged to
 `main`), and so do the Apple apps (phase 3, built and merged to `main`; iOS
 3.1.1, the first release on the core, built from source at 7788ea2 by the
-Apple release workflow, was approved on 2026-10-24). Phases 4 to 7 (Android, Linux, Windows) have not started.** How HQChat goes from two Apple targets to
+Apple release workflow, was approved on 2026-10-24). Phase 4's FCM path is on
+`dev` (Android tokens and content-free wakes). Phase 5, the Android app, is
+built on `android/main` (2026-12): it runs end to end on the emulator and,
+on the JVM, against the local e2e stack and the helper bot; its Play release
+waits for the Google Play and Firebase accounts. Phases 6 and 7 (Linux,
+Windows) have not started.** How HQChat goes from two Apple targets to
 iOS, macOS, Android, Linux and Windows without a second or third copy of the
 protocol. Moving an account between devices is a separate plan, built on top
 of this one. The flow of one message through the core, function by function,
@@ -172,10 +177,14 @@ the core (`hqchat-verdict`), as they compare it with the Swift app.
 | Server | `x86_64-unknown-linux-gnu` (droplets), `aarch64-apple-darwin` (dev) | `.node` addon from Nix; no npm prebuild |
 
 Kotlin loads the native library through JNA, as uniffi does, on Android and on
-desktop. Each artifact has one entry point (`.#hqchat-node` today; `.#core-aar`
-and `.#core-jar` with their phases); the xcframework builds on a Mac
-(`core/hqchat-ffi/build-apple.sh`, from `verify.sh` and from the Apple release
-workflow) and is never committed.
+desktop. Each artifact has one entry point: `.#hqchat-node`;
+`core/hqchat-ffi/build-android.sh` for Android (the `.so` per ABI, linked for
+16 KB pages, into the Gradle build `core/kotlin`, whose `hqchatcore-android`
+module is the AAR; built in `nix develop .#android`); `.#core-jar` with its
+phase; the xcframework builds on a Mac (`core/hqchat-ffi/build-apple.sh`, from
+`verify.sh` and from the Apple release workflow). Libraries are never
+committed; the generated Swift and Kotlin bindings are, and CI fails when they
+differ from what the core generates.
 
 ### Proving it on every architecture
 
@@ -218,6 +227,34 @@ The fallback tier:
   launch (a TPM that appears later offers an upgrade; one that disappears is an
   error, never a silent downgrade).
 
+On the desktop (`core/hqchat-vault-desktop`):
+
+- **Windows with a TPM** is `Hardware`: the key is in the TPM and Windows
+  Hello gates it. Hello is asked once per unlock: the backend keeps the
+  authorised key until lock, so a conversation does not prompt per message.
+- **Linux with a TPM** is `HardwarePasscode`: Linux has no system
+  biometric gate, so the key has its own PIN (its TPM authValue, at least
+  6 characters), and the TPM's dictionary-attack lockout limits guesses.
+- **No TPM, or one this user may not open**, is `Software`: the device key
+  and the state secret are sealed under Argon2id(passphrase, at least 8
+  characters; 64 MiB, 3 passes) and ChaCha20-Poly1305. Where the machine
+  has DPAPI or a Secret Service, the result is also wrapped by it, so a
+  copy of the file on another machine does not open with the passphrase
+  alone. A denied TPM (Linux `tss` group, a Flatpak) is reported with the
+  command that fixes it.
+- **The Linux TPM** is reached through tpm2-tss (ESAPI) at `/dev/tpmrm0`.
+  Every command runs in a salted HMAC session with parameter encryption,
+  so neither the PIN nor the shared secret crosses the bus to a discrete
+  TPM in clear. The storage primary is derived again on each use, so
+  nothing is written to the TPM's NV memory. The tests run the same
+  commands against swtpm, a software TPM.
+- The state secret is sealed to the TPM, or sits under the passphrase:
+  the engine reads it only once the vault is unlocked.
+- The record is `vault.bin` in the profile directory, owner-only and
+  replaced atomically. Its key derivation is named by an id, so a damaged
+  or forged file cannot ask for a weaker one.
+
+
 ## Repository after the change
 
 | Path | Contents | Licence |
@@ -225,7 +262,7 @@ The fallback tier:
 | `core/` | Rust workspace: `hqc-sys`, `hqc`, `hqchat-protocol`, `hqchat-engine`, `hqchat-ffi` (uniffi), `hqchat-node` (napi); `hqchat-vault-desktop` in phase 6 | AGPL-3.0 |
 | `native/hqc/` | the C wrapper, unchanged, consumed by `hqc-sys` | AGPL-3.0 |
 | `apps/apple/` | Swift shell; `Services/` keeps the vault, byte pipes, push and UI glue, loses the protocol, MQTT and session code | PolyForm Strict |
-| `apps/kotlin/` | `shared/` (Compose UI, view models, the effect loop), `android/`, `desktop/` | PolyForm Strict |
+| `apps/kotlin/` | `shared/` (plain JVM: the effect loop, the chat store the screens read, transports, profiles), `android/` (Compose UI, Keystore vault, FCM), `desktop/` later | PolyForm Strict |
 | `services/server/` | the server on the napi binding; `src/protocol` and `src/client` moved to `test/reference/` (test-only); koffi and `HQC_LIB` dropped; mqtt.js kept for the push bridge and the reference client | AGPL-3.0 |
 
 The core is AGPL for everyone else; the official apps link it because the
@@ -323,8 +360,14 @@ Windows gets runner jobs for the vault and the MSIX; Apple stays on
   more: the server and the apps reach HQC only through the core, and the
   standalone Apple HQC build is deleted. The C reference itself stays
   untouched: it is the standard.
-- The Kotlin bindings generate but are first compiled in phase 5; the Swift
-  ones are compiled and run by `core/hqchat-ffi/swift/run.sh`.
+- The binding conformance tests are the same three cases in Swift
+  (`core/swift/HQChatCore/Tests`, `swift test`) and Kotlin
+  (`core/kotlin/hqchatcore/src/test`): on the host JVM in
+  `scripts/check.sh android`, and on a device or emulator against the shipped
+  `.so` in `scripts/check.sh android-device`, with the HQC known answers built
+  for the device's ABI (`core/hqchat-ffi/test-android.sh`). Compiling the
+  Kotlin bindings first found error fields named `message`, which clash with
+  `Throwable.message`: they are `reason` in every binding.
 - The at-rest format is the core's own: opening what the Apple app sealed
   (its Secure Enclave ECIES rows) is the importer's job
   (`apps/apple/HQChat/Migration/`), run once per profile on the first unlock
@@ -333,3 +376,14 @@ Windows gets runner jobs for the vault and the MSIX; Apple stays on
   tokens (`android`, production only, kept as registered). FCM sends need
   `FCM_SERVICE_ACCOUNT` (or `_FILE`), the Firebase service-account JSON;
   without it the server boots and says no Android device will be woken.
+- The Android app's `shared` module is plain JVM, not Kotlin Multiplatform:
+  the uniffi bindings are JVM code over JNA and cannot sit in `commonMain`.
+  The Compose screens live in `android/` until the desktop app shares them.
+- The Android app is checked at four levels: `shared` on the host JVM
+  against a host build of the core; instrumented tests on the emulator (the
+  Keystore vault behind a real screen lock, FCM wakes, the screens over an
+  in-memory profile, onboarding through the real core); the minified,
+  signed release reaching onboarding (`apps/kotlin/release-check.sh`); and
+  the app's store live against the local e2e stack, the helper bot
+  included (`apps/kotlin/e2e/run-live.sh`, from
+  `services/server/test/scenarios/run-local.sh`).

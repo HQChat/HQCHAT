@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Text policy over tracked source files.
 #
-#   scripts/lint-text.sh names      the retired product name (bundle ids excepted)
+#   scripts/lint-text.sh names      the retired product name (the app ids excepted)
 #   scripts/lint-text.sh comments   comments that narrate history instead of documenting
 #
 # Exits 1 on any finding.
@@ -11,7 +11,7 @@ mode="${1:?usage: scripts/lint-text.sh names|comments}"
 cd "$(git rev-parse --show-toplevel)"
 
 old_name="diss""qus"
-bundle_ids='martin\.rougeron\.Diss''Qus'
+bundle_ids='martin\.rougeron\.(Diss''Qus|diss''qus)' # Apple bundle id, Android application id
 comment_prefix='^[[:space:]]*(//|///|#|--|%%|\*|/\*)'
 history='\bused to\b|no longer|Phase [0-9]|PR #[0-9]|\(#[0-9]{2,}\)|\bcompose\b|pre-?prod|was removed|went with|stood here|until now'
 

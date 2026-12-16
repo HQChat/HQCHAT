@@ -1,0 +1,164 @@
+(* The two roles of hqn/1, shared by hqn.pv (the protocol, under compromise)
+   and hqn_weak.pv (what happens without pins, and without the prologue).
+   Needs lib/noise.pvl.
+
+   Sources:
+     handshake   core/hqchat-protocol/src/noise.rs (initial_state :350, write_message1 :386,
+                 read_message2 :402, open_message1 :468, finish_message1 :487,
+                 write_message2 :499, split :291)
+     gateway     services/server/src/gateway/gateway.ts (readMessage1 :175, handshake :205)
+     pins        core/hqchat-engine/src/net.rs on_transport :143, hqn_key_fingerprint :686
+
+       <- s, s_pq                 pre-message: both gateway statics
+       -> e, es, kem, [CONNECT]   msg1
+       <- e, ee, [payload]        msg2, then transport frames *)
+
+const v1: bitstring.            (* HQN_VERSION = 1, noise.rs:38 *)
+const kid1: bitstring.          (* the key id the client was given *)
+const L_pin: bitstring.         (* "hqchat/hqn-key/v1", net.rs:688 *)
+
+(* The kinds of client, in their events:
+     pinned    holds the fingerprint of the gateway's keys (Config::hqn_pins)
+     nopin     takes whatever /auth/transport served
+     unbound   NOT THE PROTOCOL: its prologue leaves out the version and key id
+   and of gateway: real, or unbound. *)
+const pinned: bitstring.
+const nopin: bitstring.
+const unbound: bitstring.
+const real: bitstring.
+
+event ClientEph(bitstring).                                  (* an honest client's e *)
+event ClientMsg1(bitstring, bitstring, bitstring).           (* kind, e, CONNECT *)
+event ClientDone(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+                                                             (* kind, version, key id, h, both transport keys *)
+event ClientT(bitstring, bitstring).                         (* kind, the plaintext of a frame it sent *)
+event ClientRecv2(bitstring, bitstring, bitstring).          (* kind, h, msg2's payload *)
+event ClientRecvT(bitstring, bitstring, bitstring, bitstring).   (* kind, h, counter, plaintext *)
+event GwAccept1(bitstring, bitstring, bitstring).            (* kind, e, CONNECT *)
+event GwDone(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+                                                             (* kind, version, key id, h, both transport keys *)
+event GwT(bitstring, bitstring, bitstring, bitstring).       (* kind, the client's e, its CONNECT, a plaintext
+                                                                sent back: msg2's payload or a frame's *)
+event GwSend2(bitstring, bitstring).                         (* h, msg2's payload *)
+event GwSendT(bitstring, bitstring, bitstring).              (* h, counter, plaintext *)
+event GwRecvT(bitstring, bitstring).                         (* kind, the plaintext of a frame it opened *)
+
+(* noise.rs:344 prologue: label, version, key id. *)
+letfun prologue(kind: bitstring, ver: bitstring, kid: bitstring) =
+  if kind = unbound then L_prologue else (L_prologue, ver, kid).
+
+(* noise.rs:350 initial_state: the prologue, then the pre-message <- s, s_pq. *)
+letfun initial_h(kind: bitstring, ver: bitstring, kid: bitstring, sxp: bitstring, sqp: bitstring) =
+  mix_hash(mix_hash(mix_hash(h_name, prologue(kind, ver, kid)), sxp), sqp).
+
+(* net.rs:686 hqn_key_fingerprint: label, key id, both public keys. *)
+letfun fingerprint(kid: bitstring, sxp: bitstring, sqp: bitstring) = H((L_pin, kid, sxp, sqp)).
+
+(* The client (HqnInitiator), once it holds gateway keys. Its fresh values are
+   drawn here, after the keys arrived, as the code does (noise.rs:370). *)
+let Client(kind: bitstring, ver: bitstring, kid: bitstring, sxp: bitstring, sqp: bitstring) =
+  new ec: bitstring; new km: bitstring; new ks: bitstring;
+  new connect: bitstring; new t0: bitstring;
+  (* Q: this ephemeral's secret, to whoever broke X25519, now or later *)
+  ( (in(c, =qk); out(c, ec)) | (phase 1; in(c, =qk); out(c, ec)) ) |
+  let h3 = initial_h(kind, ver, kid, sxp, sqp) in
+  (* write_message1, noise.rs:386-399 *)
+  let e = exp(g, ec) in
+  let h4 = mix_hash(h3, e) in
+  let es = exp(sxp, ec) in
+  let ck1 = hk1(h_name, es) in
+  let k1 = hk2(h_name, es) in
+  let enc_ct = cc_enc(k1, n0, h4, kemct(sqp, km, ks)) in
+  let h5 = mix_hash(h4, enc_ct) in
+  let ss = kemK(sqp, km, ks) in
+  let ck2 = hk1(ck1, ss) in
+  let k2 = hk2(ck1, ss) in
+  let enc_connect = cc_enc(k2, n0, h5, connect) in
+  let h6 = mix_hash(h5, enc_connect) in
+  event ClientEph(e);
+  event ClientMsg1(kind, e, connect);
+  (* the two cleartext bytes (noise.rs:381 opening), then msg1 *)
+  out(c, (ver, kid, e, enc_ct, enc_connect));
+  (* read_message2, noise.rs:402-423 *)
+  in(c, (re: bitstring, enc2: bitstring));
+  let h7 = mix_hash(h6, re) in
+  let ee = exp(re, ec) in
+  let ck3 = hk1(ck2, ee) in
+  let k3 = hk2(ck2, ee) in
+  let p2 = cc_dec(k3, n0, h7, enc2) in
+  let h8 = mix_hash(h7, enc2) in
+  let kc = hk1(ck3, empty) in         (* split, noise.rs:291: the client sends with the first *)
+  let kg = hk2(ck3, empty) in
+  event ClientDone(kind, ver, kid, h8, kc, kg);
+  event ClientRecv2(kind, h8, p2);
+  (* transport, noise.rs:185-192: one frame out, two in *)
+  ( event ClientT(kind, t0); out(c, cc_enc(kc, n0, empty, t0)) )
+  | ( in(c, f0: bitstring);
+      let m0 = cc_dec(kg, n0, empty, f0) in
+      event ClientRecvT(kind, h8, n0, m0);
+      in(c, f1: bitstring);
+      let m1 = cc_dec(kg, n1, empty, f1) in
+      event ClientRecvT(kind, h8, n1, m1) ).
+
+(* GET /auth/transport answers with a key id and both public keys, and the
+   network chooses the answer. A client with pins refuses a key whose
+   fingerprint is not in its list (net.rs:143-156). *)
+let PinnedClient(kind: bitstring, ver: bitstring, pin: bitstring) =
+  in(c, (kid: bitstring, sxp: bitstring, sqp: bitstring));
+  if fingerprint(kid, sxp, sqp) = pin then
+  Client(kind, ver, kid, sxp, sqp).
+
+(* The gateway (HqnResponder, driven by gateway.ts handshake).
+
+   It does more than the code allows, on purpose:
+   - it takes ANY version byte and ANY key id, and answers with its one key
+     pair, where the code takes version 1 and an id it holds (gateway.ts:185).
+     Only the prologue can then tell two versions or two ids apart;
+   - it has no memory of client ephemerals (gateway.ts:212): see H10.
+
+   Its ephemeral is drawn before its input, and is public at once (msg2 sends
+   it in the clear anyway): otherwise each ephemeral would exist only after
+   some msg1, and ProVerif chains gateway sessions without end. The plaintexts
+   it sends are drawn after the input, so that two runs of one session on
+   different inputs do not share them (README, "Modelling choices that matter"). *)
+let Gateway(kind: bitstring, sx: bitstring, sq: bitstring) =
+  new eg: bitstring;
+  out(c, exp(g, eg));
+  ( (in(c, =qk); out(c, eg)) | (phase 1; in(c, =qk); out(c, eg)) ) |
+  in(c, (ver: bitstring, kid: bitstring, re: bitstring, enc_ct: bitstring, enc_connect: bitstring)) [precise];
+  new p2: bitstring; new u0: bitstring; new u1: bitstring;
+  let h3 = initial_h(kind, ver, kid, exp(g, sx), pk(sq)) in
+  (* open_message1, noise.rs:468-484 *)
+  let h4 = mix_hash(h3, re) in
+  let es = exp(re, sx) in
+  let ck1 = hk1(h_name, es) in
+  let k1 = hk2(h_name, es) in
+  let ct = cc_dec(k1, n0, h4, enc_ct) in
+  let h5 = mix_hash(h4, enc_ct) in
+  (* finish_message1, noise.rs:487-496; decapsulation never fails (kem_ideal) *)
+  let ss = decaps(sq, ct) in
+  let ck2 = hk1(ck1, ss) in
+  let k2 = hk2(ck1, ss) in
+  let connect = cc_dec(k2, n0, h5, enc_connect) in
+  let h6 = mix_hash(h5, enc_connect) in
+  event GwAccept1(kind, re, connect);
+  (* write_message2, noise.rs:499-523 *)
+  let e = exp(g, eg) in
+  let h7 = mix_hash(h6, e) in
+  let ee = exp(re, eg) in
+  let ck3 = hk1(ck2, ee) in
+  let k3 = hk2(ck2, ee) in
+  let enc2 = cc_enc(k3, n0, h7, p2) in
+  let h8 = mix_hash(h7, enc2) in
+  let kc = hk1(ck3, empty) in
+  let kg = hk2(ck3, empty) in
+  event GwDone(kind, ver, kid, h8, kc, kg);
+  event GwSend2(h8, p2);
+  event GwT(kind, re, connect, p2);
+  out(c, (e, enc2));
+  (* transport: two frames out, one in *)
+  ( event GwSendT(h8, n0, u0); event GwT(kind, re, connect, u0); out(c, cc_enc(kg, n0, empty, u0));
+    event GwSendT(h8, n1, u1); event GwT(kind, re, connect, u1); out(c, cc_enc(kg, n1, empty, u1)) )
+  | ( in(c, f0: bitstring);
+      let m0 = cc_dec(kc, n0, empty, f0) in
+      event GwRecvT(kind, m0) ).

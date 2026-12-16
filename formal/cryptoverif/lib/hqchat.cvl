@@ -1,0 +1,195 @@
+(* Computational primitives shared by every HQChat CryptoVerif game.
+
+   run.sh appends this file to CryptoVerif's own default.cvl and passes the
+   result as the library, so every macro expanded here is the stock one.
+
+   One assumption per primitive. Each is named where it is declared, with the
+   probability symbol that stands for it in every bound CryptoVerif prints:
+
+     Pkem       HQC-256 is IND-CCA2                         (the only public-key assumption)
+     Pprf       HKDF-SHA256 is a PRF keyed by one 32-byte component of its ikm
+     Penc       AES-256-GCM is IND-CPA
+     Pencctxt   AES-256-GCM is INT-CTXT
+     Phash      SHA-256 is collision resistant
+     Pkeycoll, Pctxtcoll   two honest HQC keys, or two honest ciphertexts, collide
+
+   No game uses a random oracle, so no proof step is classical-only: README.md,
+   "The quantum attacker". *)
+
+(* ── HQC-256 (core/hqc, native/hqc/upstream/src/common/hqc-kem.c): IND-CCA2.
+
+   pkgen/skgen   keygen: dk is a 32-byte seed, ek = PKE.KeyGen(seed)
+   encap(pk)     (K, ct), K 32 bytes                ratchet.rs:288-291, 398; auth_proof.rs:63
+   decap(ct, sk) K, or K_bar by implicit rejection  ratchet.rs:336-339, 468
+
+   The macro's decap may return bottom. HQC's never does (implicit rejection):
+   the games treat bottom as "this frame is dropped", which the real code never
+   reaches. That only adds behaviours to the model.
+
+   Binding (MAL-BIND-K-CT, MAL-BIND-K-PK, formal/proverif/README.md) is NOT
+   assumed: no game here needs it. Where the symbolic model relies on it, these
+   games rely on the header being the AEAD's AAD, and on the transcript. *)
+type keyseed [large, fixed].
+type pkey [bounded].
+type skey [bounded].
+type kemct [bounded].
+type encapout [bounded].
+(* Every 32-byte secret: an HQC shared secret, a root, a chain key, a message
+   key. The code has one type for the last three (SymmetricKey) and feeds all
+   four to the same HKDF, so the model has one type too. *)
+type sec [large, fixed].
+proba Pkem.
+proba Pkeycoll.
+proba Pctxtcoll.
+expand IND_CCA2_KEM(keyseed, pkey, skey, sec, kemct, encapout, pkgen, skgen, encap, kempair,
+                    decap, kem_injbot, Pkem, Pkeycoll, Pctxtcoll).
+
+(* ── HKDF-SHA256 (kdf.rs:12): a PRF keyed by one component of its ikm.
+
+   kdf(k, x) stands for HKDF-SHA256(salt, pre ‖ k ‖ post, info) where the
+   constructor of x fixes the salt, the other ikm components (pre, post) and
+   the info. The assumption (Pprf): for a uniform 32-byte k, this is a PRF over
+   (salt, pre, post, info). The salt is the constant "salt" everywhere but in
+   the sign-in proof, so HKDF-Extract is HMAC-SHA256(key = constant, message =
+   ikm): the secret is in HMAC's MESSAGE. That is the dual-PRF (swap-PRF) use of
+   HMAC, not its usual one. README.md, "HKDF", says why this is the assumption
+   chosen and what it rests on.
+
+   The constructors. The component that is the key is written K:
+
+     lbl(l)                 ikm = K                    info = l          ratchet.rs:236-243
+     ikm2(mt, l)            ikm = K ‖ mt               info = l          ratchet.rs:206-221 (no one-time prekey)
+     ikm3(mt, ot, l)        ikm = K ‖ mt ‖ ot          info = l          ratchet.rs:206-221
+     ikm2m(id, l)           ikm = id ‖ K               info = l          the same two derivations,
+     ikm3m(id, ot, l)       ikm = id ‖ K ‖ ot          info = l            keyed by ss_mt
+     ikm3o(id, mt, l)       ikm = id ‖ mt ‖ K          info = l          the three-secret one, keyed by ss_ot
+     st(ss, l)              ikm = K ‖ ss               info = l          ratchet.rs:225-233, keyed by the root
+     st_r(root, l)          ikm = root ‖ K             info = l          the same derivation, keyed by ss
+     in_hs(n, c, p, t)      ikm = K     info = "hqchat/handshake/v2" ‖ n ‖ c ‖ p ‖ t      handshake.rs:122-136
+     in_signin(o, i, h)     ikm = K     salt = info prefix = "hqchat/v2/sign-in",
+                                        info = … ‖ len ‖ o ‖ i ‖ h                       auth_proof.rs:46-58
+
+   They are pairwise different as (salt, pre, post, info): the ikm lengths
+   differ (32, 64, 96 bytes), or the key's position does, or the info does (the
+   labels below are distinct strings, and none is a prefix-equal of the
+   handshake's 147-byte info), or the salt does.
+
+   RULE (soundness): ikm2 and ikm2m are two names for the same HKDF call; so
+   are ikm3, ikm3m and ikm3o; so are st and st_r. A game uses ONE name of each group, the one keyed by the
+   secret its proof rests on. A game that used both would let CryptoVerif treat
+   one value as two independent ones. sanity.cv is the only file that mentions
+   both, and it has no secrecy or authentication query. *)
+type label [fixed].
+const L_init_root: label.     (* "hqchat/v2/init/root"   ratchet.rs:218 *)
+const L_init_chain: label.    (* "hqchat/v2/init/chain"  ratchet.rs:219 *)
+const L_root: label.          (* "hqchat/v2/root"        ratchet.rs:230 *)
+const L_chain: label.         (* "hqchat/v2/chain"       ratchet.rs:231 *)
+const L_msg: label.           (* "hqchat/v2/msg"         ratchet.rs:237 *)
+const L_ck: label.            (* "hqchat/v2/ck"          ratchet.rs:242 *)
+
+type id [fixed].              (* SHA-256(identity public key), identity.rs *)
+type transcript [fixed].      (* handshake.rs:95 init_transcript *)
+type cthash [fixed].          (* SHA-256(ciphertext), auth_proof.rs:56 *)
+type nonce [large, fixed].    (* handshake.rs:80, 32 bytes *)
+type origin.                  (* auth_proof.rs:28 origin_of *)
+
+type kdfinput.
+fun lbl(label): kdfinput [data].
+fun ikm2(sec, label): kdfinput [data].
+fun ikm3(sec, sec, label): kdfinput [data].
+fun ikm2m(sec, label): kdfinput [data].
+fun ikm3m(sec, sec, label): kdfinput [data].
+fun ikm3o(sec, sec, label): kdfinput [data].
+fun st(sec, label): kdfinput [data].
+fun st_r(sec, label): kdfinput [data].
+fun in_hs(nonce, id, id, transcript): kdfinput [data].
+fun in_signin(origin, id, cthash): kdfinput [data].
+
+equation forall x1: label, y1: sec, y2: label; lbl(x1) <> ikm2(y1, y2).
+equation forall x1: label, y1: sec, y2: sec, y3: label; lbl(x1) <> ikm3(y1, y2, y3).
+equation forall x1: label, y1: sec, y2: label; lbl(x1) <> ikm2m(y1, y2).
+equation forall x1: label, y1: sec, y2: sec, y3: label; lbl(x1) <> ikm3m(y1, y2, y3).
+equation forall x1: label, y1: sec, y2: sec, y3: label; lbl(x1) <> ikm3o(y1, y2, y3).
+equation forall x1: label, y1: sec, y2: label; lbl(x1) <> st(y1, y2).
+equation forall x1: label, y1: sec, y2: label; lbl(x1) <> st_r(y1, y2).
+equation forall x1: label, y1: nonce, y2: id, y3: id, y4: transcript; lbl(x1) <> in_hs(y1, y2, y3, y4).
+equation forall x1: label, y1: origin, y2: id, y3: cthash; lbl(x1) <> in_signin(y1, y2, y3).
+equation forall x1: sec, x2: label, y1: sec, y2: sec, y3: label; ikm2(x1, x2) <> ikm3(y1, y2, y3).
+equation forall x1: sec, x2: label, y1: sec, y2: label; ikm2(x1, x2) <> ikm2m(y1, y2).
+equation forall x1: sec, x2: label, y1: sec, y2: sec, y3: label; ikm2(x1, x2) <> ikm3m(y1, y2, y3).
+equation forall x1: sec, x2: label, y1: sec, y2: sec, y3: label; ikm2(x1, x2) <> ikm3o(y1, y2, y3).
+equation forall x1: sec, x2: label, y1: sec, y2: label; ikm2(x1, x2) <> st(y1, y2).
+equation forall x1: sec, x2: label, y1: sec, y2: label; ikm2(x1, x2) <> st_r(y1, y2).
+equation forall x1: sec, x2: label, y1: nonce, y2: id, y3: id, y4: transcript; ikm2(x1, x2) <> in_hs(y1, y2, y3, y4).
+equation forall x1: sec, x2: label, y1: origin, y2: id, y3: cthash; ikm2(x1, x2) <> in_signin(y1, y2, y3).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: label; ikm3(x1, x2, x3) <> ikm2m(y1, y2).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: sec, y3: label; ikm3(x1, x2, x3) <> ikm3m(y1, y2, y3).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: sec, y3: label; ikm3(x1, x2, x3) <> ikm3o(y1, y2, y3).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: label; ikm3(x1, x2, x3) <> st(y1, y2).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: label; ikm3(x1, x2, x3) <> st_r(y1, y2).
+equation forall x1: sec, x2: sec, x3: label, y1: nonce, y2: id, y3: id, y4: transcript; ikm3(x1, x2, x3) <> in_hs(y1, y2, y3, y4).
+equation forall x1: sec, x2: sec, x3: label, y1: origin, y2: id, y3: cthash; ikm3(x1, x2, x3) <> in_signin(y1, y2, y3).
+equation forall x1: sec, x2: label, y1: sec, y2: sec, y3: label; ikm2m(x1, x2) <> ikm3m(y1, y2, y3).
+equation forall x1: sec, x2: label, y1: sec, y2: sec, y3: label; ikm2m(x1, x2) <> ikm3o(y1, y2, y3).
+equation forall x1: sec, x2: label, y1: sec, y2: label; ikm2m(x1, x2) <> st(y1, y2).
+equation forall x1: sec, x2: label, y1: sec, y2: label; ikm2m(x1, x2) <> st_r(y1, y2).
+equation forall x1: sec, x2: label, y1: nonce, y2: id, y3: id, y4: transcript; ikm2m(x1, x2) <> in_hs(y1, y2, y3, y4).
+equation forall x1: sec, x2: label, y1: origin, y2: id, y3: cthash; ikm2m(x1, x2) <> in_signin(y1, y2, y3).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: sec, y3: label; ikm3m(x1, x2, x3) <> ikm3o(y1, y2, y3).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: label; ikm3m(x1, x2, x3) <> st(y1, y2).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: label; ikm3m(x1, x2, x3) <> st_r(y1, y2).
+equation forall x1: sec, x2: sec, x3: label, y1: nonce, y2: id, y3: id, y4: transcript; ikm3m(x1, x2, x3) <> in_hs(y1, y2, y3, y4).
+equation forall x1: sec, x2: sec, x3: label, y1: origin, y2: id, y3: cthash; ikm3m(x1, x2, x3) <> in_signin(y1, y2, y3).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: label; ikm3o(x1, x2, x3) <> st(y1, y2).
+equation forall x1: sec, x2: sec, x3: label, y1: sec, y2: label; ikm3o(x1, x2, x3) <> st_r(y1, y2).
+equation forall x1: sec, x2: sec, x3: label, y1: nonce, y2: id, y3: id, y4: transcript; ikm3o(x1, x2, x3) <> in_hs(y1, y2, y3, y4).
+equation forall x1: sec, x2: sec, x3: label, y1: origin, y2: id, y3: cthash; ikm3o(x1, x2, x3) <> in_signin(y1, y2, y3).
+equation forall x1: sec, x2: label, y1: sec, y2: label; st(x1, x2) <> st_r(y1, y2).
+equation forall x1: sec, x2: label, y1: nonce, y2: id, y3: id, y4: transcript; st(x1, x2) <> in_hs(y1, y2, y3, y4).
+equation forall x1: sec, x2: label, y1: origin, y2: id, y3: cthash; st(x1, x2) <> in_signin(y1, y2, y3).
+equation forall x1: sec, x2: label, y1: nonce, y2: id, y3: id, y4: transcript; st_r(x1, x2) <> in_hs(y1, y2, y3, y4).
+equation forall x1: sec, x2: label, y1: origin, y2: id, y3: cthash; st_r(x1, x2) <> in_signin(y1, y2, y3).
+equation forall x1: nonce, x2: id, x3: id, x4: transcript, y1: origin, y2: id, y3: cthash; in_hs(x1, x2, x3, x4) <> in_signin(y1, y2, y3).
+
+proba Pprf.
+expand PRF(sec, kdfinput, sec, kdf, Pprf).
+
+(* ── AES-256-GCM with the frame header as AAD (aead.rs:17, 38): IND-CPA and
+   INT-CTXT. The IV is random (aead.rs:23-24), which is the macro's enc_seed.
+   Every message key seals one payload, so no bound depends on IV collisions. *)
+proba Penc.
+proba Pencctxt.
+expand AEAD(sec, bitstring, bitstring, bitstring, enc, dec, injbot, Z, Penc, Pencctxt).
+
+(* ── SHA-256: collision resistant. A keyed family, as collision resistance
+   needs in a proof against any adversary; the key is public from the start.
+
+   Hid   client id = SHA-256(public key)                       identity.rs
+   Htr   init transcript = SHA-256(label ‖ sender ‖ to ‖ lp(rk) ‖ lp(ctId) ‖ lp(ctMt)
+         ‖ lp(ctOt or empty) ‖ u32(otId or 0xffffffff))          handshake.rs:95-118
+   Hct   SHA-256(ciphertext) in the sign-in info: no property is assumed of it.
+
+   Two symbols for one function: an id and a transcript are never compared,
+   and their inputs differ (a bare key against a labelled, longer string). *)
+type hashkey [large, fixed].
+proba Phash.
+
+(* The init's optional one-time part: (ctOt, otId), or the empty ctOt with
+   otId 0xffffffff (handshake.rs:111-116). *)
+type otid [large, fixed].     (* u32 in the code; see README, "One-time prekey ids" *)
+type onetime.
+fun ot_some(kemct, otid): onetime [data].
+const ot_none: onetime.
+equation forall c: kemct, i: otid; ot_some(c, i) <> ot_none.
+
+expand CollisionResistant_hash_1(hashkey, pkey, id, Hid, Hid_oracle, Phash).
+expand CollisionResistant_hash_6(hashkey, id, id, pkey, kemct, kemct, onetime, transcript, Htr, Htr_oracle, Phash).
+fun Hct(kemct): cthash.
+
+(* ── Frames. The init frame's header is the AAD of its payload (envelope.rs):
+   sender, recipient, the sender's ratchet key and identity key, and the init
+   ciphertexts. A step's header: the new ratchet key, the KEM ciphertext, and
+   whatever else the sender put there (ids, cid, n, pn), which the games let
+   the adversary choose. *)
+fun init_hdr(id, id, pkey, pkey, kemct, kemct, onetime): bitstring [data].
+fun step_hdr(bitstring, pkey, kemct): bitstring [data].

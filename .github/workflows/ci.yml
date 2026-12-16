@@ -110,6 +110,51 @@ jobs:
       - name: Rust core
         run: nix develop --command scripts/check.sh core
 
+  # The Android core and the Kotlin builds (scripts/check.sh android) on every
+  # PR; on the heavy runs, also an emulator (KVM) for the device tests.
+  android:
+    if: github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'functional')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DEVICE_TESTS: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'functional') }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Enable KVM
+        if: env.DEVICE_TESTS == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = false
+      - uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        id: nix-cache
+        with:
+          primary-key: nix-android-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix') }}
+          restore-prefixes-first-match: nix-android-${{ runner.os }}-
+      - name: Dev shell
+        run: nix develop .#android --command true
+      - if: github.event_name != 'pull_request' && steps.nix-cache.outputs.hit-primary-key != 'true'
+        uses: nix-community/cache-nix-action/save@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-android-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix') }}
+          gc-max-store-size-linux: 8G
+      - name: Android core and Kotlin builds
+        run: nix develop .#android --command scripts/check.sh android
+      - name: Emulator
+        if: env.DEVICE_TESTS == 'true'
+        run: nix develop .#android --command scripts/android-emulator.sh
+      - name: Device tests
+        if: env.DEVICE_TESTS == 'true'
+        run: nix develop .#android --command scripts/check.sh android-device
+
   heavy:
     if: (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'functional')) && github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'functional')
     runs-on: ubuntu-latest

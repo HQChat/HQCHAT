@@ -47,7 +47,7 @@ public final class FileStore: Store, @unchecked Sendable {
     /// a power cut the blob could be the old one, and a rolled-back session
     /// re-derives message keys it already used and loses what follows.
     public func put(key: String, value: Data) throws {
-        guard let url = url(for: key) else { throw StoreError.Write(message: "bad key \(key)") }
+        guard let url = url(for: key) else { throw StoreError.Write(reason: "bad key \(key)") }
         try lock.withLock {
             let dir = url.deletingLastPathComponent()
             // Never a key: every key segment starts with a letter, digit, - or _.
@@ -63,7 +63,7 @@ public final class FileStore: Store, @unchecked Sendable {
                 for parent in created { try Self.flush(directory: parent.deletingLastPathComponent()) }
             } catch {
                 try? FileManager.default.removeItem(at: tmp)
-                throw StoreError.Write(message: error.localizedDescription)
+                throw StoreError.Write(reason: error.localizedDescription)
             }
         }
     }

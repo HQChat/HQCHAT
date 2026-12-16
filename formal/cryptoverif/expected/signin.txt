@@ -1,0 +1,1 @@
+RESULT Proved forall x: kemct, i: id, o: origin; inj-event(ServerAccept(o, i, x)) ==> inj-event(ClientProof(o, i, x)) up to probability NS / |sec| + NS * Pprf(time_4, NO + 1 + NC, max(maxlength(game 11: y), length(in_signin, length(origin_honest)), length(in_signin, maxlength(game 11: o_2)))) + Pkem(time_3, 1, NS, NO + NC) + Phash(time_2) + Phash(time_1)

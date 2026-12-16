@@ -1,0 +1,1 @@
+RESULT Could not prove forall x: kemct, i: id, o: origin; inj-event(ServerAccept(o, i, x)) ==> inj-event(ClientProof(o, i, x)).

@@ -12,7 +12,7 @@ locals {
   site_hosts   = concat([local.env.domain], local.env.siteDomains)
   origin_hosts = concat(local.site_hosts, compact([try(local.env.apiHost, "")]))
   record       = { for h in local.origin_hosts : h => h == local.env.cloudflare.zone ? "@" : trimsuffix(h, ".${local.env.cloudflare.zone}") }
-  worker_paths = ["/", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate", "/robots.txt", "/sitemap.xml", "/announcement", "/announcement.json", "/announcement/edit"]
+  worker_paths = ["/", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate", "/robots.txt", "/sitemap.xml", "/announcement", "/announcement.json", "/announcement/edit", "/android"]
 }
 
 resource "cloudflare_record" "origin" {

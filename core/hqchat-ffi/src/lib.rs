@@ -92,7 +92,7 @@ impl core::Store for StoreAdapter {
     fn put(&self, key: String, value: Vec<u8>) -> Result<(), core::StoreError> {
         self.0
             .put(key, value)
-            .map_err(|StoreError::Write { message }| core::StoreError::Write(message))
+            .map_err(|StoreError::Write { reason }| core::StoreError::Write(reason))
     }
     fn delete(&self, key: String) {
         self.0.delete(key)

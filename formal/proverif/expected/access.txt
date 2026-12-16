@@ -1,0 +1,8 @@
+RESULT not (event(BrokerAccept(x,k,n)) && event(HonestId(x))) is false.
+RESULT not event(AttackerSession(x)) is false.
+RESULT event(AttackerSession(x)) && event(HonestId(x)) ==> event(LeakSigning(x)) || event(LeakIdentity(x)) || event(EdgeSees(x)) || event(QBreak) is true.
+RESULT event(AttackerSession(x)) && event(HonestId(x)) ==> event(LeakSigning(x)) || event(LeakIdentity(x)) || event(QBreak) is false.
+RESULT event(AttackerSession(x)) && event(HonestId(x)) ==> event(LeakSigning(x)) || event(LeakIdentity(x)) || event(EdgeSees(x)) is false.
+RESULT event(BrokerAccept(x,k,n)) && event(HonestId(x)) ==> event(ClientConnect(x,k,n)) || event(LeakSigning(x)) || event(LeakIdentity(x)) || event(EdgeSees(x)) || event(QBreak) is true.
+RESULT event(Convo(cv,x,y)) && event(HonestId(x)) && event(HonestId(y)) && attacker(cv) ==> event(LeakIdentity(x)) || event(LeakIdentity(y)) || event(EdgeSees(x)) || event(EdgeSees(y)) is true.
+RESULT not (event(Convo(cv,x,y)) && event(HonestId(x)) && attacker(cv)) is false.
