@@ -146,7 +146,17 @@ jobs:
         with:
           primary-key: nix-android-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix') }}
           gc-max-store-size-linux: 8G
+      # Gradle's downloaded dependencies. Maven Central at times answers CI's
+      # runners "not found" for every artifact, which failed whole runs; with
+      # these restored, a run only downloads what a build file changed.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: gradle-cache
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-android-${{ runner.os }}-${{ hashFiles('core/kotlin/**/*.gradle.kts', 'core/kotlin/gradle/libs.versions.toml', 'apps/kotlin/**/*.gradle.kts', 'apps/kotlin/gradle/libs.versions.toml') }}
+          restore-keys: gradle-android-${{ runner.os }}-
       - name: Android core and Kotlin builds
+        id: builds
         run: nix develop .#android --command scripts/check.sh android
       - name: Emulator
         if: env.DEVICE_TESTS == 'true'
@@ -154,6 +164,13 @@ jobs:
       - name: Device tests
         if: env.DEVICE_TESTS == 'true'
         run: nix develop .#android --command scripts/check.sh android-device
+      # Saved once the builds have resolved everything, whatever the device
+      # tests did; never from a pull request, whose caches other runs cannot use.
+      - if: always() && steps.builds.outcome == 'success' && github.event_name != 'pull_request' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-android-${{ runner.os }}-${{ hashFiles('core/kotlin/**/*.gradle.kts', 'core/kotlin/gradle/libs.versions.toml', 'apps/kotlin/**/*.gradle.kts', 'apps/kotlin/gradle/libs.versions.toml') }}
 
   heavy:
     if: (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'functional')) && github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'functional')
