@@ -7,14 +7,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,9 +22,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import hqchat.app.Chat
 import kotlinx.coroutines.launch
 
@@ -47,22 +45,31 @@ fun VerifyScreen(
 
     Header("$name/verify", back = back)
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Compare this number with the one on $name's phone, in person or on a call you trust. If they match, no one is in the middle.")
+        Text(
+            "Compare this number with the one on $name's phone, in person or on a call you trust. If they match, no one is in the middle.",
+            style = ui(14.sp, color = HQColor.textOnCard),
+        )
         if (number == null) {
-            Text("No key from $name yet: they need to finish setting up.", color = MaterialTheme.colorScheme.outline)
+            Text("No key from $name yet: they need to finish setting up.", style = mono(12.sp, color = HQColor.textMuted))
             return@Column
         }
-        Text(number, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center)
+        FieldLabel("safety number", tint = HQColor.purpleLight)
+        Text(
+            number,
+            Modifier.card(HQColor.purpleLight, 18.dp),
+            style = mono(20.sp, FontWeight.SemiBold, HQColor.textPrimary).copy(letterSpacing = 1.sp, lineHeight = 30.sp),
+            textAlign = TextAlign.Center,
+        )
         val verified = contact?.verified == true
-        if (verified) Text("✓ verified", color = MaterialTheme.colorScheme.primary)
+        if (verified) Text("✓ verified", style = mono(13.sp, FontWeight.Bold, HQColor.green))
         ErrorText(error)
         val toggle = {
             scope.launch { error = runCatching { chat.setVerified(peer, !verified) }.exceptionOrNull()?.message }
         }
         if (verified) {
-            OutlinedButton(onClick = { toggle() }) { Text("mark as not verified") }
+            OutlineButton("mark as not verified", { toggle() })
         } else {
-            Button(onClick = { toggle() }) { Text("mark as verified") }
+            PrimaryButton("mark as verified", { toggle() })
         }
     }
 }
@@ -83,7 +90,8 @@ fun ReportDialog(
     var block by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (uploadsText) "Report this message" else "Report $name") },
+        containerColor = HQColor.menu,
+        title = { Text(if (uploadsText) "Report this message" else "Report $name", style = ui(18.sp, FontWeight.SemiBold, HQColor.textPrimary)) },
         text = {
             Column {
                 if (uploadsText) {
@@ -96,7 +104,7 @@ fun ReportDialog(
                 }
                 for (c in CATEGORIES) {
                     Row(Modifier.fillMaxWidth().selectable(selected = c == category, onClick = { category = c }), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = c == category, onClick = null)
+                        RadioButton(selected = c == category, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = HQColor.green))
                         Text(c, Modifier.padding(start = 8.dp))
                     }
                 }
@@ -108,8 +116,10 @@ fun ReportDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { category?.let { onSend(it, note.trim().ifEmpty { null }, block) } }, enabled = category != null) { Text("send report") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlineButton("cancel", onDismiss, Modifier.weight(1f))
+                OutlineButton("send report", { category?.let { onSend(it, note.trim().ifEmpty { null }, block) } }, Modifier.weight(1f), danger = true, enabled = category != null)
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("cancel") } },
     )
 }
