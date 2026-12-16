@@ -1,11 +1,13 @@
 package hqchat.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,21 +15,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Badge
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,30 +34,25 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import hqchat.app.AppError
 import hqchat.app.Chat
 import hqchat.app.Contact
-import hqchat.core.ConnState
+import hqchat.app.Presentation
 import hqchat.core.Delivery
 import hqchat.core.Message
 import kotlinx.coroutines.launch
-
-@Composable
-fun ConnectionLine(state: ConnState) {
-    val text =
-        when (state) {
-            ConnState.CONNECTED -> return
-            ConnState.OFFLINE -> "offline"
-            ConnState.CONNECTING -> "connecting…"
-            ConnState.AUTHENTICATING -> "signing in…"
-        }
-    Text(text, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
-}
 
 @Composable
 fun ChatListScreen(
@@ -72,55 +63,84 @@ fun ChatListScreen(
     val state by chat.state.collectAsState()
     val friends =
         state.contacts.filter { it.kind == Contact.Kind.FRIEND }.sortedByDescending { it.lastMessage?.at ?: Long.MIN_VALUE }
-    Header("chats")
-    ConnectionLine(state.connection)
     if (friends.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("No conversations yet.", style = MaterialTheme.typography.bodyLarge)
-            TextButton(onClick = addContact) { Text("add a contact") }
-        }
+        EmptyState("no conversations yet", "add someone in contacts to start messaging securely", "add a contact", addContact)
         return
     }
-    LazyColumn {
+    val now = System.currentTimeMillis()
+    LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
         items(friends, key = { it.id }) { c ->
-            ContactRow(c, onClick = { open(c.id) }) {
+            ContactRow(
+                c,
+                onClick = { open(c.id) },
+                stamp = c.lastMessage?.let { Presentation.stamp(it.at, now) },
+            ) {
                 val preview =
                     when {
                         c.blocked -> "blocked"
-                        c.vanished -> "this account is gone"
+                        c.vanished -> "identity gone"
                         !state.unlocked -> "locked"
-                        else -> c.lastMessage?.text ?: "no messages yet"
+                        else -> c.lastMessage?.let(Presentation::preview) ?: "no messages yet"
                     }
-                Text(preview, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    preview,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = ui(13.sp, color = if (c.unread > 0u) HQColor.textSecond else HQColor.textMuted),
+                )
             }
-            HorizontalDivider()
         }
     }
 }
 
+/** A person in a list (ContactRows.swift): avatar, name, a line under it, and the row's actions. */
 @Composable
 fun ContactRow(
     c: Contact,
     onClick: (() -> Unit)?,
+    stamp: String? = null,
     trailing: @Composable () -> Unit = {},
-    detail: @Composable () -> Unit = {},
+    detail: @Composable () -> Unit = { ContactLine(c) },
 ) {
     Row(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(16.dp, 12.dp),
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(10.dp).background(if (c.online) Color(0xFF2EB67D) else Color.Transparent, CircleShape))
-        Spacer(Modifier.size(10.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(c.username, style = MaterialTheme.typography.titleMedium)
-                if (c.verified) Text("  ✓", color = MaterialTheme.colorScheme.primary)
+        Avatar(c.username, 44.dp, online = c.online)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(c.username, Modifier.weight(1f, fill = false), style = ui(16.sp, FontWeight.SemiBold, HQColor.textPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (c.verified) Text("✓", style = mono(12.sp, FontWeight.Bold, HQColor.green))
+                Spacer(Modifier.weight(1f))
+                if (stamp != null) Text(stamp, style = mono(10.5.sp, color = HQColor.textDim))
             }
             detail()
         }
-        if (c.unread > 0u) Badge { Text(c.unread.toString()) }
+        if (c.unread > 0u) {
+            Text(
+                c.unread.toString(),
+                Modifier.background(HQColor.greenBright).padding(horizontal = 6.dp, vertical = 3.dp),
+                style = mono(11.sp, FontWeight.Bold, HQColor.onGreen),
+            )
+        }
         trailing()
     }
+}
+
+/** Where a contact stands, in the row's monospace status line. */
+@Composable
+fun ContactLine(c: Contact) {
+    val line = Presentation.contactLine(c)
+    val color =
+        when {
+            c.kind == Contact.Kind.INVITE_SENT || c.vanished -> HQColor.warning
+            c.kind == Contact.Kind.INVITE_RECEIVED -> HQColor.purpleLight
+            c.blocked -> HQColor.dangerLight
+            c.online -> HQColor.green
+            else -> HQColor.textMuted
+        }
+    Text(line, style = mono(11.5.sp, color = color), maxLines = 1)
 }
 
 @Composable
@@ -147,7 +167,20 @@ fun ConversationScreen(
         chat.markRead(peer)
     }
 
-    Header(name, back = back) {
+    Row(
+        Modifier.fillMaxWidth().background(HQColor.screen.copy(alpha = 0.5f)).padding(horizontal = 6.dp, vertical = 6.dp).testTag("prompt:$name"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        BackControl(back)
+        Avatar(name, 38.dp, online = contact?.online)
+        Column(Modifier.weight(1f).padding(start = 3.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, style = ui(16.sp, FontWeight.SemiBold, HQColor.textPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (contact != null) ContactLine(contact)
+                if (contact?.verified == true) Text("· verified", style = mono(11.5.sp, color = HQColor.green))
+            }
+        }
         Glyph("✓", "verify", verify)
         Box {
             Glyph("⋯", "more", { menu = true })
@@ -170,14 +203,19 @@ fun ConversationScreen(
             }
         }
     }
-    ConnectionLine(state.connection)
+    Rule(color = HQColor.hairline)
 
     if (!state.unlocked) {
-        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Unlock to read your messages.", style = MaterialTheme.typography.bodyLarge)
-            if (state.unlockDeclined) Text("You declined the unlock.", color = MaterialTheme.colorScheme.outline)
-            state.unlockFailed?.let { Text(it, Modifier.padding(top = 8.dp).testTag("unlock-failed"), color = MaterialTheme.colorScheme.error) }
-            Button(onClick = { scope.launch { chat.unlock() } }, Modifier.padding(top = 12.dp)) { Text("unlock") }
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(Icons.lock, contentDescription = null, Modifier.size(30.dp), tint = HQColor.textDim)
+            Text("unlock to read your messages", style = ui(15.sp, FontWeight.SemiBold, HQColor.textPrimary))
+            if (state.unlockDeclined) Text("you declined the unlock", style = mono(11.5.sp, color = HQColor.textMuted))
+            state.unlockFailed?.let { Text(it, Modifier.testTag("unlock-failed"), style = mono(11.5.sp, color = HQColor.dangerLight)) }
+            PrimaryButton("unlock", { scope.launch { chat.unlock() } }, Modifier.padding(top = 4.dp).width(240.dp))
         }
         return
     }
@@ -193,11 +231,18 @@ fun ConversationScreen(
         ErrorText(error)
         when {
             contact?.blocked == true ->
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("blocked", Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { scope.launch { runCatching { chat.unblock(peer) }.onFailure { error = it.message } } }) { Text("unblock") }
+                Row(Modifier.padding(12.dp).card(HQColor.warning).testTag("blocked-bar"), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("blocked", style = mono(12.sp, FontWeight.Bold, HQColor.warning))
+                        Text("nothing can be sent to @$name, and they can't add you again.", style = ui(12.5.sp, color = HQColor.textMuted))
+                    }
+                    InlineAction("unblock", { scope.launch { runCatching { chat.unblock(peer) }.onFailure { error = it.message } } }, tint = HQColor.warning)
                 }
-            contact?.vanished == true -> Text("This account is gone.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.outline)
+            contact?.vanished == true ->
+                Column(Modifier.padding(12.dp).card(HQColor.warning)) {
+                    Text("you can't reply to this identity", style = mono(12.sp, FontWeight.Bold, HQColor.warning))
+                    Text("@$name signs in with a different key now, which makes them a separate contact.", style = ui(12.5.sp, color = HQColor.textMuted))
+                }
             else ->
                 Composer { text ->
                     val failure = runCatching { chat.send(text, peer) }.exceptionOrNull()
@@ -239,34 +284,36 @@ private fun Bubble(
     /** Theirs only: a long press reports it. */
     report: (() -> Unit)?,
 ) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = if (m.outgoing) Arrangement.End else Arrangement.Start) {
-        Column(horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
+    val time = remember(m.at) { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(m.at)) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (m.outgoing) Arrangement.End else Arrangement.Start) {
+        Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 m.text,
                 Modifier
-                    .widthIn(max = 300.dp)
                     .then(if (report != null) Modifier.pointerInput(m.msgId) { detectTapGestures(onLongPress = { report() }) } else Modifier)
-                    .background(
-                        if (m.outgoing) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        RoundedCornerShape(14.dp),
-                    ).padding(12.dp, 8.dp),
+                    .background(if (m.outgoing) HQColor.green.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.035f))
+                    .border(1.dp, if (m.outgoing) HQColor.green.copy(alpha = 0.22f) else HQColor.hairline)
+                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                style = ui(14.5.sp, color = if (m.outgoing) HQColor.inkOnGreenBubble else HQColor.inkOnGreyBubble),
             )
-            val status =
+            val (status, color) =
                 when (m.delivery) {
-                    null -> null
-                    Delivery.SENDING -> "sending"
-                    Delivery.QUEUED -> "queued"
-                    Delivery.SENT -> "sent"
-                    Delivery.DELIVERED -> "delivered"
-                    Delivery.FAILED -> "not sent · tap to retry"
+                    null -> null to HQColor.textDim
+                    Delivery.SENDING -> "sending" to HQColor.textDim
+                    Delivery.QUEUED -> "queued" to HQColor.warning
+                    Delivery.SENT -> "sent" to HQColor.textSecond
+                    Delivery.DELIVERED -> "delivered" to HQColor.green
+                    Delivery.FAILED -> "not sent · tap to retry" to HQColor.danger
                 }
-            if (status != null) {
-                Text(
-                    status,
-                    Modifier.then(if (m.delivery == Delivery.FAILED) Modifier.clickable(onClick = retry) else Modifier).padding(horizontal = 4.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (m.delivery == Delivery.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(time.lowercase(), style = mono(10.sp, color = HQColor.textDim))
+                if (status != null) {
+                    Text(
+                        status,
+                        if (m.delivery == Delivery.FAILED) Modifier.clickable(onClick = retry) else Modifier,
+                        style = mono(10.sp, FontWeight.Medium, color),
+                    )
+                }
             }
         }
     }
@@ -277,18 +324,30 @@ private fun Bubble(
 private fun Composer(send: suspend (String) -> Boolean) {
     var text by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
+    val go = {
+        val out = text.trim()
+        text = ""
+        scope.launch { if (!send(out) && text.isEmpty()) text = out }
+    }
+    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LineField(
             value = text,
             onValueChange = { text = it },
+            placeholder = "type a message…",
             modifier = Modifier.weight(1f).testTag("composer"),
-            placeholder = { Text("type a message…") },
+            singleLine = false,
             maxLines = 5,
+            caret = ">",
         )
-        Glyph("↑", "send", enabled = text.isNotBlank(), onClick = {
-            val out = text.trim()
-            text = ""
-            scope.launch { if (!send(out) && text.isEmpty()) text = out }
-        })
+        val enabled = text.isNotBlank()
+        Box(
+            Modifier
+                .size(48.dp)
+                .alpha(if (enabled) 1f else 0.45f)
+                .background(Brush.linearGradient(listOf(HQColor.greenBright, HQColor.greenDeep)))
+                .clickable(enabled = enabled, role = Role.Button) { go() }
+                .semantics { contentDescription = "send" },
+            contentAlignment = Alignment.Center,
+        ) { Text("↑", style = ui(20.sp, FontWeight.Bold, HQColor.onGreen)) }
     }
 }
