@@ -8,13 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import hqchat.app.Chat
 import hqchat.app.Contact
 import hqchat.app.UsernameRule
@@ -46,40 +41,33 @@ fun ContactsScreen(
     val sent = state.contacts.filter { it.kind == Contact.Kind.INVITE_SENT }
     val friends = state.contacts.filter { it.kind == Contact.Kind.FRIEND }
 
-    Header("contacts") { Button(onClick = add, Modifier.padding(end = 8.dp)) { Text("add contact") } }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        OutlineButton("add contact", add)
+    }
     ErrorText(error)
     LazyColumn {
         if (received.isNotEmpty()) {
-            item { SectionTitle("requests") }
+            item { SectionTitle("requests", HQColor.purpleLight) }
             items(received, key = { "r:" + it.id }) { c ->
                 ContactRow(c, onClick = null, trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { act { chat.cancel(c) } }, Modifier.testTag("decline:${c.username}")) { Text("decline") }
-                        Button(onClick = { act { chat.accept(c.id) } }, Modifier.testTag("accept:${c.username}")) { Text("accept") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        InlineAction("decline", { act { chat.cancel(c) } }, Modifier.testTag("decline:${c.username}"), tint = HQColor.textMuted)
+                        InlineAction("accept", { act { chat.accept(c.id) } }, Modifier.testTag("accept:${c.username}"))
                     }
                 })
             }
         }
         if (sent.isNotEmpty()) {
-            item { SectionTitle("sent") }
+            item { SectionTitle("sent", HQColor.warning) }
             items(sent, key = { "s:" + it.id }) { c ->
                 ContactRow(c, onClick = null, trailing = {
-                    TextButton(onClick = { act { chat.cancel(c) } }, Modifier.testTag("cancel:${c.username}")) { Text("withdraw") }
-                }) { Text("waiting for them to accept", color = MaterialTheme.colorScheme.outline) }
+                    InlineAction("withdraw", { act { chat.cancel(c) } }, Modifier.testTag("cancel:${c.username}"), tint = HQColor.textMuted)
+                })
             }
         }
-        item { SectionTitle("friends") }
-        if (friends.isEmpty()) item { Text("No friends yet: send a request.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.outline) }
-        items(friends, key = { "f:" + it.id }) { c ->
-            ContactRow(c, onClick = { open(c.id) }) {
-                when {
-                    c.blocked -> Text("blocked", color = MaterialTheme.colorScheme.error)
-                    c.vanished -> Text("this account is gone", color = MaterialTheme.colorScheme.outline)
-                    !c.hasKey -> Text("setting up…", color = MaterialTheme.colorScheme.outline)
-                }
-            }
-            HorizontalDivider()
-        }
+        item { SectionTitle("friends", HQColor.green) }
+        if (friends.isEmpty()) item { Text("no friends yet: send a request.", Modifier.padding(16.dp), style = ui(13.sp, color = HQColor.textMuted)) }
+        items(friends, key = { "f:" + it.id }) { c -> ContactRow(c, onClick = { open(c.id) }) }
     }
 }
 
@@ -104,13 +92,14 @@ fun AddContactScreen(
     }
 
     Header("contacts/add", back = back)
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Send a request to their username. You can talk once they accept.")
-        UsernameField(name, { name = it; error = null }, reason)
-        ErrorText(error)
-        OutlinedButton(onClick = { send() }, enabled = !busy && UsernameRule.isValid(name), modifier = Modifier.fillMaxWidth()) {
-            Text(if (busy) "sending…" else "send request")
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("send a request to their username. you can talk once they accept.", style = ui(14.sp, color = HQColor.textOnCard))
+        Column {
+            FieldLabel("username", Modifier.padding(bottom = 9.dp))
+            UsernameField(name, { name = it; error = null }, reason)
         }
+        ErrorText(error)
+        PrimaryButton(if (busy) "sending…" else "send request", { send() }, enabled = !busy && UsernameRule.isValid(name))
     }
 }
 
@@ -121,15 +110,16 @@ fun UsernameField(
     onChange: (String) -> Unit,
     reason: String?,
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { onChange(UsernameRule.sanitized(it)) },
-        modifier = Modifier.fillMaxWidth().testTag("username"),
-        label = { Text("username") },
-        prefix = { Text("@") },
-        singleLine = true,
-        isError = reason != null,
-        supportingText = { Text(reason ?: UsernameRule.HINT) },
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LineField(
+            value = value,
+            onValueChange = { onChange(UsernameRule.sanitized(it)) },
+            placeholder = "handle",
+            modifier = Modifier.testTag("username"),
+            prefix = "@",
+            monospaced = true,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+        )
+        Text(reason ?: UsernameRule.HINT, style = mono(11.sp, color = if (reason != null) HQColor.dangerLight else HQColor.textMuted))
+    }
 }

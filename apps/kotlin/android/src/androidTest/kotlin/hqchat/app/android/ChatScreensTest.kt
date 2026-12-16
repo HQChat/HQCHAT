@@ -125,7 +125,7 @@ class ChatScreensTest {
     fun contactsSeparateRequestsFromFriendsAndAcceptInline() {
         val chat = launch()
         tab("contacts")
-        rule.onNodeWithText("requests").assertIsDisplayed()
+        rule.onNodeWithText("REQUESTS").assertIsDisplayed()
         rule.onNodeWithText("jordan").assertIsDisplayed()
         rule.onNodeWithText("riley").assertIsDisplayed()
         rule.onNodeWithTag("accept:jordan").performClick()
@@ -180,7 +180,8 @@ class ChatScreensTest {
         rule.waitUntil { chat.reports.isNotEmpty() }
         assertEquals(DemoChat.Report(DemoChat.SARAH, "spam", null, true), chat.reports.single())
         assertTrue(chat.state.value.contacts.first { it.id == DemoChat.SARAH }.blocked)
-        rule.onNodeWithText("blocked").assertIsDisplayed()
+        rule.onNodeWithTag("blocked-bar").assertIsDisplayed()
+        rule.onNodeWithText("unblock").assertIsDisplayed()
     }
 
     @Test
