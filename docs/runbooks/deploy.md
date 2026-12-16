@@ -97,9 +97,14 @@ rebuilds nothing that is in the cache, and signs a new pointer.
    reviewer, and deployment branches limited to `main` and `app-store/*`
    tags. The workflows refuse other refs themselves, but without the
    protection a workflow on any branch could read the secrets.
-6. Optionally list the admin addresses in `adminSshSources`, so the
-   firewall closes the app host's SSH to everyone else
-   ([environments](../../infra/environments/README.md)).
+6. Optionally set the admin addresses as the `ADMIN_SSH_SOURCES` secret
+   (comma-separated CIDRs, e.g. `203.0.113.7/32,2001:db8:1:2::/64`), so the
+   firewall closes SSH to everyone else
+   ([environments](../../infra/environments/README.md)). Change it with
+   `gh secret set ADMIN_SSH_SOURCES --env <name>` and run Deploy; until then,
+   a change made in the DigitalOcean console is undone by the next apply. Locked
+   out (new home address): edit the firewall in the DigitalOcean console, then
+   update the secret.
 7. Run Deploy.
 
 The hqn/1 gateway keys (`NOISE_KEYS`) are what a build may pin
