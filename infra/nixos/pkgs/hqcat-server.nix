@@ -13,6 +13,7 @@ callPackage ./hqcat-workspace.nix {
     reports = "scripts/reports.ts";
     check-push = "scripts/check-push.ts";
     usage = "scripts/usage.ts";
+    admin = "src/admin/main.ts";
   };
   description = "HQChat server, sim node and hqn/1 gateway";
 }
