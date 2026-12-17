@@ -126,8 +126,11 @@ function request(
 
 const get = (path: string) => request("GET", path);
 
-/** The text a person sees: the page without its tags (links and forms carry ids in their URLs). */
-const visible = (body: string) => body.replace(/<[^>]*>/g, "");
+/**
+ * Whether `s` appears in the text a person sees, i.e. inside a text node, not
+ * in a tag's attributes (links and forms carry ids in their URLs). `s` is hex.
+ */
+const shown = (body: string, s: string) => new RegExp(`>[^<]*${s}`).test(body);
 
 /** A form post as the dashboard's own page sends it. */
 function post(path: string, form: Record<string, string> = {}): Promise<Reply> {
@@ -188,7 +191,7 @@ test("the users page lists usernames and finds one by the start of its name, cas
   const b = await account("other");
   const all = await get("/users");
   assert.match(all.body, new RegExp(`@${a.username}`));
-  assert.doesNotMatch(visible(all.body), new RegExp(a.id), "the full id is not shown in the list");
+  assert.equal(shown(all.body, a.id), false, "the full id is not shown in the list");
 
   const found = await get(`/users?q=${encodeURIComponent(`@${a.username?.slice(0, 7).toLowerCase()}`)}`);
   assert.match(found.body, new RegExp(`@${a.username}`));
@@ -328,7 +331,7 @@ test("a user's page lists the reports against them", async () => {
   await report(reporter.id, reported.id, { note: "first" });
   const r = await get(`/users/${reported.id}`);
   assert.equal(r.status, 200);
-  assert.match(visible(r.body), new RegExp(reported.id), "the full id is on the account's own page");
+  assert.equal(shown(r.body, reported.id), true, "the full id is on the account's own page");
   assert.match(r.body, /first/);
   assert.equal((await get(`/users/${"0".repeat(64)}`)).status, 404);
 });
