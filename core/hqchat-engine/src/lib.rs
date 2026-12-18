@@ -21,6 +21,11 @@ mod import;
 mod net;
 mod persist;
 mod ports;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "identity creation uses it from the v3 switch on")
+)]
+mod schedule;
 pub mod software;
 mod types;
 
