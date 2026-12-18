@@ -57,6 +57,10 @@ const MAX_PENDING_INITS: usize = 64;
 /// or refused challenge), they go again: after a minute, then doubling.
 const UNANSWERED_RESEND_MS: i64 = 60_000;
 const UNANSWERED_RESEND_MAX: u32 = 6;
+/// Messages remembered per friend as carriers of our unconfirmed step: a
+/// receipt for one retires the step. Past it the oldest are forgotten, which
+/// only leaves the retiring to the friend's next step.
+const MAX_STEP_CARRIERS: usize = 64;
 
 /// An outgoing message the broker has not acknowledged yet.
 #[derive(Debug, Clone)]
@@ -94,6 +98,15 @@ pub(crate) struct Convo {
     /// Friends our init has not been answered by: when to send it again, and
     /// how many times it went.
     pub(crate) unanswered: HashMap<PeerId, (i64, u32)>,
+    /// Per friend, our unconfirmed step's chain and the messages sealed on it
+    /// (in memory: after a restart the friend's own step retires it).
+    step_carriers: HashMap<PeerId, ([u8; 16], Vec<String>)>,
+}
+
+impl Convo {
+    pub(crate) fn forget_step_carriers(&mut self, peer: &PeerId) {
+        self.step_carriers.remove(peer);
+    }
 }
 
 /// A random UUID v4, as the other clients make message ids. Fails rather
@@ -361,6 +374,9 @@ impl Core {
         let payload = aead::seal_payload(&plain, &sealed.key.0, &aad, &mut OsEntropy)?;
         let bytes = envelope::encode(&Frame { header, payload })?;
         self.save_session(peer)?;
+        if kind == Kind::Msg && init.is_none() && sealed.header.rk.is_some() {
+            self.note_step_carrier(peer, sealed.header.cid, msg_id);
+        }
         if init.is_some() {
             self.convo
                 .unanswered
@@ -1037,6 +1053,7 @@ impl Core {
             return self.storage_failed("a session", &e);
         }
         if frame.header.kind == Kind::Receipt {
+            self.confirm_step_by_receipt(sender, &frame.header.msg_id);
             self.set_status(sender, &frame.header.msg_id, Delivery::Delivered);
         } else {
             if let Some(record) = kept {
@@ -1089,6 +1106,43 @@ impl Core {
         self.emit(Effect::Notify {
             peer: Some(sender.to_string()),
         });
+    }
+
+    /// Remembers `msg_id` as sealed on our unconfirmed step's chain `cid`.
+    fn note_step_carrier(&mut self, peer: &PeerId, cid: [u8; 16], msg_id: &str) {
+        let entry = self
+            .convo
+            .step_carriers
+            .entry(peer.clone())
+            .or_insert_with(|| (cid, Vec::new()));
+        if entry.0 != cid {
+            *entry = (cid, Vec::new());
+        }
+        if entry.1.len() >= MAX_STEP_CARRIERS {
+            entry.1.remove(0);
+        }
+        entry.1.push(msg_id.to_owned());
+    }
+
+    /// A receipt for a message sealed on our unconfirmed step's chain shows
+    /// the friend entered it: the step stops riding on our frames.
+    fn confirm_step_by_receipt(&mut self, peer: &PeerId, msg_id: &str) {
+        let Some((cid, carriers)) = self.convo.step_carriers.get(peer) else {
+            return;
+        };
+        if !carriers.iter().any(|m| m == msg_id) {
+            return;
+        }
+        let cid = *cid;
+        self.convo.step_carriers.remove(peer);
+        let confirmed = match self.session(peer) {
+            Ok(Some(session)) => ratchet::confirm_step(session, &cid),
+            _ => false,
+        };
+        if confirmed && let Err(e) = self.save_session(peer) {
+            self.drop_cached_session(peer);
+            self.storage_failed("a session", &e);
+        }
     }
 
     /// A receipt never opens a session and is sent only inside an answered one.

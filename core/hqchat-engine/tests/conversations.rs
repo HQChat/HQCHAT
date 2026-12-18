@@ -327,3 +327,81 @@ fn the_server_sees_a_size_class_not_a_length() {
     assert_eq!(sizes[0], sizes[1], "2 and 200 characters look the same");
     assert_eq!(texts(&b, &a).last().unwrap().len(), 200);
 }
+
+/// Takes `c` offline as a closed app does.
+fn go_offline(server: &std::rc::Rc<std::cell::RefCell<FakeServer>>, c: &mut Client) {
+    let conn = c
+        .seen
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Effect::Open { conn, .. } => Some(*conn),
+            _ => None,
+        })
+        .unwrap();
+    server.borrow_mut().mqtt_closed(&c.profile, conn);
+    let e = c.engine.on_closed(
+        conn,
+        hqchat_engine::CloseReason::Failed("offline".into()),
+        c.now,
+    );
+    c.pump(e);
+}
+
+#[test]
+fn a_step_the_broker_loses_while_the_peer_is_away_costs_only_that_message() {
+    let (server, mut a, mut b) = pair();
+    for (i, text) in ["one", "two", "three", "four"].iter().enumerate() {
+        if i % 2 == 0 {
+            send(&mut a, &b, text);
+        } else {
+            send(&mut b, &a, text);
+        }
+        settle(&mut [&mut a, &mut b]);
+    }
+    // a closes the app; hours pass; b writes, which steps b's ratchet.
+    go_offline(&server, &mut a);
+    settle(&mut [&mut a, &mut b]);
+    let later = NOW + 4 * 3_600_000;
+    server.borrow_mut().skew_sec = 4 * 3_600;
+    b.tick(later);
+    settle(&mut [&mut a, &mut b]);
+    // The jump outlived b's link too: let it reconnect.
+    b.tick(later + 2_000);
+    settle(&mut [&mut a, &mut b]);
+    let lost = send(&mut b, &a, "lost with the queue");
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(status(&b, &a, &lost), Some(Delivery::Queued));
+    // The broker drops a's session and its queue (expiry, or a restart).
+    let a_id = a.id().to_owned();
+    server.borrow_mut().expire_session(&a_id);
+    // a comes back; both write.
+    a.tick(later + 60_000);
+    b.tick(later + 60_000);
+    settle(&mut [&mut a, &mut b]);
+    a.tick(later + 62_000);
+    settle(&mut [&mut a, &mut b]);
+    assert!(
+        a.seen
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Effect::Connection(c) => Some(*c == hqchat_engine::ConnState::Connected),
+                _ => None,
+            })
+            .unwrap_or(false),
+        "a is back online"
+    );
+    let after = send(&mut b, &a, "after the gap");
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&a, &b), ["two", "four", "after the gap"]);
+    assert_eq!(status(&b, &a, &after), Some(Delivery::Delivered));
+    send(&mut a, &b, "reply");
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&b, &a), ["one", "three", "reply"]);
+    for i in 0..3 {
+        send(&mut b, &a, &format!("more {i}"));
+        settle(&mut [&mut a, &mut b]);
+    }
+    assert_eq!(texts(&a, &b).last().map(String::as_str), Some("more 2"));
+}

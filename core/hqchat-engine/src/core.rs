@@ -469,8 +469,7 @@ impl Core {
         let slot = self.session_slot(peer)?;
         let u = self.unlocked_mut()?;
         if !u.sessions.contains_key(peer)
-            && let Some(stored) =
-                persist::get_data::<StoredSession>(store.as_ref(), &u.data_key, &slot)?
+            && let Some(stored) = persist::get_session(store.as_ref(), &u.data_key, &slot)?
         {
             u.sessions.insert(peer.clone(), stored.to_session()?);
         }
@@ -519,6 +518,7 @@ impl Core {
     pub fn forget_session(&mut self, peer: &PeerId) {
         self.convo.proven.retain(|_, p| p != peer);
         self.convo.unanswered.remove(peer);
+        self.convo.forget_step_carriers(peer);
         if let Ok(slot) = self.session_slot(peer) {
             self.store.delete(slot);
         }
