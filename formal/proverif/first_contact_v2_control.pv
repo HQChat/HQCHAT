@@ -1,0 +1,81 @@
+(* Control for Q8 (first_contact.pv): the v2 bundle, which v3 replaces.
+
+   In v2 the initiator takes whatever medium-term prekey the server hands it:
+   nothing ties that key to the peer's id. So the server can serve a key of its
+   own, withhold the one-time prekey, and wait. Once the responder's identity
+   key leaks, it holds both remaining secrets of ikm = ssId ‖ ssMt and reads the
+   first message, though the responder's own medium-term key was deleted and
+   never leaked.
+
+   Q8 must come out false here and true in first_contact.pv: this is the attack
+   the hash-committed schedule closes. If it ever comes out true, the query no
+   longer looks at what it claims to, and Q8's true in the v3 model proves
+   nothing.
+
+   Sources (v2): core/hqchat-protocol/src/ratchet.rs start_as_initiator and
+   start_as_responder before protocol v3. The handshake is left out: it
+   authenticates the initiator, not the bundle.
+
+   Compromise: in phase 1 every honest identity key leaks. The medium-term key
+   does not: the code deletes it on rotation. One-time keys never leak.
+
+   Expected results: expected/first_contact_v2_control.txt. *)
+
+const verified: bitstring.
+
+table honest_pk(bitstring).
+
+event HonestAgent(bitstring).
+event SentFirst(bitstring, bitstring, bitstring, bitstring).   (* a, b, one-time pk or no_ot, m *)
+event RespAccept(bitstring, bitstring, bitstring).             (* b, a, m *)
+
+(* Sanity: must be REACHABLE (reported false), or Q8 is vacuous. *)
+query a: bitstring, b: bitstring, m: bitstring;
+  event(RespAccept(b, a, m)) && event(HonestAgent(a)).
+
+(* Q8 on the v2 bundle. EXPECTED ATTACK: a medium-term key chosen by the
+   server, then the responder's identity key leaks. *)
+query a: bitstring, b: bitstring, o: bitstring, m: bitstring;
+  event(SentFirst(a, b, o, m)) && attacker(m) ==> false.
+
+letfun ot_ct(pk_ot: bitstring, m_ot: bitstring, s_ot: bitstring) =
+  if pk_ot = no_ot then no_ot else kemct(pk_ot, m_ot, s_ot).
+letfun init_ikm(ss_id: bitstring, ss_mt: bitstring, pk_ot: bitstring, m_ot: bitstring, s_ot: bitstring) =
+  if pk_ot = no_ot then (ss_id, ss_mt) else (ss_id, ss_mt, kemK(pk_ot, m_ot, s_ot)).
+
+(* The initiator, on a verified identity key and whatever bundle the server
+   serves. *)
+let Initiator(sk_a: bitstring, pk_b: bitstring) =
+  let id_a = H(pk(sk_a)) in
+  let id_b = H(pk_b) in
+  in(c, (pk_mt: bitstring, pk_ot: bitstring, ot: bitstring));
+  new m_id: bitstring; new s_id: bitstring; new m_mt: bitstring; new s_mt: bitstring;
+  new m_ot: bitstring; new s_ot: bitstring; new m: bitstring;
+  let ct_id = kemct(pk_b, m_id, s_id) in
+  let ct_mt = kemct(pk_mt, m_mt, s_mt) in
+  let ct_ot = ot_ct(pk_ot, m_ot, s_ot) in
+  let ck0 = kdf(init_ikm(kemK(pk_b, m_id, s_id), kemK(pk_mt, m_mt, s_mt), pk_ot, m_ot, s_ot), L_init_chain) in
+  let hdr = (id_a, id_b, pk(sk_a), ct_id, ct_mt, ct_ot, ot) in
+  event SentFirst(id_a, id_b, pk_ot, m);
+  out(c, (hdr, aead_enc(message_key(ck0), hdr, m))).
+
+(* The responder, on its own medium-term key; reachability only. *)
+let Responder(sk_b: bitstring, sk_mt: bitstring) =
+  let id_b = H(pk(sk_b)) in
+  in(c, (hdr: bitstring, payload: bitstring));
+  let (id_a: bitstring, =id_b, pk_a: bitstring, ct_id: bitstring, ct_mt: bitstring, =no_ot, =no_ot) = hdr in
+  if id_a = H(pk_a) then
+  let ck0 = kdf((decaps(sk_b, ct_id), decaps(sk_mt, ct_mt)), L_init_chain) in
+  let m = aead_dec(message_key(ck0), hdr, payload) in
+  event RespAccept(id_b, id_a, m).
+
+process
+  ! new sk_id: bitstring; new sk_mt: bitstring;
+    let pk_id = pk(sk_id) in
+    insert honest_pk(pk_id);
+    event HonestAgent(H(pk_id));
+    out(c, (pk_id, pk(sk_mt)));
+    ( (! get honest_pk(pk_b) in Initiator(sk_id, pk_b))
+    | (! Responder(sk_id, sk_mt))
+    | (phase 1; out(c, sk_id))
+    )
