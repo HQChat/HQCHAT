@@ -128,6 +128,8 @@ core() {
   run "clippy tests" bash -c "cd '$root/core' && cargo clippy --workspace --tests --locked -- -D warnings $test_lints"
   run "cargo deny" bash -c "cd '$root/core' && cargo deny --locked check"
   run "core tests" bash -c "cd '$root/core' && cargo test --locked"
+  run "clippy test schedules" bash -c "cd '$root/core' && cargo clippy -p hqchat-engine --lib --tests --features fixed-test-schedules --locked -- -D warnings $test_lints"
+  run "test schedule cache" bash -c "cd '$root/core' && HQCHAT_SCHEDULE_CACHE='$root/core/target/schedule-cache' cargo test --locked -p hqchat-engine --features fixed-test-schedules --lib schedule"
   run "node addon" bash -c "'$root/core/hqchat-node/build.sh' && cd '$server' && node --import tsx --test ../../core/hqchat-node/test/*.test.ts"
   # Rust against TypeScript on mutated frames: same verdicts, same bytes.
   run "verdict build" bash -c "cd '$root/core' && cargo build --locked --release -p hqchat-verdict"

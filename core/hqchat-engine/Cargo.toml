@@ -21,5 +21,11 @@ base64 = "0.22"
 sha2 = "0.10"
 zeroize = { version = "1", features = ["derive"] }
 
+[features]
+# Caches finished prekey trees on disk by chain seed, for test suites that
+# create many identities. Never enabled in a shipped build: the engine
+# otherwise touches no file.
+fixed-test-schedules = []
+
 [lints]
 workspace = true
