@@ -101,12 +101,33 @@ pub(crate) struct Convo {
     /// Per friend, our unconfirmed step's chain and the messages sealed on it
     /// (in memory: after a restart the friend's own step retires it).
     step_carriers: HashMap<PeerId, ([u8; 16], Vec<String>)>,
+    /// Per friend, a proven init that would replace the session we hold,
+    /// waiting for the user to accept it (`accept_reset`): its transcript and
+    /// frames. In memory: the friend sends its init again while unanswered.
+    reset_offers: HashMap<PeerId, ResetOffer>,
+    /// Transcripts of resets the user declined: not offered again.
+    declined_resets: HashSet<[u8; 32]>,
+}
+
+/// A friend's request to start the conversation's session again.
+struct ResetOffer {
+    transcript: [u8; 32],
+    held: Vec<(Frame, Vec<u8>)>,
 }
 
 impl Convo {
-    pub(crate) fn forget_step_carriers(&mut self, peer: &PeerId) {
+    /// Drops what is kept in memory about the session with `peer`.
+    pub(crate) fn forget_session_state(&mut self, peer: &PeerId) {
         self.step_carriers.remove(peer);
+        self.reset_offers.remove(peer);
     }
+}
+
+/// Whether `init` started the session we hold, rather than a new one: the
+/// responder remembers the init's chain, and the initiator holds its key.
+fn init_of_session(session: &SessionState, init: &InitHeader) -> bool {
+    session.seen_chains.contains(&init.cid)
+        || ratchet::chain_id(session.rk.public.as_bytes()) == init.cid
 }
 
 /// A random UUID v4, as the other clients make message ids. Fails rather
@@ -756,9 +777,12 @@ impl Core {
         match self.session(sender) {
             // An initiator repeats its init until answered: the payload is a
             // message, and the session key authenticates it.
-            Ok(Some(s)) if s.pending_init.is_none() => {
+            Ok(Some(s)) if s.pending_init.is_none() && init_of_session(s, &init) => {
                 return self.open_message(sender, &frame, &aad, now);
             }
+            // A new init while a session stands: the friend reset it. Only
+            // after the proof is it offered to the user (`accept_init`).
+            Ok(Some(s)) if s.pending_init.is_none() => {}
             Ok(Some(_)) if me < *sender => {
                 return self.drop_frame("simultaneous init: keeping ours (lower id)");
             }
@@ -780,9 +804,16 @@ impl Core {
         let Some(me) = self.me.clone() else {
             return self.drop_frame("init before an identity exists");
         };
+        let Some(init) = init_header(&frame.header) else {
+            return;
+        };
         match self.session(sender) {
-            Ok(Some(s)) if s.pending_init.is_none() => {
+            Ok(Some(s)) if s.pending_init.is_none() && init_of_session(s, &init) => {
                 return self.open_message(sender, frame, aad, now);
+            }
+            Ok(Some(s)) if s.pending_init.is_none() => {
+                let transcript = handshake::init_transcript(sender, &me, &init);
+                return self.offer_reset(sender, transcript, frame, aad);
             }
             Ok(Some(_)) if me < *sender => {
                 return self.drop_frame("simultaneous init: keeping ours (lower id)");
@@ -795,6 +826,91 @@ impl Core {
             _ => {}
         }
         self.open_init(sender, frame, aad, now);
+    }
+
+    /// Holds a proven init that would replace the session with `sender`, and
+    /// asks the user once per init. The session stands until they accept: a
+    /// stolen identity key alone must not take over a conversation.
+    fn offer_reset(&mut self, sender: &PeerId, transcript: [u8; 32], frame: &Frame, aad: &[u8]) {
+        if self.convo.declined_resets.contains(&transcript) {
+            return self.drop_frame("init the user declined to reset to");
+        }
+        let fresh = self
+            .convo
+            .reset_offers
+            .get(sender)
+            .is_none_or(|o| o.transcript != transcript);
+        if fresh {
+            self.convo.reset_offers.insert(
+                sender.clone(),
+                ResetOffer {
+                    transcript,
+                    held: Vec::new(),
+                },
+            );
+        }
+        let Some(offer) = self.convo.reset_offers.get_mut(sender) else {
+            return;
+        };
+        if offer
+            .held
+            .iter()
+            .any(|(f, _)| f.header.msg_id == frame.header.msg_id)
+        {
+            return;
+        }
+        if offer.held.len() >= MAX_HELD_FRAMES {
+            return self.drop_frame("too many frames held for one reset");
+        }
+        offer.held.push((frame.clone(), aad.to_vec()));
+        if fresh {
+            self.emit(Effect::ResetRequested {
+                peer: sender.to_string(),
+            });
+        }
+    }
+
+    /// Starts the session with `peer` again, for a conversation that stopped
+    /// delivering. Accepts the friend's own pending reset when there is one;
+    /// otherwise drops the session, and what the friend has not confirmed
+    /// goes again under a new init, which the friend is asked to accept.
+    pub fn reset_session(&mut self, peer: &PeerId, now: i64) -> Result<(), CoreError> {
+        self.unlocked()?;
+        if self.peers.get(peer).is_none_or(|p| p.convo.is_none()) {
+            return Err(CoreError::NotAFriend);
+        }
+        if self.convo.reset_offers.contains_key(peer) {
+            return self.accept_reset(peer, now);
+        }
+        self.forget_session(peer);
+        self.resend_unconfirmed(peer, now);
+        Ok(())
+    }
+
+    /// Replaces the session with `peer` by the one their proven init starts.
+    pub fn accept_reset(&mut self, peer: &PeerId, now: i64) -> Result<(), CoreError> {
+        self.unlocked()?;
+        let Some(offer) = self.convo.reset_offers.remove(peer) else {
+            return Err(CoreError::State("no reset to accept".into()));
+        };
+        self.forget_session(peer);
+        // forget_session forgets the proofs with the session; this one stands.
+        self.convo.proven.insert(offer.transcript, peer.clone());
+        for (frame, aad) in offer.held {
+            self.accept_init(peer, &frame, &aad, now);
+        }
+        // What the old session never got confirmed goes again on the new one.
+        self.resend_unconfirmed(peer, now);
+        Ok(())
+    }
+
+    /// Keeps the session with `peer` and drops their reset.
+    pub fn decline_reset(&mut self, peer: &PeerId) -> Result<(), CoreError> {
+        let Some(offer) = self.convo.reset_offers.remove(peer) else {
+            return Err(CoreError::State("no reset to decline".into()));
+        };
+        self.convo.declined_resets.insert(offer.transcript);
+        Ok(())
     }
 
     fn challenge(

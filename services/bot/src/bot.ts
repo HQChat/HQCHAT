@@ -127,7 +127,17 @@ export class Bot {
       else if (e.kind === "friendsChanged") this.greetFriends();
       else if (e.kind === "messageStatus") this.settleGreeting(e.msgId!, e.state!);
       else if (e.kind === "connection" && e.state === "connected") this.claimUsername();
+      else if (e.kind === "resetRequested" && e.peer) this.acceptReset(e.peer);
     });
+  }
+
+  /**
+   * A friend reset the secure session with the bot (their chat stopped
+   * delivering). The core asks only once the friend proved its identity key;
+   * the bot holds no conversation worth refusing it for, so it accepts.
+   */
+  private acceptReset(peer: string): void {
+    this.client.run(() => this.client.engine.acceptReset(peer, Date.now()));
   }
 
   private answer(peer: string, text: string): void {

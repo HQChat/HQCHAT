@@ -405,3 +405,104 @@ fn a_step_the_broker_loses_while_the_peer_is_away_costs_only_that_message() {
     }
     assert_eq!(texts(&a, &b).last().map(String::as_str), Some("more 2"));
 }
+
+fn reset_asked(c: &Client, by: &Client) -> bool {
+    c.seen
+        .iter()
+        .any(|e| matches!(e, Effect::ResetRequested { peer } if *peer == by.id()))
+}
+
+/// A conversation both sides have written in.
+fn talking() -> (std::rc::Rc<std::cell::RefCell<FakeServer>>, Client, Client) {
+    let (server, mut a, mut b) = pair();
+    send(&mut a, &b, "one");
+    settle(&mut [&mut a, &mut b]);
+    send(&mut b, &a, "two");
+    settle(&mut [&mut a, &mut b]);
+    (server, a, b)
+}
+
+#[test]
+fn a_reset_waits_for_the_friend_to_accept_then_the_conversation_goes_on() {
+    let (_s, mut a, mut b) = talking();
+    let e = a.engine.reset_session(b.id().to_owned(), a.now).unwrap();
+    a.pump(e);
+    let id = send(&mut a, &b, "on a new session");
+    settle(&mut [&mut a, &mut b]);
+    assert!(reset_asked(&b, &a), "b is asked");
+    assert_eq!(texts(&b, &a), ["one"], "nothing opens before b accepts");
+    let e = b.engine.accept_reset(a.id().to_owned(), b.now).unwrap();
+    b.pump(e);
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&b, &a), ["one", "on a new session"]);
+    assert_eq!(status(&a, &b, &id), Some(Delivery::Delivered));
+    send(&mut b, &a, "three");
+    settle(&mut [&mut a, &mut b]);
+    send(&mut a, &b, "four");
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&a, &b), ["two", "three"]);
+    assert_eq!(texts(&b, &a).last().map(String::as_str), Some("four"));
+}
+
+#[test]
+fn a_declined_reset_keeps_the_session_and_is_not_asked_again() {
+    let (_s, mut a, mut b) = talking();
+    let e = a.engine.reset_session(b.id().to_owned(), a.now).unwrap();
+    a.pump(e);
+    send(&mut a, &b, "let me in");
+    settle(&mut [&mut a, &mut b]);
+    assert!(reset_asked(&b, &a));
+    let e = b.engine.decline_reset(a.id().to_owned()).unwrap();
+    b.pump(e);
+    b.seen.clear();
+    // a's init goes again while unanswered; b is not asked again.
+    for t in 1..=3 {
+        a.tick(a.now + t * 120_000);
+        settle(&mut [&mut a, &mut b]);
+    }
+    assert!(!reset_asked(&b, &a));
+    assert_eq!(texts(&b, &a), ["one"]);
+    assert!(b.engine.accept_reset(a.id().to_owned(), b.now).is_err());
+}
+
+#[test]
+fn resetting_while_the_friend_asked_first_accepts_theirs() {
+    let (_s, mut a, mut b) = talking();
+    let e = a.engine.reset_session(b.id().to_owned(), a.now).unwrap();
+    a.pump(e);
+    send(&mut a, &b, "from a");
+    settle(&mut [&mut a, &mut b]);
+    assert!(reset_asked(&b, &a));
+    let e = b.engine.reset_session(a.id().to_owned(), b.now).unwrap();
+    b.pump(e);
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&b, &a), ["one", "from a"]);
+    send(&mut b, &a, "from b");
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&a, &b), ["two", "from b"]);
+}
+
+#[test]
+fn both_sides_resetting_at_once_still_deliver_everything() {
+    let (_s, mut a, mut b) = talking();
+    let e = a.engine.reset_session(b.id().to_owned(), a.now).unwrap();
+    a.pump(e);
+    let e = b.engine.reset_session(a.id().to_owned(), b.now).unwrap();
+    b.pump(e);
+    send(&mut a, &b, "a after reset");
+    send(&mut b, &a, "b after reset");
+    settle(&mut [&mut a, &mut b]);
+    for t in 1..=3 {
+        a.tick(a.now + t * 120_000);
+        b.tick(b.now + t * 120_000);
+        settle(&mut [&mut a, &mut b]);
+    }
+    assert_eq!(
+        texts(&b, &a).last().map(String::as_str),
+        Some("a after reset")
+    );
+    assert_eq!(
+        texts(&a, &b).last().map(String::as_str),
+        Some("b after reset")
+    );
+}

@@ -518,7 +518,7 @@ impl Core {
     pub fn forget_session(&mut self, peer: &PeerId) {
         self.convo.proven.retain(|_, p| p != peer);
         self.convo.unanswered.remove(peer);
-        self.convo.forget_step_carriers(peer);
+        self.convo.forget_session_state(peer);
         if let Ok(slot) = self.session_slot(peer) {
             self.store.delete(slot);
         }

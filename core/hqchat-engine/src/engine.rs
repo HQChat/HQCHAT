@@ -265,6 +265,26 @@ impl Engine {
         self.run(|c| c.rotate_keys(&peer))
     }
 
+    /// Starts the session with `peer` again ("reset secure session"), for a
+    /// conversation that stopped delivering. The friend is asked to accept;
+    /// if they had asked first, this accepts theirs.
+    pub fn reset_session(&self, peer: String, now: i64) -> Result<Vec<Effect>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.run(|c| c.reset_session(&peer, now))
+    }
+
+    /// Accepts the reset `peer` asked for (`Effect::ResetRequested`).
+    pub fn accept_reset(&self, peer: String, now: i64) -> Result<Vec<Effect>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.run(|c| c.accept_reset(&peer, now))
+    }
+
+    /// Declines the reset `peer` asked for; the session stands.
+    pub fn decline_reset(&self, peer: String) -> Result<Vec<Effect>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.run(|c| c.decline_reset(&peer))
+    }
+
     /// Marks the conversation with `peer` read.
     pub fn mark_read(&self, peer: String) -> Result<Vec<Effect>, CoreError> {
         let peer = hqchat_protocol::PeerId::parse(&peer)?;

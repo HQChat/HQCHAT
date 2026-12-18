@@ -539,6 +539,12 @@ pub enum Effect {
         /// The tier.
         tier: Tier,
     },
+    /// A friend asks to reset the secure session: call `accept_reset` or
+    /// `decline_reset`.
+    ResetRequested {
+        /// The friend.
+        peer: String,
+    },
     /// Show a notification; never content.
     Notify {
         /// The friend, or none for a first contact not yet proven.
@@ -686,6 +692,7 @@ impl From<core::Effect> for Effect {
             },
             core::Effect::TierChanged(t) => Effect::TierChanged { tier: t.into() },
             core::Effect::Notify { peer } => Effect::Notify { peer },
+            core::Effect::ResetRequested { peer } => Effect::ResetRequested { peer },
             core::Effect::ActionFailed {
                 action,
                 status,

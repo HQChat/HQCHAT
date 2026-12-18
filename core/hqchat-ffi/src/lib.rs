@@ -202,6 +202,18 @@ impl Engine {
     pub fn rotate_keys(&self, peer: String) -> Result<Vec<Effect>, CoreError> {
         Ok(effects(self.inner.rotate_keys(peer)?))
     }
+    /// Starts the session with `peer` again; the friend is asked to accept.
+    pub fn reset_session(&self, peer: String, now: i64) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.reset_session(peer, now)?))
+    }
+    /// Accepts the reset `peer` asked for.
+    pub fn accept_reset(&self, peer: String, now: i64) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.accept_reset(peer, now)?))
+    }
+    /// Declines the reset `peer` asked for; the session stands.
+    pub fn decline_reset(&self, peer: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.decline_reset(peer)?))
+    }
     /// Marks the conversation with `peer` read.
     pub fn mark_read(&self, peer: String) -> Result<Vec<Effect>, CoreError> {
         Ok(effects(self.inner.mark_read(peer)?))
