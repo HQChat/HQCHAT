@@ -33,7 +33,8 @@ struct ChatView: View {
         VStack(spacing: 0) {
             ChatBanners(friend: friend, isEmpty: messages.isEmpty, onVerify: { showingVerification = true },
                         resetRequested: chat.resetRequests.contains(peer),
-                        onReviewReset: { reviewingReset = true })
+                        onReviewReset: { reviewingReset = true },
+                        clockSkew: chat.clockSkew.contains(peer))
             ChatHeader(friend: friend,
                        profileManager: profileManager,
                        isSearching: $isSearching,

@@ -25,6 +25,10 @@ final class ChatStore: ObservableObject {
     @Published private(set) var conversations: [String: [ChatMessage]] = [:]
     /// Friends who asked to reset the secure session, waiting for an answer.
     @Published private(set) var resetRequests: Set<String> = []
+    /// Friends whose keys for this week are not live on this device's clock:
+    /// the clock is likely wrong. Cleared once a message to or from them
+    /// gets through.
+    @Published private(set) var clockSkew: Set<String> = []
     /// This profile's client id, once known.
     @Published private(set) var myID: String?
 
@@ -486,17 +490,22 @@ final class ChatStore: ObservableObject {
                 conversations[m.peer, default: []].append(m)
             }
             lastMessages[m.peer] = m
+            if !m.isOutgoing || m.deliveryStatus.gotThrough { clockSkew.remove(m.peer) }
             reloadContacts()
         case let .messageStatus(msgId, status):
             let next = ChatMessage.DeliveryStatus(status)
             for (peer, list) in conversations {
                 if let i = list.firstIndex(where: { $0.id == msgId }) {
                     conversations[peer]?[i].deliveryStatus = next
+                    if next.gotThrough { clockSkew.remove(peer) }
                 }
             }
             for (peer, m) in lastMessages where m.id == msgId {
                 lastMessages[peer]?.deliveryStatus = next
+                if next.gotThrough { clockSkew.remove(peer) }
             }
+        case let .clockSkew(peer):
+            clockSkew.insert(peer)
         case .friendsChanged:
             reloadContacts()
             greetNewFriends()
@@ -540,7 +549,7 @@ final class ChatStore: ObservableObject {
             ProtocolLog.record(.dropped(stage: "core", peerID: nil, reason: reason))
         case let .storageFailed(reason):
             Log.storage.error("[ChatStore] \(reason)")
-        case .tierChanged, .http, .`open`, .write, .close, .timer, .needUnlock, .clockSkew:
+        case .tierChanged, .http, .`open`, .write, .close, .timer, .needUnlock:
             break
         }
         onEffect?(effect)

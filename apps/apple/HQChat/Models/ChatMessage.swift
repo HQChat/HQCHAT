@@ -10,6 +10,9 @@ struct ChatMessage: Identifiable, Hashable {
         case delivered // the recipient's receipt arrived
         case queued    // recipient offline; the broker holds it
         case failed    // never left this device; retryable
+
+        /// It left this device: a secure session with the friend exists.
+        var gotThrough: Bool { self == .sent || self == .delivered || self == .queued }
     }
 
     /// The message id, shared by both sides.

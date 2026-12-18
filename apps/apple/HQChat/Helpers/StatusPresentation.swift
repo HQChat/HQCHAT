@@ -265,7 +265,7 @@ struct ConnectionBanner: View {
                         Task { await appState.connectToServer(force: true) }
                     }
                 )
-            case .disconnected, .connecting, .connected, .authenticated:
+            case .makingKeys, .disconnected, .connecting, .connected, .authenticated:
                 EmptyView()
             }
         }
