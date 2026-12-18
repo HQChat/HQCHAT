@@ -229,6 +229,15 @@ fun ConversationScreen(
             }
         }
         ErrorText(error)
+        if (peer in state.clockSkew) {
+            Column(Modifier.padding(12.dp).card(HQColor.warning).testTag("clock-skew"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("check this device's clock", style = mono(12.sp, FontWeight.Bold, HQColor.warning))
+                Text(
+                    "@$name's keys for this week don't match the date and time set here, so nothing could be sent. Set the clock to automatic, then try again.",
+                    style = ui(12.5.sp, color = HQColor.textMuted),
+                )
+            }
+        }
         if (peer in state.resetRequests) {
             Column(Modifier.padding(12.dp).card(HQColor.warning).testTag("reset-request"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("@$name asks to reset your secure session", style = mono(12.sp, FontWeight.Bold, HQColor.warning))

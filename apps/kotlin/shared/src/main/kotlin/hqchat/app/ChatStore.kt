@@ -3,6 +3,7 @@ package hqchat.app
 import hqchat.core.Action
 import hqchat.core.ConnState
 import hqchat.core.CoreException
+import hqchat.core.Delivery
 import hqchat.core.Effect
 import hqchat.core.Engine
 import hqchat.core.FriendView
@@ -118,6 +119,11 @@ data class ChatState(
     val myId: String? = null,
     /** Friends who asked to reset the secure session, waiting for an answer. */
     val resetRequests: Set<String> = emptySet(),
+    /**
+     * Friends whose keys for this week are not live on this device's clock:
+     * the clock is likely wrong. Cleared once a message to or from them gets through.
+     */
+    val clockSkew: Set<String> = emptySet(),
 ) {
     val unread: UInt get() = contacts.filter { it.kind == Contact.Kind.FRIEND }.fold(0u) { sum, c -> sum + c.unread }
 }
@@ -342,6 +348,7 @@ class ChatStore(
                     s.copy(conversations = s.conversations + (m.peer to next))
                 }
                 lastMessages[m.peer] = m
+                if (!m.outgoing || m.delivery?.gotThrough() == true) clearClockSkew(m.peer)
                 reloadContacts()
             }
             is Effect.MessageStatus -> {
@@ -356,7 +363,14 @@ class ChatStore(
                 for ((peer, m) in lastMessages.entries.toList()) {
                     if (m.msgId == effect.msgId) lastMessages[peer] = m.copy(delivery = effect.status)
                 }
+                if (effect.status.gotThrough()) {
+                    val peer =
+                        lastMessages.entries.firstOrNull { it.value.msgId == effect.msgId }?.key
+                            ?: _state.value.conversations.entries.firstOrNull { (_, list) -> list.any { it.msgId == effect.msgId } }?.key
+                    peer?.let(::clearClockSkew)
+                }
             }
+            is Effect.ClockSkew -> _state.update { it.copy(clockSkew = it.clockSkew + effect.peer) }
             is Effect.FriendsChanged -> {
                 reloadContacts()
                 greetNewFriends()
@@ -394,6 +408,12 @@ class ChatStore(
             else -> Unit
         }
     }
+
+    private fun clearClockSkew(peer: String) {
+        _state.update { if (peer in it.clockSkew) it.copy(clockSkew = it.clockSkew - peer) else it }
+    }
+
+    private fun Delivery.gotThrough(): Boolean = this == Delivery.QUEUED || this == Delivery.SENT || this == Delivery.DELIVERED
 
     private fun received(): Set<String> = _state.value.contacts.filter { it.kind == Contact.Kind.INVITE_RECEIVED }.map { it.id }.toSet()
 

@@ -65,6 +65,7 @@ extension AppState.ConnectionStatus {
     var terminalCode: String {
         switch self {
         case .authenticated:   return "SECURE"
+        case .makingKeys:      return "KEYS.."
         case .connecting:      return "LINK.."
         case .connected:       return "AUTH.."
         case .disconnected:    return "DOWN"
@@ -77,7 +78,7 @@ extension AppState.ConnectionStatus {
     var indicatorColor: Color {
         switch self {
         case .authenticated:          return HQColor.green
-        case .connecting, .connected: return HQColor.warning
+        case .makingKeys, .connecting, .connected: return HQColor.warning
         case .disconnected:           return HQColor.textMuted
         case .offline:                return HQColor.textSecond
         case .error:                  return HQColor.danger
@@ -88,6 +89,7 @@ extension AppState.ConnectionStatus {
     var label: String {
         switch self {
         case .authenticated:   return "Connected · end-to-end encrypted"
+        case .makingKeys:      return "Making your keys…"
         case .connecting:      return "Connecting…"
         case .connected:       return "Authenticating…"
         case .disconnected:    return "Disconnected"
@@ -209,7 +211,7 @@ struct ConnectionStatusButton: View {
     private var symbol: (name: String, spinning: Bool) {
         switch appState.connectionStatus {
         case .authenticated: return ("lock.fill", false)
-        case .connecting, .connected: return ("", true)
+        case .makingKeys, .connecting, .connected: return ("", true)
         case .disconnected: return ("wifi.slash", false)
         case .offline: return ("airplane", false)
         case .error: return ("exclamationmark.triangle.fill", false)

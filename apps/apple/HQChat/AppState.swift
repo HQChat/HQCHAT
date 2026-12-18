@@ -73,6 +73,9 @@ class AppState: ObservableObject {
     }
 
     enum ConnectionStatus: Equatable {
+        /// A new identity's prekey schedule is being built (a second or two
+        /// on a phone): nothing can connect until it is.
+        case makingKeys
         case disconnected
         case connecting
         case connected
@@ -226,11 +229,13 @@ class AppState: ObservableObject {
                 migration = .legacy(.beforeCore)
                 return
             } else {
+                connectionStatus = .makingKeys
                 do {
                     try await chat.createIdentity()
                     profile.clientID = chat.myID
                     try? context.save()
                 } catch {
+                    connectionStatus = .disconnected
                     lastError = .keychain("This profile's key could not be created: \(error.localizedDescription)")
                     return
                 }
