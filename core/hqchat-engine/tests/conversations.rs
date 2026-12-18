@@ -230,7 +230,7 @@ fn a_friend_without_prekeys_fails_the_message_and_retry_sends_it_later() {
         .get_mut(&b.id())
         .unwrap()
         .medium
-        .take();
+        .split_off(&0);
     let id = send(&mut a, &b, "are you there");
     settle(&mut [&mut a, &mut b]);
     assert_eq!(status(&a, &b, &id), Some(Delivery::Failed));

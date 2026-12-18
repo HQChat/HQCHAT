@@ -57,7 +57,10 @@ fn forged_init(
     frame.header.sender = from_id;
     frame.header.to = to_id;
     let init = frame.header.init.as_mut().unwrap();
-    init.sender_pk = hex::decode(&s.users[&from.id()].pk_hex).unwrap();
+    let record = s.record(&from.id());
+    init.sender_pk = record.pk();
+    init.sender_prekey_root = record.root();
+    init.sender_epoch = record.epoch;
     envelope::encode(&frame).unwrap()
 }
 

@@ -5,19 +5,21 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use hqc::{KeyPair, PublicKey, SecretKey};
+use hqchat_protocol::identity::IdentityRecord;
+use hqchat_protocol::prekey_schedule::{ChainState, Hash, PrekeyTree, epoch_for};
 use hqchat_protocol::ratchet::{PrekeySecrets, SessionState};
 use hqchat_protocol::topics::TopicId;
 use hqchat_protocol::{HqcKem, PeerId};
 use zeroize::Zeroizing;
 
 use crate::effect::Effect;
-use crate::persist::{self, StoredMessage, StoredPeer, StoredPrekeys, StoredSession, StoredState};
+use crate::persist::{
+    self, StoredFormat, StoredMessage, StoredPeer, StoredPrekeys, StoredSchedule, StoredSession,
+    StoredState, StoredStateV1,
+};
 use crate::ports::{KeyVault, Store, Tier};
+use crate::schedule::Schedule;
 use crate::types::{Config, CoreError, FriendView, Message};
-
-/// A pre-HQC-v5.1 identity's secret key length: v5.1's is the 32-byte seed
-/// (`hqc::SECRET_KEY_BYTES`), its predecessors' 7,333 bytes.
-const LEGACY_SECRET_KEY_BYTES: usize = 7333;
 
 /// A friend, as the directory holds them. Public metadata: kept in memory
 /// after the first unlock, through later locks.
@@ -27,8 +29,9 @@ pub(crate) struct Peer {
     pub username: Option<String>,
     pub convo: Option<TopicId>,
     pub handshake: Option<TopicId>,
-    /// Their identity key, once fetched and checked against their id.
-    pub pinned: Option<PublicKey>,
+    /// Their identity record, once fetched and checked against their id:
+    /// their identity key and the root of their prekey schedule.
+    pub pinned: Option<IdentityRecord>,
     pub online: bool,
     /// Received messages opened and not read yet.
     pub unread: u32,
@@ -69,31 +72,59 @@ impl Peer {
     }
 }
 
-/// My prekeys: the medium-term key and the one-time secrets not yet consumed.
+/// My one-time prekey secrets not yet consumed. The medium-term keys come
+/// from the [`Schedule`].
 pub(crate) struct Prekeys {
-    pub identity_sk: SecretKey,
-    pub medium: KeyPair,
-    pub rotated_at: i64,
     pub one_time: BTreeMap<u32, SecretKey>,
     pub next_id: u32,
 }
 
-impl PrekeySecrets for Prekeys {
+/// Every secret an init may need, as `start_as_responder` reads them.
+pub(crate) struct Secrets<'a> {
+    pub identity_sk: &'a SecretKey,
+    pub prekeys: Option<&'a Prekeys>,
+    pub schedule: &'a Schedule,
+    /// A medium-term secret derived for an outstanding challenge before the
+    /// chain moved past its period.
+    pub held: Option<&'a (u32, SecretKey)>,
+    /// Unix seconds.
+    pub now: u64,
+}
+
+impl PrekeySecrets for Secrets<'_> {
     fn identity_sk(&self) -> &SecretKey {
-        &self.identity_sk
+        self.identity_sk
     }
-    fn medium_sk(&self) -> &SecretKey {
-        &self.medium.secret
+    /// The grace key first, then a key held for a challenge, then the chain.
+    fn medium_sk(&self, index: u32) -> Option<SecretKey> {
+        let in_grace = self
+            .schedule
+            .grace
+            .as_ref()
+            .is_some_and(|(g, _)| *g == index);
+        if !in_grace
+            && let Some((i, sk)) = self.held
+            && *i == index
+        {
+            return Some(sk.clone());
+        }
+        self.schedule.medium_sk(index, self.now)
     }
     fn one_time_sk(&self, id: u32) -> Option<&SecretKey> {
-        self.one_time.get(&id)
+        self.prekeys?.one_time.get(&id)
     }
+}
+
+/// Unix seconds from the engine's milliseconds; 0 before 1970.
+pub(crate) fn secs(now_ms: i64) -> u64 {
+    u64::try_from(now_ms / 1000).unwrap_or(0)
 }
 
 /// What only an unlock opens. Dropped, and so wiped, on lock.
 pub(crate) struct Unlocked {
     pub identity: KeyPair,
     pub data_key: Zeroizing<[u8; 32]>,
+    pub schedule: Schedule,
     pub prekeys: Option<Prekeys>,
     /// Sessions read so far; the rest stay sealed in the store.
     pub sessions: HashMap<PeerId, SessionState>,
@@ -184,43 +215,66 @@ impl Core {
 
     // ── Identity and state ─────────────────────────────────────────────────
 
-    pub fn create_identity(&mut self) -> Result<(), CoreError> {
+    /// A new identity: an HQC key pair and a prekey schedule whose period 0
+    /// is the week `now` falls in. Building the schedule takes seconds, so
+    /// shells call this off their main thread.
+    pub fn create_identity(&mut self, now: i64) -> Result<(), CoreError> {
         if self.has_identity {
             return Err(CoreError::State(
                 "this profile already has an identity".into(),
             ));
         }
-        let tier = self.vault.create()?;
         let identity = hqc::keypair_from_seed(&hqc::Seed::generate()?)?;
+        let schedule = Schedule::create(crate::schedule::chain_seed()?, epoch_for(secs(now)))?;
+        let tier = self.vault.create()?;
         let mut data_key = Zeroizing::new([0u8; 32]);
         getrandom::fill(data_key.as_mut()).map_err(|_| CoreError::State("no entropy".into()))?;
-        self.me = Some(PeerId::of(&identity.public));
+        self.me = Some(PeerId::of_record(&schedule.record(&identity.public)?));
         self.names = Some(persist::SlotNames::of(&data_key));
         self.unlocked = Some(Unlocked {
             identity,
             data_key,
+            schedule,
             prekeys: None,
             sessions: HashMap::new(),
         });
         self.has_identity = true;
+        self.save_schedule()?;
         self.save_state()?;
         self.tier = tier;
         self.emit(Effect::TierChanged(tier));
         Ok(())
     }
 
+    /// Writes the prekey tree, sealed with `data_key`: once per identity.
+    pub fn save_schedule(&self) -> Result<(), CoreError> {
+        let u = self.unlocked()?;
+        persist::put_data(
+            self.store.as_ref(),
+            &u.data_key,
+            persist::SCHEDULE,
+            &u.schedule.tree.nodes().to_vec(),
+        )
+    }
+
     /// Writes the `state` blob, sealed to the device key.
     pub fn save_state(&self) -> Result<(), CoreError> {
         let u = self.unlocked()?;
+        let sch = &u.schedule;
         let state = StoredState {
             format: persist::FORMAT,
             identity_pk: u.identity.public.as_bytes().to_vec(),
             identity_sk: u.identity.secret.as_bytes().to_vec(),
             data_key: *u.data_key,
+            schedule: StoredSchedule {
+                epoch: sch.epoch,
+                root: sch.tree.root(),
+                chain: *sch.chain.as_bytes(),
+                index: sch.index,
+                grace: sch.grace.as_ref().map(|(i, c)| (*i, *c.as_bytes())),
+                published_until: sch.published_until,
+            },
             prekeys: u.prekeys.as_ref().map(|p| StoredPrekeys {
-                medium_pk: p.medium.public.as_bytes().to_vec(),
-                medium_sk: p.medium.secret.as_bytes().to_vec(),
-                rotated_at: p.rotated_at,
                 one_time: p
                     .one_time
                     .iter()
@@ -236,7 +290,7 @@ impl Core {
                     username: p.username.clone(),
                     convo_id: p.convo.as_ref().map(|t| t.as_str().to_owned()),
                     handshake_id: p.handshake.as_ref().map(|t| t.as_str().to_owned()),
-                    pinned_pk: p.pinned.as_ref().map(|k| k.as_bytes().to_vec()),
+                    pinned_record: p.pinned.as_ref().map(IdentityRecord::encode),
                     unread: p.unread,
                     read_until: p.read_until,
                     blocked_at: p.blocked_at,
@@ -288,26 +342,26 @@ impl Core {
             .get(persist::STATE.into())
             .ok_or(CoreError::NoIdentity)?;
         let plain = persist::open_state(self.vault.as_ref(), &blob)?;
+        let (format, _) = postcard::take_from_bytes::<StoredFormat>(&plain)
+            .map_err(|e| CoreError::State(format!("state: {e}")))?;
+        // A format-1 state is a protocol v2 identity, or an older one: its id
+        // is refused by every server now, so it takes a new one.
+        if format.format == 1 {
+            return Err(CoreError::LegacyIdentity);
+        }
         let state: StoredState = persist::decode(persist::STATE, &plain)?;
         if state.format != persist::FORMAT {
             return Err(CoreError::State(format!("state format {}", state.format)));
-        }
-        if state.identity_sk.len() == LEGACY_SECRET_KEY_BYTES {
-            return Err(CoreError::LegacyIdentity);
         }
         let bad = |e: hqc::Error| CoreError::State(e.to_string());
         let identity = KeyPair {
             public: PublicKey::from_bytes(&state.identity_pk).map_err(bad)?,
             secret: SecretKey::from_bytes(&state.identity_sk).map_err(bad)?,
         };
+        let data_key = Zeroizing::new(state.data_key);
+        let schedule = self.open_schedule(&data_key, &state.schedule)?;
         let prekeys = match &state.prekeys {
             Some(p) => Some(Prekeys {
-                identity_sk: identity.secret.clone(),
-                medium: KeyPair {
-                    public: PublicKey::from_bytes(&p.medium_pk).map_err(bad)?,
-                    secret: SecretKey::from_bytes(&p.medium_sk).map_err(bad)?,
-                },
-                rotated_at: p.rotated_at,
                 one_time: p
                     .one_time
                     .iter()
@@ -329,11 +383,10 @@ impl Core {
                     convo: p.convo_id.as_deref().map(TopicId::parse).transpose()?,
                     handshake: p.handshake_id.as_deref().map(TopicId::parse).transpose()?,
                     pinned: p
-                        .pinned_pk
+                        .pinned_record
                         .as_deref()
-                        .map(PublicKey::from_bytes)
-                        .transpose()
-                        .map_err(bad)?,
+                        .map(IdentityRecord::decode)
+                        .transpose()?,
                     online: previous.is_some_and(|p| p.online),
                     unread: p.unread,
                     read_until: p.read_until,
@@ -344,7 +397,7 @@ impl Core {
                 },
             );
         }
-        self.me = Some(PeerId::of(&identity.public));
+        self.me = Some(PeerId::of_record(&schedule.record(&identity.public)?));
         self.peers = peers;
         self.sent = state
             .sent
@@ -365,21 +418,50 @@ impl Core {
                 })
             })
             .collect();
-        self.names = Some(persist::SlotNames::of(&state.data_key));
+        self.names = Some(persist::SlotNames::of(&data_key));
         self.unlocked = Some(Unlocked {
             identity,
-            data_key: Zeroizing::new(state.data_key),
+            data_key,
+            schedule,
             prekeys,
             sessions: HashMap::new(),
         });
         Ok(())
     }
 
-    /// Gives a profile whose identity predates HQC v5.1 a new one: a fresh
-    /// key pair, so a new id, under the same data key, so the history stays
-    /// readable. Every friend becomes read-only (vanished): their ids are
-    /// pre-v5.1 too and none of them can sign in again. Sessions, prekeys,
-    /// the outbox and sent requests go, since no pre-v5.1 key can be used.
+    /// The schedule from its secret half in `state` and its tree in
+    /// [`persist::SCHEDULE`], refused unless the tree hashes to the root
+    /// `state` holds.
+    fn open_schedule(
+        &self,
+        data_key: &[u8; 32],
+        s: &StoredSchedule,
+    ) -> Result<Schedule, CoreError> {
+        let nodes: Vec<Hash> = persist::get_data(self.store.as_ref(), data_key, persist::SCHEDULE)?
+            .ok_or_else(|| CoreError::State("the prekey tree is missing".into()))?;
+        let tree = PrekeyTree::from_nodes(nodes)?;
+        if tree.root() != s.root {
+            return Err(CoreError::State(
+                "the prekey tree is not this identity's".into(),
+            ));
+        }
+        Ok(Schedule {
+            epoch: s.epoch,
+            tree,
+            chain: ChainState::from_bytes(s.chain),
+            index: s.index,
+            grace: s.grace.map(|(i, c)| (i, ChainState::from_bytes(c))),
+            published_until: s.published_until,
+            in_flight_until: None,
+        })
+    }
+
+    /// Gives a profile whose identity predates protocol v3 (and so HQC v5.1
+    /// or an older id rule) a new one: a fresh key pair and prekey schedule,
+    /// so a new id, under the same data key, so the history stays readable.
+    /// Every friend becomes read-only (vanished): their ids are of the old
+    /// rule too and none of them can sign in again. Sessions, prekeys, the
+    /// outbox and sent requests go, since none of them can be used.
     pub fn rekey_legacy(&mut self, now: i64) -> Result<(), CoreError> {
         if !self.has_identity {
             return Err(CoreError::NoIdentity);
@@ -389,16 +471,14 @@ impl Core {
             .get(persist::STATE.into())
             .ok_or(CoreError::NoIdentity)?;
         let plain = persist::open_state(self.vault.as_ref(), &blob)?;
-        let state: StoredState = persist::decode(persist::STATE, &plain)?;
-        if state.format != persist::FORMAT {
-            return Err(CoreError::State(format!("state format {}", state.format)));
-        }
-        if state.identity_sk.len() != LEGACY_SECRET_KEY_BYTES {
+        let state: StoredStateV1 = persist::decode(persist::STATE, &plain)?;
+        if state.format != 1 {
             return Err(CoreError::State(
-                "this profile's identity is not a pre-v5.1 one".into(),
+                "this profile's identity is a protocol v3 one".into(),
             ));
         }
         let identity = hqc::keypair_from_seed(&hqc::Seed::generate()?)?;
+        let schedule = Schedule::create(crate::schedule::chain_seed()?, epoch_for(secs(now)))?;
         let mut peers = BTreeMap::new();
         for p in &state.peers {
             let id = PeerId::parse(&p.id)?;
@@ -420,16 +500,18 @@ impl Core {
                 },
             );
         }
-        self.me = Some(PeerId::of(&identity.public));
+        self.me = Some(PeerId::of_record(&schedule.record(&identity.public)?));
         self.sent.clear();
         self.convo.outbox.clear();
         self.names = Some(persist::SlotNames::of(&state.data_key));
         self.unlocked = Some(Unlocked {
             identity,
             data_key: Zeroizing::new(state.data_key),
+            schedule,
             prekeys: None,
             sessions: HashMap::new(),
         });
+        self.save_schedule()?;
         let ids: Vec<PeerId> = peers.keys().cloned().collect();
         self.peers = peers;
         for id in &ids {
