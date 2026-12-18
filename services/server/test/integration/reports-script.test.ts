@@ -25,9 +25,8 @@ import { setLogLevel } from "@hqchat/common/logger";
 import { DISPOSITIONS, type Enforcement, queue, resolve } from "../../scripts/reports";
 import { DB } from "../../src/server/db/api";
 import { q } from "../../src/server/db/pg";
-import { topicId } from "../helpers/fixtures";
+import { testIdentity, topicId } from "../helpers/fixtures";
 import { closePg, requirePg } from "../pg-helper";
-import { peerId } from "../reference/protocol/identity";
 
 test.before(requirePg);
 
@@ -73,11 +72,11 @@ function recorder() {
 const inert = recorder().enforce;
 
 /** A registered account. The id is DERIVED — `users` carries a CHECK that the
- *  id is the digest of its key, so the two cannot be invented separately. */
+ *  id is the digest of its record, so the two cannot be invented separately. */
 async function account(): Promise<string> {
   const pkHex = crypto.randomBytes(64).toString("hex");
-  const id = peerId(pkHex);
-  await DB.ensureUser(id, pkHex);
+  const { id, record } = testIdentity(pkHex);
+  await DB.ensureUser(id, record);
   created.push(id);
   keyOf.set(id, pkHex);
   return id;
@@ -313,6 +312,6 @@ test("a ban refuses the key from then on and keeps the blocks others placed on i
   await captured(() => resolve(id, "banned", { kick: async () => true, ban: (u) => DB.banUser(u) }));
   assert.ok(await DB.isBanned(b));
   assert.deepEqual(await DB.blockedIds(a), [b], "the ban lifted the reporter's block");
-  await assert.rejects(DB.ensureUser(b, keyOf.get(b)!), /BANNED/, "the banned key signed back in");
+  await assert.rejects(DB.ensureUser(b, testIdentity(keyOf.get(b)!).record), /BANNED/, "the banned key signed back in");
   assert.equal((await q(`SELECT 1 FROM users WHERE id = $1`, [b])).rows.length, 0);
 });

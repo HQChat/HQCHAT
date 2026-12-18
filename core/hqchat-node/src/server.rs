@@ -261,6 +261,38 @@ pub fn prekey_period(epoch: i64, now_seconds: i64) -> Option<u32> {
         .filter(|p| *p < prekey_schedule::PREKEY_COUNT)
 }
 
+/// The id of the identity a 32-byte seed derives, with its seeded prekey
+/// schedule starting at `epoch` (`seededPeerId`): what the server's BOT_ID
+/// and SIM_SEEDS name. Builds the whole tree, so it takes a moment.
+#[napi(catch_unwind)]
+pub fn seeded_peer_id(seed: Buffer, epoch: i64) -> napi::Result<String> {
+    let seed: [u8; 32] = seed
+        .as_ref()
+        .try_into()
+        .map_err(|_| err("a seed is 32 bytes"))?;
+    let epoch = u64::try_from(epoch).map_err(|_| err("an epoch is not negative"))?;
+    let record = hqchat_engine::seeded_record(&seed, epoch).map_err(err)?;
+    Ok(PeerId::of_record(&record).to_string())
+}
+
+/// The 512 leaves of the prekey tree that chain state `c0` starts
+/// (`prekeyLeaves`), 32 bytes each, leaf 0 first: the HQC key generations
+/// the TS reference client would take seconds over, spread over threads.
+#[napi(catch_unwind)]
+pub fn prekey_leaves(c0: Buffer) -> napi::Result<Buffer> {
+    let c0: [u8; 32] = c0
+        .as_ref()
+        .try_into()
+        .map_err(|_| err("a chain state is 32 bytes"))?;
+    let tree =
+        hqchat_engine::build_tree(&prekey_schedule::ChainState::from_bytes(c0)).map_err(err)?;
+    let leaves = tree
+        .nodes()
+        .get(..usize::try_from(prekey_schedule::PREKEY_COUNT).map_err(err)?)
+        .ok_or_else(|| err("a prekey tree has 512 leaves"))?;
+    Ok(leaves.concat().into())
+}
+
 /// The protocol revision clients must declare at `/auth/init`.
 #[napi]
 pub const PROTOCOL_REVISION: &str = prekey_schedule::PROTOCOL_REVISION;

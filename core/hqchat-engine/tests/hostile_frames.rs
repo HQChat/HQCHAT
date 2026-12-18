@@ -9,7 +9,7 @@ mod support;
 use forge::{ForgedInit, conn_of, forged_msg, publish_bytes};
 use hqchat_engine::Effect;
 use hqchat_protocol::PeerId;
-use support::{Client, FakeServer, NOW, settle};
+use support::{Client, FakeServer, NOW, Rec, settle};
 
 fn texts(c: &Client, from: &Client) -> Vec<String> {
     c.engine
@@ -25,8 +25,8 @@ fn victim_and_friend() -> (
     std::rc::Rc<std::cell::RefCell<FakeServer>>,
     Client,
     Client,
-    String,
-    String,
+    Rec,
+    Rec,
 ) {
     let server = FakeServer::shared();
     let mut victim = Client::signed_in(&server, "victim");
@@ -35,10 +35,7 @@ fn victim_and_friend() -> (
     settle(&mut [&mut victim, &mut friend]);
     let (friend_pk, victim_pk) = {
         let s = server.borrow();
-        (
-            s.users[&friend.id()].pk_hex.clone(),
-            s.users[&victim.id()].pk_hex.clone(),
-        )
+        (s.record(&friend.id()), s.record(&victim.id()))
     };
     (server, victim, friend, friend_pk, victim_pk)
 }

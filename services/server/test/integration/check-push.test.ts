@@ -17,6 +17,7 @@ import { test } from "node:test";
 import { setLogLevel } from "@hqchat/common/logger";
 import { DB } from "../../src/server/db/api";
 import { q } from "../../src/server/db/pg";
+import { testIdentity } from "../helpers/fixtures";
 import { closePg, requirePg } from "../pg-helper";
 import { peerId } from "../reference/protocol/identity";
 
@@ -85,9 +86,9 @@ const created: string[] = [];
 
 async function account(username?: string): Promise<{ id: string; username: string }> {
   const pkHex = crypto.randomBytes(64).toString("hex");
-  const id = peerId(pkHex);
+  const { id, record } = testIdentity(pkHex);
   const name = username ?? `p${crypto.randomBytes(6).toString("hex")}`;
-  await DB.ensureUser(id, pkHex);
+  await DB.ensureUser(id, record);
   await DB.setUsername(id, name);
   created.push(id);
   return { id, username: name };

@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hqchat_engine::software::{MemoryStore, SoftwareVault};
-use hqchat_engine::{Engine, Import, ImportIdentity, ImportMessage, ImportPeer, Store, StoreError};
-use hqchat_protocol::PeerId;
+use hqchat_engine::{
+    Engine, Import, ImportIdentity, ImportMessage, ImportPeer, ImportSchedule, Store, StoreError,
+};
 
 mod support;
 
@@ -48,13 +49,17 @@ fn import(peer: &str, legacy_id: &str) -> Import {
     };
     Import {
         identity: ImportIdentity::Seed([9; 32]),
+        schedule: ImportSchedule {
+            chain: None,
+            epoch: support::EPOCH,
+        },
         prekeys: None,
         peers: vec![ImportPeer {
             id: peer.into(),
             username: Some("alice".into()),
             convo_id: None,
             handshake_id: None,
-            pinned_pk: None,
+            pinned_record: None,
             session: None,
             blocked_at: None,
             vanished_at: None,
@@ -68,12 +73,7 @@ fn import(peer: &str, legacy_id: &str) -> Import {
 
 #[test]
 fn a_retried_import_leaves_nothing_unreadable_behind() {
-    let peer = PeerId::of(
-        &hqc::keypair_from_seed(&hqc::Seed::from_bytes([1; 32]))
-            .unwrap()
-            .public,
-    )
-    .to_string();
+    let peer = "a".repeat(64);
     let store = Arc::new(FailingStore::default());
     let engine = Engine::new(
         support::config("p"),

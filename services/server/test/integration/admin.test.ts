@@ -16,7 +16,6 @@ import { DB } from "../../src/server/db/api";
 import { q } from "../../src/server/db/pg";
 import { createUser, topicId } from "../helpers/fixtures";
 import { closePg, requirePg } from "../pg-helper";
-import { peerId } from "../reference/protocol/identity";
 
 setLogLevel("silent");
 
@@ -56,9 +55,8 @@ const created: string[] = [];
 /** An account with a random key and, when given, a username unique to this run. */
 async function account(name?: string): Promise<{ id: string; username: string | null }> {
   const pk = crypto.randomBytes(64).toString("hex");
-  const id = peerId(pk);
   const username = name ? `${name}_${crypto.randomBytes(3).toString("hex")}` : null;
-  await createUser(id, pk, username ?? undefined);
+  const id = await createUser(pk, username ?? undefined);
   created.push(id);
   return { id, username };
 }

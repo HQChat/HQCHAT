@@ -3,9 +3,10 @@
 
 use hqchat_engine::Effect;
 use hqchat_protocol::envelope::{self, Frame, Header, InitFields, Kind};
+use hqchat_protocol::prekey_schedule;
 use hqchat_protocol::{PeerId, ratchet};
 
-use crate::support::Client;
+use crate::support::{Client, NOW, Rec};
 
 pub fn conn_of(c: &Client) -> u64 {
     c.seen
@@ -44,34 +45,35 @@ pub fn publish_bytes(topic: &str, pid: u16, payload: &[u8]) -> Vec<u8> {
 /// The fixed, session-defining part of a forged init: whatever the attacker
 /// picks, encapsulated to the victim's public identity key.
 pub struct ForgedInit {
-    pub sender: PeerId,
-    pub sender_pk: Vec<u8>,
+    pub sender: Rec,
     pub to: PeerId,
     pub rk: Vec<u8>,
     pub ct_id: Vec<u8>,
     pub ct_mt: Vec<u8>,
+    /// The victim's current prekey period, so the init is challenged.
+    pub mt_index: u32,
 }
 
 impl ForgedInit {
-    pub fn new(sender_pk_hex: &str, to_pk_hex: &str) -> Self {
-        let sender_pk = hex::decode(sender_pk_hex).unwrap();
-        let to_pk = hqc::PublicKey::from_bytes(&hex::decode(to_pk_hex).unwrap()).unwrap();
+    pub fn new(sender: &Rec, to: &Rec) -> Self {
+        let to_pk = hqc::PublicKey::from_bytes(&to.pk()).unwrap();
         let (ct_id, _) = hqc::encapsulate(&to_pk).unwrap();
         let (ct_mt, _) = hqc::encapsulate(&to_pk).unwrap();
+        let period = prekey_schedule::period(to.epoch, u64::try_from(NOW / 1000).unwrap()).unwrap();
         ForgedInit {
-            sender: PeerId::of_hex(sender_pk_hex),
-            sender_pk,
-            to: PeerId::of_hex(to_pk_hex),
+            sender: sender.clone(),
+            to: to.peer_id(),
             rk: hqc::generate_keypair().unwrap().public.as_bytes().to_vec(),
             ct_id: ct_id.as_bytes().to_vec(),
             ct_mt: ct_mt.as_bytes().to_vec(),
+            mt_index: u32::try_from(period).unwrap(),
         }
     }
 
     pub fn frame(&self, msg_id: &str, payload_len: usize) -> Vec<u8> {
         let header = Header {
             kind: Kind::Init,
-            sender: self.sender.clone(),
+            sender: self.sender.peer_id(),
             to: self.to.clone(),
             msg_id: msg_id.into(),
             cid: ratchet::chain_id(&self.rk),
@@ -80,9 +82,12 @@ impl ForgedInit {
             rk: Some(self.rk.clone()),
             kem_ct: None,
             init: Some(InitFields {
-                sender_pk: self.sender_pk.clone(),
+                sender_pk: self.sender.pk(),
+                sender_prekey_root: self.sender.root(),
+                sender_epoch: self.sender.epoch,
                 ct_id: self.ct_id.clone(),
                 ct_mt: self.ct_mt.clone(),
+                mt_index: self.mt_index,
             }),
             one_time: None,
             padded: false,

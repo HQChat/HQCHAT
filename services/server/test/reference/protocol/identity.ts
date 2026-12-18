@@ -54,6 +54,23 @@ export const IDENTITY_RECORD_BYTES = 7237 + 32 + 8;
 const PREKEY_PERIOD_SECONDS = 604_800;
 const HEX_RE = /^[0-9a-f]*$/;
 
+/**
+ * The v3 id digest over fields as a frame carries them, before their sizes
+ * are checked: a key of the wrong size cannot reach a real id without a
+ * SHA-256 preimage. `epoch` must already be a safe integer.
+ */
+export function peerIdOfRecordFields(publicKey: Buffer, prekeyRoot: Buffer, epoch: number): string {
+  const e = Buffer.alloc(8);
+  e.writeBigUInt64BE(BigInt(epoch));
+  return crypto
+    .createHash("sha256")
+    .update("hqchat/v3/id")
+    .update(publicKey)
+    .update(prekeyRoot)
+    .update(e)
+    .digest("hex");
+}
+
 /** The record's 7,277 bytes, or null when a field has the wrong size or the epoch does not start a period. */
 export function encodeRecord(r: IdentityRecord): Buffer | null {
   if (!HEX_RE.test(r.publicKey) || !HEX_RE.test(r.prekeyRoot)) return null;

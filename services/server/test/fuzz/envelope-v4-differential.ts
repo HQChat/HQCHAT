@@ -23,7 +23,7 @@
  *
  * Run against the Rust core (the default; scripts/check.sh core does this):
  *   cd core && cargo build --release -p hqchat-verdict
- *   cd services/server && npx tsx test/fuzz/envelope-v3-differential.ts --iterations 100000
+ *   cd services/server && npx tsx test/fuzz/envelope-v4-differential.ts --iterations 100000
  */
 
 import { execFileSync } from "node:child_process";
@@ -35,7 +35,7 @@ import { decodeFrame } from "../reference/protocol/envelope";
 import { type Oracle, oracle } from "./oracle";
 import { makeRng, type Rng } from "./rng";
 
-const VECTORS = path.join(__dirname, "..", "helpers", "envelope-v3-vectors.json");
+const VECTORS = path.join(__dirname, "..", "helpers", "envelope-v4-vectors.json");
 let ORACLE: Oracle;
 const FINDINGS = path.join(__dirname, "findings");
 
@@ -167,6 +167,9 @@ function tsVerdict(frame: Buffer): string {
     hex(env.ctMt),
     hex(env.ctOt),
     hex(env.senderPk),
+    hex(env.senderPrekeyRoot),
+    env.senderEpoch === undefined ? "" : String(env.senderEpoch),
+    env.mtIndex === undefined ? "" : String(env.mtIndex),
     hex(env.payload),
   ]) {
     h.update(part, "utf8");
@@ -213,7 +216,7 @@ function main() {
   const seed = num("--seed", 1);
   const batchSize = num("--batch", 2000);
 
-  ORACLE = oracle("envelope-v3");
+  ORACLE = oracle("envelope-v4");
 
   const seeds = loadSeeds();
   const rng = makeRng(seed);

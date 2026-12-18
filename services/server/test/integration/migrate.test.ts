@@ -92,6 +92,7 @@ test("a fresh database migrates, and every migration is recorded", async () => {
         "007_hqc_5_1.sql",
         "008_push_android.sql",
         "009_banned_usernames.sql",
+        "010_protocol_v3.sql",
       ],
     );
   });
@@ -107,7 +108,8 @@ test("the HQC v5.1 migration releases handles and drops what the old keys made",
     await query(
       url,
       `INSERT INTO users (id, identity_pk, username) VALUES ('${id}', '${pk}', 'alice');
-       INSERT INTO prekeys_medium (id, prekey) VALUES ('${id}', 'x');
+       INSERT INTO prekeys_medium (id, period, prekey, path)
+         VALUES ('${id}', 0, 'x', ARRAY(SELECT 'x' FROM generate_series(1, 9)));
        INSERT INTO prekeys_onetime (id, key_id, prekey) VALUES ('${id}', 1, 'x');
        INSERT INTO sessions (token_hash, id, expires_at) VALUES ('t', '${id}', now() + interval '1 day');
        INSERT INTO mqtt_session_keys (id, key_id, pubkey, expires_at)

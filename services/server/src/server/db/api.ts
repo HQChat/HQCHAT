@@ -14,10 +14,12 @@ import { users } from "./users";
 
 export type { AdminBan, AdminReport, AdminStats, AdminUser } from "./admin";
 export type { FriendshipTopics } from "./friends";
+export type { MediumPrekey } from "./prekeys";
 export type { PushEnvironment, PushPlatform } from "./push";
 export { REPORT_CATEGORIES, type ReportCategory } from "./reports";
 export type { SessionInfo } from "./sessions";
 export type { UsageDay, UsageSummary } from "./usage";
+export type { IdentityRecord } from "./users";
 
 export const DB = {
   ...users,

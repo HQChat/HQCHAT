@@ -52,6 +52,7 @@ fn input(v: &Value) -> Input {
         init: InitHeader {
             ct_id: ct("ctIdLabel"),
             ct_mt: ct("ctMtLabel"),
+            mt_index: 30,
             one_time: Some((ct("ctOtLabel"), labels["otId"].as_u64().unwrap() as u32)),
             cid: [0; 16], // not in the transcript; the generator uses zeros
             rk,
@@ -68,15 +69,18 @@ fn vectors() -> Value {
 #[test]
 fn the_generator_labels_derive_the_pinned_ids() {
     let v = vectors();
-    let id = |label| PeerId::of_hex(&hex::encode(bytes(label, hqc::PUBLIC_KEY_BYTES)));
-    assert_eq!(
-        id("hqchat/handshake-vector/challenger").as_str(),
-        v["input"]["challenger"]
-    );
-    assert_eq!(
-        id("hqchat/handshake-vector/prover").as_str(),
-        v["input"]["prover"]
-    );
+    let id = |who: &str| {
+        let pk = bytes(
+            &format!("hqchat/handshake-vector/{who}"),
+            hqc::PUBLIC_KEY_BYTES,
+        );
+        let root: [u8; 32] = bytes(&format!("hqchat/handshake-vector/{who}-root"), 32)
+            .try_into()
+            .unwrap();
+        PeerId::of_record_fields(&pk, &root, 1_778_112_000)
+    };
+    assert_eq!(id("challenger").as_str(), v["input"]["challenger"]);
+    assert_eq!(id("prover").as_str(), v["input"]["prover"]);
 }
 
 #[test]

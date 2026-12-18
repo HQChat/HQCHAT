@@ -63,9 +63,11 @@ impl Engine {
 
     // ── Lifecycle ────────────────────────────────────────────────────────
 
-    /// Creates the device key and a new HQC identity, sealed at rest.
-    pub fn create_identity(&self) -> Result<Vec<Effect>, CoreError> {
-        self.run(|c| c.create_identity())
+    /// Creates the device key and a new HQC identity with its prekey
+    /// schedule, sealed at rest. Takes seconds (512 HQC key pairs, over
+    /// worker threads): call it off the UI thread.
+    pub fn create_identity(&self, now: i64) -> Result<Vec<Effect>, CoreError> {
+        self.run(|c| c.create_identity(now))
     }
 
     /// Brings another implementation's identity, prekeys and sessions into
@@ -433,11 +435,12 @@ mod tests {
         assert_send_sync::<Engine>();
     }
 
-    use crate::persist::{self, StoredPeer, StoredState};
+    use crate::persist::{self, StoredState};
     use crate::software::{MemoryStore, SoftwareVault};
     use crate::types::Device;
     use hqc::PublicKey;
     use hqchat_protocol::PeerId;
+    use hqchat_protocol::identity::IdentityRecord;
 
     fn stored(vault: &dyn KeyVault, store: &dyn Store) -> StoredState {
         let blob = store.get(persist::STATE.into()).unwrap();
@@ -445,9 +448,42 @@ mod tests {
         persist::decode(persist::STATE, &plain).unwrap()
     }
 
-    /// A profile as a pre-v5.1 build left it: a 7,333-byte identity secret
-    /// key and one friend.
-    fn legacy_profile() -> (Engine, Arc<SoftwareVault>, Arc<MemoryStore>, String) {
+    /// The format-1 `state` as protocol v2 builds wrote it.
+    #[derive(serde::Serialize)]
+    struct StateV1 {
+        format: u16,
+        identity_pk: Vec<u8>,
+        identity_sk: Vec<u8>,
+        data_key: [u8; 32],
+        prekeys: Option<()>,
+        peers: Vec<PeerV1>,
+        outbox: Vec<(String, String)>,
+        sent: Vec<(String, i64)>,
+    }
+
+    #[derive(serde::Serialize)]
+    struct PeerV1 {
+        id: String,
+        username: Option<String>,
+        convo_id: Option<String>,
+        handshake_id: Option<String>,
+        pinned_pk: Option<Vec<u8>>,
+        unread: u32,
+        read_until: i64,
+        blocked_at: Option<i64>,
+        vanished_at: Option<i64>,
+        verified: bool,
+    }
+
+    /// A profile as a protocol v2 build left it: a format-1 state with one
+    /// friend, an outbox entry and a sent request.
+    fn legacy_profile() -> (
+        Engine,
+        Arc<SoftwareVault>,
+        Arc<MemoryStore>,
+        String,
+        [u8; 32],
+    ) {
         let vault = Arc::new(SoftwareVault::default());
         let store = Arc::new(MemoryStore::default());
         let config = Config {
@@ -457,59 +493,87 @@ mod tests {
             allow_hqn: true,
             hqn_pins: vec![],
         };
-        let engine = Engine::new(config.clone(), vault.clone(), store.clone()).unwrap();
-        engine.create_identity().unwrap();
-        let mut state = stored(vault.as_ref(), store.as_ref());
-        state.identity_sk = vec![9; 7333];
+        vault.create().unwrap();
+        let identity = hqc::keypair_from_seed(&hqc::Seed::from_bytes([4; 32])).unwrap();
         let friend = "ab".repeat(32);
-        state.peers.push(StoredPeer {
-            id: friend.clone(),
-            username: Some("bob".into()),
-            convo_id: Some("cd".repeat(32)),
-            handshake_id: Some("ef".repeat(32)),
-            pinned_pk: Some(vec![1; hqc::PUBLIC_KEY_BYTES]),
-            unread: 2,
-            read_until: 5,
-            blocked_at: None,
-            vanished_at: None,
-            verified: true,
-        });
-        let plain = persist::encode(&state).unwrap();
+        let data_key = [7u8; 32];
+        let state = StateV1 {
+            format: 1,
+            identity_pk: identity.public.as_bytes().to_vec(),
+            identity_sk: identity.secret.as_bytes().to_vec(),
+            data_key,
+            prekeys: None,
+            peers: vec![PeerV1 {
+                id: friend.clone(),
+                username: Some("bob".into()),
+                convo_id: Some("cd".repeat(32)),
+                handshake_id: Some("ef".repeat(32)),
+                pinned_pk: Some(vec![1; hqc::PUBLIC_KEY_BYTES]),
+                unread: 2,
+                read_until: 5,
+                blocked_at: None,
+                vanished_at: None,
+                verified: true,
+            }],
+            outbox: vec![(friend.clone(), "m1".into())],
+            sent: vec![("carol".into(), 3)],
+        };
+        let plain = postcard::to_allocvec(&state).unwrap();
         let blob = persist::seal_state(vault.as_ref(), &plain).unwrap();
         store.put(persist::STATE.into(), blob).unwrap();
-        // A fresh engine, as at the next launch.
+        // An engine as at the first launch of a v3 build.
         let engine = Engine::new(config, vault.clone(), store.clone()).unwrap();
-        (engine, vault, store, friend)
+        (engine, vault, store, friend, data_key)
     }
 
     #[test]
-    fn a_pre_v5_1_identity_is_refused_and_rekeyed_with_its_history_kept() {
-        let (engine, vault, store, friend) = legacy_profile();
-        let data_key = stored(vault.as_ref(), store.as_ref()).data_key;
+    fn a_protocol_v2_identity_is_refused_and_rekeyed_with_its_history_kept() {
+        let (engine, vault, store, friend, data_key) = legacy_profile();
         assert_eq!(engine.unlock(10), Err(CoreError::LegacyIdentity));
 
-        engine.rekey_legacy(10).unwrap();
+        let now = 1_778_112_000_000 + 3 * 86_400_000;
+        engine.rekey_legacy(now).unwrap();
         let state = stored(vault.as_ref(), store.as_ref());
-        assert_eq!(state.identity_sk.len(), hqc::SECRET_KEY_BYTES);
+        assert_eq!(state.format, persist::FORMAT);
+        assert_ne!(
+            state.identity_pk,
+            hqc::keypair_from_seed(&hqc::Seed::from_bytes([4; 32]))
+                .unwrap()
+                .public
+                .as_bytes()
+                .to_vec(),
+            "a new identity key"
+        );
         assert_eq!(state.data_key, data_key, "the history stays readable");
         assert!(state.prekeys.is_none() && state.outbox.is_empty() && state.sent.is_empty());
-        let me = engine.my_id().unwrap();
         assert_eq!(
-            me,
-            PeerId::of(&PublicKey::from_bytes(&state.identity_pk).unwrap()).to_string()
+            state.schedule.epoch, 1_778_112_000,
+            "the week the rekey falls in"
         );
+        let me = engine.my_id().unwrap();
+        let record = IdentityRecord::new(
+            PublicKey::from_bytes(&state.identity_pk).unwrap(),
+            state.schedule.root,
+            state.schedule.epoch,
+        )
+        .unwrap();
+        assert_eq!(me, PeerId::of_record(&record).to_string());
 
         let friends = engine.friends();
         let bob = friends.iter().find(|f| f.id == friend).unwrap();
-        assert_eq!(bob.vanished_at, Some(10), "a pre-v5.1 friend is read-only");
+        assert_eq!(
+            bob.vanished_at,
+            Some(now),
+            "a protocol v2 friend is read-only"
+        );
         assert!(!bob.verified && !bob.has_key);
         assert_eq!(bob.unread, 2);
 
         // The next launch opens it as any current profile.
         let _ = engine.lock();
-        engine.unlock(20).unwrap();
+        engine.unlock(now).unwrap();
         assert_eq!(engine.my_id().unwrap(), me);
         // And there is nothing left to re-key.
-        assert!(matches!(engine.rekey_legacy(30), Err(CoreError::State(_))));
+        assert!(matches!(engine.rekey_legacy(now), Err(CoreError::State(_))));
     }
 }

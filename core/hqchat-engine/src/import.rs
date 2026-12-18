@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use hqc::{KeyPair, PublicKey, SecretKey};
 use hqchat_protocol::PeerId;
+use hqchat_protocol::identity::IdentityRecord;
+use hqchat_protocol::prekey_schedule::ChainState;
 use hqchat_protocol::ratchet::SessionState;
 use hqchat_protocol::topics::TopicId;
 use zeroize::Zeroizing;
@@ -16,6 +18,7 @@ use zeroize::Zeroizing;
 use crate::core::{Core, Peer, Prekeys, Unlocked};
 use crate::effect::Effect;
 use crate::persist::{self, StoredMessage};
+use crate::schedule::{Schedule, chain_seed};
 use crate::types::{CoreError, Delivery};
 
 /// The identity being imported.
@@ -31,15 +34,22 @@ pub enum ImportIdentity {
     },
 }
 
-/// Prekey secrets that published bundles still point at: without them, an
-/// `init` a friend sent before the move cannot be answered.
+/// The identity's prekey schedule: its id commits to the tree, so the
+/// imported identity keeps its id only with the same chain and epoch.
+pub struct ImportSchedule {
+    /// `c_0`, the chain's first state. `None` for a seeded identity takes the
+    /// chain its seed derives (the bot, the sims); for a key pair from before
+    /// protocol v3, which never had one, it starts a fresh chain, so the
+    /// identity gets a new id.
+    pub chain: Option<Zeroizing<[u8; 32]>>,
+    /// When period 0 starts, in Unix seconds.
+    pub epoch: u64,
+}
+
+/// One-time prekey secrets that published bundles still point at: without
+/// them, an `init` a friend sent before the move cannot be answered. The
+/// medium-term keys come from the schedule.
 pub struct ImportPrekeys {
-    /// The medium-term public key.
-    pub medium_public: Vec<u8>,
-    /// The medium-term secret key.
-    pub medium_secret: Zeroizing<Vec<u8>>,
-    /// When the medium-term key was made, in milliseconds.
-    pub rotated_at: i64,
     /// One-time secrets not yet consumed, by id.
     pub one_time: Vec<(u32, Zeroizing<Vec<u8>>)>,
     /// The id the next one-time key gets.
@@ -56,15 +66,16 @@ pub struct ImportPeer {
     pub convo_id: Option<String>,
     /// The handshake topic id.
     pub handshake_id: Option<String>,
-    /// Their identity key, if it was pinned; must hash to `id`.
-    pub pinned_pk: Option<Vec<u8>>,
+    /// Their identity record, 7,277 bytes, if it was pinned; must hash to
+    /// `id`.
+    pub pinned_record: Option<Vec<u8>>,
     /// The ratchet session with them, if one was open.
     pub session: Option<SessionState>,
     /// When this user blocked them, in milliseconds.
     pub blocked_at: Option<i64>,
     /// When their identity was found replaced, in milliseconds.
     pub vanished_at: Option<i64>,
-    /// The user compared the safety number (needs a pinned key).
+    /// The user compared the safety number (needs a pinned record).
     pub verified: bool,
 }
 
@@ -102,7 +113,9 @@ pub struct ImportPending {
 pub struct Import {
     /// The identity.
     pub identity: ImportIdentity,
-    /// The prekey secrets, if any were published.
+    /// Its prekey schedule.
+    pub schedule: ImportSchedule,
+    /// The one-time prekey secrets, if any were published.
     pub prekeys: Option<ImportPrekeys>,
     /// The friends.
     pub peers: Vec<ImportPeer>,
@@ -118,10 +131,27 @@ fn invalid(what: &str) -> CoreError {
     CoreError::State(format!("import: {what}"))
 }
 
-fn identity_of(identity: ImportIdentity) -> Result<KeyPair, CoreError> {
+/// The identity's key pair and the `c_0` of its schedule: the chain given,
+/// or given none, the one a seed derives or for a key pair a fresh one.
+fn identity_of(
+    identity: ImportIdentity,
+    chain: Option<Zeroizing<[u8; 32]>>,
+) -> Result<(KeyPair, ChainState), CoreError> {
     match identity {
-        ImportIdentity::Seed(seed) => Ok(hqc::keypair_from_seed(&hqc::Seed::from_bytes(seed))?),
-        ImportIdentity::KeyPair { public, secret } => pair_of(&public, &secret, "identity"),
+        ImportIdentity::Seed(seed) => {
+            let pair = hqc::keypair_from_seed(&hqc::Seed::from_bytes(seed))?;
+            let chain =
+                chain.map_or_else(|| ChainState::seeded(&seed), |c| ChainState::from_bytes(*c));
+            Ok((pair, chain))
+        }
+        ImportIdentity::KeyPair { public, secret } => {
+            let pair = pair_of(&public, &secret, "identity")?;
+            let chain = match chain {
+                Some(c) => ChainState::from_bytes(*c),
+                None => chain_seed()?,
+            };
+            Ok((pair, chain))
+        }
     }
 }
 
@@ -141,16 +171,13 @@ fn pair_of(public: &[u8], secret: &[u8], what: &str) -> Result<KeyPair, CoreErro
     Ok(KeyPair { public, secret })
 }
 
-fn prekeys_of(p: ImportPrekeys, identity_sk: &SecretKey) -> Result<Prekeys, CoreError> {
+fn prekeys_of(p: ImportPrekeys) -> Result<Prekeys, CoreError> {
     let mut one_time = BTreeMap::new();
     for (id, sk) in p.one_time {
         let sk = SecretKey::from_bytes(&sk).map_err(|_| invalid("one-time prekey"))?;
         one_time.insert(id, sk);
     }
     Ok(Prekeys {
-        identity_sk: identity_sk.clone(),
-        medium: pair_of(&p.medium_public, &p.medium_secret, "medium-term")?,
-        rotated_at: p.rotated_at,
         one_time,
         next_id: p.next_id,
     })
@@ -163,15 +190,15 @@ fn topic(id: Option<String>, what: &str) -> Result<Option<TopicId>, CoreError> {
 
 fn peer_of(p: ImportPeer) -> Result<(Peer, Option<SessionState>), CoreError> {
     let id = PeerId::parse(&p.id).map_err(|_| invalid("a peer id"))?;
-    let pinned = match p.pinned_pk {
-        Some(pk) => {
-            let key = PublicKey::from_bytes(&pk).map_err(|_| invalid("a pinned key"))?;
-            // A key that does not hash to the id it is filed under is refused,
-            // never pinned, exactly as when it is fetched.
-            if !id.matches(&key) {
-                return Err(invalid("a pinned key does not hash to its peer's id"));
+    let pinned = match p.pinned_record {
+        Some(bytes) => {
+            let record = IdentityRecord::decode(&bytes).map_err(|_| invalid("a pinned record"))?;
+            // A record that does not hash to the id it is filed under is
+            // refused, never pinned, exactly as when it is fetched.
+            if !id.matches_record(&record) {
+                return Err(invalid("a pinned record does not hash to its peer's id"));
             }
-            Some(key)
+            Some(record)
         }
         None => None,
     };
@@ -229,6 +256,13 @@ fn message_of(m: ImportMessage) -> Result<(PeerId, StoredMessage, bool), CoreErr
     ))
 }
 
+/// The secrets an import brings, checked.
+struct ImportedKeys {
+    identity: KeyPair,
+    schedule: Schedule,
+    prekeys: Option<Prekeys>,
+}
+
 impl Core {
     /// Imports `import` into this profile, which must have no identity yet,
     /// then opens the frames it brought that were waiting for an unlock.
@@ -238,12 +272,12 @@ impl Core {
                 "this profile already has an identity".into(),
             ));
         }
-        let identity = identity_of(import.identity)?;
-        let prekeys = import
-            .prekeys
-            .map(|p| prekeys_of(p, &identity.secret))
-            .transpose()?;
-        let me = PeerId::of(&identity.public);
+        let (identity, chain) = identity_of(import.identity, import.schedule.chain)?;
+        // Seconds per HQC key pair, 512 times: the one slow step, done before
+        // anything in the profile changes.
+        let schedule = Schedule::create(chain, import.schedule.epoch)?;
+        let prekeys = import.prekeys.map(prekeys_of).transpose()?;
+        let me = PeerId::of_record(&schedule.record(&identity.public)?);
         let mut peers = BTreeMap::new();
         let mut sessions = Vec::new();
         for p in import.peers {
@@ -275,7 +309,12 @@ impl Core {
         // a failed or interrupted import left is sealed under a data key that
         // is gone, and would keep a conversation from ever opening again.
         self.clear_data();
-        let result = self.write_import(identity, prekeys, peers, sessions, messages, &pending);
+        let keys = ImportedKeys {
+            identity,
+            schedule,
+            prekeys,
+        };
+        let result = self.write_import(keys, peers, sessions, messages, &pending);
         if result.is_err() {
             // Back to a profile with no identity, which can be imported again.
             self.clear_data();
@@ -291,8 +330,10 @@ impl Core {
         Ok(())
     }
 
-    /// Deletes every session, message and pending frame in the store.
+    /// Deletes the prekey tree and every session, message and pending frame
+    /// in the store.
     fn clear_data(&self) {
+        self.store.delete(persist::SCHEDULE.into());
         for prefix in [
             persist::SESSION_PREFIX,
             persist::MESSAGE_PREFIX,
@@ -306,8 +347,7 @@ impl Core {
 
     fn write_import(
         &mut self,
-        identity: KeyPair,
-        prekeys: Option<Prekeys>,
+        keys: ImportedKeys,
         peers: BTreeMap<PeerId, Peer>,
         sessions: Vec<(PeerId, SessionState)>,
         messages: Vec<(PeerId, StoredMessage)>,
@@ -316,14 +356,21 @@ impl Core {
         let tier = self.vault.create()?;
         let mut data_key = Zeroizing::new([0u8; 32]);
         getrandom::fill(data_key.as_mut()).map_err(|_| CoreError::State("no entropy".into()))?;
-        self.me = Some(PeerId::of(&identity.public));
+        let ImportedKeys {
+            identity,
+            schedule,
+            prekeys,
+        } = keys;
+        self.me = Some(PeerId::of_record(&schedule.record(&identity.public)?));
         self.names = Some(persist::SlotNames::of(&data_key));
         self.unlocked = Some(Unlocked {
             identity,
             data_key,
+            schedule,
             prekeys,
             sessions: HashMap::new(),
         });
+        self.save_schedule()?;
         self.peers = peers;
         for (peer, session) in sessions {
             self.put_session(&peer, session)?;

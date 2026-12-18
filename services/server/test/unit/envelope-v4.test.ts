@@ -20,13 +20,16 @@ import {
   looksLikeFrame,
   validateFrame,
 } from "../reference/protocol/envelope";
-import { peerId } from "../reference/protocol/identity";
+import { peerIdOfRecordFields } from "../reference/protocol/identity";
 
-const V = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "helpers", "envelope-v3-vectors.json"), "utf8"));
+/** The v3 id of a record whose key and root are filled with one byte. */
+const idOf = (fill: number) => peerIdOfRecordFields(Buffer.alloc(7237, fill), Buffer.alloc(32, fill), 1_778_112_000);
+
+const V = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "helpers", "envelope-v4-vectors.json"), "utf8"));
 const caseNames = ["msg", "stepping", "init", "initNoOneTime", "unicode", "receipt"] as const;
 
-test("the vector file is the v3 shape and covers every case", () => {
-  assert.equal(V.version, 3);
+test("the vector file is the v4 shape and covers every case", () => {
+  assert.equal(V.version, 4);
   for (const name of caseNames) assert.ok(V.cases[name], `missing the "${name}" case`);
 });
 
@@ -193,10 +196,10 @@ test("a senderPk that does not hash to sender is refused", () => {
 test("decodeFrame round-trips a frame and hands back the bytes it read", () => {
   const pk = crypto.createHash("sha512").update("seam").digest();
   const fields: Omit<Frame, "payload"> = {
-    v: 3,
+    v: 4,
     t: "msg",
-    sender: peerId(Buffer.alloc(7237, 1).toString("hex")),
-    to: peerId(Buffer.alloc(7237, 2).toString("hex")),
+    sender: idOf(1),
+    to: idOf(2),
     msgId: "01HQZX9K2M4N6P8R",
     cid: "0123456789abcdef0123456789abcdef",
     n: 4,
@@ -207,7 +210,7 @@ test("decodeFrame round-trips a frame and hands back the bytes it read", () => {
   const payload = crypto.createHash("sha256").update(aad).digest();
   const got = decodeFrame(encodeFrame({ ...fields, payload })!);
   assert.ok(got, "it decodes");
-  assert.equal(got!.frame.v, 3);
+  assert.equal(got!.frame.v, 4);
   assert.ok(got!.aad.equals(aad), "the AAD round-trips");
   assert.ok(got!.frame.payload.equals(payload), "the payload round-trips");
   // The recipient is in the frame, inside the AAD.
@@ -236,8 +239,8 @@ test("the encoders refuse what they could not read back", () => {
   // the receiver rejected; on v3 a well-formed one naming client 0000…0000.
   const good = {
     t: "msg" as const,
-    sender: peerId(Buffer.alloc(7237, 1).toString("hex")),
-    to: peerId(Buffer.alloc(7237, 2).toString("hex")),
+    sender: idOf(1),
+    to: idOf(2),
     msgId: "01HQZX9K2M4N6P8R",
     cid: "0123456789abcdef0123456789abcdef",
     n: 4,
@@ -246,7 +249,7 @@ test("the encoders refuse what they could not read back", () => {
   const payload = Buffer.alloc(16, 3);
 
   {
-    const v = 3 as const;
+    const v = 4 as const;
     assert.ok(frameHeader({ ...good, v }), "the good case is accepted");
 
     const bad: [string, Partial<Frame>][] = [
@@ -294,7 +297,7 @@ test("there is no second format to fall back to", () => {
   const v2ish = JSON.stringify({
     v: 2,
     t: "msg",
-    sender: peerId(Buffer.alloc(7237, 5).toString("hex")),
+    sender: idOf(5),
     msgId: "01HQZX9K2M4N6P8R",
     cid: "0123456789abcdef0123456789abcdef",
     n: 1,
@@ -308,15 +311,19 @@ test("there is no second format to fall back to", () => {
 
   // And the control, so the refusals above are not vacuously always-null.
   const fields: Omit<Frame, "payload"> = {
-    v: 3,
+    v: 4,
     t: "msg",
-    sender: peerId(Buffer.alloc(7237, 5).toString("hex")),
-    to: peerId(Buffer.alloc(7237, 6).toString("hex")),
+    sender: idOf(5),
+    to: idOf(6),
     msgId: "01HQZX9K2M4N6P8R",
     cid: "0123456789abcdef0123456789abcdef",
     n: 1,
     pn: 0,
   };
   const payload = Buffer.alloc(24, 7);
-  assert.ok(decodeFrame(encodeFrame({ ...fields, payload })!), "a v3 frame still decodes");
+  const v4 = encodeFrame({ ...fields, payload })!;
+  assert.ok(decodeFrame(v4), "a v4 frame still decodes");
+  const v3 = Buffer.from(v4);
+  v3.writeUInt8(3, 4);
+  assert.equal(decodeFrame(v3), null, "the same frame marked v3 is refused");
 });

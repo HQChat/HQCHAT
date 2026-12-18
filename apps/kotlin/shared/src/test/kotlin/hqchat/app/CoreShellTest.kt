@@ -36,7 +36,7 @@ class CoreShellTest {
     @Test
     fun signInGoesToTheHomeServerWithoutABearer() {
         val engine = Engine(config, SoftwareVault(), MapStore())
-        engine.createIdentity()
+        engine.createIdentity(System.currentTimeMillis())
         val http = FakeHttp()
         shell(engine, http, Prompts(answer = true)).start(network)
         eventually("the sign-in request") { http.requests.isNotEmpty() }
@@ -50,7 +50,7 @@ class CoreShellTest {
     fun aLockedProfileAsksForTheUnlockThenSignsIn() {
         val vault = SoftwareVault()
         val store = MapStore()
-        Engine(config, vault, store).use { it.createIdentity() }
+        Engine(config, vault, store).use { it.createIdentity(System.currentTimeMillis()) }
         val restarted = Engine(config, vault, store)
         val prompts = Prompts(answer = true)
         val http = FakeHttp()
@@ -64,7 +64,7 @@ class CoreShellTest {
     fun aRefusedPromptSendsNothing() {
         val vault = SoftwareVault()
         val store = MapStore()
-        Engine(config, vault, store).use { it.createIdentity() }
+        Engine(config, vault, store).use { it.createIdentity(System.currentTimeMillis()) }
         val restarted = Engine(config, vault, store)
         val prompts = Prompts(answer = false)
         val http = FakeHttp()
@@ -77,7 +77,7 @@ class CoreShellTest {
     @Test
     fun anUnreachableServerIsRetriedAtTheEnginesTimer() {
         val engine = Engine(config, SoftwareVault(), MapStore())
-        engine.createIdentity()
+        engine.createIdentity(System.currentTimeMillis())
         val http = FakeHttp(status = 0u)
         var now = 0L
         val shell =

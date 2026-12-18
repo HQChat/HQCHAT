@@ -5,7 +5,7 @@ import { one, tx } from "./pg";
 const ONETIME_POOL_MAX = 32;
 /**
  * One-time prekeys kept across every account (each is about 14.5 kB). Past
- * it, uploads still rotate the medium-term key but store no one-time keys.
+ * it, uploads still store medium-term keys but no one-time keys.
  */
 const ONETIME_TOTAL_MAX = Number(process.env.PREKEY_ONETIME_TOTAL_MAX) || 250_000;
 
@@ -26,27 +26,43 @@ async function oneTimeStorageFull(): Promise<boolean> {
   return full;
 }
 
-/** Prekey bundles: one medium-term prekey and a pool of one-time prekeys per account. */
+/** A medium-term prekey for one period, with its path to the owner's prekey root. */
+export interface MediumPrekey {
+  index: number;
+  prekey: string;
+  path: string[];
+}
+
+/**
+ * Prekey bundles: a medium-term prekey per weekly period, checked against the
+ * owner's prekey root before it is stored, and a pool of one-time prekeys.
+ */
 export const prekeys = {
   ONETIME_POOL_MAX,
 
   /**
-   * Replaces the medium-term prekey and adds one-time prekeys (existing ids
-   * are kept), keeping the newest ONETIME_POOL_MAX. Returns how many one-time
-   * keys were offered for storage: none while total storage is full.
+   * Stores medium-term prekeys by period (a period already stored keeps the
+   * new upload: both are on the same schedule) and drops those before
+   * `keepFrom`, then adds one-time prekeys (existing ids are kept), keeping
+   * the newest ONETIME_POOL_MAX. Returns how many one-time keys were offered
+   * for storage: none while total storage is full.
    */
   async putPrekeyBundle(
     ownerId: string,
-    mediumPrekey: string,
+    medium: MediumPrekey[],
     oneTime: Array<{ id: number; prekey: string }>,
+    keepFrom: number,
   ): Promise<number> {
     const store = oneTime.length > 0 && !(await oneTimeStorageFull());
     await tx(async (c) => {
-      await c.query(
-        `INSERT INTO prekeys_medium (id, prekey, updated_at) VALUES ($1, $2, now())
-         ON CONFLICT (id) DO UPDATE SET prekey = EXCLUDED.prekey, updated_at = now()`,
-        [ownerId, mediumPrekey],
-      );
+      for (const m of medium) {
+        await c.query(
+          `INSERT INTO prekeys_medium (id, period, prekey, path) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (id, period) DO UPDATE SET prekey = EXCLUDED.prekey, path = EXCLUDED.path`,
+          [ownerId, m.index, m.prekey, m.path],
+        );
+      }
+      await c.query(`DELETE FROM prekeys_medium WHERE id = $1 AND period < $2`, [ownerId, keepFrom]);
       if (!store) return;
       await c.query(
         `INSERT INTO prekeys_onetime (id, key_id, prekey)
@@ -66,24 +82,29 @@ export const prekeys = {
   },
 
   /**
-   * The bundle an initiator needs: the medium-term prekey, plus one one-time
-   * prekey (consumed exactly once) while any remain and `takeOneTime` allows.
-   * Null when nothing is published.
+   * The bundle an initiator needs: the medium-term prekey of `period`, with
+   * its path, plus one one-time prekey (consumed exactly once) while any
+   * remain and `takeOneTime` allows. Null when that period is not published.
    */
   async claimPrekey(
     ownerId: string,
+    period: number,
     takeOneTime = true,
-  ): Promise<{ medium: string; oneTime: { id: number; prekey: string } | null } | null> {
-    const medium = await one<{ prekey: string }>(`SELECT prekey FROM prekeys_medium WHERE id = $1`, [ownerId]);
-    if (!medium) return null;
-    if (!takeOneTime) return { medium: medium.prekey, oneTime: null };
+  ): Promise<{ medium: MediumPrekey; oneTime: { id: number; prekey: string } | null } | null> {
+    const row = await one<{ prekey: string; path: string[] }>(
+      `SELECT prekey, path FROM prekeys_medium WHERE id = $1 AND period = $2`,
+      [ownerId, period],
+    );
+    if (!row) return null;
+    const medium = { index: period, prekey: row.prekey, path: row.path };
+    if (!takeOneTime) return { medium, oneTime: null };
     const oneTime = await one<{ key_id: number; prekey: string }>(
       `DELETE FROM prekeys_onetime
         WHERE ctid = (SELECT ctid FROM prekeys_onetime WHERE id = $1 ORDER BY key_id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING key_id, prekey`,
       [ownerId],
     );
-    return { medium: medium.prekey, oneTime: oneTime ? { id: oneTime.key_id, prekey: oneTime.prekey } : null };
+    return { medium, oneTime: oneTime ? { id: oneTime.key_id, prekey: oneTime.prekey } : null };
   },
 
   async countOneTimePrekeys(ownerId: string): Promise<number> {

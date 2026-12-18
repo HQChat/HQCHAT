@@ -5,8 +5,8 @@
 //! so every harness can run against either implementation:
 //!
 //! ```text
-//! hqchat-verdict envelope-v3 <batch.hexlines>
-//! hqchat-verdict envelope-v3-encode <batch.jsonl>
+//! hqchat-verdict envelope-v4 <batch.hexlines>
+//! hqchat-verdict envelope-v4-encode <batch.jsonl>
 //! hqchat-verdict handshake <decode|encode|round> <batch.jsonl>
 //! hqchat-verdict noise <frames|msg2> <batch.jsonl> <noise-hqn-vectors.json>
 //! hqchat-verdict prekey-proof <batch.jsonl>
@@ -36,8 +36,8 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        ["envelope-v3", file] => read(file).map(|raw| envelope_decode(&raw)),
-        ["envelope-v3-encode", file] => read(file).map(|raw| envelope_encode(&raw)),
+        ["envelope-v4", file] => read(file).map(|raw| envelope_decode(&raw)),
+        ["envelope-v4-encode", file] => read(file).map(|raw| envelope_encode(&raw)),
         ["handshake", mode @ ("decode" | "encode" | "round"), file] => {
             read(file).map(|raw| handshake_verdicts(mode, &raw))
         }
@@ -60,7 +60,7 @@ fn main() -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: hqchat-verdict envelope-v3 <batch> | envelope-v3-encode <batch> \
+const USAGE: &str = "usage: hqchat-verdict envelope-v4 <batch> | envelope-v4-encode <batch> \
                      | handshake <decode|encode|round> <batch> \
                      | noise <frames|msg2> <batch> <vectors.json> | prekey-proof <batch>";
 
@@ -72,7 +72,7 @@ fn sha_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-// ── envelope-v3 ─────────────────────────────────────────────────────────────
+// ── envelope-v4 ─────────────────────────────────────────────────────────────
 //
 // In: one hex frame per line; empty lines are zero-length frames.
 // Out: `A <aadLen>:<sha256(aad)>:<sha256(fields)>` or `R <reason>`.
@@ -98,7 +98,7 @@ fn envelope_decode(raw: &str) -> String {
     out
 }
 
-/// Every decoded field, NUL-separated, as `EnvelopeV3Verdict.swift` digests it.
+/// Every decoded field, NUL-separated, as `envelope-v4-differential.ts` digests it.
 fn fields_digest(frame: &Frame) -> String {
     let h = &frame.header;
     let kind = match h.kind {
@@ -126,6 +126,10 @@ fn fields_digest(frame: &Frame) -> String {
         blob(init.map(|i| &i.ct_mt)),
         blob(h.one_time.as_ref().map(|o| &o.ct_ot)),
         blob(init.map(|i| &i.sender_pk)),
+        init.map(|i| hex::encode(i.sender_prekey_root))
+            .unwrap_or_default(),
+        init.map(|i| i.sender_epoch.to_string()).unwrap_or_default(),
+        init.map(|i| i.mt_index.to_string()).unwrap_or_default(),
         hex::encode(&frame.payload),
     ];
     let mut digest = Sha256::new();
@@ -136,7 +140,7 @@ fn fields_digest(frame: &Frame) -> String {
     hex::encode(digest.finalize())
 }
 
-// ── envelope-v3-encode ──────────────────────────────────────────────────────
+// ── envelope-v4-encode ──────────────────────────────────────────────────────
 //
 // In: one JSON struct per line, binary fields as hex.
 // Out: `A <frameHex>` or `R`.
@@ -173,6 +177,9 @@ fn wire_frame(line: &str) -> Option<Frame> {
         Some("receipt") => Kind::Receipt,
         _ => Kind::Msg,
     };
+    let has_record = ["senderPrekeyRoot", "senderEpoch", "mtIndex"]
+        .iter()
+        .any(|k| obj.contains_key(*k));
     let init = match (
         blob(obj, "senderPk")?,
         blob(obj, "ctId")?,
@@ -180,10 +187,13 @@ fn wire_frame(line: &str) -> Option<Frame> {
     ) {
         (Some(sender_pk), Some(ct_id), Some(ct_mt)) => Some(InitFields {
             sender_pk,
+            sender_prekey_root: blob(obj, "senderPrekeyRoot")??.try_into().ok()?,
+            sender_epoch: obj.get("senderEpoch")?.as_u64()?,
             ct_id,
             ct_mt,
+            mt_index: counter("mtIndex")?,
         }),
-        (None, None, None) => None,
+        (None, None, None) if !has_record => None,
         _ => return None,
     };
     let one_time = match (blob(obj, "ctOt")?, obj.contains_key("otId")) {

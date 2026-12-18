@@ -6,6 +6,7 @@
 
 use hqc::{Ciphertext, KeyPair, PublicKey, SecretKey};
 use hqchat_engine as core;
+use hqchat_protocol::prekey_schedule;
 use hqchat_protocol::ratchet::{Chain, InitHeader, SessionState, SkippedKey, SymmetricKey};
 use zeroize::Zeroizing;
 
@@ -18,7 +19,10 @@ pub struct ImportData {
     pub identity_public_key: Vec<u8>,
     /// The identity's HQC secret key (7333 bytes).
     pub identity_secret_key: Vec<u8>,
-    /// The prekey secrets the published bundle points at, if any.
+    /// Its prekey schedule; `None` for an identity from before protocol v3,
+    /// which gets a fresh schedule, starting this week, and with it a new id.
+    pub schedule: Option<ImportScheduleData>,
+    /// The one-time prekey secrets published bundles point at, if any.
     pub prekeys: Option<ImportPrekeysData>,
     /// The friends.
     pub peers: Vec<ImportPeerData>,
@@ -28,6 +32,15 @@ pub struct ImportData {
     pub pending: Vec<ImportPendingData>,
     /// Friend requests sent and not answered.
     pub sent: Vec<ImportSentData>,
+}
+
+/// An identity's prekey schedule: the id commits to both.
+#[derive(uniffi::Record)]
+pub struct ImportScheduleData {
+    /// `c_0`, the chain's first state (32 bytes).
+    pub chain: Vec<u8>,
+    /// When period 0 starts, in Unix seconds, on a week boundary.
+    pub epoch: u64,
 }
 
 /// A friend request sent and not answered.
@@ -42,12 +55,6 @@ pub struct ImportSentData {
 /// The prekey secrets.
 #[derive(uniffi::Record)]
 pub struct ImportPrekeysData {
-    /// The medium-term HQC public key.
-    pub medium_public_key: Vec<u8>,
-    /// The medium-term HQC secret key.
-    pub medium_secret_key: Vec<u8>,
-    /// When the medium-term key was made, in milliseconds.
-    pub rotated_at: i64,
     /// One-time secrets not yet consumed.
     pub one_time: Vec<ImportOneTimeKey>,
     /// The id the next one-time key gets.
@@ -74,8 +81,8 @@ pub struct ImportPeerData {
     pub convo_id: Option<String>,
     /// The handshake topic id.
     pub handshake_id: Option<String>,
-    /// Their identity key, when pinned; must hash to `id`.
-    pub pinned_public_key: Option<Vec<u8>>,
+    /// Their identity record (7,277 bytes), when pinned; must hash to `id`.
+    pub pinned_record: Option<Vec<u8>>,
     /// The ratchet session with them.
     pub session: Option<ImportSessionData>,
     /// When this user blocked them, in milliseconds.
@@ -142,6 +149,8 @@ pub struct ImportInit {
     pub ct_id: Vec<u8>,
     /// Encapsulated to the responder's medium-term prekey.
     pub ct_mt: Vec<u8>,
+    /// The prekey period of that medium-term prekey.
+    pub medium_index: u32,
     /// Encapsulated to a one-time prekey, with `one_time_id`.
     pub ct_ot: Option<Vec<u8>>,
     /// Which one-time prekey.
@@ -257,6 +266,7 @@ fn session(s: ImportSessionData) -> Result<SessionState, CoreError> {
             Ok(InitHeader {
                 ct_id: ciphertext(&i.ct_id, "an init's identity ciphertext")?,
                 ct_mt: ciphertext(&i.ct_mt, "an init's medium-term ciphertext")?,
+                mt_index: i.medium_index,
                 one_time,
                 rk: public_key(&i.ratchet_public_key, "an init's ratchet key")?,
                 cid: array(&i.chain, "an init's chain id")?,
@@ -287,14 +297,25 @@ fn session(s: ImportSessionData) -> Result<SessionState, CoreError> {
     })
 }
 
-impl TryFrom<ImportData> for core::Import {
-    type Error = CoreError;
-
-    fn try_from(d: ImportData) -> Result<Self, CoreError> {
+impl ImportData {
+    /// The engine's import; a missing schedule starts in the week of `now`
+    /// (milliseconds).
+    pub(crate) fn into_import(self, now: i64) -> Result<core::Import, CoreError> {
+        let d = self;
+        let schedule = match d.schedule {
+            Some(s) => core::ImportSchedule {
+                chain: Some(Zeroizing::new(array(&s.chain, "a prekey chain")?)),
+                epoch: s.epoch,
+            },
+            None => core::ImportSchedule {
+                chain: None,
+                epoch: prekey_schedule::epoch_for(
+                    u64::try_from(now.div_euclid(1000))
+                        .map_err(|_| invalid("a time before 1970"))?,
+                ),
+            },
+        };
         let prekeys = d.prekeys.map(|p| core::ImportPrekeys {
-            medium_public: p.medium_public_key,
-            medium_secret: Zeroizing::new(p.medium_secret_key),
-            rotated_at: p.rotated_at,
             one_time: p
                 .one_time
                 .into_iter()
@@ -311,7 +332,7 @@ impl TryFrom<ImportData> for core::Import {
                     username: p.username,
                     convo_id: p.convo_id,
                     handshake_id: p.handshake_id,
-                    pinned_pk: p.pinned_public_key,
+                    pinned_record: p.pinned_record,
                     session: p.session.map(session).transpose()?,
                     blocked_at: p.blocked_at,
                     vanished_at: p.vanished_at,
@@ -324,6 +345,7 @@ impl TryFrom<ImportData> for core::Import {
                 public: d.identity_public_key,
                 secret: Zeroizing::new(d.identity_secret_key),
             },
+            schedule,
             prekeys,
             peers,
             messages: d

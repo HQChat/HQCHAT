@@ -263,7 +263,8 @@ fn signing_in_publishes_a_full_bundle_and_tops_it_up_when_low() {
     {
         let s = server.borrow();
         let user = &s.users[&a.id()];
-        assert!(user.medium.is_some());
+        // The current period and the three after it, each with its path.
+        assert_eq!(user.medium.len(), 4);
         assert_eq!(user.one_time.len(), 8);
     }
     server

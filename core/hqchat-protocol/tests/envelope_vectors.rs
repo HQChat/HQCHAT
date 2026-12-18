@@ -1,5 +1,5 @@
-//! services/server/test/helpers/envelope-v3-vectors.json, as
-//! envelope-v3.test.ts and the Swift suite assert it: the pinned frames
+//! services/server/test/helpers/envelope-v4-vectors.json, as
+//! envelope-v4.test.ts asserts it: the pinned frames
 //! decode to their fields, re-encode byte for byte, and hostile variants are
 //! refused without panicking. Read in place, so the suites share one file.
 
@@ -7,7 +7,7 @@ use hqchat_protocol::envelope::{self, Kind};
 use serde_json::Value;
 
 const VECTORS: &str =
-    include_str!("../../../services/server/test/helpers/envelope-v3-vectors.json");
+    include_str!("../../../services/server/test/helpers/envelope-v4-vectors.json");
 const CASES: [&str; 6] = [
     "msg",
     "stepping",
@@ -19,7 +19,7 @@ const CASES: [&str; 6] = [
 
 fn vectors() -> Value {
     let v: Value = serde_json::from_str(VECTORS).unwrap();
-    assert_eq!(v["version"], 3);
+    assert_eq!(v["version"], 4);
     v
 }
 
@@ -57,6 +57,16 @@ fn every_pinned_frame_decodes_to_the_fields_it_claims() {
         assert_eq!(
             h.one_time.as_ref().map(|o| u64::from(o.ot_id)),
             f["otId"].as_u64(),
+            "{name}"
+        );
+        assert_eq!(
+            h.init.as_ref().map(|i| u64::from(i.mt_index)),
+            f["mtIndex"].as_u64(),
+            "{name}"
+        );
+        assert_eq!(
+            h.init.as_ref().map(|i| i.sender_epoch),
+            f["senderEpoch"].as_u64(),
             "{name}"
         );
         assert_eq!(
@@ -103,7 +113,7 @@ fn the_version_and_the_recipient_are_inside_the_aad() {
     let raw = frame_bytes(case);
 
     let mut downgraded = raw.clone();
-    downgraded[4] = 2;
+    downgraded[4] = 3;
     assert!(
         envelope::decode(&downgraded).is_err(),
         "a downgraded version is not even parsed"
@@ -150,7 +160,7 @@ fn hostile_frames_are_refused_rather_than_panicking() {
 }
 
 #[test]
-fn a_senderpk_that_does_not_hash_to_sender_is_refused_both_ways() {
+fn a_sender_record_that_does_not_hash_to_sender_is_refused_both_ways() {
     let v = vectors();
     let raw = frame_bytes(&v["cases"]["init"]);
     let (mut frame, _) = envelope::decode(&raw).unwrap();
@@ -163,6 +173,28 @@ fn a_senderpk_that_does_not_hash_to_sender_is_refused_both_ways() {
     let mut spliced = raw.clone();
     spliced[pk_at..pk_at + 7237].fill(0xab);
     assert!(envelope::decode(&spliced).is_err(), "refused on the way in");
+
+    // So are a substituted prekey root or epoch, and a period past the schedule.
+    let root_at = pk_at + 7237;
+    for (what, at, len) in [("root", root_at, 32), ("epoch", root_at + 32, 8)] {
+        let mut b = raw.clone();
+        b[at + len - 1] ^= 1;
+        assert!(envelope::decode(&b).is_err(), "a substituted {what}");
+    }
+    let (good, aad) = envelope::decode(&raw).unwrap();
+    let mt_at = aad.len()
+        - 4
+        - good
+            .header
+            .one_time
+            .as_ref()
+            .map_or(0, |o| 4 + o.ct_ot.len() + 4);
+    let mut past = raw.clone();
+    past[mt_at..mt_at + 4].copy_from_slice(&512u32.to_be_bytes());
+    assert!(envelope::decode(&past).is_err(), "mtIndex 512");
+    let mut last = raw;
+    last[mt_at..mt_at + 4].copy_from_slice(&511u32.to_be_bytes());
+    assert!(envelope::decode(&last).is_ok(), "mtIndex 511");
 }
 
 #[test]

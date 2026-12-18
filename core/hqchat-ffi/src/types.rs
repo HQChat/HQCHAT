@@ -545,6 +545,13 @@ pub enum Effect {
         /// The friend.
         peer: String,
     },
+    /// The friend's current prekey period is not live on this device's
+    /// clock, likely wrong by more than an hour: ask the user to check it.
+    /// What waits for the friend is retried later.
+    ClockSkew {
+        /// The friend.
+        peer: String,
+    },
     /// Show a notification; never content.
     Notify {
         /// The friend, or none for a first contact not yet proven.
@@ -693,6 +700,7 @@ impl From<core::Effect> for Effect {
             core::Effect::TierChanged(t) => Effect::TierChanged { tier: t.into() },
             core::Effect::Notify { peer } => Effect::Notify { peer },
             core::Effect::ResetRequested { peer } => Effect::ResetRequested { peer },
+            core::Effect::ClockSkew { peer } => Effect::ClockSkew { peer },
             core::Effect::ActionFailed {
                 action,
                 status,

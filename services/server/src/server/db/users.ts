@@ -2,6 +2,14 @@ import { isPeerId } from "@hqchat/common/core";
 import type { PoolClient } from "pg";
 import { one, q, tx } from "./pg";
 
+/** An identity record, as hex and a number: what a v3 id is the digest of. */
+export interface IdentityRecord {
+  publicKey: string;
+  prekeyRoot: string;
+  /** Unix seconds; at most 2^53 - 1, so a JS number holds it exactly. */
+  epoch: number;
+}
+
 const RESERVED_USERNAMES = new Set([
   "admin",
   "administrator",
@@ -49,15 +57,15 @@ async function deleteAccountRows(c: PoolClient, id: string): Promise<void> {
 /** Accounts: identities, usernames, account deletion and bans. */
 export const users = {
   /**
-   * Records an identity: its id and the public key it names. Idempotent.
+   * Records an identity: its id and the record it is the digest of. Idempotent.
    * Throws `BANNED` for an id an operator banned, and records nothing.
    */
-  async ensureUser(id: string, identityPk: string): Promise<void> {
+  async ensureUser(id: string, record: IdentityRecord): Promise<void> {
     const res = await q(
-      `INSERT INTO users (id, identity_pk)
-       SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM banned_ids WHERE id = $1)
+      `INSERT INTO users (id, identity_pk, prekey_root, epoch)
+       SELECT $1, $2, $3, $4 WHERE NOT EXISTS (SELECT 1 FROM banned_ids WHERE id = $1)
        ON CONFLICT (id) DO NOTHING`,
-      [id, identityPk.toLowerCase()],
+      [id, record.publicKey.toLowerCase(), record.prekeyRoot.toLowerCase(), record.epoch],
     );
     if (!res.rowCount && (await users.isBanned(id))) throw new Error("BANNED");
   },
@@ -96,10 +104,17 @@ export const users = {
     return row?.username ?? null;
   },
 
-  /** The public key an id names. Callers must verify it with `keyMatchesId`. */
-  async identityKey(id: string): Promise<string | null> {
-    const row = await one<{ identity_pk: string }>(`SELECT identity_pk FROM users WHERE id = $1`, [id]);
-    return row?.identity_pk ?? null;
+  /**
+   * The identity record a v3 id names, or null for an unknown or v2 id.
+   * Clients check it against the id themselves.
+   */
+  async identityRecord(id: string): Promise<IdentityRecord | null> {
+    const row = await one<{ identity_pk: string; prekey_root: string | null; epoch: string | null }>(
+      `SELECT identity_pk, prekey_root, epoch::text FROM users WHERE id = $1`,
+      [id],
+    );
+    if (!row?.prekey_root || row.epoch === null) return null;
+    return { publicKey: row.identity_pk, prekeyRoot: row.prekey_root, epoch: Number(row.epoch) };
   },
 
   /** Case-insensitive username lookup. */

@@ -1,22 +1,32 @@
 //! The state file of the TS reference client (`FileStore` in
 //! services/server/test/reference/client/store.ts), which the bot wrote until it moved
-//! to the core: friends with their pinned keys, topics and ratchet sessions,
-//! and the prekey secrets. Read once, into an [`Import`].
+//! to the core: friends with their topics and ratchet sessions, and the
+//! one-time prekey secrets. Read once, into an [`Import`]. The file predates
+//! protocol v3: its pinned keys are not identity records and its medium-term
+//! prekey is on no schedule, so neither is imported; friends' records are
+//! fetched and pinned again.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use hqc::{Ciphertext, KeyPair, PublicKey, SecretKey};
-use hqchat_engine::{Import, ImportIdentity, ImportPeer, ImportPrekeys};
-use hqchat_protocol::ratchet::{Chain, InitHeader, SessionState, SkippedKey, SymmetricKey};
+use hqc::{KeyPair, PublicKey, SecretKey};
+use hqchat_engine::{Import, ImportIdentity, ImportPeer, ImportPrekeys, ImportSchedule};
+use hqchat_protocol::ratchet::{Chain, SessionState, SkippedKey, SymmetricKey};
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
-/// The import for `seed` and the file's JSON (`None` when there was no
-/// file), and the ids of friends whose session could not be read: they are
-/// imported without one, and the next message opens a new session.
-pub fn import_of(seed: [u8; 32], json: Option<&str>) -> Result<(Import, Vec<String>), String> {
+/// The import for `seed`, whose prekey schedule starts at `epoch` (fixed in
+/// the deployment's configuration, since the id commits to it), and the
+/// file's JSON (`None` when there was no file), and the ids of friends whose
+/// session could not be read: they are imported without one, and the next
+/// message opens a new session.
+pub fn import_of(
+    seed: [u8; 32],
+    epoch: u64,
+    json: Option<&str>,
+) -> Result<(Import, Vec<String>), String> {
     let mut import = Import {
         identity: ImportIdentity::Seed(seed),
+        schedule: ImportSchedule { chain: None, epoch },
         prekeys: None,
         peers: vec![],
         messages: vec![],
@@ -56,13 +66,7 @@ pub fn import_of(seed: [u8; 32], json: Option<&str>) -> Result<(Import, Vec<Stri
                 username: text(p, "username"),
                 convo_id: text(p, "convoId"),
                 handshake_id: text(p, "handshakeId"),
-                pinned_pk: match text(p, "pk") {
-                    Some(hex_key) => Some(
-                        hex::decode(&hex_key)
-                            .map_err(|_| format!("state file: peer {id} has a bad pk"))?,
-                    ),
-                    None => None,
-                },
+                pinned_record: None,
                 session,
                 blocked_at: None,
                 vanished_at: None,
@@ -133,9 +137,6 @@ fn prekeys(p: &Value) -> Result<ImportPrekeys, String> {
         }
     }
     Ok(ImportPrekeys {
-        medium_public: bytes(p, "mediumPk")?,
-        medium_secret: secret(p, "mediumSk")?,
-        rotated_at: i64_of(p, "rotatedAt")?,
         one_time,
         next_id: u32_of(p, "nextId")?,
     })
@@ -178,10 +179,11 @@ fn session(s: &Value) -> Result<SessionState, String> {
     {
         seen_chains.push(chain_id(c)?);
     }
-    let pending_init = match s.get("pendingInit") {
-        None | Some(Value::Null) => None,
-        Some(p) => Some(init(p)?),
-    };
+    // An init still waiting for an answer went to a medium-term key on no
+    // prekey schedule, which no v3 client opens: the session cannot go on.
+    if !matches!(s.get("pendingInit"), None | Some(Value::Null)) {
+        return Err("a pending init from before protocol v3".into());
+    }
     Ok(SessionState {
         root: SymmetricKey(array(s, "root")?),
         rk,
@@ -190,32 +192,12 @@ fn session(s: &Value) -> Result<SessionState, String> {
         recv: chain(s, "recv")?,
         prev_send_n: u32_of(s, "prevSendN")?,
         skipped,
-        pending_init,
+        pending_init: None,
         seen_chains,
         sent_on_chain: u32_of(s, "sentOnChain")?,
         chain_started_at: i64_of(s, "chainStartedAt")?,
         // Engine::import decides it, the same way on both sides.
         peer_key_fresh: false,
         pending_step: None,
-    })
-}
-
-fn init(p: &Value) -> Result<InitHeader, String> {
-    let ct = |key: &str| -> Result<Ciphertext, String> {
-        Ciphertext::from_bytes(&bytes(p, key)?).map_err(|e| e.to_string())
-    };
-    let one_time = match (p.get("ctOt"), p.get("otId")) {
-        (Some(Value::String(_)), Some(id)) if !id.is_null() => {
-            Some((ct("ctOt")?, u32_of(p, "otId")?))
-        }
-        (None | Some(Value::Null), None | Some(Value::Null)) => None,
-        _ => return Err("ctOt and otId come together".into()),
-    };
-    Ok(InitHeader {
-        ct_id: ct("ctId")?,
-        ct_mt: ct("ctMt")?,
-        one_time,
-        rk: PublicKey::from_bytes(&bytes(p, "rk")?).map_err(|e| e.to_string())?,
-        cid: chain_id(field(p, "cid")?)?,
     })
 }

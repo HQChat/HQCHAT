@@ -4,7 +4,7 @@
  * the responder. The responder answers with a challenge: an HQC encapsulation
  * to the initiator's identity key. The initiator proves possession with
  *
- *     info  = "hqchat/handshake/v2" ‖ nonce(32) ‖ challenger(32) ‖ prover(32) ‖ transcript(32)
+ *     info  = "hqchat/handshake/v3" ‖ nonce(32) ‖ challenger(32) ‖ prover(32) ‖ transcript(32)
  *     proof = HKDF-SHA256(ikm = ss, salt = "salt", info, 32)
  *
  * The nonce gives freshness and the ordered ids bind the proof to one pair.
@@ -25,8 +25,8 @@ export const HANDSHAKE_PROOF_BYTES = 32;
 /** Bytes of an init transcript. */
 export const HANDSHAKE_TRANSCRIPT_BYTES = 32;
 
-const INFO_PREFIX = Buffer.from("hqchat/handshake/v2", "utf8");
-const TRANSCRIPT_LABEL = Buffer.from("hqchat/handshake/v2/init", "utf8");
+const INFO_PREFIX = Buffer.from("hqchat/handshake/v3", "utf8");
+const TRANSCRIPT_LABEL = Buffer.from("hqchat/handshake/v3/init", "utf8");
 /** `otId` when the init carries no one-time prekey. */
 const NO_ONE_TIME = 0xffffffff;
 const SALT = Buffer.from("salt", "utf8");
@@ -57,8 +57,9 @@ function field(b: Buffer): Buffer {
 /**
  * The hash of the session-defining fields of one init:
  *
- *     SHA-256("hqchat/handshake/v2/init" ‖ sender(32) ‖ to(32)
- *             ‖ lp(rk) ‖ lp(ctId) ‖ lp(ctMt) ‖ lp(ctOt or empty) ‖ u32(otId or 0xffffffff))
+ *     SHA-256("hqchat/handshake/v3/init" ‖ sender(32) ‖ to(32)
+ *             ‖ lp(rk) ‖ lp(ctId) ‖ lp(ctMt) ‖ u32(mtIndex)
+ *             ‖ lp(ctOt or empty) ‖ u32(otId or 0xffffffff))
  *
  * `lp` = u32 big-endian length + bytes. Every frame of an initiator's init
  * burst shares these fields, so one proof covers the burst; a forged init,
@@ -76,6 +77,7 @@ export function initTranscript(sender: string, to: string, h: InitHeader): Buffe
         field(h.rk),
         field(h.ctId),
         field(h.ctMt),
+        u32(h.mtIndex),
         field(h.ctOt ?? Buffer.alloc(0)),
         u32(otId),
       ]),
@@ -129,7 +131,7 @@ export function handshakeProofMatches(expected: Buffer, offered: Buffer): boolea
 //   [proof]     32 bytes
 
 const HS_MAGIC = Buffer.from("HQCH", "ascii");
-export const HANDSHAKE_VERSION = 2;
+export const HANDSHAKE_VERSION = 3;
 const KIND_CHALLENGE = 0;
 const KIND_PROOF = 1;
 

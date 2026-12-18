@@ -689,7 +689,7 @@ const HANDSHAKE = `<pre>  alice                        <s># bob can be offline u
     │  ◀────────── <b>challenge</b> {nonce} <s>on</s> <u>h/{hash}</u> <s>— 60s to answer</s> ───────────────   │
     │       <s># ct_c = Encap(alice's identity_pk): only alice can decapsulate</s>        │
     │                                                                              │
-    │  <b>proof = HKDF(ss_c, "hqchat/handshake/v2" ‖ nonce ‖ bob_id ‖ alice_id ‖ T)</b>   │
+    │  <b>proof = HKDF(ss_c, "hqchat/handshake/v3" ‖ nonce ‖ bob_id ‖ alice_id ‖ T)</b>   │
     │       <s># T = SHA-256 of the init: binds the proof to that one init</s>            │
     │                                                                              │
     │  ────────────────────────── <b>proof</b> ───────────────────────────────────────▶   │
@@ -825,7 +825,7 @@ const PRIMITIVES_TABLE = scroll(`<table>
         <code>hqchat/v2/init/root</code>, <code>hqchat/v2/init/chain</code>,
         <code>hqchat/v2/root</code>, <code>hqchat/v2/chain</code>, <code>hqchat/v2/msg</code>,
         <code>hqchat/v2/ck</code> for the ratchet; <code>auth</code> for the server
-        challenge and <code>hqchat/handshake/v2</code> for the peer one, so the two proofs
+        challenge and <code>hqchat/handshake/v3</code> for the peer one, so the two proofs
         can never be confused.</td></tr>
 <tr><td>hashing</td><td><b>SHA-256</b></td>
     <td>topic derivation, safety numbers, and the hashes that stand in for tokens and
@@ -1295,7 +1295,7 @@ ${sec(
   because the decoder has already refused any <code>init</code> whose <code>senderPk</code>
   does not hash to its <code>sender</code>, so it <em>is</em> that peer's real key — and waits
   up to 60 seconds for:</p>
-  ${scroll(`<pre>  <b>info</b>  = "hqchat/handshake/v2" ‖ nonce(32) ‖ challenger(32) ‖ prover(32) ‖ transcript(32)
+  ${scroll(`<pre>  <b>info</b>  = "hqchat/handshake/v3" ‖ nonce(32) ‖ challenger(32) ‖ prover(32) ‖ transcript(32)
   <b>proof</b> = HKDF-SHA256(ikm = ss, salt = "salt", info, 32)</pre>`)}
   <p>Every component is fixed-width, so there is nothing to delimit and no encoding for a
   Swift client and a TypeScript bot to disagree about. The nonce is freshness; binding both

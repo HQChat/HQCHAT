@@ -16,7 +16,7 @@ const ROOT = path.join(__dirname, "..", "..");
 
 const VECTORS: Array<{ generator: string; file: string }> = [
   { generator: "test/reference/vectors/gen-identity-vectors.ts", file: "test/helpers/identity-vectors.json" },
-  { generator: "test/reference/vectors/gen-envelope-v3-vectors.ts", file: "test/helpers/envelope-v3-vectors.json" },
+  { generator: "test/reference/vectors/gen-envelope-v4-vectors.ts", file: "test/helpers/envelope-v4-vectors.json" },
   { generator: "test/reference/vectors/gen-handshake-vectors.ts", file: "test/helpers/handshake-vectors.json" },
   { generator: "test/reference/vectors/gen-ratchet-vectors.ts", file: "test/helpers/double-ratchet-vectors.json" },
   { generator: "test/reference/vectors/gen-mqtt-proof-vectors.ts", file: "test/helpers/mqtt-proof-vectors.json" },

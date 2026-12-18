@@ -161,7 +161,7 @@ final class ChatStore: ObservableObject {
     /// sealed to the device key's public half.
     func createIdentity() async throws {
         guard let engine, let shell else { return }
-        try await shell.perform { engine, _ in try engine.createIdentity() }
+        try await shell.perform { engine, now in try engine.createIdentity(now: now) }
         isUnlocked = true
         myID = engine.myId()
     }
@@ -540,7 +540,7 @@ final class ChatStore: ObservableObject {
             ProtocolLog.record(.dropped(stage: "core", peerID: nil, reason: reason))
         case let .storageFailed(reason):
             Log.storage.error("[ChatStore] \(reason)")
-        case .tierChanged, .http, .`open`, .write, .close, .timer, .needUnlock:
+        case .tierChanged, .http, .`open`, .write, .close, .timer, .needUnlock, .clockSkew:
             break
         }
         onEffect?(effect)

@@ -895,7 +895,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_cancel(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_hqchat_ffi_fn_method_engine_create_identity(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_hqchat_ffi_fn_method_engine_create_identity(`ptr`: Long,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_decline_reset(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1129,7 +1129,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_cancel() and 0xFFFF) != 254) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_create_identity() and 0xFFFF) != 50012) {
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_create_identity() and 0xFFFF) != 8448) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_decline_reset() and 0xFFFF) != 30271) {
@@ -1767,9 +1767,10 @@ public interface EngineInterface {
     fun `cancel`(`peer`: kotlin.String): List<Effect>
     
     /**
-     * Creates the device key and a new identity.
+     * Creates the device key and a new identity, whose prekey schedule
+     * starts in the week of `now` (milliseconds).
      */
-    fun `createIdentity`(): List<Effect>
+    fun `createIdentity`(`now`: kotlin.Long): List<Effect>
     
     /**
      * Declines the reset `peer` asked for; the session stands.
@@ -2133,15 +2134,17 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
-     * Creates the device key and a new identity.
+     * Creates the device key and a new identity, whose prekey schedule
+     * starts in the week of `now` (milliseconds).
      */
-    @Throws(CoreException::class)override fun `createIdentity`(): List<Effect> {
+    @Throws(CoreException::class)override fun `createIdentity`(`now`: kotlin.Long): List<Effect> {
             return FfiConverterSequenceTypeEffect.lift(
     callWithHandle {
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.uniffi_hqchat_ffi_fn_method_engine_create_identity(
         it,
-        _status)
+        
+        FfiConverterLong.lower(`now`),_status)
 }
     }
     )
@@ -3928,7 +3931,13 @@ data class ImportData (
     var `identitySecretKey`: kotlin.ByteArray
     , 
     /**
-     * The prekey secrets the published bundle points at, if any.
+     * Its prekey schedule; `None` for an identity from before protocol v3,
+     * which gets a fresh schedule, starting this week, and with it a new id.
+     */
+    var `schedule`: ImportScheduleData?
+    , 
+    /**
+     * The one-time prekey secrets published bundles point at, if any.
      */
     var `prekeys`: ImportPrekeysData?
     , 
@@ -3969,6 +3978,7 @@ public object FfiConverterTypeImportData: FfiConverterRustBuffer<ImportData> {
         return ImportData(
             FfiConverterByteArray.read(buf),
             FfiConverterByteArray.read(buf),
+            FfiConverterOptionalTypeImportScheduleData.read(buf),
             FfiConverterOptionalTypeImportPrekeysData.read(buf),
             FfiConverterSequenceTypeImportPeerData.read(buf),
             FfiConverterSequenceTypeImportMessageData.read(buf),
@@ -3980,6 +3990,7 @@ public object FfiConverterTypeImportData: FfiConverterRustBuffer<ImportData> {
     override fun allocationSize(value: ImportData) = (
             FfiConverterByteArray.allocationSize(value.`identityPublicKey`) +
             FfiConverterByteArray.allocationSize(value.`identitySecretKey`) +
+            FfiConverterOptionalTypeImportScheduleData.allocationSize(value.`schedule`) +
             FfiConverterOptionalTypeImportPrekeysData.allocationSize(value.`prekeys`) +
             FfiConverterSequenceTypeImportPeerData.allocationSize(value.`peers`) +
             FfiConverterSequenceTypeImportMessageData.allocationSize(value.`messages`) +
@@ -3990,6 +4001,7 @@ public object FfiConverterTypeImportData: FfiConverterRustBuffer<ImportData> {
     override fun write(value: ImportData, buf: ByteBuffer) {
             FfiConverterByteArray.write(value.`identityPublicKey`, buf)
             FfiConverterByteArray.write(value.`identitySecretKey`, buf)
+            FfiConverterOptionalTypeImportScheduleData.write(value.`schedule`, buf)
             FfiConverterOptionalTypeImportPrekeysData.write(value.`prekeys`, buf)
             FfiConverterSequenceTypeImportPeerData.write(value.`peers`, buf)
             FfiConverterSequenceTypeImportMessageData.write(value.`messages`, buf)
@@ -4013,6 +4025,11 @@ data class ImportInit (
      * Encapsulated to the responder's medium-term prekey.
      */
     var `ctMt`: kotlin.ByteArray
+    , 
+    /**
+     * The prekey period of that medium-term prekey.
+     */
+    var `mediumIndex`: kotlin.UInt
     , 
     /**
      * Encapsulated to a one-time prekey, with `one_time_id`.
@@ -4051,6 +4068,7 @@ public object FfiConverterTypeImportInit: FfiConverterRustBuffer<ImportInit> {
         return ImportInit(
             FfiConverterByteArray.read(buf),
             FfiConverterByteArray.read(buf),
+            FfiConverterUInt.read(buf),
             FfiConverterOptionalByteArray.read(buf),
             FfiConverterOptionalUInt.read(buf),
             FfiConverterByteArray.read(buf),
@@ -4061,6 +4079,7 @@ public object FfiConverterTypeImportInit: FfiConverterRustBuffer<ImportInit> {
     override fun allocationSize(value: ImportInit) = (
             FfiConverterByteArray.allocationSize(value.`ctId`) +
             FfiConverterByteArray.allocationSize(value.`ctMt`) +
+            FfiConverterUInt.allocationSize(value.`mediumIndex`) +
             FfiConverterOptionalByteArray.allocationSize(value.`ctOt`) +
             FfiConverterOptionalUInt.allocationSize(value.`oneTimeId`) +
             FfiConverterByteArray.allocationSize(value.`ratchetPublicKey`) +
@@ -4070,6 +4089,7 @@ public object FfiConverterTypeImportInit: FfiConverterRustBuffer<ImportInit> {
     override fun write(value: ImportInit, buf: ByteBuffer) {
             FfiConverterByteArray.write(value.`ctId`, buf)
             FfiConverterByteArray.write(value.`ctMt`, buf)
+            FfiConverterUInt.write(value.`mediumIndex`, buf)
             FfiConverterOptionalByteArray.write(value.`ctOt`, buf)
             FfiConverterOptionalUInt.write(value.`oneTimeId`, buf)
             FfiConverterByteArray.write(value.`ratchetPublicKey`, buf)
@@ -4238,9 +4258,9 @@ data class ImportPeerData (
     var `handshakeId`: kotlin.String?
     , 
     /**
-     * Their identity key, when pinned; must hash to `id`.
+     * Their identity record (7,277 bytes), when pinned; must hash to `id`.
      */
-    var `pinnedPublicKey`: kotlin.ByteArray?
+    var `pinnedRecord`: kotlin.ByteArray?
     , 
     /**
      * The ratchet session with them.
@@ -4294,7 +4314,7 @@ public object FfiConverterTypeImportPeerData: FfiConverterRustBuffer<ImportPeerD
             FfiConverterOptionalString.allocationSize(value.`username`) +
             FfiConverterOptionalString.allocationSize(value.`convoId`) +
             FfiConverterOptionalString.allocationSize(value.`handshakeId`) +
-            FfiConverterOptionalByteArray.allocationSize(value.`pinnedPublicKey`) +
+            FfiConverterOptionalByteArray.allocationSize(value.`pinnedRecord`) +
             FfiConverterOptionalTypeImportSessionData.allocationSize(value.`session`) +
             FfiConverterOptionalLong.allocationSize(value.`blockedAt`) +
             FfiConverterOptionalLong.allocationSize(value.`vanishedAt`) +
@@ -4306,7 +4326,7 @@ public object FfiConverterTypeImportPeerData: FfiConverterRustBuffer<ImportPeerD
             FfiConverterOptionalString.write(value.`username`, buf)
             FfiConverterOptionalString.write(value.`convoId`, buf)
             FfiConverterOptionalString.write(value.`handshakeId`, buf)
-            FfiConverterOptionalByteArray.write(value.`pinnedPublicKey`, buf)
+            FfiConverterOptionalByteArray.write(value.`pinnedRecord`, buf)
             FfiConverterOptionalTypeImportSessionData.write(value.`session`, buf)
             FfiConverterOptionalLong.write(value.`blockedAt`, buf)
             FfiConverterOptionalLong.write(value.`vanishedAt`, buf)
@@ -4376,21 +4396,6 @@ public object FfiConverterTypeImportPendingData: FfiConverterRustBuffer<ImportPe
  */
 data class ImportPrekeysData (
     /**
-     * The medium-term HQC public key.
-     */
-    var `mediumPublicKey`: kotlin.ByteArray
-    , 
-    /**
-     * The medium-term HQC secret key.
-     */
-    var `mediumSecretKey`: kotlin.ByteArray
-    , 
-    /**
-     * When the medium-term key was made, in milliseconds.
-     */
-    var `rotatedAt`: kotlin.Long
-    , 
-    /**
      * One-time secrets not yet consumed.
      */
     var `oneTime`: List<ImportOneTimeKey>
@@ -4415,28 +4420,66 @@ data class ImportPrekeysData (
 public object FfiConverterTypeImportPrekeysData: FfiConverterRustBuffer<ImportPrekeysData> {
     override fun read(buf: ByteBuffer): ImportPrekeysData {
         return ImportPrekeysData(
-            FfiConverterByteArray.read(buf),
-            FfiConverterByteArray.read(buf),
-            FfiConverterLong.read(buf),
             FfiConverterSequenceTypeImportOneTimeKey.read(buf),
             FfiConverterUInt.read(buf),
         )
     }
 
     override fun allocationSize(value: ImportPrekeysData) = (
-            FfiConverterByteArray.allocationSize(value.`mediumPublicKey`) +
-            FfiConverterByteArray.allocationSize(value.`mediumSecretKey`) +
-            FfiConverterLong.allocationSize(value.`rotatedAt`) +
             FfiConverterSequenceTypeImportOneTimeKey.allocationSize(value.`oneTime`) +
             FfiConverterUInt.allocationSize(value.`nextId`)
     )
 
     override fun write(value: ImportPrekeysData, buf: ByteBuffer) {
-            FfiConverterByteArray.write(value.`mediumPublicKey`, buf)
-            FfiConverterByteArray.write(value.`mediumSecretKey`, buf)
-            FfiConverterLong.write(value.`rotatedAt`, buf)
             FfiConverterSequenceTypeImportOneTimeKey.write(value.`oneTime`, buf)
             FfiConverterUInt.write(value.`nextId`, buf)
+    }
+}
+
+
+
+/**
+ * An identity's prekey schedule: the id commits to both.
+ */
+data class ImportScheduleData (
+    /**
+     * `c_0`, the chain's first state (32 bytes).
+     */
+    var `chain`: kotlin.ByteArray
+    , 
+    /**
+     * When period 0 starts, in Unix seconds, on a week boundary.
+     */
+    var `epoch`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeImportScheduleData: FfiConverterRustBuffer<ImportScheduleData> {
+    override fun read(buf: ByteBuffer): ImportScheduleData {
+        return ImportScheduleData(
+            FfiConverterByteArray.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ImportScheduleData) = (
+            FfiConverterByteArray.allocationSize(value.`chain`) +
+            FfiConverterULong.allocationSize(value.`epoch`)
+    )
+
+    override fun write(value: ImportScheduleData, buf: ByteBuffer) {
+            FfiConverterByteArray.write(value.`chain`, buf)
+            FfiConverterULong.write(value.`epoch`, buf)
     }
 }
 
@@ -5800,6 +5843,23 @@ sealed class Effect {
     }
     
     /**
+     * The friend's current prekey period is not live on this device's
+     * clock, likely wrong by more than an hour: ask the user to check it.
+     * What waits for the friend is retried later.
+     */
+    data class ClockSkew(
+        /**
+         * The friend.
+         */
+        val `peer`: kotlin.String) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * Show a notification; never content.
      */
     data class Notify(
@@ -5938,19 +5998,22 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
             15 -> Effect.ResetRequested(
                 FfiConverterString.read(buf),
                 )
-            16 -> Effect.Notify(
+            16 -> Effect.ClockSkew(
+                FfiConverterString.read(buf),
+                )
+            17 -> Effect.Notify(
                 FfiConverterOptionalString.read(buf),
                 )
-            17 -> Effect.ActionFailed(
+            18 -> Effect.ActionFailed(
                 FfiConverterTypeAction.read(buf),
                 FfiConverterUShort.read(buf),
                 FfiConverterString.read(buf),
                 )
-            18 -> Effect.AccountDeleted
-            19 -> Effect.Dropped(
+            19 -> Effect.AccountDeleted
+            20 -> Effect.Dropped(
                 FfiConverterString.read(buf),
                 )
-            20 -> Effect.StorageFailed(
+            21 -> Effect.StorageFailed(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -6063,6 +6126,13 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
             )
         }
         is Effect.ResetRequested -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+            )
+        }
+        is Effect.ClockSkew -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
@@ -6190,29 +6260,34 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterString.write(value.`peer`, buf)
                 Unit
             }
-            is Effect.Notify -> {
+            is Effect.ClockSkew -> {
                 buf.putInt(16)
+                FfiConverterString.write(value.`peer`, buf)
+                Unit
+            }
+            is Effect.Notify -> {
+                buf.putInt(17)
                 FfiConverterOptionalString.write(value.`peer`, buf)
                 Unit
             }
             is Effect.ActionFailed -> {
-                buf.putInt(17)
+                buf.putInt(18)
                 FfiConverterTypeAction.write(value.`action`, buf)
                 FfiConverterUShort.write(value.`status`, buf)
                 FfiConverterString.write(value.`code`, buf)
                 Unit
             }
             is Effect.AccountDeleted -> {
-                buf.putInt(18)
+                buf.putInt(19)
                 Unit
             }
             is Effect.Dropped -> {
-                buf.putInt(19)
+                buf.putInt(20)
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
             is Effect.StorageFailed -> {
-                buf.putInt(20)
+                buf.putInt(21)
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
@@ -6997,6 +7072,38 @@ public object FfiConverterOptionalTypeImportPrekeysData: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypeImportPrekeysData.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeImportScheduleData: FfiConverterRustBuffer<ImportScheduleData?> {
+    override fun read(buf: ByteBuffer): ImportScheduleData? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeImportScheduleData.read(buf)
+    }
+
+    override fun allocationSize(value: ImportScheduleData?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeImportScheduleData.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ImportScheduleData?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeImportScheduleData.write(value, buf)
         }
     }
 }

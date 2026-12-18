@@ -33,7 +33,7 @@ async function coreUser(): Promise<{ client: CoreClient; messages: CoreMessage[]
   const effects: CoreEffect[] = [];
   client.onMessage((m) => messages.push(m));
   client.onEffect((e) => effects.push(e));
-  client.run(() => client.engine.createIdentity());
+  client.run(() => client.engine.createIdentity(Date.now()));
   client.start();
   await until(() => effects.some((e) => e.kind === "connection" && e.state === "connected"), "connected");
   return { client, messages, effects };
