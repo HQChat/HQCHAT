@@ -15,6 +15,7 @@ struct ChatView: View {
     @State private var isSearching = false
     @State private var searchText = ""
     @State private var showingVerification = false
+    @State private var reviewingReset = false
     /// What the user asked to report. Nil means no sheet: the target and the
     /// presentation state are one value, so they cannot disagree.
     @State private var reportDraft: ReportDraft?
@@ -30,7 +31,9 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ChatBanners(friend: friend, isEmpty: messages.isEmpty, onVerify: { showingVerification = true })
+            ChatBanners(friend: friend, isEmpty: messages.isEmpty, onVerify: { showingVerification = true },
+                        resetRequested: chat.resetRequests.contains(peer),
+                        onReviewReset: { reviewingReset = true })
             ChatHeader(friend: friend,
                        profileManager: profileManager,
                        isSearching: $isSearching,
@@ -48,6 +51,17 @@ struct ChatView: View {
                 .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .top)
         }
         .sheet(isPresented: $showingVerification) { verification }
+        .confirmationDialog(
+            "Reset the secure session with @\(friend.username)?",
+            isPresented: $reviewingReset,
+            titleVisibility: .visible
+        ) {
+            Button("Accept") { run { try await chat.acceptReset(peer) } }
+            Button("Decline", role: .destructive) { run { try await chat.declineReset(peer) } }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text("Accept if messages stopped arriving between you. If you didn't expect this, compare safety numbers first: someone holding @\(friend.username)'s key could ask too.")
+        }
         // `item:` hands the draft to the sheet, so it can never present empty.
         .sheet(item: $reportDraft) { draft in
             ReportSheet(friend: friend, draft: draft) { blocked in
@@ -175,7 +189,8 @@ struct ChatView: View {
             safetyNumber: chat.safetyNumber(with: peer),
             onMarkVerified: { run { try await chat.setVerified(peer, true) } },
             onClearVerification: { run { try await chat.setVerified(peer, false) } },
-            onRotateKeys: { run { try await chat.rotateKeys(peer) } }
+            onRotateKeys: { run { try await chat.rotateKeys(peer) } },
+            onResetSession: { run { try await chat.resetSession(peer) } }
         )
     }
 

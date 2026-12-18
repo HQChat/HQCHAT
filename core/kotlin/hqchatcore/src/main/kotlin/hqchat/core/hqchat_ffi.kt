@@ -765,11 +765,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_accept(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_accept_reset(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_block(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_cancel(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_create_identity(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_decline_reset(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_delete_account(
     ): Int
@@ -810,6 +814,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hqchat_ffi_checksum_method_engine_remove(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_report(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_reset_session(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_retry(
     ): Int
@@ -883,11 +889,15 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_hqchat_ffi_fn_method_engine_accept(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_accept_reset(`ptr`: Long,`peer`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_block(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_cancel(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_create_identity(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_decline_reset(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_delete_account(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -928,6 +938,8 @@ internal object UniffiLib {
     external fun uniffi_hqchat_ffi_fn_method_engine_remove(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_report(`ptr`: Long,`report`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_reset_session(`ptr`: Long,`peer`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_retry(`ptr`: Long,`msgId`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1108,6 +1120,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_accept() and 0xFFFF) != 6408) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_accept_reset() and 0xFFFF) != 62909) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_block() and 0xFFFF) != 3984) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1115,6 +1130,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_create_identity() and 0xFFFF) != 50012) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_decline_reset() and 0xFFFF) != 30271) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_delete_account() and 0xFFFF) != 46733) {
@@ -1175,6 +1193,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_report() and 0xFFFF) != 12669) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_reset_session() and 0xFFFF) != 1549) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_retry() and 0xFFFF) != 18926) {
@@ -1731,6 +1752,11 @@ public interface EngineInterface {
     fun `accept`(`peer`: kotlin.String): List<Effect>
     
     /**
+     * Accepts the reset `peer` asked for.
+     */
+    fun `acceptReset`(`peer`: kotlin.String, `now`: kotlin.Long): List<Effect>
+    
+    /**
      * Blocks a user.
      */
     fun `block`(`peer`: kotlin.String): List<Effect>
@@ -1744,6 +1770,11 @@ public interface EngineInterface {
      * Creates the device key and a new identity.
      */
     fun `createIdentity`(): List<Effect>
+    
+    /**
+     * Declines the reset `peer` asked for; the session stands.
+     */
+    fun `declineReset`(`peer`: kotlin.String): List<Effect>
     
     /**
      * Deletes the account, then this profile's data.
@@ -1847,6 +1878,11 @@ public interface EngineInterface {
      * Reports a friend's messages.
      */
     fun `report`(`report`: ReportInput): List<Effect>
+    
+    /**
+     * Starts the session with `peer` again; the friend is asked to accept.
+     */
+    fun `resetSession`(`peer`: kotlin.String, `now`: kotlin.Long): List<Effect>
     
     /**
      * Resends a failed message under its id.
@@ -2044,6 +2080,25 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Accepts the reset `peer` asked for.
+     */
+    @Throws(CoreException::class)override fun `acceptReset`(`peer`: kotlin.String, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_accept_reset(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterLong.lower(`now`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Blocks a user.
      */override fun `block`(`peer`: kotlin.String): List<Effect> {
             return FfiConverterSequenceTypeEffect.lift(
@@ -2087,6 +2142,24 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     UniffiLib.uniffi_hqchat_ffi_fn_method_engine_create_identity(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Declines the reset `peer` asked for; the session stands.
+     */
+    @Throws(CoreException::class)override fun `declineReset`(`peer`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_decline_reset(
+        it,
+        
+        FfiConverterString.lower(`peer`),_status)
 }
     }
     )
@@ -2442,6 +2515,25 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         it,
         
         FfiConverterTypeReportInput.lower(`report`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Starts the session with `peer` again; the friend is asked to accept.
+     */
+    @Throws(CoreException::class)override fun `resetSession`(`peer`: kotlin.String, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_reset_session(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterLong.lower(`now`),_status)
 }
     }
     )
@@ -5692,6 +5784,22 @@ sealed class Effect {
     }
     
     /**
+     * A friend asks to reset the secure session: call `accept_reset` or
+     * `decline_reset`.
+     */
+    data class ResetRequested(
+        /**
+         * The friend.
+         */
+        val `peer`: kotlin.String) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * Show a notification; never content.
      */
     data class Notify(
@@ -5827,19 +5935,22 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
             14 -> Effect.TierChanged(
                 FfiConverterTypeTier.read(buf),
                 )
-            15 -> Effect.Notify(
+            15 -> Effect.ResetRequested(
+                FfiConverterString.read(buf),
+                )
+            16 -> Effect.Notify(
                 FfiConverterOptionalString.read(buf),
                 )
-            16 -> Effect.ActionFailed(
+            17 -> Effect.ActionFailed(
                 FfiConverterTypeAction.read(buf),
                 FfiConverterUShort.read(buf),
                 FfiConverterString.read(buf),
                 )
-            17 -> Effect.AccountDeleted
-            18 -> Effect.Dropped(
+            18 -> Effect.AccountDeleted
+            19 -> Effect.Dropped(
                 FfiConverterString.read(buf),
                 )
-            19 -> Effect.StorageFailed(
+            20 -> Effect.StorageFailed(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -5949,6 +6060,13 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
             (
                 4UL
                 + FfiConverterTypeTier.allocationSize(value.`tier`)
+            )
+        }
+        is Effect.ResetRequested -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
             )
         }
         is Effect.Notify -> {
@@ -6067,29 +6185,34 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterTypeTier.write(value.`tier`, buf)
                 Unit
             }
-            is Effect.Notify -> {
+            is Effect.ResetRequested -> {
                 buf.putInt(15)
+                FfiConverterString.write(value.`peer`, buf)
+                Unit
+            }
+            is Effect.Notify -> {
+                buf.putInt(16)
                 FfiConverterOptionalString.write(value.`peer`, buf)
                 Unit
             }
             is Effect.ActionFailed -> {
-                buf.putInt(16)
+                buf.putInt(17)
                 FfiConverterTypeAction.write(value.`action`, buf)
                 FfiConverterUShort.write(value.`status`, buf)
                 FfiConverterString.write(value.`code`, buf)
                 Unit
             }
             is Effect.AccountDeleted -> {
-                buf.putInt(17)
+                buf.putInt(18)
                 Unit
             }
             is Effect.Dropped -> {
-                buf.putInt(18)
+                buf.putInt(19)
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
             is Effect.StorageFailed -> {
-                buf.putInt(19)
+                buf.putInt(20)
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }

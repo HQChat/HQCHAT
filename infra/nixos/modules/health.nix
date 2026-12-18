@@ -28,6 +28,7 @@ let
         "hqcat-db-migrate"
         "hqcat-server"
         "hqcat-bot"
+        "hqcat-admin"
       ];
 
   endpoints = lib.optionals (cfg.role == "app") [ 8090 ];

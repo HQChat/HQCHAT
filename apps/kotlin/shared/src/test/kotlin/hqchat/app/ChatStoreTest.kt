@@ -157,6 +157,20 @@ class ChatStoreTest {
     }
 
     @Test
+    fun aResetRequestIsShownUntilAnswered() =
+        runBlocking {
+            val s = store()
+            reads.friends = listOf(friend(alice, "alice"))
+            s.apply(Effect.FriendsChanged)
+            s.apply(Effect.ResetRequested(alice))
+            assertEquals(setOf(alice), s.state.value.resetRequests)
+            assertEquals(listOf("message:alice"), notices.shown)
+            s.declineReset(alice)
+            assertTrue(s.state.value.resetRequests.isEmpty())
+            assertTrue(shell.ran.contains("declineReset"))
+        }
+
+    @Test
     fun anActionWaitsForTheServersAnswer() =
         runBlocking {
             val s = store()

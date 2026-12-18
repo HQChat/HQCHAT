@@ -118,6 +118,8 @@ data class ChatState(
     /** Messages of the conversations opened so far, oldest first, by peer. */
     val conversations: Map<String, List<Message>> = emptyMap(),
     val myId: String? = null,
+    /** Friends who asked to reset the secure session, waiting for an answer. */
+    val resetRequests: Set<String> = emptySet(),
 ) {
     val unread: UInt get() = contacts.filter { it.kind == Contact.Kind.FRIEND }.fold(0u) { sum, c -> sum + c.unread }
 }
@@ -327,6 +329,23 @@ class ChatStore(
         run(Command("rotateKeys") { e, _ -> e.rotateKeys(peer) })
     }
 
+    override suspend fun resetSession(peer: String) {
+        if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
+        run(Command("resetSession") { e, now -> e.resetSession(peer, now) })
+        _state.update { it.copy(resetRequests = it.resetRequests - peer) }
+    }
+
+    override suspend fun acceptReset(peer: String) {
+        if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
+        _state.update { it.copy(resetRequests = it.resetRequests - peer) }
+        run(Command("acceptReset") { e, now -> e.acceptReset(peer, now) })
+    }
+
+    override suspend fun declineReset(peer: String) {
+        _state.update { it.copy(resetRequests = it.resetRequests - peer) }
+        run(Command("declineReset") { e, _ -> e.declineReset(peer) })
+    }
+
     // Effects
 
     /** Turns one effect into state; called on the shell's thread for every effect. */
@@ -386,6 +405,11 @@ class ChatStore(
                 } else {
                     notices.message(_state.value.contacts.firstOrNull { it.id == peer }?.username ?: peer.take(8))
                 }
+            }
+            is Effect.ResetRequested -> {
+                _state.update { it.copy(resetRequests = it.resetRequests + effect.peer) }
+                // The held init carries a message: bring them to the conversation.
+                notices.message(_state.value.contacts.firstOrNull { it.id == effect.peer }?.username ?: effect.peer.take(8))
             }
             is Effect.ActionDone -> resume(effect.action, null)
             is Effect.ActionFailed -> resume(effect.action, AppError.of(effect.action, effect.status, effect.code))

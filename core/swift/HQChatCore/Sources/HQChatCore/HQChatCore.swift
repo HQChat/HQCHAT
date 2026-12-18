@@ -635,6 +635,11 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func accept(peer: String)  -> [Effect]
     
     /**
+     * Accepts the reset `peer` asked for.
+     */
+    func acceptReset(peer: String, now: Int64) throws  -> [Effect]
+    
+    /**
      * Blocks a user.
      */
     func block(peer: String)  -> [Effect]
@@ -648,6 +653,11 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * Creates the device key and a new identity.
      */
     func createIdentity() throws  -> [Effect]
+    
+    /**
+     * Declines the reset `peer` asked for; the session stands.
+     */
+    func declineReset(peer: String) throws  -> [Effect]
     
     /**
      * Deletes the account, then this profile's data.
@@ -751,6 +761,11 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * Reports a friend's messages.
      */
     func report(report: ReportInput)  -> [Effect]
+    
+    /**
+     * Starts the session with `peer` again; the friend is asked to accept.
+     */
+    func resetSession(peer: String, now: Int64) throws  -> [Effect]
     
     /**
      * Resends a failed message under its id.
@@ -893,6 +908,20 @@ open func accept(peer: String) -> [Effect]  {
 }
     
     /**
+     * Accepts the reset `peer` asked for.
+     */
+open func acceptReset(peer: String, now: Int64)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_accept_reset(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(peer),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Blocks a user.
      */
 open func block(peer: String) -> [Effect]  {
@@ -926,6 +955,19 @@ open func createIdentity()throws  -> [Effect]  {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_method_engine_create_identity(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Declines the reset `peer` asked for; the session stands.
+     */
+open func declineReset(peer: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_decline_reset(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(peer),uniffiCallStatus
     )
 })
 }
@@ -1196,6 +1238,20 @@ open func report(report: ReportInput) -> [Effect]  {
     uniffi_hqchat_ffi_fn_method_engine_report(
             self.uniffiCloneHandle(),
         FfiConverterTypeReportInput_lower(report),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Starts the session with `peer` again; the friend is asked to accept.
+     */
+open func resetSession(peer: String, now: Int64)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_reset_session(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(peer),
+        FfiConverterInt64.lower(now),uniffiCallStatus
     )
 })
 }
@@ -4771,6 +4827,15 @@ public enum Effect: Equatable, Hashable {
          */tier: Tier
     )
     /**
+     * A friend asks to reset the secure session: call `accept_reset` or
+     * `decline_reset`.
+     */
+    case resetRequested(
+        /**
+         * The friend.
+         */peer: String
+    )
+    /**
      * Show a notification; never content.
      */
     case notify(
@@ -4873,18 +4938,21 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         case 14: return .tierChanged(tier: try FfiConverterTypeTier.read(from: &buf)
         )
         
-        case 15: return .notify(peer: try FfiConverterOptionString.read(from: &buf)
+        case 15: return .resetRequested(peer: try FfiConverterString.read(from: &buf)
         )
         
-        case 16: return .actionFailed(action: try FfiConverterTypeAction.read(from: &buf), status: try FfiConverterUInt16.read(from: &buf), code: try FfiConverterString.read(from: &buf)
+        case 16: return .notify(peer: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 17: return .accountDeleted
-        
-        case 18: return .dropped(reason: try FfiConverterString.read(from: &buf)
+        case 17: return .actionFailed(action: try FfiConverterTypeAction.read(from: &buf), status: try FfiConverterUInt16.read(from: &buf), code: try FfiConverterString.read(from: &buf)
         )
         
-        case 19: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
+        case 18: return .accountDeleted
+        
+        case 19: return .dropped(reason: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 20: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -4971,29 +5039,34 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             FfiConverterTypeTier.write(tier, into: &buf)
             
         
-        case let .notify(peer):
+        case let .resetRequested(peer):
             writeInt(&buf, Int32(15))
+            FfiConverterString.write(peer, into: &buf)
+            
+        
+        case let .notify(peer):
+            writeInt(&buf, Int32(16))
             FfiConverterOptionString.write(peer, into: &buf)
             
         
         case let .actionFailed(action,status,code):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(17))
             FfiConverterTypeAction.write(action, into: &buf)
             FfiConverterUInt16.write(status, into: &buf)
             FfiConverterString.write(code, into: &buf)
             
         
         case .accountDeleted:
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(18))
         
         
         case let .dropped(reason):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(19))
             FfiConverterString.write(reason, into: &buf)
             
         
         case let .storageFailed(reason):
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(20))
             FfiConverterString.write(reason, into: &buf)
             
         }
@@ -6217,6 +6290,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_accept() != 6408) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_accept_reset() != 62909) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_block() != 3984) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6224,6 +6300,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_create_identity() != 50012) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_decline_reset() != 30271) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_delete_account() != 46733) {
@@ -6284,6 +6363,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_report() != 12669) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_reset_session() != 1549) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_retry() != 18926) {

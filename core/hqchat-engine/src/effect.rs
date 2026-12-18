@@ -166,6 +166,13 @@ pub enum Effect {
         /// Online.
         online: bool,
     },
+    /// A friend proved a new session to replace the one held with them
+    /// ("reset secure session"). The old one stands until the user calls
+    /// `Engine::accept_reset` or `Engine::decline_reset`.
+    ResetRequested {
+        /// The friend's id.
+        peer: String,
+    },
     /// The link's state changed.
     Connection(ConnState),
     /// The device key's tier changed (a TPM appeared, biometrics removed).

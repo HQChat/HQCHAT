@@ -71,6 +71,31 @@ fun VerifyScreen(
         } else {
             PrimaryButton("mark as verified", { toggle() })
         }
+        if (contact != null && !contact.readOnly) {
+            var confirming by remember { mutableStateOf(false) }
+            OutlineButton("reset secure session", { confirming = true }, Modifier.testTag("reset-session"), danger = true)
+            Text("If messages stopped arriving between you.", style = mono(11.5.sp, color = HQColor.textMuted))
+            if (confirming) {
+                AlertDialog(
+                    onDismissRequest = { confirming = false },
+                    containerColor = HQColor.menu,
+                    title = { Text("Reset the secure session with $name?", style = ui(18.sp, FontWeight.SemiBold, HQColor.textPrimary)) },
+                    text = { Text("Only if messages stopped arriving. $name is asked to accept, and your messages they never received go again on the new session.") },
+                    confirmButton = {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlineButton("cancel", { confirming = false }, Modifier.weight(1f))
+                            OutlineButton("reset", {
+                                confirming = false
+                                scope.launch {
+                                    error = runCatching { chat.resetSession(peer) }.exceptionOrNull()?.message
+                                    if (error == null) back()
+                                }
+                            }, Modifier.weight(1f).testTag("reset-confirm"), danger = true)
+                        }
+                    },
+                )
+            }
+        }
     }
 }
 

@@ -50,4 +50,13 @@ interface Chat {
         peer: String,
         verified: Boolean,
     )
+
+    /** Starts the secure session with [peer] again; they are asked to accept, or theirs is accepted. */
+    suspend fun resetSession(peer: String) {}
+
+    /** Accepts the reset [peer] asked for. */
+    suspend fun acceptReset(peer: String) {}
+
+    /** Declines the reset [peer] asked for; the session stands. */
+    suspend fun declineReset(peer: String) {}
 }
