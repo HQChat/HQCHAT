@@ -42,3 +42,35 @@ fn a_full_size_vector_key_hashes_the_same_through_the_typed_key() {
     assert_eq!(PeerId::of(&pk).as_str(), id, "{label}");
     assert!(PeerId::parse(&id).unwrap().matches(&pk));
 }
+
+#[test]
+fn every_identity_record_hashes_to_its_v3_id_or_is_refused() {
+    use hqchat_protocol::identity::IdentityRecord;
+    let v: Value = serde_json::from_str(VECTORS).unwrap();
+    let records = v["records"].as_array().unwrap();
+    assert!(records.len() >= 4);
+    for r in records {
+        let label = r["label"].as_str().unwrap();
+        let pk =
+            hqc::PublicKey::from_bytes(&hex::decode(r["publicKey"].as_str().unwrap()).unwrap())
+                .unwrap();
+        let root: [u8; 32] = hex::decode(r["prekeyRoot"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let built = IdentityRecord::new(pk, root, r["epoch"].as_u64().unwrap());
+        match r["id"].as_str() {
+            Some(id) => {
+                let record = built.unwrap();
+                assert_eq!(PeerId::of_record(&record).as_str(), id, "{label}");
+                assert!(
+                    PeerId::parse(id).unwrap().matches_record(&record),
+                    "{label}"
+                );
+                let decoded = IdentityRecord::decode(&record.encode()).unwrap();
+                assert_eq!(decoded, record, "{label}: the record round-trips");
+            }
+            None => assert!(built.is_err(), "{label}"),
+        }
+    }
+}

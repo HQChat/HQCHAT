@@ -31,3 +31,47 @@ export function isPeerId(value: unknown): value is string {
 export function keyMatchesId(publicKeyHex: string, id: string): boolean {
   return peerId(publicKeyHex) === id.toLowerCase();
 }
+
+/**
+ * Protocol v3 names a client by its identity record:
+ *
+ *   record = pk (7237) ‖ prekeyRoot (32) ‖ u64(epoch)      7,277 bytes
+ *   id     = sha256("hqchat/v3/id" ‖ record)
+ *
+ * so the id commits to the identity key and to every weekly prekey of its
+ * schedule (prekey-schedule.ts). The v2 rule above stays until the switch.
+ */
+export interface IdentityRecord {
+  /** The HQC identity key, hex. */
+  publicKey: string;
+  /** The root of the prekey tree, hex. */
+  prekeyRoot: string;
+  /** Unix seconds at which period 0 starts. */
+  epoch: number;
+}
+
+export const IDENTITY_RECORD_BYTES = 7237 + 32 + 8;
+const PREKEY_PERIOD_SECONDS = 604_800;
+const HEX_RE = /^[0-9a-f]*$/;
+
+/** The record's 7,277 bytes, or null when a field has the wrong size or the epoch does not start a period. */
+export function encodeRecord(r: IdentityRecord): Buffer | null {
+  if (!HEX_RE.test(r.publicKey) || !HEX_RE.test(r.prekeyRoot)) return null;
+  if (r.publicKey.length !== 7237 * 2 || r.prekeyRoot.length !== 64) return null;
+  if (!Number.isSafeInteger(r.epoch) || r.epoch < 0 || r.epoch % PREKEY_PERIOD_SECONDS !== 0) return null;
+  const epoch = Buffer.alloc(8);
+  epoch.writeBigUInt64BE(BigInt(r.epoch));
+  return Buffer.concat([Buffer.from(r.publicKey, "hex"), Buffer.from(r.prekeyRoot, "hex"), epoch]);
+}
+
+/** The v3 id of a record, or null for an invalid record. */
+export function peerIdOfRecord(r: IdentityRecord): string | null {
+  const bytes = encodeRecord(r);
+  if (!bytes) return null;
+  return crypto.createHash("sha256").update("hqchat/v3/id").update(bytes).digest("hex");
+}
+
+/** Whether a record is valid and names `id`. A record that fails must be refused, never pinned. */
+export function recordMatchesId(r: IdentityRecord, id: string): boolean {
+  return peerIdOfRecord(r) === id;
+}
