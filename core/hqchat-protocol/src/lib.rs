@@ -18,6 +18,7 @@ pub mod mqtt;
 pub mod mqtt_proof;
 pub mod noise;
 pub mod padding;
+pub mod prekey_schedule;
 pub mod ratchet;
 pub mod topics;
 pub mod wire;
