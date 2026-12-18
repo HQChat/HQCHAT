@@ -4,7 +4,7 @@
 //! the initiator's identity key, and the initiator proves possession with
 //!
 //! ```text
-//! info  = "hqchat/handshake/v2" ‖ nonce(32) ‖ challenger(32) ‖ prover(32) ‖ transcript(32)
+//! info  = "hqchat/handshake/v3" ‖ nonce(32) ‖ challenger(32) ‖ prover(32) ‖ transcript(32)
 //! proof = HKDF-SHA256(ikm = ss, salt = "salt", info, 32)
 //! ```
 //!
@@ -13,7 +13,9 @@
 //! holds or sent, so a forged init naming the initiator is not released by
 //! the initiator's proof for its genuine one. The transcript is never sent.
 //!
-//! Wire format (big-endian): `"HQCH"`, version u8 (2), kind u8 (0 challenge,
+//! The ids are v3 ids, so the proof also covers both identity records.
+//!
+//! Wire format (big-endian): `"HQCH"`, version u8 (3), kind u8 (0 challenge,
 //! 1 proof), from 32 B, to 32 B, nonce 32 B, then a challenge's `u32 len +
 //! ciphertext` or a proof's 32 bytes.
 
@@ -26,8 +28,9 @@ use crate::ratchet::InitHeader;
 use crate::wire::{Reader, len_u32, prefix_u32, usize_from};
 use crate::{Entropy, Error, PeerId};
 
-/// The handshake wire version; v1 proofs were not bound to an init.
-pub const HANDSHAKE_VERSION: u8 = 2;
+/// The handshake wire version: v3 binds the init's prekey period and runs
+/// between v3 ids.
+pub const HANDSHAKE_VERSION: u8 = 3;
 /// Nonce length in bytes.
 pub const NONCE_BYTES: usize = 32;
 /// Proof length in bytes.
@@ -38,8 +41,8 @@ pub const TRANSCRIPT_BYTES: usize = 32;
 pub const MAX_CT_BYTES: usize = 1 << 20;
 
 const MAGIC: &[u8; 4] = b"HQCH";
-const INFO_PREFIX: &[u8] = b"hqchat/handshake/v2";
-const TRANSCRIPT_LABEL: &[u8] = b"hqchat/handshake/v2/init";
+const INFO_PREFIX: &[u8] = b"hqchat/handshake/v3";
+const TRANSCRIPT_LABEL: &[u8] = b"hqchat/handshake/v3/init";
 /// `otId` in the transcript when the init carries no one-time prekey.
 const NO_ONE_TIME: u32 = u32::MAX;
 const KIND_CHALLENGE: u8 = 0;
@@ -86,8 +89,8 @@ pub fn handshake_nonce(entropy: &mut dyn Entropy) -> Result<[u8; NONCE_BYTES], E
 /// The hash of one init's session-defining fields:
 ///
 /// ```text
-/// SHA-256("hqchat/handshake/v2/init" ‖ sender ‖ to ‖ lp(rk) ‖ lp(ctId) ‖ lp(ctMt)
-///         ‖ lp(ctOt or empty) ‖ u32(otId or 0xffffffff))
+/// SHA-256("hqchat/handshake/v3/init" ‖ sender ‖ to ‖ lp(rk) ‖ lp(ctId) ‖ lp(ctMt)
+///         ‖ u32(mtIndex) ‖ lp(ctOt or empty) ‖ u32(otId or 0xffffffff))
 /// ```
 ///
 /// Every frame of an initiator's init burst shares these fields, so one proof
@@ -101,16 +104,17 @@ pub fn init_transcript(sender: &PeerId, to: &PeerId, init: &InitHeader) -> [u8; 
     const PK_LEN: [u8; 4] = prefix_u32(hqc::PUBLIC_KEY_BYTES);
     const CT_LEN: [u8; 4] = prefix_u32(hqc::CIPHERTEXT_BYTES);
     const EMPTY_LEN: [u8; 4] = prefix_u32(0);
-    let mut field = |len: [u8; 4], bytes: &[u8]| {
+    fn field(h: &mut Sha256, len: [u8; 4], bytes: &[u8]) {
         h.update(len);
         h.update(bytes);
-    };
-    field(PK_LEN, init.rk.as_bytes());
-    field(CT_LEN, init.ct_id.as_bytes());
-    field(CT_LEN, init.ct_mt.as_bytes());
+    }
+    field(&mut h, PK_LEN, init.rk.as_bytes());
+    field(&mut h, CT_LEN, init.ct_id.as_bytes());
+    field(&mut h, CT_LEN, init.ct_mt.as_bytes());
+    h.update(init.mt_index.to_be_bytes());
     match &init.one_time {
-        Some((ct_ot, _)) => field(CT_LEN, ct_ot.as_bytes()),
-        None => field(EMPTY_LEN, &[]),
+        Some((ct_ot, _)) => field(&mut h, CT_LEN, ct_ot.as_bytes()),
+        None => field(&mut h, EMPTY_LEN, &[]),
     }
     let ot_id = init.one_time.as_ref().map_or(NO_ONE_TIME, |(_, id)| *id);
     h.update(ot_id.to_be_bytes());
@@ -181,7 +185,7 @@ pub fn decode(raw: &[u8]) -> Result<HandshakeFrame, Error> {
     let mut r = Reader::new(raw, "not a handshake frame");
     r.take(MAGIC.len())?;
     if r.u8()? != HANDSHAKE_VERSION {
-        return Err(Error::Malformed("not a v2 handshake frame"));
+        return Err(Error::Malformed("not a v3 handshake frame"));
     }
     let kind = r.u8()?;
     let from = PeerId::from_bytes(r.array()?);

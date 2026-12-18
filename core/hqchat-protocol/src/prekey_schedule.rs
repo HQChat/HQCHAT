@@ -261,9 +261,15 @@ pub fn epoch_for(created_at: u64) -> u64 {
     created_at.saturating_sub(created_at % PREKEY_PERIOD_SECONDS)
 }
 
-/// Whether `epoch` starts a period, as every identity record's must.
+/// The largest epoch a record may carry: 2^53 − 1, the largest integer a JS
+/// number holds exactly, so the TypeScript server and reference read every
+/// accepted epoch as the core does.
+pub const MAX_EPOCH: u64 = 9_007_199_254_740_991;
+
+/// Whether `epoch` starts a period, as every identity record's must, and is at
+/// most [`MAX_EPOCH`].
 pub fn epoch_is_aligned(epoch: u64) -> bool {
-    epoch.is_multiple_of(PREKEY_PERIOD_SECONDS)
+    epoch <= MAX_EPOCH && epoch.is_multiple_of(PREKEY_PERIOD_SECONDS)
 }
 
 /// The period `t` falls in, counted from `epoch`; `None` before the epoch.

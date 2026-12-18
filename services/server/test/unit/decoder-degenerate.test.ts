@@ -10,7 +10,7 @@
 // and every test fed it something in between. So the LINE ran, the branch did
 // not, and deleting `len === 0 ||` changed nothing any test could see. Stryker
 // flagged exactly that mutation as surviving in handshake.ts, envelope.ts,
-// envelope-v3.ts and frame.ts.
+// envelope-v4.ts and frame.ts.
 //
 // It is not a theoretical gap. A zero-length ciphertext accepted by
 // `decodeHandshake` becomes a KEM decapsulation against no bytes; a zero-length
@@ -276,12 +276,23 @@ const u32 = (n: number): Buffer => {
  *  hand the decoder one is to build the bytes by hand. */
 const blob = (bytes: Buffer, claimed = bytes.length): Buffer => Buffer.concat([u32(claimed), bytes]);
 
-/** The id a given senderPk hashes to: sha256 over the LOWERCASE HEX of the key,
- *  as utf8 — `peerId` in test/reference/protocol/identity.ts, restated rather than imported so this
- *  test notices if that definition moves. An init whose sender is anything else
- *  is refused by the key commitment before any length guard is reached, which is
- *  how the first version of the init test below passed while proving nothing. */
-const senderFor = (pk: Buffer): string => crypto.createHash("sha256").update(pk.toString("hex"), "utf8").digest("hex");
+/** The epoch and prekey root of every hand-built init's sender record. */
+const EPOCH = 1_778_112_000;
+const ROOT = Buffer.alloc(32, 7);
+const u64 = (n: number): Buffer => {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64BE(BigInt(n), 0);
+  return b;
+};
+
+/** The v3 id a sender record hashes to: sha256("hqchat/v3/id" ‖ pk ‖ root ‖
+ *  u64 epoch) — `peerIdOfRecordFields` in test/reference/protocol/identity.ts,
+ *  restated rather than imported so this test notices if that definition moves.
+ *  An init whose sender is anything else is refused by the commitment before any
+ *  length guard is reached, which is how the first version of the init test
+ *  below passed while proving nothing. */
+const senderFor = (pk: Buffer): string =>
+  crypto.createHash("sha256").update("hqchat/v3/id").update(pk).update(ROOT).update(u64(EPOCH)).digest("hex");
 
 /** The fixed 96-byte header plus the msgId, with `msgIdLen` settable
  *  independently of the bytes actually appended. */
@@ -353,20 +364,23 @@ test("a v3 msg with a zero-length rk or kemCt is refused", () => {
   assert.equal(decodeFrame(zeroKemCt), null, "kemCt of zero bytes");
 });
 
-/** An init whose `sender` is the id its `senderPk` actually hashes to, so the
- *  key commitment cannot be what refuses it. */
-function v3Init(senderPk: Buffer, ctId: Buffer, ctMt: Buffer): Buffer {
+/** An init whose `sender` is the id its sender record actually hashes to, so
+ *  the commitment cannot be what refuses it. */
+function v3Init(senderPk: Buffer, ctId: Buffer, ctMt: Buffer, mtIndex = 30): Buffer {
   return Buffer.concat([
     v3Head(KIND_INIT, FLAG_RK, MSGID, MSGID.length, senderFor(senderPk)),
     blob(Buffer.alloc(8, 1)), // rk — an init advertises one, and no kemCt
     blob(senderPk),
+    ROOT,
+    u64(EPOCH),
     blob(ctId),
     blob(ctMt),
+    u32(mtIndex),
     blob(Buffer.alloc(4, 3)), // payload
   ]);
 }
 
-test("the hand-built v3 init decodes, or the refusals below prove nothing", () => {
+test("the hand-built init decodes, or the refusals below prove nothing", () => {
   // This control is not decoration. The first version of the next test built an
   // init whose senderPk did not hash to its sender, so `keyMatchesId` refused
   // every case and all three assertions passed with the length guard deleted.
@@ -375,6 +389,14 @@ test("the hand-built v3 init decodes, or the refusals below prove nothing", () =
   assert.ok(got, "the control init must decode");
   assert.equal(got!.frame.t, "init");
   assert.equal(got!.frame.senderPk?.length, 8);
+  assert.equal(got!.frame.mtIndex, 30);
+});
+
+test("an init naming a period past the schedule is refused", () => {
+  const parts = [Buffer.alloc(8, 4), Buffer.alloc(8, 5), Buffer.alloc(8, 6)] as const;
+  assert.ok(decodeFrame(v3Init(...parts, 511)), "period 511 is the last one");
+  assert.equal(decodeFrame(v3Init(...parts, 512)), null, "period 512 does not exist");
+  assert.equal(decodeFrame(v3Init(...parts, 0xffffffff)), null);
 });
 
 test("a v3 init with any of its three blobs zero-length is refused", () => {
@@ -421,7 +443,7 @@ test("a v3 frame with a zero-length payload is refused", () => {
 
 /** A valid v3 envelope for the outbound validators, as an object. */
 const outbound = () => ({
-  v: 3 as const,
+  v: 4 as const,
   t: "msg" as const,
   sender: ID_A,
   to: ID_B,
@@ -465,7 +487,7 @@ test("a well-formed frame still round-trips through the seam", () => {
   assert.ok(raw);
   const got = decodeFrame(raw!);
   assert.ok(got, "a frame this seam encoded must decode");
-  assert.equal(got!.frame.v, 3);
+  assert.equal(got!.frame.v, 4);
   assert.equal(got!.frame.msgId, "m1");
   assert.deepEqual(got!.frame.payload, Buffer.alloc(4, 3));
 });

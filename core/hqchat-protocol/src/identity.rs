@@ -119,11 +119,22 @@ impl PeerId {
 
     /// The id an identity record hashes to.
     pub fn of_record(record: &IdentityRecord) -> PeerId {
+        Self::of_record_fields(
+            record.public_key.as_bytes(),
+            &record.prekey_root,
+            record.epoch,
+        )
+    }
+
+    /// The same digest over fields as a frame carries them, before their
+    /// sizes are checked: a key of the wrong size cannot reach a real id
+    /// without a SHA-256 preimage, so a decoder may compare first.
+    pub fn of_record_fields(public_key: &[u8], prekey_root: &[u8; 32], epoch: u64) -> PeerId {
         let mut h = Sha256::new();
         h.update(ID_LABEL);
-        h.update(record.public_key.as_bytes());
-        h.update(record.prekey_root);
-        h.update(record.epoch.to_be_bytes());
+        h.update(public_key);
+        h.update(prekey_root);
+        h.update(epoch.to_be_bytes());
         Self::from_bytes(&h.finalize().into())
     }
 

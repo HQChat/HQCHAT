@@ -29,7 +29,7 @@
  *
  * Run against the Rust core (the default; scripts/check.sh core does this):
  *   cd core && cargo build --release -p hqchat-verdict
- *   cd services/server && npx tsx test/fuzz/envelope-v3-encode-differential.ts --iterations 20000
+ *   cd services/server && npx tsx test/fuzz/envelope-v4-encode-differential.ts --iterations 20000
  */
 
 import { execFileSync } from "node:child_process";
@@ -38,7 +38,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { encodeFrame, type Frame } from "../reference/protocol/envelope";
-import { peerId } from "../reference/protocol/identity";
+import { peerIdOfRecordFields } from "../reference/protocol/identity";
 import { type Oracle, oracle } from "./oracle";
 import { makeRng, type Rng } from "./rng";
 
@@ -48,9 +48,11 @@ const FINDINGS = path.join(__dirname, "findings");
 /** How a struct crosses the process boundary: JSON, binary fields as hex. */
 type Wire = Record<string, unknown>;
 
+const EPOCH = 1_778_112_000;
 const PK = crypto.randomBytes(7237);
-const SENDER = peerId(PK.toString("hex"));
-const RECIPIENT = peerId(crypto.randomBytes(7237).toString("hex"));
+const ROOT = crypto.randomBytes(32);
+const SENDER = peerIdOfRecordFields(PK, ROOT, EPOCH);
+const RECIPIENT = peerIdOfRecordFields(crypto.randomBytes(7237), crypto.randomBytes(32), EPOCH);
 
 function goodMsg(): Wire {
   return {
@@ -71,8 +73,11 @@ function goodInit(): Wire {
     t: "init",
     rk: crypto.randomBytes(64).toString("hex"),
     senderPk: PK.toString("hex"),
+    senderPrekeyRoot: ROOT.toString("hex"),
+    senderEpoch: EPOCH,
     ctId: crypto.randomBytes(96).toString("hex"),
     ctMt: crypto.randomBytes(96).toString("hex"),
+    mtIndex: 30,
   };
 }
 
@@ -101,13 +106,16 @@ const HEX_MUTATIONS = [
   "0".repeat(65),
 ];
 const COUNTERS = [-1, 0, 1, 1.5, 2 ** 31, 2 ** 32 - 1, 2 ** 32, 2 ** 53 - 1, -0];
+/** Aligned, unaligned, negative, fractional, and aligned past 2^53. */
+const EPOCHS = [EPOCH, EPOCH + 1, 0, -604_800, 604_800.5, 2 ** 53 - 1, 604_800 * 2 ** 40];
+const MT_INDICES = [0, 30, 511, 512, 1000, ...COUNTERS];
 const MSG_IDS = ["", "a", "a".repeat(128), "a".repeat(129), "é".repeat(64), "é".repeat(65), "🔒"];
 
 function mutate(base: Wire, rng: Rng): Wire {
   const out = { ...base };
   const edits = 1 + rng.int(2);
   for (let i = 0; i < edits; i++) {
-    switch (rng.int(8)) {
+    switch (rng.int(9)) {
       case 0:
         out.sender = rng.pick(HEX_MUTATIONS);
         break;
@@ -133,6 +141,15 @@ function mutate(base: Wire, rng: Rng): Wire {
         else delete out[field];
         break;
       }
+      case 7: {
+        // The sender record and the period, on whatever frame this is.
+        const choice = rng.int(4);
+        if (choice === 0) out.senderEpoch = rng.pick(EPOCHS);
+        else if (choice === 1) out.mtIndex = rng.pick(MT_INDICES);
+        else if (choice === 2) out.senderPrekeyRoot = rng.pick(HEX_MUTATIONS);
+        else delete out[rng.pick(["senderEpoch", "mtIndex", "senderPrekeyRoot"])];
+        break;
+      }
       default: {
         const choice = rng.int(3);
         if (choice === 0) out.otId = rng.pick(COUNTERS);
@@ -152,7 +169,7 @@ function toEnvelope(w: Wire): Frame {
     return typeof v === "string" ? Buffer.from(v, "hex") : undefined;
   };
   const env: Record<string, unknown> = {
-    v: 3,
+    v: 4,
     t: w.t === "init" || w.t === "receipt" ? w.t : "msg",
     sender: typeof w.sender === "string" ? w.sender : "",
     to: typeof w.to === "string" ? w.to : "",
@@ -162,10 +179,12 @@ function toEnvelope(w: Wire): Frame {
     pn: typeof w.pn === "number" ? w.pn : -1,
     payload: bin("payload") ?? Buffer.alloc(0),
   };
-  for (const k of ["rk", "kemCt", "ctId", "ctMt", "ctOt", "senderPk"]) {
+  for (const k of ["rk", "kemCt", "ctId", "ctMt", "ctOt", "senderPk", "senderPrekeyRoot"]) {
     const b = bin(k);
     if (b !== undefined) env[k] = b;
   }
+  if (typeof w.senderEpoch === "number") env.senderEpoch = w.senderEpoch;
+  if (typeof w.mtIndex === "number") env.mtIndex = w.mtIndex;
   if (typeof w.otId === "number") env.otId = w.otId;
   return env as unknown as Frame;
 }
@@ -199,7 +218,7 @@ function main() {
   const seed = num("--seed", 1);
   const batchSize = num("--batch", 2000);
 
-  ORACLE = oracle("envelope-v3-encode");
+  ORACLE = oracle("envelope-v4-encode");
 
   const rng = makeRng(seed);
   const bases = [goodMsg, goodStep, goodInit, goodReceipt];
