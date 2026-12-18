@@ -68,6 +68,13 @@ lib.mkIf (cfg.role == "mqtt") {
       message = "emqx.conf must cap packets and subscriptions and keep delayed publish off: any client may publish to any inbox.";
     }
     {
+      assertion = lib.all (s: lib.hasInfix s template) [
+        "mqtt.session_expiry_interval = "
+        "mqtt.max_mqueue_len = "
+      ];
+      message = "emqx.conf must keep offline sessions past EMQX's 2 h default, with a bounded queue: the session is the offline inbox.";
+    }
+    {
       assertion = !(lib.hasInfix "cookie =" template);
       message = "emqx.conf must not carry a cookie; it is generated per host.";
     }
