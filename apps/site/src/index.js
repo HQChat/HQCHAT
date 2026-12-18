@@ -1526,6 +1526,10 @@ const privacyPage = shell(
         from. It is <a href="/eula">deleted after 90 days</a>. We cannot verify an excerpt —
         it is the reporter's own copy and anyone could type anything — so it is read as what
         somebody handed in, not as proof of what was said.</li>
+    <li><strong>If your account is banned</strong> — an operator, usually acting on a report, can end an
+        account and refuse its key from then on. We keep that account's id and the username
+        it had, so the key cannot sign back in and the ban can be found and lifted. The
+        username itself is released: anyone may take it.</li>
     <li><strong>Who you have blocked</strong> — a row naming the two accounts, so a block
         holds across your devices and cannot be walked around by adding you again. Deleted
         with your account.</li>

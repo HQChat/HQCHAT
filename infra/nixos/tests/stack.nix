@@ -218,6 +218,19 @@ in
             )
             assert ok, f"unexpected listener on the app host: {a}"
 
+    with subtest("the admin dashboard answers root on its socket, and no one else"):
+        sock = "/run/hqcat-admin/admin.sock"
+        app.wait_for_unit("hqcat-admin.service")
+        app.wait_until_succeeds(f"test -S {sock}", timeout=60)
+        app.succeed(
+            f"curl -fsS --unix-socket {sock} -H 'Host: 127.0.0.1:8082' http://127.0.0.1:8082/users"
+            " | grep -q 'hqchat admin'"
+        )
+        # Another user (any other service) cannot open the socket.
+        app.fail(f"runuser -u nobody -- curl -fsS --unix-socket {sock} http://127.0.0.1:8082/users")
+        # A page that rebinds a name to the tunnel is refused.
+        app.fail(f"curl -fsS --unix-socket {sock} -H 'Host: evil.example' http://evil.example/users")
+
     with subtest("each closure's own health check passes"):
         app.succeed("hqcat-health-check")
         mqtt.succeed("hqcat-health-check")
