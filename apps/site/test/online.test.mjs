@@ -1,6 +1,6 @@
 /**
  * The front page's "people online" line: printed from the server's
- * /usage/online range, and left out whenever that cannot be trusted.
+ * /usage/online count, and left out whenever that cannot be trusted.
  */
 
 import assert from "node:assert/strict";
@@ -29,32 +29,35 @@ async function home(answer, env = { ONLINE_URL }) {
   return { page: await res.text(), asked };
 }
 
-const feed = (min, max) => ({ version: 1, online: { min, max, from: "x", to: "y" } });
+const feed = (count) => ({ version: 2, online: { count, from: "x", to: "y" } });
 
-test("a range is printed as a range", async () => {
-  const { page, asked } = await home(feed(20, 29));
+test("the count is printed as it is, not rounded", async () => {
+  const { page, asked } = await home(feed(23));
   assert.deepEqual(asked, [ONLINE_URL]);
-  assert.match(page, /<p class="note online"><i aria-hidden="true"><\/i>20–29 people online now/);
+  assert.match(page, /<p class="note online"><i aria-hidden="true"><\/i>23 people online now · updated/);
+  assert.doesNotMatch(page, /rounded/);
 });
 
-test("the lowest range reads as fewer than ten", async () => {
-  const { page } = await home(feed(0, 9));
-  assert.match(page, /fewer than 10 people online now/);
+test("one is a person, none is still a number", async () => {
+  assert.match((await home(feed(1))).page, /<\/i>1 person online now/);
+  assert.match((await home(feed(0))).page, /<\/i>0 people online now/);
 });
 
 test("no line, and the page still answers, when the figure cannot be trusted", async () => {
   const bad = [
-    { version: 1, online: null },
+    { version: 2, online: null },
+    { version: 1, online: { min: 10, max: 19 } },
+    { version: 3, online: { count: 10 } },
     { version: 2, online: { min: 10, max: 19 } },
-    feed(-1, 9),
-    feed(10, 9),
-    feed(1.5, 9),
-    feed("<b>10</b>", 19),
+    feed(-1),
+    feed(1.5),
+    feed("10"),
+    feed("<b>10</b>"),
     "not json",
   ];
   for (const body of bad) {
     const { page } = await home(body);
-    assert.doesNotMatch(page, /people online/, JSON.stringify(body));
+    assert.doesNotMatch(page, /online now/, JSON.stringify(body));
   }
   for (const answer of [
     () => new Response("down", { status: 502 }),
@@ -63,12 +66,12 @@ test("no line, and the page still answers, when the figure cannot be trusted", a
     },
   ]) {
     const { page } = await home(answer);
-    assert.doesNotMatch(page, /people online/);
+    assert.doesNotMatch(page, /online now/);
   }
 });
 
 test("without the binding the server is not asked", async () => {
-  const { page, asked } = await home(feed(20, 29), {});
+  const { page, asked } = await home(feed(20), {});
   assert.deepEqual(asked, []);
-  assert.doesNotMatch(page, /people online|<!--online-->/);
+  assert.doesNotMatch(page, /online now|<!--online-->/);
 });
