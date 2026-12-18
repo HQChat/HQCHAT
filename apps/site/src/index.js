@@ -153,7 +153,7 @@ const ANDROID_APK_URL = `${ORG_URL}/releases/download/${ANDROID_PREVIEW_TAG}/${A
 const ANDROID_RELEASE_URL = `${ORG_URL}/releases/tag/${ANDROID_PREVIEW_TAG}`;
 const CLIENT_REPO = `${ORG_URL}/tree/main/apps/apple`;
 const SERVER_REPO = `${ORG_URL}/tree/main/services/server`;
-const LAST_UPDATED = "December 8, 2026";
+const LAST_UPDATED = "December 18, 2026";
 
 /* ── What it costs to run ──────────────────────────────────────────────────
  * Published because the whole argument of this site is that it takes the
@@ -933,8 +933,9 @@ const LIMITS = `
 /**
  * The front page's "people online" line, read from the server's
  * GET /usage/online (services/server/src/server/online.ts) at ONLINE_URL, a
- * plain binding Terraform sets. The server publishes a range, never a number,
- * changed once per quarter hour; this only prints it. Without the binding, or
+ * plain binding Terraform sets. The server publishes the most people online at
+ * once in the last quarter hour, changed once per quarter hour; this only
+ * prints it. Without the binding, or
  * when the server is slow, down or says something odd, the page goes out
  * without the line rather than late or wrong.
  */
@@ -944,17 +945,17 @@ const ONLINE_CACHE_S = 60;
 
 const isCount = (n) => Number.isSafeInteger(n) && n >= 0;
 
-/** The range in a /usage/online answer, or null when it has none or is malformed. */
-function onlineRange(feed) {
-  const o = feed?.version === 1 ? feed.online : null;
-  return o && isCount(o.min) && isCount(o.max) && o.min <= o.max ? { min: o.min, max: o.max } : null;
+/** The count in a /usage/online answer, or null when it has none or is malformed. */
+function onlineCount(feed) {
+  const o = feed?.version === 2 ? feed.online : null;
+  return o && isCount(o.count) ? o.count : null;
 }
 
-/** The line for a range; empty for none. Rendered from integers only. */
-function onlineLine(range) {
-  if (!range) return "";
-  const who = range.min === 0 ? `fewer than ${range.max + 1} people` : `${range.min}–${range.max} people`;
-  return `<p class="note online"><i aria-hidden="true"></i>${who} online now · rounded, updated every 15 minutes</p>`;
+/** The line for a count; empty for none. Rendered from an integer only. */
+function onlineLine(count) {
+  if (count === null) return "";
+  const who = count === 1 ? "1 person" : `${count} people`;
+  return `<p class="note online"><i aria-hidden="true"></i>${who} online now · updated every 15 minutes</p>`;
 }
 
 async function onlineNow(env) {
@@ -964,7 +965,7 @@ async function onlineNow(env) {
       cf: { cacheTtl: ONLINE_CACHE_S, cacheEverything: true },
       signal: AbortSignal.timeout(ONLINE_TIMEOUT_MS),
     });
-    return res.ok ? onlineRange(await res.json()) : null;
+    return res.ok ? onlineCount(await res.json()) : null;
   } catch {
     return null;
   }
@@ -1536,10 +1537,10 @@ const privacyPage = shell(
     <li><strong>A daily count of active accounts</strong> — how many accounts signed in each
         day and how many were connected at once. We keep the numbers, not who: the list
         today's count is made from is deleted when the day ends.</li>
-    <li><strong>The "people online" line on the front page</strong> — a range (fewer than
-        10, 10–19, …), never an exact number, taken from the highest count of connected
-        accounts in the previous quarter hour and changed only every 15 minutes, so it
-        cannot show the moment one person comes online. It is kept in memory, not stored.</li>
+    <li><strong>The "people online" line on the front page</strong> — a number and nothing
+        else: the highest count of connected accounts in the previous quarter hour, changed
+        only every 15 minutes, so it does not move at the moment one person comes online.
+        It is kept in memory, not stored.</li>
     <li><strong>A supporter name, if you type one</strong> — donations are optional and
         processed by Stripe. If you choose to put a name on the
         <a href="/supporters">supporters</a> page, that name is stored on its own: no email,

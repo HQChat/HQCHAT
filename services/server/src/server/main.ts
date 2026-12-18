@@ -18,7 +18,7 @@ import { startWatch, watchStatus } from "./watch";
  * in one process, on one port.
  *
  *   GET  /health             { ok, version, broker: [unhealthy checks] }
- *   GET  /usage/online       the front page's rounded people-online range (online.ts)
+ *   GET  /usage/online       the front page's people-online count (online.ts)
  *   /auth/*, /mqtt/authn*    the auth service (src/server/auth.ts)
  *   everything else          the REST API (src/server/api.ts)
  *

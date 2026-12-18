@@ -39,7 +39,7 @@ test("/health reports the version and the broker's problems", async () => {
 test("/usage/online answers the public feed, and only to GET", async () => {
   const r = await get(handler, "GET", "/usage/online");
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body, { version: 1, online: null });
+  assert.deepEqual(r.body, { version: 2, online: null });
   assert.equal((await get(handler, "POST", "/usage/online")).body.handledBy, "api");
 });
 
