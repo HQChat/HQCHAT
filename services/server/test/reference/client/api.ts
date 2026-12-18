@@ -1,5 +1,5 @@
 import type { TransportInfo } from "../../../src/server/transport-config";
-import { isPeerId, keyMatchesId } from "../protocol/identity";
+import { type IdentityRecord, isPeerId, recordMatchesId } from "../protocol/identity";
 import { TOPIC_ID } from "../protocol/topics";
 import type { Auth } from "./auth";
 import { requestJson } from "./http";
@@ -18,9 +18,16 @@ export interface Invite {
   username: string;
 }
 
-/** A claimed prekey bundle: hex public keys. */
+/** A medium-term prekey as published: its period, the hex key and its path to the root. */
+export interface MediumPrekey {
+  index: number;
+  prekey: string;
+  path: string[];
+}
+
+/** A claimed prekey bundle: hex public keys. The medium-term key is not yet checked against the root. */
 export interface PrekeyClaim {
-  medium: string;
+  medium: MediumPrekey;
   oneTime: { id: number; prekey: string } | null;
 }
 
@@ -133,12 +140,19 @@ export class Api {
     return out;
   }
 
-  /** A peer's identity key, verified against their id; throws when it does not match. */
-  async peerKey(id: string): Promise<Buffer> {
-    const r = await requestJson<{ publicKey?: string }>(`${this.baseUrl}/peer/${id}/key`);
-    const hex = String(r.publicKey ?? "").toLowerCase();
-    if (!keyMatchesId(hex, id)) throw new Error(`the key served for ${id.slice(0, 12)}… does not hash to that id`);
-    return Buffer.from(hex, "hex");
+  /** A peer's identity record, verified against their id; throws when it does not hash to it. */
+  async peerRecord(id: string): Promise<IdentityRecord> {
+    const r = await requestJson<{ publicKey?: string; prekeyRoot?: string; epoch?: number }>(
+      `${this.baseUrl}/peer/${id}/key`,
+    );
+    const record = {
+      publicKey: String(r.publicKey ?? "").toLowerCase(),
+      prekeyRoot: String(r.prekeyRoot ?? "").toLowerCase(),
+      epoch: typeof r.epoch === "number" ? r.epoch : -1,
+    };
+    if (!recordMatchesId(record, id))
+      throw new Error(`the record served for ${id.slice(0, 12)}… does not hash to that id`);
+    return record;
   }
 
   /** Claims a friend's prekeys (consuming one one-time key); 404 NO_PREKEYS when none are published. */
@@ -146,10 +160,10 @@ export class Api {
     return this.call<PrekeyClaim>("POST", "/prekeys/claim", { peer });
   }
 
-  /** Replaces the medium-term prekey and adds one-time prekeys. */
-  async publishPrekeys(medium: Buffer, oneTime: Array<{ id: number; pk: Buffer }>): Promise<void> {
+  /** Publishes medium-term prekeys, each with its path, and adds one-time prekeys. */
+  async publishPrekeys(medium: MediumPrekey[], oneTime: Array<{ id: number; pk: Buffer }>): Promise<void> {
     await this.call("POST", "/prekeys", {
-      medium: medium.toString("hex"),
+      medium,
       oneTime: oneTime.map((k) => ({ id: k.id, prekey: k.pk.toString("hex") })),
     });
   }

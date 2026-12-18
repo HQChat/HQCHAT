@@ -4,23 +4,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setLogLevel } from "@hqchat/common/logger";
 import { DB } from "../../src/server/db/api";
+import { createUser, testIdentity } from "../helpers/fixtures";
 import { closePg, requirePg } from "../pg-helper";
-import { peerId } from "../reference/protocol/identity";
 
 test.before(requirePg);
 
 setLogLevel("silent");
 
 const PK = (b: string) => b.repeat(64);
-const ME = peerId(PK("1a"));
-const A = peerId(PK("2b"));
-const B = peerId(PK("3c"));
+const ME = testIdentity(PK("1a")).id;
+const A = testIdentity(PK("2b")).id;
+const B = testIdentity(PK("3c")).id;
 
 test("countFriends is what the cap reads, and it counts both sides", async () => {
   for (const id of [ME, A, B]) await DB.deleteUser(id).catch(() => {});
-  await DB.ensureUser(ME, PK("1a"));
-  await DB.ensureUser(A, PK("2b"));
-  await DB.ensureUser(B, PK("3c"));
+  for (const pk of [PK("1a"), PK("2b"), PK("3c")]) await createUser(pk);
 
   assert.equal(await DB.countFriends(ME), 0);
 

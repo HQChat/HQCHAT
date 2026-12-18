@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import type * as http from "node:http";
 import { core } from "@hqchat/common/core";
 import { logger } from "@hqchat/common/logger";
-import { DB } from "./db/api";
+import { DB, type IdentityRecord } from "./db/api";
 import { EMQX } from "./emqx";
 import { bearer, clientIp, HttpError, type JsonBody, readJson, send, textField } from "./http";
 import { resolveTransportInfo } from "./transport-config";
@@ -10,9 +10,12 @@ import { resolveTransportInfo } from "./transport-config";
 /**
  * The auth service.
  *
- *   POST /auth/init        { pk, origin, kem }             → { ct, challenge }  KEM challenge to the public key;
- *                          426 UPGRADE_REQUIRED unless kem is the core's HQC revision
- *   POST /auth/verify      { pk, solution, mqttSigningKey, challenge? } → session and MQTT signing-key id
+ *   POST /auth/init        { pk, prekeyRoot, epoch, origin, kem, proto } → { ct, challenge }  KEM challenge
+ *                          to the public key; 426 UPGRADE_REQUIRED unless kem is the core's HQC revision
+ *                          and proto its protocol revision
+ *   POST /auth/verify      { pk, prekeyRoot, epoch, solution, mqttSigningKey, challenge? } → session and
+ *                          MQTT signing-key id
+ *   The id is the digest of the record (pk, prekeyRoot, epoch); the core computes it.
  *   POST /auth/refresh     (Bearer) { mqttSigningKey }     → a new MQTT signing-key id
  *   POST /auth/logout      (Bearer) { everywhere? }        → ends this session, or every session and MQTT key
  *   GET  /auth/transport                                   → the hqn/1 gateway, when enabled
@@ -140,16 +143,34 @@ async function signingKeyFields(id: string, signingKey: Buffer) {
   return { serverTime: Math.floor(Date.now() / 1000), mqttKeyId: keyId, mqttKeyExpiresAt: expiresAt };
 }
 
+/**
+ * The identity record a sign-in body carries and the id it is the digest of,
+ * or null when the record is not valid (sizes, an epoch off a period boundary).
+ */
+function recordOf(body: JsonBody): { id: string; record: IdentityRecord } | null {
+  const record = {
+    publicKey: textField(body, "pk").toLowerCase(),
+    prekeyRoot: textField(body, "prekeyRoot").toLowerCase(),
+    epoch: typeof body.epoch === "number" && Number.isSafeInteger(body.epoch) ? body.epoch : -1,
+  };
+  if (record.epoch < 0) return null;
+  const id = core.peerIdOfRecord(record.publicKey, record.prekeyRoot, record.epoch);
+  return id ? { id, record } : null;
+}
+
 async function handleInit(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const body = await readJson(req);
-  // A build of another HQC revision could not answer the challenge: tell it
-  // to update instead (the App Store build that predates the field sends none).
-  if (body.kem !== core.HQC_REVISION) return send(res, 426, { error: "UPGRADE_REQUIRED" });
-  const pkHex = textField(body, "pk").toLowerCase();
-  if (!/^[0-9a-f]+$/.test(pkHex)) return send(res, 400, { error: "bad public key" });
+  // A build of another HQC or protocol revision could not answer the
+  // challenge, or would be named by another id: tell it to update instead,
+  // before any counter moves (builds that predate a field send none).
+  if (body.kem !== core.HQC_REVISION || body.proto !== core.PROTOCOL_REVISION) {
+    return send(res, 426, { error: "UPGRADE_REQUIRED" });
+  }
+  const signer = recordOf(body);
+  if (!signer) return send(res, 400, { error: "INVALID_RECORD" });
   const origin = core.originOf(typeof body.origin === "string" ? body.origin : "");
   if (!originAllowed(origin, req)) return send(res, 400, { error: "BAD_ORIGIN" });
-  const id = core.peerId(pkHex);
+  const { id, record } = signer;
   const ip = clientIp(req);
 
   const [ipHits, pkHits, pkAll] = await Promise.all([
@@ -165,8 +186,7 @@ async function handleInit(req: http.IncomingMessage, res: http.ServerResponse): 
     return send(res, 429, { error: "RATE_LIMITED" });
   }
 
-  if (pkHex.length !== core.HQC_PUBLIC_KEY_BYTES * 2) return send(res, 400, { error: "bad public key" });
-  const { ct, proof } = newChallenge(Buffer.from(pkHex, "hex"), origin as string);
+  const { ct, proof } = newChallenge(Buffer.from(record.publicKey, "hex"), origin as string);
   const challenge = await DB.startAuthChallenge(id, sourceOf(req), proof);
   return send(res, 200, { ct: ct.toString("base64"), challenge });
 }
@@ -177,8 +197,9 @@ async function handleVerify(req: http.IncomingMessage, res: http.ServerResponse)
   }
   const body = await readJson(req);
   const signingKey = readSigningKey(body);
-  const pkHex = textField(body, "pk").toLowerCase();
-  const id = core.peerId(pkHex);
+  const signer = recordOf(body);
+  if (!signer) return send(res, 400, { error: "INVALID_RECORD" });
+  const { id, record } = signer;
 
   // A wrong proof spends nothing: only the challenge it answers is deleted.
   const matched = matchChallenge(await DB.openAuthChallenges(id), presentedProof(body), textField(body, "challenge"));
@@ -195,12 +216,12 @@ async function handleVerify(req: http.IncomingMessage, res: http.ServerResponse)
 
   // Checked only after the proof, so only the key's holder learns of a ban.
   if (await DB.isBanned(id)) return send(res, 403, { error: "BANNED" });
-  await DB.ensureUser(id, pkHex);
+  await DB.ensureUser(id, record);
   await befriendBot(id);
 
   return send(res, 200, {
     id,
-    pk: pkHex,
+    pk: record.publicKey,
     username: await DB.getUsername(id),
     sessionToken: await DB.mintSessionToken(id),
     ...(await signingKeyFields(id, signingKey)),

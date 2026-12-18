@@ -126,6 +126,7 @@ export interface CoreEffect {
     | "tierChanged"
     | "notify"
     | "resetRequested"
+    | "clockSkew"
     | "actionFailed"
     | "accountDeleted"
     | "dropped"
@@ -179,9 +180,14 @@ export interface CoreInvite {
 export interface Engine {
   /** The device key to keep for the next run; null before `createIdentity`. */
   readonly deviceKey: Buffer | null;
-  createIdentity(): CoreEffect[];
-  /** The bot's seed and the TS reference client's state file, into a profile with no identity. */
-  importLegacy(seed: Buffer, stateJson: string | null, now: number): CoreImport;
+  /** A new identity, whose prekey schedule starts in the week of `now` (ms). */
+  createIdentity(now: number): CoreEffect[];
+  /**
+   * The bot's seed, with its seeded prekey schedule starting at `epoch` (Unix
+   * seconds on a week boundary; the id commits to it), and the TS reference
+   * client's state file, into a profile with no identity.
+   */
+  importLegacy(seed: Buffer, epoch: number, stateJson: string | null, now: number): CoreImport;
   start(now: number, network: string): CoreEffect[];
   unlock(now: number): CoreEffect[];
   lock(): CoreEffect[];
@@ -249,6 +255,10 @@ export interface CoreAddon {
   prekeyProofMatches(index: number, prekeyHex: string, pathHex: string[], prekeyRootHex: string): boolean;
   /** The period `nowSeconds` falls in under `epoch`, or null before it or past the schedule. */
   prekeyPeriod(epoch: number, nowSeconds: number): number | null;
+  /** The id of a seed's identity with its seeded schedule from `epoch`: what BOT_ID and SIM_SEEDS name. */
+  seededPeerId(seed: Buffer, epoch: number): string;
+  /** The 512 leaves of the prekey tree chain state `c0` starts, 32 bytes each, leaf 0 first. */
+  prekeyLeaves(c0: Buffer): Buffer;
   conversationTopic(convoId: string): string;
   handshakeTopic(handshakeId: string): string;
   hqnMsg1Length(payloadLen: number): number;
@@ -288,6 +298,8 @@ export const CORE_EXPORTS: readonly (keyof CoreAddon)[] = [
   "recordMatchesId",
   "prekeyProofMatches",
   "prekeyPeriod",
+  "seededPeerId",
+  "prekeyLeaves",
   "conversationTopic",
   "handshakeTopic",
   "hqnMsg1Length",

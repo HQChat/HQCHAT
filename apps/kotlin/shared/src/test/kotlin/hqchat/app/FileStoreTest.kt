@@ -79,7 +79,7 @@ class FileStoreTest {
     fun anEngineReopensItsIdentityFromTheFiles() {
         val vault = SoftwareVault()
         val config = Config(serverUrl = "https://hqchat.test", profileId = "p", device = Device.ANDROID, hqnPins = emptyList())
-        Engine(config, vault, FileStore(dir)).use { it.createIdentity() }
+        Engine(config, vault, FileStore(dir)).use { it.createIdentity(System.currentTimeMillis()) }
         Engine(config, vault, FileStore(dir)).use { restarted ->
             assertEquals(listOf<Effect>(Effect.FriendsChanged), restarted.unlock(0))
         }

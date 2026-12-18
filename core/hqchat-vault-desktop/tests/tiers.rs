@@ -283,7 +283,7 @@ fn the_engine_creates_and_reopens_an_identity_on_the_vault() {
     let vault = Arc::new(DesktopVault::open(&dir.0, no_tpm(None)).unwrap());
     vault.create(Some(PASS)).unwrap();
     let engine = Engine::new(support::engine_config(), vault.clone(), store.clone()).unwrap();
-    engine.create_identity().unwrap();
+    engine.create_identity(1_789_689_600_000).unwrap();
     drop(engine);
     drop(vault);
 

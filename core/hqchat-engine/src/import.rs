@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 use crate::core::{Core, Peer, Prekeys, Unlocked};
 use crate::effect::Effect;
 use crate::persist::{self, StoredMessage};
-use crate::schedule::Schedule;
+use crate::schedule::{Schedule, chain_seed};
 use crate::types::{CoreError, Delivery};
 
 /// The identity being imported.
@@ -37,8 +37,10 @@ pub enum ImportIdentity {
 /// The identity's prekey schedule: its id commits to the tree, so the
 /// imported identity keeps its id only with the same chain and epoch.
 pub struct ImportSchedule {
-    /// `c_0`, the chain's first state; `None` for a seeded identity, whose
-    /// chain derives from its seed (the bot, the sims).
+    /// `c_0`, the chain's first state. `None` for a seeded identity takes the
+    /// chain its seed derives (the bot, the sims); for a key pair from before
+    /// protocol v3, which never had one, it starts a fresh chain, so the
+    /// identity gets a new id.
     pub chain: Option<Zeroizing<[u8; 32]>>,
     /// When period 0 starts, in Unix seconds.
     pub epoch: u64,
@@ -130,7 +132,7 @@ fn invalid(what: &str) -> CoreError {
 }
 
 /// The identity's key pair and the `c_0` of its schedule: the chain given,
-/// or for a seeded identity given none, the one its seed derives.
+/// or given none, the one a seed derives or for a key pair a fresh one.
 fn identity_of(
     identity: ImportIdentity,
     chain: Option<Zeroizing<[u8; 32]>>,
@@ -143,12 +145,12 @@ fn identity_of(
             Ok((pair, chain))
         }
         ImportIdentity::KeyPair { public, secret } => {
-            let chain =
-                chain.ok_or_else(|| invalid("a key pair identity without its prekey chain"))?;
-            Ok((
-                pair_of(&public, &secret, "identity")?,
-                ChainState::from_bytes(*chain),
-            ))
+            let pair = pair_of(&public, &secret, "identity")?;
+            let chain = match chain {
+                Some(c) => ChainState::from_bytes(*c),
+                None => chain_seed()?,
+            };
+            Ok((pair, chain))
         }
     }
 }

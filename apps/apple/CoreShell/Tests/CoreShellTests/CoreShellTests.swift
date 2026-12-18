@@ -104,7 +104,7 @@ final class CoreShellTests: XCTestCase {
 
     func testSignInGoesToTheHomeServerWithoutABearer() async throws {
         let engine = try Engine(config: config, vault: SoftwareVault(), store: DictionaryStore())
-        _ = try engine.createIdentity()
+        _ = try engine.createIdentity(now: Int64(Date().timeIntervalSince1970 * 1000))
         let http = FakeHTTP()
         await shell(engine, http: http, prompts: Prompts(answer: true)).start(network: network)
         try await eventually("the sign-in request") { !http.requests.isEmpty }
@@ -116,7 +116,7 @@ final class CoreShellTests: XCTestCase {
     func testALockedProfileAsksForTheUnlockThenSignsIn() async throws {
         let vault = SoftwareVault()
         let store = DictionaryStore()
-        _ = try Engine(config: config, vault: vault, store: store).createIdentity()
+        _ = try Engine(config: config, vault: vault, store: store).createIdentity(now: Int64(Date().timeIntervalSince1970 * 1000))
         let restarted = try Engine(config: config, vault: vault, store: store)
 
         let prompts = Prompts(answer: true)
@@ -130,7 +130,7 @@ final class CoreShellTests: XCTestCase {
     func testARefusedPromptSendsNothing() async throws {
         let vault = SoftwareVault()
         let store = DictionaryStore()
-        _ = try Engine(config: config, vault: vault, store: store).createIdentity()
+        _ = try Engine(config: config, vault: vault, store: store).createIdentity(now: Int64(Date().timeIntervalSince1970 * 1000))
         let restarted = try Engine(config: config, vault: vault, store: store)
 
         let prompts = Prompts(answer: false)

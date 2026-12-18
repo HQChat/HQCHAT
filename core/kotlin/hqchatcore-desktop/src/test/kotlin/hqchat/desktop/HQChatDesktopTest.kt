@@ -51,7 +51,7 @@ class HQChatDesktopTest {
         assertFalse(vault.isSetUp())
         assertEquals(Tier.SOFTWARE, vault.create(pass))
         Engine(config, vault.keyVault(), store).use { engine ->
-            assertEquals(listOf<Effect>(Effect.TierChanged(Tier.SOFTWARE)), engine.createIdentity())
+            assertEquals(listOf<Effect>(Effect.TierChanged(Tier.SOFTWARE)), engine.createIdentity(System.currentTimeMillis()))
         }
 
         val again = DesktopVault.openWithoutTpm(dir)

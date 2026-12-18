@@ -93,7 +93,7 @@ test("deleting an account revokes its session and removes it from its friends", 
     (await a.api.friends()).some((f) => f.id === b.id),
     false,
   );
-  await assert.rejects(a.api.peerKey(b.id), rejectsWith(404));
+  await assert.rejects(a.api.peerRecord(b.id), rejectsWith(404));
 });
 
 test("refreshing the MQTT key keeps the REST session", async (t) => {

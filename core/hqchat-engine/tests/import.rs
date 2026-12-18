@@ -127,6 +127,44 @@ fn an_identity_whose_halves_do_not_match_is_refused() {
         .expect("a matching pair imports");
 }
 
+#[test]
+fn a_key_pair_from_before_v3_gets_a_fresh_schedule_and_a_new_id() {
+    let pair = identity(4);
+    let import = |chain: Option<[u8; 32]>| Import {
+        identity: ImportIdentity::KeyPair {
+            public: pair.public.as_bytes().to_vec(),
+            secret: zeroize::Zeroizing::new(pair.secret.as_bytes().to_vec()),
+        },
+        schedule: ImportSchedule {
+            chain: chain.map(zeroize::Zeroizing::new),
+            epoch: EPOCH,
+        },
+        ..only_seed(0)
+    };
+    // The id the server registers when the imported profile signs in.
+    let id_of = |chain: Option<[u8; 32]>| {
+        let server = FakeServer::shared();
+        let mut c = Client::new(&server, "p");
+        c.engine.import(import(chain), NOW).unwrap();
+        c.start(NOW);
+        let ids: Vec<String> = server.borrow().users.keys().cloned().collect();
+        assert_eq!(ids.len(), 1, "signed in");
+        ids.into_iter().next().unwrap()
+    };
+    let fresh = id_of(None);
+    assert_ne!(
+        fresh,
+        hqchat_protocol::PeerId::of(&pair.public).to_string(),
+        "not the v2 id"
+    );
+    assert_ne!(fresh, id_of(None), "each import draws its own chain");
+    assert_eq!(
+        id_of(Some([3; 32])),
+        id_of(Some([3; 32])),
+        "a given chain keeps its id"
+    );
+}
+
 /// Bob's prekey secrets, as `start_as_responder` reads them.
 struct Secrets {
     identity: SecretKey,

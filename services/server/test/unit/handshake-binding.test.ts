@@ -17,11 +17,13 @@
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
 import { test } from "node:test";
-import type { Friend } from "../reference/client/api";
+import type { Friend, MediumPrekey } from "../reference/client/api";
 import { Conversations, type Outbound } from "../reference/client/conversation";
+import { type Identity, identityFromSeed, recordOf } from "../reference/client/identity";
 import { MemoryStore } from "../reference/client/store";
 import { HANDSHAKE_TRANSCRIPT_BYTES, initTranscript } from "../reference/protocol/handshake";
-import { peerId } from "../reference/protocol/identity";
+import type { IdentityRecord } from "../reference/protocol/identity";
+import { period } from "../reference/protocol/prekey-schedule";
 import type { InitHeader, Kem } from "../reference/protocol/ratchet";
 
 const PK = 7237;
@@ -38,12 +40,14 @@ const dh = (sk: Buffer, pk: Buffer) =>
     .update(crypto.diffieHellman({ privateKey: priv(sk.subarray(0, 32)), publicKey: pub(pk.subarray(0, 32)) }))
     .digest();
 
+/** The toy key pair of a 32-byte seed: X25519 with the seed as its secret. */
+const toyFromSeed = (s: Buffer) => {
+  const p = (crypto.createPublicKey(priv(s)).export({ format: "der", type: "spki" }) as Buffer).subarray(12);
+  return { pk: pad(p, PK), sk: pad(s, SK) };
+};
+
 const toyKem: Kem = {
-  generateKeypair() {
-    const s = crypto.randomBytes(32);
-    const p = (crypto.createPublicKey(priv(s)).export({ format: "der", type: "spki" }) as Buffer).subarray(12);
-    return { pk: pad(p, PK), sk: pad(s, SK) };
-  },
+  generateKeypair: () => toyFromSeed(crypto.randomBytes(32)),
   encapsulate(pk) {
     const e = toyKem.generateKeypair();
     return { ct: pad(e.pk.subarray(0, 32), CT), ss: dh(e.sk, pk) };
@@ -51,27 +55,38 @@ const toyKem: Kem = {
   decapsulate: (sk, ct) => dh(sk, ct),
 };
 
-function identity() {
-  const { pk, sk } = toyKem.generateKeypair();
-  const pkHex = pk.toString("hex");
-  return { pk, sk, pkHex, id: peerId(pkHex) };
+/** An identity on the toy KEM, its prekey schedule too. */
+function identity(): Identity {
+  return identityFromSeed(crypto.randomBytes(32), { keypairFromSeed: toyFromSeed });
 }
 
-/** Stands in for the server's key directory and prekey store. */
+/** Stands in for the server's record directory and prekey store. */
 class Directory {
-  readonly keys = new Map<string, Buffer>();
-  readonly bundles = new Map<string, { medium: Buffer; oneTime: Array<{ id: number; pk: Buffer }> }>();
+  readonly records = new Map<string, IdentityRecord>();
+  readonly bundles = new Map<
+    string,
+    { medium: Map<number, MediumPrekey>; oneTime: Array<{ id: number; pk: Buffer }> }
+  >();
   api(self: string) {
     return {
-      peerKey: async (peer: string) => this.keys.get(peer)!,
+      peerRecord: async (peer: string) => this.records.get(peer)!,
       claimPrekeys: async (peer: string) => {
         const b = this.bundles.get(peer)!;
+        const epoch = this.records.get(peer)!.epoch;
         const ot = b.oneTime.shift();
-        return { medium: b.medium.toString("hex"), oneTime: ot ? { id: ot.id, prekey: ot.pk.toString("hex") } : null };
+        return {
+          medium: b.medium.get(period(epoch, Math.floor(Date.now() / 1000))!)!,
+          oneTime: ot ? { id: ot.id, prekey: ot.pk.toString("hex") } : null,
+        };
       },
-      publishPrekeys: async (medium: Buffer, oneTime: Array<{ id: number; pk: Buffer }>) => {
-        const b = this.bundles.get(self);
-        this.bundles.set(self, { medium, oneTime: [...(b?.oneTime ?? []), ...oneTime] });
+      publishPrekeys: async (medium: MediumPrekey[], oneTime: Array<{ id: number; pk: Buffer }>) => {
+        const b = this.bundles.get(self) ?? {
+          medium: new Map<number, MediumPrekey>(),
+          oneTime: [] as Array<{ id: number; pk: Buffer }>,
+        };
+        for (const m of medium) b.medium.set(m.index, m);
+        b.oneTime.push(...oneTime);
+        this.bundles.set(self, b);
       },
       prekeyCount: async () => this.bundles.get(self)?.oneTime.length ?? 0,
     } as never;
@@ -83,7 +98,7 @@ async function scene() {
   const dir = new Directory();
   const alice = identity();
   const bob = identity();
-  for (const x of [alice, bob]) dir.keys.set(x.id, x.pk);
+  for (const x of [alice, bob]) dir.records.set(x.id, recordOf(x));
   const row = (x: { id: string }, username: string): Friend => ({
     id: x.id,
     username,
@@ -201,6 +216,7 @@ test("the transcript covers every session-defining field", () => {
   const base: InitHeader = {
     ctId: Buffer.alloc(CT, 1),
     ctMt: Buffer.alloc(CT, 2),
+    mtIndex: 5,
     ctOt: Buffer.alloc(CT, 3),
     otId: 7,
     rk: Buffer.alloc(PK, 4),
@@ -219,6 +235,7 @@ test("the transcript covers every session-defining field", () => {
     ["rk", initTranscript(a, b, { ...base, rk: flip(base.rk) })],
     ["ctId", initTranscript(a, b, { ...base, ctId: flip(base.ctId) })],
     ["ctMt", initTranscript(a, b, { ...base, ctMt: flip(base.ctMt) })],
+    ["mtIndex", initTranscript(a, b, { ...base, mtIndex: 6 })],
     ["ctOt", initTranscript(a, b, { ...base, ctOt: flip(base.ctOt!) })],
     ["otId", initTranscript(a, b, { ...base, otId: 8 })],
     ["no one-time key", initTranscript(a, b, { ...base, ctOt: null, otId: null })],

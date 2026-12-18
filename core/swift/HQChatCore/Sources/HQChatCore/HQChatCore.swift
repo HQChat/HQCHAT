@@ -650,9 +650,10 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func cancel(peer: String)  -> [Effect]
     
     /**
-     * Creates the device key and a new identity.
+     * Creates the device key and a new identity, whose prekey schedule
+     * starts in the week of `now` (milliseconds).
      */
-    func createIdentity() throws  -> [Effect]
+    func createIdentity(now: Int64) throws  -> [Effect]
     
     /**
      * Declines the reset `peer` asked for; the session stands.
@@ -948,13 +949,15 @@ open func cancel(peer: String) -> [Effect]  {
 }
     
     /**
-     * Creates the device key and a new identity.
+     * Creates the device key and a new identity, whose prekey schedule
+     * starts in the week of `now` (milliseconds).
      */
-open func createIdentity()throws  -> [Effect]  {
+open func createIdentity(now: Int64)throws  -> [Effect]  {
     return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_method_engine_create_identity(
-            self.uniffiCloneHandle(),uniffiCallStatus
+            self.uniffiCloneHandle(),
+        FfiConverterInt64.lower(now),uniffiCallStatus
     )
 })
 }
@@ -2482,7 +2485,12 @@ public struct ImportData: Equatable, Hashable {
      */
     public var identitySecretKey: Data
     /**
-     * The prekey secrets the published bundle points at, if any.
+     * Its prekey schedule; `None` for an identity from before protocol v3,
+     * which gets a fresh schedule, starting this week, and with it a new id.
+     */
+    public var schedule: ImportScheduleData?
+    /**
+     * The one-time prekey secrets published bundles point at, if any.
      */
     public var prekeys: ImportPrekeysData?
     /**
@@ -2512,7 +2520,11 @@ public struct ImportData: Equatable, Hashable {
          * The identity's HQC secret key (7333 bytes).
          */identitySecretKey: Data, 
         /**
-         * The prekey secrets the published bundle points at, if any.
+         * Its prekey schedule; `None` for an identity from before protocol v3,
+         * which gets a fresh schedule, starting this week, and with it a new id.
+         */schedule: ImportScheduleData?, 
+        /**
+         * The one-time prekey secrets published bundles point at, if any.
          */prekeys: ImportPrekeysData?, 
         /**
          * The friends.
@@ -2528,6 +2540,7 @@ public struct ImportData: Equatable, Hashable {
          */sent: [ImportSentData]) {
         self.identityPublicKey = identityPublicKey
         self.identitySecretKey = identitySecretKey
+        self.schedule = schedule
         self.prekeys = prekeys
         self.peers = peers
         self.messages = messages
@@ -2553,6 +2566,7 @@ public struct FfiConverterTypeImportData: FfiConverterRustBuffer {
             try ImportData(
                 identityPublicKey: FfiConverterData.read(from: &buf), 
                 identitySecretKey: FfiConverterData.read(from: &buf), 
+                schedule: FfiConverterOptionTypeImportScheduleData.read(from: &buf), 
                 prekeys: FfiConverterOptionTypeImportPrekeysData.read(from: &buf), 
                 peers: FfiConverterSequenceTypeImportPeerData.read(from: &buf), 
                 messages: FfiConverterSequenceTypeImportMessageData.read(from: &buf), 
@@ -2564,6 +2578,7 @@ public struct FfiConverterTypeImportData: FfiConverterRustBuffer {
     public static func write(_ value: ImportData, into buf: inout [UInt8]) {
         FfiConverterData.write(value.identityPublicKey, into: &buf)
         FfiConverterData.write(value.identitySecretKey, into: &buf)
+        FfiConverterOptionTypeImportScheduleData.write(value.schedule, into: &buf)
         FfiConverterOptionTypeImportPrekeysData.write(value.prekeys, into: &buf)
         FfiConverterSequenceTypeImportPeerData.write(value.peers, into: &buf)
         FfiConverterSequenceTypeImportMessageData.write(value.messages, into: &buf)
@@ -2601,6 +2616,10 @@ public struct ImportInit: Equatable, Hashable {
      */
     public var ctMt: Data
     /**
+     * The prekey period of that medium-term prekey.
+     */
+    public var mediumIndex: UInt32
+    /**
      * Encapsulated to a one-time prekey, with `one_time_id`.
      */
     public var ctOt: Data?
@@ -2627,6 +2646,9 @@ public struct ImportInit: Equatable, Hashable {
          * Encapsulated to the responder's medium-term prekey.
          */ctMt: Data, 
         /**
+         * The prekey period of that medium-term prekey.
+         */mediumIndex: UInt32, 
+        /**
          * Encapsulated to a one-time prekey, with `one_time_id`.
          */ctOt: Data?, 
         /**
@@ -2640,6 +2662,7 @@ public struct ImportInit: Equatable, Hashable {
          */chain: Data) {
         self.ctId = ctId
         self.ctMt = ctMt
+        self.mediumIndex = mediumIndex
         self.ctOt = ctOt
         self.oneTimeId = oneTimeId
         self.ratchetPublicKey = ratchetPublicKey
@@ -2664,6 +2687,7 @@ public struct FfiConverterTypeImportInit: FfiConverterRustBuffer {
             try ImportInit(
                 ctId: FfiConverterData.read(from: &buf), 
                 ctMt: FfiConverterData.read(from: &buf), 
+                mediumIndex: FfiConverterUInt32.read(from: &buf), 
                 ctOt: FfiConverterOptionData.read(from: &buf), 
                 oneTimeId: FfiConverterOptionUInt32.read(from: &buf), 
                 ratchetPublicKey: FfiConverterData.read(from: &buf), 
@@ -2674,6 +2698,7 @@ public struct FfiConverterTypeImportInit: FfiConverterRustBuffer {
     public static func write(_ value: ImportInit, into buf: inout [UInt8]) {
         FfiConverterData.write(value.ctId, into: &buf)
         FfiConverterData.write(value.ctMt, into: &buf)
+        FfiConverterUInt32.write(value.mediumIndex, into: &buf)
         FfiConverterOptionData.write(value.ctOt, into: &buf)
         FfiConverterOptionUInt32.write(value.oneTimeId, into: &buf)
         FfiConverterData.write(value.ratchetPublicKey, into: &buf)
@@ -2906,9 +2931,9 @@ public struct ImportPeerData: Equatable, Hashable {
      */
     public var handshakeId: String?
     /**
-     * Their identity key, when pinned; must hash to `id`.
+     * Their identity record (7,277 bytes), when pinned; must hash to `id`.
      */
-    public var pinnedPublicKey: Data?
+    public var pinnedRecord: Data?
     /**
      * The ratchet session with them.
      */
@@ -2942,8 +2967,8 @@ public struct ImportPeerData: Equatable, Hashable {
          * The handshake topic id.
          */handshakeId: String?, 
         /**
-         * Their identity key, when pinned; must hash to `id`.
-         */pinnedPublicKey: Data?, 
+         * Their identity record (7,277 bytes), when pinned; must hash to `id`.
+         */pinnedRecord: Data?, 
         /**
          * The ratchet session with them.
          */session: ImportSessionData?, 
@@ -2960,7 +2985,7 @@ public struct ImportPeerData: Equatable, Hashable {
         self.username = username
         self.convoId = convoId
         self.handshakeId = handshakeId
-        self.pinnedPublicKey = pinnedPublicKey
+        self.pinnedRecord = pinnedRecord
         self.session = session
         self.blockedAt = blockedAt
         self.vanishedAt = vanishedAt
@@ -2987,7 +3012,7 @@ public struct FfiConverterTypeImportPeerData: FfiConverterRustBuffer {
                 username: FfiConverterOptionString.read(from: &buf), 
                 convoId: FfiConverterOptionString.read(from: &buf), 
                 handshakeId: FfiConverterOptionString.read(from: &buf), 
-                pinnedPublicKey: FfiConverterOptionData.read(from: &buf), 
+                pinnedRecord: FfiConverterOptionData.read(from: &buf), 
                 session: FfiConverterOptionTypeImportSessionData.read(from: &buf), 
                 blockedAt: FfiConverterOptionInt64.read(from: &buf), 
                 vanishedAt: FfiConverterOptionInt64.read(from: &buf), 
@@ -3000,7 +3025,7 @@ public struct FfiConverterTypeImportPeerData: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.username, into: &buf)
         FfiConverterOptionString.write(value.convoId, into: &buf)
         FfiConverterOptionString.write(value.handshakeId, into: &buf)
-        FfiConverterOptionData.write(value.pinnedPublicKey, into: &buf)
+        FfiConverterOptionData.write(value.pinnedRecord, into: &buf)
         FfiConverterOptionTypeImportSessionData.write(value.session, into: &buf)
         FfiConverterOptionInt64.write(value.blockedAt, into: &buf)
         FfiConverterOptionInt64.write(value.vanishedAt, into: &buf)
@@ -3108,18 +3133,6 @@ public func FfiConverterTypeImportPendingData_lower(_ value: ImportPendingData) 
  */
 public struct ImportPrekeysData: Equatable, Hashable {
     /**
-     * The medium-term HQC public key.
-     */
-    public var mediumPublicKey: Data
-    /**
-     * The medium-term HQC secret key.
-     */
-    public var mediumSecretKey: Data
-    /**
-     * When the medium-term key was made, in milliseconds.
-     */
-    public var rotatedAt: Int64
-    /**
      * One-time secrets not yet consumed.
      */
     public var oneTime: [ImportOneTimeKey]
@@ -3132,23 +3145,11 @@ public struct ImportPrekeysData: Equatable, Hashable {
     // declare one manually.
     public init(
         /**
-         * The medium-term HQC public key.
-         */mediumPublicKey: Data, 
-        /**
-         * The medium-term HQC secret key.
-         */mediumSecretKey: Data, 
-        /**
-         * When the medium-term key was made, in milliseconds.
-         */rotatedAt: Int64, 
-        /**
          * One-time secrets not yet consumed.
          */oneTime: [ImportOneTimeKey], 
         /**
          * The id the next one-time key gets.
          */nextId: UInt32) {
-        self.mediumPublicKey = mediumPublicKey
-        self.mediumSecretKey = mediumSecretKey
-        self.rotatedAt = rotatedAt
         self.oneTime = oneTime
         self.nextId = nextId
     }
@@ -3169,18 +3170,12 @@ public struct FfiConverterTypeImportPrekeysData: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ImportPrekeysData {
         return
             try ImportPrekeysData(
-                mediumPublicKey: FfiConverterData.read(from: &buf), 
-                mediumSecretKey: FfiConverterData.read(from: &buf), 
-                rotatedAt: FfiConverterInt64.read(from: &buf), 
                 oneTime: FfiConverterSequenceTypeImportOneTimeKey.read(from: &buf), 
                 nextId: FfiConverterUInt32.read(from: &buf)
         )
     }
 
     public static func write(_ value: ImportPrekeysData, into buf: inout [UInt8]) {
-        FfiConverterData.write(value.mediumPublicKey, into: &buf)
-        FfiConverterData.write(value.mediumSecretKey, into: &buf)
-        FfiConverterInt64.write(value.rotatedAt, into: &buf)
         FfiConverterSequenceTypeImportOneTimeKey.write(value.oneTime, into: &buf)
         FfiConverterUInt32.write(value.nextId, into: &buf)
     }
@@ -3199,6 +3194,75 @@ public func FfiConverterTypeImportPrekeysData_lift(_ buf: RustBuffer) throws -> 
 #endif
 public func FfiConverterTypeImportPrekeysData_lower(_ value: ImportPrekeysData) -> RustBuffer {
     return FfiConverterTypeImportPrekeysData.lower(value)
+}
+
+
+/**
+ * An identity's prekey schedule: the id commits to both.
+ */
+public struct ImportScheduleData: Equatable, Hashable {
+    /**
+     * `c_0`, the chain's first state (32 bytes).
+     */
+    public var chain: Data
+    /**
+     * When period 0 starts, in Unix seconds, on a week boundary.
+     */
+    public var epoch: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `c_0`, the chain's first state (32 bytes).
+         */chain: Data, 
+        /**
+         * When period 0 starts, in Unix seconds, on a week boundary.
+         */epoch: UInt64) {
+        self.chain = chain
+        self.epoch = epoch
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ImportScheduleData: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeImportScheduleData: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ImportScheduleData {
+        return
+            try ImportScheduleData(
+                chain: FfiConverterData.read(from: &buf), 
+                epoch: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ImportScheduleData, into buf: inout [UInt8]) {
+        FfiConverterData.write(value.chain, into: &buf)
+        FfiConverterUInt64.write(value.epoch, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeImportScheduleData_lift(_ buf: RustBuffer) throws -> ImportScheduleData {
+    return try FfiConverterTypeImportScheduleData.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeImportScheduleData_lower(_ value: ImportScheduleData) -> RustBuffer {
+    return FfiConverterTypeImportScheduleData.lower(value)
 }
 
 
@@ -4836,6 +4900,16 @@ public enum Effect: Equatable, Hashable {
          */peer: String
     )
     /**
+     * The friend's current prekey period is not live on this device's
+     * clock, likely wrong by more than an hour: ask the user to check it.
+     * What waits for the friend is retried later.
+     */
+    case clockSkew(
+        /**
+         * The friend.
+         */peer: String
+    )
+    /**
      * Show a notification; never content.
      */
     case notify(
@@ -4941,18 +5015,21 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         case 15: return .resetRequested(peer: try FfiConverterString.read(from: &buf)
         )
         
-        case 16: return .notify(peer: try FfiConverterOptionString.read(from: &buf)
+        case 16: return .clockSkew(peer: try FfiConverterString.read(from: &buf)
         )
         
-        case 17: return .actionFailed(action: try FfiConverterTypeAction.read(from: &buf), status: try FfiConverterUInt16.read(from: &buf), code: try FfiConverterString.read(from: &buf)
+        case 17: return .notify(peer: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 18: return .accountDeleted
-        
-        case 19: return .dropped(reason: try FfiConverterString.read(from: &buf)
+        case 18: return .actionFailed(action: try FfiConverterTypeAction.read(from: &buf), status: try FfiConverterUInt16.read(from: &buf), code: try FfiConverterString.read(from: &buf)
         )
         
-        case 20: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
+        case 19: return .accountDeleted
+        
+        case 20: return .dropped(reason: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 21: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -5044,29 +5121,34 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             FfiConverterString.write(peer, into: &buf)
             
         
-        case let .notify(peer):
+        case let .clockSkew(peer):
             writeInt(&buf, Int32(16))
+            FfiConverterString.write(peer, into: &buf)
+            
+        
+        case let .notify(peer):
+            writeInt(&buf, Int32(17))
             FfiConverterOptionString.write(peer, into: &buf)
             
         
         case let .actionFailed(action,status,code):
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(18))
             FfiConverterTypeAction.write(action, into: &buf)
             FfiConverterUInt16.write(status, into: &buf)
             FfiConverterString.write(code, into: &buf)
             
         
         case .accountDeleted:
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(19))
         
         
         case let .dropped(reason):
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(20))
             FfiConverterString.write(reason, into: &buf)
             
         
         case let .storageFailed(reason):
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(21))
             FfiConverterString.write(reason, into: &buf)
             
         }
@@ -5889,6 +5971,30 @@ fileprivate struct FfiConverterOptionTypeImportPrekeysData: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeImportScheduleData: FfiConverterRustBuffer {
+    typealias SwiftType = ImportScheduleData?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeImportScheduleData.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeImportScheduleData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeImportSessionData: FfiConverterRustBuffer {
     typealias SwiftType = ImportSessionData?
 
@@ -6299,7 +6405,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_cancel() != 254) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_method_engine_create_identity() != 50012) {
+    if (uniffi_hqchat_ffi_checksum_method_engine_create_identity() != 8448) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_decline_reset() != 30271) {

@@ -19,6 +19,14 @@ export function loadedLibrary(): string {
   return corePath();
 }
 
+/**
+ * The 512 leaves of the prekey tree chain state `c0` starts, 32 bytes each:
+ * the 512 HQC key generations, spread over the core's threads.
+ */
+export function prekeyLeaves(c0: Buffer): Buffer {
+  return core.prekeyLeaves(c0);
+}
+
 /** HQC-256 KEM over the core (the same C reference every client runs). */
 export const HqcWrapper = {
   /** Deterministic keypair from a 32-byte seed. */

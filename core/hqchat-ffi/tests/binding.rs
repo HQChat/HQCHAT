@@ -8,6 +8,11 @@ use hqchat_engine::Store as _;
 use hqchat_engine::software::{MemoryStore, SoftwareVault};
 use hqchat_ffi::*;
 
+/// A week boundary, where the seeded schedules here start.
+const EPOCH: u64 = 1_789_603_200;
+/// A day into that schedule's first period, in milliseconds.
+const NOW: i64 = 1_789_689_600_000;
+
 struct Vault(SoftwareVault);
 
 impl KeyVault for Vault {
@@ -67,7 +72,7 @@ fn an_engine_runs_on_foreign_vault_and_store() {
     let store: Arc<dyn Store> = Arc::new(Blobs(MemoryStore::default()));
     let engine = Engine::new(config(), vault.clone(), store.clone()).unwrap();
     assert_eq!(
-        engine.create_identity().unwrap(),
+        engine.create_identity(NOW).unwrap(),
         vec![Effect::TierChanged {
             tier: Tier::Software
         }]
@@ -110,12 +115,15 @@ fn import_data() -> (ImportData, String) {
         &PrekeyBundle {
             identity_pk: friend.public.clone(),
             medium_pk: medium.public.clone(),
+            medium_index: 0,
             one_time: None,
         },
     )
     .unwrap();
     let init = s.pending_init.as_ref().unwrap();
-    let friend_id = hqchat_protocol::PeerId::of(&friend.public).to_string();
+    let friend_record = hqchat_engine::seeded_record(&[2; 32], EPOCH).unwrap();
+    assert_eq!(friend_record.public_key(), &friend.public);
+    let friend_id = hqchat_protocol::PeerId::of_record(&friend_record).to_string();
     let session = ImportSessionData {
         root: s.root.0.to_vec(),
         ratchet_public_key: s.rk.public.as_bytes().to_vec(),
@@ -131,6 +139,7 @@ fn import_data() -> (ImportData, String) {
         pending_init: Some(ImportInit {
             ct_id: init.ct_id.as_bytes().to_vec(),
             ct_mt: init.ct_mt.as_bytes().to_vec(),
+            medium_index: init.mt_index,
             ct_ot: None,
             one_time_id: None,
             ratchet_public_key: init.rk.as_bytes().to_vec(),
@@ -143,13 +152,17 @@ fn import_data() -> (ImportData, String) {
     let data = ImportData {
         identity_public_key: me.public.as_bytes().to_vec(),
         identity_secret_key: me.secret.as_bytes().to_vec(),
+        schedule: Some(ImportScheduleData {
+            chain: vec![7; 32],
+            epoch: EPOCH,
+        }),
         prekeys: None,
         peers: vec![ImportPeerData {
             id: friend_id.clone(),
             username: Some("friend".into()),
             convo_id: Some("c".repeat(64)),
             handshake_id: Some("d".repeat(64)),
-            pinned_public_key: Some(friend.public.as_bytes().to_vec()),
+            pinned_record: Some(friend_record.encode()),
             session: Some(session),
             blocked_at: None,
             vanished_at: None,
@@ -183,7 +196,7 @@ fn an_import_through_the_binding_brings_friends_sessions_and_history() {
     .unwrap();
     let (data, friend) = import_data();
     assert_eq!(
-        engine.import_state(data, 0).unwrap(),
+        engine.import_state(data, NOW).unwrap(),
         vec![Effect::TierChanged {
             tier: Tier::Software
         }]
@@ -215,12 +228,12 @@ fn a_wrong_size_refuses_the_import_and_leaves_the_profile_empty() {
         s.root.truncate(31);
     }
     assert!(matches!(
-        engine.import_state(data, 0),
+        engine.import_state(data, NOW),
         Err(CoreError::State { .. })
     ));
     let (good, _) = import_data();
     assert!(
-        engine.import_state(good, 0).is_ok(),
+        engine.import_state(good, NOW).is_ok(),
         "nothing was kept; the import can be redone"
     );
 }

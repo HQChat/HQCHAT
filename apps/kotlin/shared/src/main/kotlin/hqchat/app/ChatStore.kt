@@ -200,7 +200,7 @@ class ChatStore(
 
     /** Makes the identity of a new profile; needs no prompt (sealed to the device key's public half). */
     suspend fun createIdentity() {
-        run(Command("createIdentity") { e, _ -> e.createIdentity() })
+        run(Command("createIdentity") { e, now -> e.createIdentity(now) })
         _state.update { it.copy(unlocked = true, myId = reads.myId()) }
     }
 

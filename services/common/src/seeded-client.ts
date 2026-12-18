@@ -32,12 +32,24 @@ export function loadSeed(dir: string, given: string | null = process.env.BOT_SEE
   }
 }
 
-/** The id a seed derives: what the server's BOT_ID names. */
+/**
+ * Where a seeded identity's prekey schedule starts (Unix seconds, a week
+ * boundary): its id commits to it, so it is fixed, and the schedule's 512
+ * weeks run from here.
+ */
+export const SEEDED_EPOCH = 1_789_603_200;
+
+/** The id a seed derives: what the server's BOT_ID (or SIM_SEEDS) names. */
 export function idOfSeed(seed: Buffer): string {
-  return core.peerId(core.hqcKeypairFromSeed(seed).pk.toString("hex"));
+  return core.seededPeerId(seed, SEEDED_EPOCH);
 }
 
-/** The HQC revision a profile was built on, or null when none is recorded. */
+/** The HQC and protocol revisions a profile is built on, as `dir/hqc-revision` records them. */
+export function profileRevision(): string {
+  return `${core.HQC_REVISION}+${core.PROTOCOL_REVISION}`;
+}
+
+/** The revisions a profile was built on, or null when none is recorded. */
 function recordedRevision(file: string): string | null {
   try {
     return fs.readFileSync(file, "utf8").trim();
@@ -51,8 +63,9 @@ function recordedRevision(file: string): string | null {
  * The bot's client on the core (or a sim's, under its own `profileId`): the
  * engine under `dir/core`, sealed to a device key derived from the seed (in
  * production a credential, not in `dir`), so a copy of `dir` opens nothing. A first start builds the profile
- * from the seed. So does a start on a profile from another HQC revision
- * (`dir/hqc-revision`): every key in it is unusable. A `device-key` file from
+ * from the seed. So does a start on a profile from another HQC or protocol
+ * revision (`dir/hqc-revision`): every key in it is unusable, and under
+ * another protocol revision the seed names another id. A `device-key` file from
  * a build that stored the key is deleted, with the store it sealed, and the
  * profile is built again.
  */
@@ -70,18 +83,18 @@ export function openBot(
     fs.rmSync(stored, { force: true });
   }
   const revision = path.join(dir, "hqc-revision");
-  const current = recordedRevision(revision) === core.HQC_REVISION;
+  const current = recordedRevision(revision) === profileRevision();
   if (current && fs.existsSync(path.join(coreDir, "state"))) {
     return new CoreClient({ ...rest, profileId, dir: coreDir, deviceKey });
   }
-  // No profile yet, or one from another HQC revision, whose keys, sessions and
+  // No profile yet, or one from another revision, whose keys, sessions and
   // friends' keys can never be used again: built afresh from the seed, which
-  // derives the same id the server's BOT_ID (or SIM_SEEDS) names.
+  // derives the id the server's BOT_ID (or SIM_SEEDS) names.
   fs.mkdirSync(dir, { recursive: true });
   fs.rmSync(coreDir, { recursive: true, force: true });
   const client = new CoreClient({ ...rest, profileId, dir: coreDir, deviceKey });
-  client.engine.importLegacy(seed, null, Date.now());
-  fs.writeFileSync(revision, `${core.HQC_REVISION}\n`);
-  logger.startup(`[${profileId}] built from its seed on ${core.HQC_REVISION}`);
+  client.engine.importLegacy(seed, SEEDED_EPOCH, null, Date.now());
+  fs.writeFileSync(revision, `${profileRevision()}\n`);
+  logger.startup(`[${profileId}] built from its seed on ${profileRevision()}`);
   return client;
 }

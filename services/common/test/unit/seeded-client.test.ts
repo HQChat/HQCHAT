@@ -11,18 +11,20 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { core } from "../../src/core";
-import { idOfSeed, openBot } from "../../src/seeded-client";
+import { idOfSeed, openBot, profileRevision } from "../../src/seeded-client";
 
 const OPTS = { serverUrl: "https://hqchat.test", hqn: false };
 
-function signInKey(client: ReturnType<typeof openBot>): string {
+/** The id the engine signs in as: the digest of the record /auth/init carries. */
+function signInId(client: ReturnType<typeof openBot>): string | null {
   const now = 1_790_000_000_000;
   let effects = client.engine.start(now, "test");
   // A restarted profile is locked until the device key opens it, as CoreClient does on needUnlock.
   if (effects.some((e) => e.kind === "needUnlock")) effects = client.engine.unlock(now);
   const init = effects.find((e) => e.path === "/auth/init");
   assert.ok(init?.body, "the engine signs in");
-  return JSON.parse(init.body.toString()).pk;
+  const { pk, prekeyRoot, epoch } = JSON.parse(init.body.toString());
+  return core.peerIdOfRecord(pk, prekeyRoot, epoch);
 }
 
 test("the first start builds the profile from the seed, and later starts reopen it", () => {
@@ -30,18 +32,18 @@ test("the first start builds the profile from the seed, and later starts reopen 
   try {
     const seed = crypto.randomBytes(32);
     const first = openBot(dir, seed, OPTS);
-    assert.equal(core.peerId(signInKey(first)), idOfSeed(seed), "the seed's id");
-    assert.equal(fs.readFileSync(path.join(dir, "hqc-revision"), "utf8").trim(), core.HQC_REVISION);
+    assert.equal(signInId(first), idOfSeed(seed), "the seed's id");
+    assert.equal(fs.readFileSync(path.join(dir, "hqc-revision"), "utf8").trim(), profileRevision());
     assert.ok(!fs.existsSync(path.join(dir, "device-key")), "no key is stored beside the data it seals");
 
     const again = openBot(dir, seed, OPTS);
-    assert.equal(core.peerId(signInKey(again)), idOfSeed(seed), "a restart opens the same profile");
+    assert.equal(signInId(again), idOfSeed(seed), "a restart opens the same profile");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("a profile from another HQC revision is built again from the seed, without its old state", () => {
+test("a profile from another revision is built again from the seed, without its old state", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-bot-"));
   try {
     const seed = crypto.randomBytes(32);
@@ -60,9 +62,9 @@ test("a profile from another HQC revision is built again from the seed, without 
       }),
     );
     const rebuilt = openBot(dir, seed, OPTS);
-    assert.equal(core.peerId(signInKey(rebuilt)), idOfSeed(seed), "the same id: BOT_ID still names it");
+    assert.equal(signInId(rebuilt), idOfSeed(seed), "the same id: BOT_ID still names it");
     assert.deepEqual(rebuilt.engine.friends(), [], "nothing from the old revision is carried");
-    assert.equal(fs.readFileSync(path.join(dir, "hqc-revision"), "utf8").trim(), core.HQC_REVISION);
+    assert.equal(fs.readFileSync(path.join(dir, "hqc-revision"), "utf8").trim(), profileRevision());
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -77,7 +79,7 @@ test("the store opens only with the seed, and a key file from an older build is 
     // is built again from the seed.
     fs.writeFileSync(path.join(dir, "device-key"), "00".repeat(32));
     const rebuilt = openBot(dir, seed, OPTS);
-    assert.equal(core.peerId(signInKey(rebuilt)), idOfSeed(seed));
+    assert.equal(signInId(rebuilt), idOfSeed(seed));
     assert.ok(!fs.existsSync(path.join(dir, "device-key")));
     assert.ok(!core.deviceKeyFromSeed(seed).equals(core.deviceKeyFromSeed(crypto.randomBytes(32))));
   } finally {

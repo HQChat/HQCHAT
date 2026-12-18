@@ -104,13 +104,13 @@ class HQChatCoreTest {
     fun anIdentityIsCreatedSealedAndSignInStarts() {
         val store = MapStore()
         Engine(config, SoftwareVault(), store).use { engine ->
-            assertEquals(listOf<Effect>(Effect.TierChanged(Tier.SOFTWARE)), engine.createIdentity())
-            assertEquals(1, store.count, "the identity is stored, sealed")
+            assertEquals(listOf<Effect>(Effect.TierChanged(Tier.SOFTWARE)), engine.createIdentity(System.currentTimeMillis()))
+            assertEquals(2, store.count, "the identity and its prekey schedule are stored, sealed")
 
             val started = engine.start(0, NetworkInfo(key = "wifi", expensive = false))
             val posts = started.filterIsInstance<Effect.Http>().filter { it.method == Method.POST }
                 .map { it.path + " " + it.body.decodeToString().take(7) }
-            assertEquals("/auth/init {\"kem\":", posts.firstOrNull())
+            assertEquals("/auth/init {\"epoch", posts.firstOrNull())
         }
     }
 
@@ -118,7 +118,7 @@ class HQChatCoreTest {
     fun theUnlockGoesThroughTheVaultAndLockingClosesTheState() {
         val vault = SoftwareVault()
         val store = MapStore()
-        Engine(config, vault, store).use { it.createIdentity() }
+        Engine(config, vault, store).use { it.createIdentity(System.currentTimeMillis()) }
 
         Engine(config, vault, store).use { restarted ->
             vault.locked = true

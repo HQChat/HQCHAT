@@ -12,7 +12,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { originOf, signInProof } from "../../../services/server/test/reference/protocol/auth-proof";
+import { peerIdOfRecordFields } from "../../../services/server/test/reference/protocol/identity";
 import { FrameReader, HqnInitiator, type Kem, x25519KeyPair } from "../../../services/server/test/reference/protocol/noise";
+import { buildSchedule, root, seededChain } from "../../../services/server/test/reference/protocol/prekey-schedule";
 
 const require = createRequire(__filename);
 const core = require("../hqchat_node.node");
@@ -119,7 +121,7 @@ test("the Engine keeps an identity on disk and starts by signing in", () => {
     const opts = { serverUrl: "https://hqchat.test", profileId: "bot", dir };
     const e = new core.Engine(opts);
     assert.equal(e.deviceKey, null);
-    assert.deepEqual(e.createIdentity().map((x: { kind: string }) => x.kind), ["tierChanged"]);
+    assert.deepEqual(e.createIdentity(1_790_000_000_000).map((x: { kind: string }) => x.kind), ["tierChanged"]);
     const deviceKey: Buffer = e.deviceKey;
     assert.equal(deviceKey.length, 32);
     const first = e.start(1_790_000_000_000, "wired");
@@ -134,6 +136,18 @@ test("the Engine keeps an identity on disk and starts by signing in", () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a seed's v3 id and prekey leaves are the TS reference schedule's", () => {
+  const seed = randomBytes(32);
+  const epoch = 1_789_603_200;
+  // Built in TS end to end, HQC aside: the chain, every leaf, the tree.
+  const levels = buildSchedule(seededChain(seed), (s) => core.hqcKeypairFromSeed(s));
+  const pk = core.hqcKeypairFromSeed(seed).pk;
+  assert.equal(core.seededPeerId(seed, epoch), peerIdOfRecordFields(pk, root(levels), epoch));
+  assert.ok(core.prekeyLeaves(seededChain(seed)).equals(Buffer.concat(levels[0]!)), "the leaves, in order");
+  assert.throws(() => core.seededPeerId(seed, epoch + 1), "an epoch off a week boundary");
+  assert.throws(() => core.prekeyLeaves(Buffer.alloc(31)), /32 bytes/);
 });
 
 test("v3 identity records hash to the ids the shared vectors pin, or are refused", () => {

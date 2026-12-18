@@ -10,6 +10,17 @@ import {
   initTranscript,
 } from "../protocol/handshake";
 import {
+  graceEnd,
+  initExpired,
+  live,
+  PREKEY_COUNT,
+  PREKEY_PUBLISH_AHEAD,
+  PREKEY_SKEW_SECONDS,
+  period,
+  start,
+  verify,
+} from "../protocol/prekey-schedule";
+import {
   type InitHeader,
   type Kem,
   type MessageHeader,
@@ -21,7 +32,7 @@ import {
 } from "../protocol/ratchet";
 import { conversationTopic, handshakeTopic, inboxTopic } from "../protocol/topics";
 import type { Api, Friend } from "./api";
-import type { Identity } from "./identity";
+import { type Identity, mediumKeyPair, publishedPrekey } from "./identity";
 import type { ClientState, Peer, Store } from "./store";
 
 /** A frame to publish. */
@@ -48,8 +59,6 @@ export interface Received {
 
 const PREKEY_POOL = 8;
 const PREKEY_REPLENISH_AT = 4;
-/** Lifetime of the medium-term prekey, and so the forward-secrecy window of sessions that miss the one-time pool. */
-const MEDIUM_TERM_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 /** How long an issued handshake challenge stands. */
 const CHALLENGE_TTL_MS = 60_000;
 /** Open challenges per peer (one per distinct init): bounds the encapsulations and held frames forged inits cost. */
@@ -80,9 +89,24 @@ export function messageHeaderOf(f: Frame): MessageHeader {
 
 /** The handshake an `init` frame carries, or null when a required part is missing. */
 export function initHeaderOf(f: Frame): InitHeader | null {
-  if (!f.ctId || !f.ctMt || !f.rk) return null;
+  if (!f.ctId || !f.ctMt || !f.rk || f.mtIndex === undefined) return null;
   const ctOt = f.ctOt ?? null;
-  return { ctId: f.ctId, ctMt: f.ctMt, ctOt, otId: ctOt ? (f.otId ?? null) : null, rk: f.rk, cid: f.cid };
+  return {
+    ctId: f.ctId,
+    ctMt: f.ctMt,
+    mtIndex: f.mtIndex,
+    ctOt,
+    otId: ctOt ? (f.otId ?? null) : null,
+    rk: f.rk,
+    cid: f.cid,
+  };
+}
+
+/** The friend's current period is not live on this client's clock (V3): the clock is likely wrong. */
+export class ClockSkewError extends Error {
+  constructor(peer: string) {
+    super(`the prekey period served for ${peer.slice(0, 12)}… is not live here: check the device clock`);
+  }
 }
 
 /**
@@ -170,32 +194,31 @@ export class Conversations {
     return { subscribe, unsubscribe };
   }
 
+  /** Seconds on this client's clock. */
+  private nowSec(): number {
+    return Math.floor(this.now() / 1000);
+  }
+
   /**
-   * Keeps a prekey bundle published: rotates the medium-term key when it is
-   * due and tops the one-time pool up. Secrets are saved before the public
-   * halves are uploaded. Returns how many one-time keys were published.
+   * Keeps the current period and the next three published, each medium-term
+   * key with its path to the prekey root, and tops the one-time pool up.
+   * Secrets are saved before the public halves are uploaded. Returns how many
+   * one-time keys were published.
    */
   async ensurePrekeys(): Promise<number> {
-    const { kem, api } = this.o;
-    let k = this.state.prekeys;
-    const rotate = !k || this.now() - k.rotatedAt > MEDIUM_TERM_LIFETIME_MS;
+    const { kem, api, identity } = this.o;
+    const k = this.state.prekeys ?? { oneTime: new Map(), nextId: 0, publishedUntil: 0 };
+    this.state.prekeys = k;
+    const cur = period(identity.epoch, this.nowSec());
+    const from = cur === null ? PREKEY_COUNT : Math.max(cur, k.publishedUntil);
+    const until = cur === null ? PREKEY_COUNT : Math.min(cur + PREKEY_PUBLISH_AHEAD, PREKEY_COUNT);
+    const medium = Array.from({ length: Math.max(0, until - from) }, (_, i) => publishedPrekey(identity, from + i));
     let want = PREKEY_POOL;
-    if (!rotate) {
+    if (k.nextId > 0) {
       const remaining = await api.prekeyCount();
-      if (remaining > PREKEY_REPLENISH_AT) return 0;
-      want = PREKEY_POOL - remaining;
+      want = remaining > PREKEY_REPLENISH_AT ? 0 : PREKEY_POOL - remaining;
     }
-    if (rotate || !k) {
-      const medium = kem.generateKeypair();
-      k = {
-        mediumPk: medium.pk,
-        mediumSk: medium.sk,
-        oneTime: k?.oneTime ?? new Map(),
-        nextId: k?.nextId ?? 0,
-        rotatedAt: this.now(),
-      };
-      this.state.prekeys = k;
-    }
+    if (medium.length === 0 && want === 0) return 0;
     const minted: Array<{ id: number; pk: Buffer }> = [];
     for (let i = 0; i < want; i++) {
       const pair = kem.generateKeypair();
@@ -204,7 +227,11 @@ export class Conversations {
       minted.push({ id, pk: pair.pk });
     }
     this.save();
-    await api.publishPrekeys(k.mediumPk, minted);
+    await api.publishPrekeys(medium, minted);
+    if (medium.length > 0) {
+      k.publishedUntil = until;
+      this.save();
+    }
     return minted.length;
   }
 
@@ -216,6 +243,10 @@ export class Conversations {
   async seal(peerId: string, text: string): Promise<{ frame: Frame; outbound: Outbound }> {
     const p = this.state.peers[peerId];
     if (!p?.convoId) throw new Error(`${peerId.slice(0, 12)}… is not a synced friend`);
+    // An init unanswered past its period's grace is to a key the friend no
+    // longer holds: the session starts again on a current prekey.
+    const pending = p.session?.pendingInit;
+    if (pending && p.record && initExpired(p.record.epoch, pending.mtIndex, this.nowSec())) delete p.session;
     if (!p.session) await this.openSession(p);
     return this.sealFrame(p, "msg", crypto.randomUUID(), text);
   }
@@ -238,7 +269,7 @@ export class Conversations {
     const sealed = seal(this.o.kem, p.session!, this.now());
     const init = sealed.initHeader;
     const fields: Omit<Frame, "payload"> = {
-      v: 3,
+      v: 4,
       t: init ? "init" : kind,
       sender: this.me,
       to: p.id,
@@ -249,9 +280,12 @@ export class Conversations {
       ...(init
         ? {
             senderPk: this.o.identity.pk,
+            senderPrekeyRoot: this.o.identity.prekeyRoot,
+            senderEpoch: this.o.identity.epoch,
             rk: init.rk,
             ctId: init.ctId,
             ctMt: init.ctMt,
+            mtIndex: init.mtIndex,
             ...(init.ctOt && init.otId !== null ? { ctOt: init.ctOt, otId: init.otId } : {}),
           }
         : {
@@ -298,16 +332,29 @@ export class Conversations {
     return this.openMessage(p, frame, aad);
   }
 
+  /**
+   * Opens a session from the friend's pinned record (V1, fetched and pinned
+   * once) and a claimed bundle whose medium-term key must be on the record's
+   * schedule (V2) and in a period live on this clock (V3).
+   */
   private async openSession(p: Peer): Promise<void> {
     const { api, kem } = this.o;
-    const identityPk = p.pk ? Buffer.from(p.pk, "hex") : await api.peerKey(p.id);
-    p.pk = identityPk.toString("hex");
+    const record = p.record ?? (await api.peerRecord(p.id));
+    p.record = record;
     const claim = await api.claimPrekeys(p.id);
+    const { index, prekey, path } = claim.medium;
+    const mediumPk = Buffer.from(prekey, "hex");
+    const siblings = Array.isArray(path) ? path.map((h) => Buffer.from(String(h), "hex")) : [];
+    if (!verify(index, mediumPk, siblings, Buffer.from(record.prekeyRoot, "hex"))) {
+      throw new Error(`the prekey served for ${p.id.slice(0, 12)}… is not on its schedule`);
+    }
+    if (!live(record.epoch, index, this.nowSec())) throw new ClockSkewError(p.id);
     p.session = startAsInitiator(
       kem,
       {
-        identityPk,
-        mediumPk: Buffer.from(claim.medium, "hex"),
+        identityPk: Buffer.from(record.publicKey, "hex"),
+        mediumPk,
+        mediumIndex: index,
         oneTimePk: claim.oneTime ? Buffer.from(claim.oneTime.prekey, "hex") : null,
         oneTimeId: claim.oneTime ? claim.oneTime.id : null,
       },
@@ -339,6 +386,10 @@ export class Conversations {
       return { messages: [], outbound: [] };
     }
     if (!p.handshakeId || !frame.senderPk) return nothing("init without a handshake topic or sender key");
+    // V5: no challenge (and no encapsulation) for an init this client could not open.
+    if (frame.mtIndex === undefined || !this.canOpen(frame.mtIndex)) {
+      return nothing("init to a prekey period this client does not open");
+    }
     const openForPeer = [...this.challenges].filter(([, c]) => c.peer === p.id);
     // At the cap the oldest goes: the real initiator re-sends its init, so its newest one always gets a challenge.
     if (openForPeer.length >= MAX_CHALLENGES_PER_PEER) this.challenges.delete(openForPeer[0]![0]);
@@ -402,10 +453,28 @@ export class Conversations {
     return out;
   }
 
+  /**
+   * Whether this client still answers an init to period `index`: the current
+   * one or later (once its start is within the clock skew), or the previous
+   * one until its grace ends.
+   */
+  private canOpen(index: number): boolean {
+    const { epoch } = this.o.identity;
+    const t = this.nowSec();
+    const cur = period(epoch, t);
+    if (cur === null || !Number.isInteger(index) || index < 0 || index >= PREKEY_COUNT) return false;
+    if (index === cur - 1) return t < graceEnd(epoch, index);
+    return index >= cur && start(epoch, index) - PREKEY_SKEW_SECONDS <= t;
+  }
+
   private prekeySecrets(): PrekeySecrets | null {
     const k = this.state.prekeys;
     if (!k) return null;
-    return { identitySk: this.o.identity.sk, mediumSk: k.mediumSk, oneTimeSk: (id) => k.oneTime.get(id) ?? null };
+    return {
+      identitySk: this.o.identity.sk,
+      mediumSk: (index) => (this.canOpen(index) ? mediumKeyPair(this.o.identity, index).sk : null),
+      oneTimeSk: (id) => k.oneTime.get(id) ?? null,
+    };
   }
 
   private openInit(p: Peer, frame: Frame, aad: Buffer): Received {
@@ -417,7 +486,14 @@ export class Conversations {
     if (!session) return nothing("init did not open a session");
     const text = this.openWith(session, frame, aad);
     if (text === null) return nothing("init payload did not authenticate");
-    if (!p.pk && frame.senderPk) p.pk = frame.senderPk.toString("hex");
+    // The frame's record hashes to its sender (validateFrame): pinned the first time.
+    if (!p.record && frame.senderPk && frame.senderPrekeyRoot && frame.senderEpoch !== undefined) {
+      p.record = {
+        publicKey: frame.senderPk.toString("hex"),
+        prekeyRoot: frame.senderPrekeyRoot.toString("hex"),
+        epoch: frame.senderEpoch,
+      };
+    }
     p.session = session;
     if (frame.otId !== undefined) this.state.prekeys?.oneTime.delete(frame.otId);
     this.save();

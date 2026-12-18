@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError, identityFromSeed, newSeed } from "../reference/client";
 import { encodeFrame } from "../reference/protocol/envelope";
-import { keyMatchesId, peerId } from "../reference/protocol/identity";
+import { peerId, recordMatchesId } from "../reference/protocol/identity";
 import { inboxTopic } from "../reference/protocol/topics";
 import { friends, pause, signedUp, stackUp } from "./stack";
 
@@ -110,17 +110,17 @@ test("the broker refuses wildcards and other clients' private topics", async (t)
   assert.equal((await b.next(a.id)).text, "still working");
 });
 
-test("a peer's key is served under its id and verifies; an unknown id is a 404", async (t) => {
+test("a peer's record is served under its id and verifies; an unknown id is a 404", async (t) => {
   if (!(await stackUp(t))) return;
   const { a, b } = await friends();
   for (const [me, peer] of [
     [a, b],
     [b, a],
   ] as const) {
-    const key = await me.api.peerKey(peer.id);
-    assert.ok(keyMatchesId(key.toString("hex"), peer.id));
+    const record = await me.api.peerRecord(peer.id);
+    assert.ok(recordMatchesId(record, peer.id));
   }
-  await assert.rejects(a.api.peerKey(peerId("00")), (e: unknown) => e instanceof ApiError && e.status === 404);
+  await assert.rejects(a.api.peerRecord(peerId("00")), (e: unknown) => e instanceof ApiError && e.status === 404);
 });
 
 test("unfriending drops the live subscription immediately", async (t) => {

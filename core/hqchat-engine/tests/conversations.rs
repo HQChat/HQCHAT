@@ -359,11 +359,11 @@ fn a_step_the_broker_loses_while_the_peer_is_away_costs_only_that_message() {
         }
         settle(&mut [&mut a, &mut b]);
     }
-    // a closes the app; hours pass; b writes, which steps b's ratchet.
+    // a closes the app; hours pass; b writes, which steps b's ratchet. The
+    // server's clock follows b's, so the jump needs no skew.
     go_offline(&server, &mut a);
     settle(&mut [&mut a, &mut b]);
     let later = NOW + 4 * 3_600_000;
-    server.borrow_mut().skew_sec = 4 * 3_600;
     b.tick(later);
     settle(&mut [&mut a, &mut b]);
     // The jump outlived b's link too: let it reconnect.

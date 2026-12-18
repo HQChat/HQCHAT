@@ -33,7 +33,7 @@ pub use import::{
 };
 pub use net::hqn_key_fingerprint;
 pub use ports::{KeyVault, Store, StoreError, Tier, VaultError};
-pub use schedule::seeded_record;
+pub use schedule::{build_tree, seeded_record};
 pub use types::{
     Config, CoreError, Delivery, Device, FriendView, InviteView, Message, NetworkInfo, PushToken,
     ReportInput, SentInviteView,
