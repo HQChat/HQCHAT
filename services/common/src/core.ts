@@ -242,6 +242,13 @@ export interface CoreAddon {
   peerId(publicKeyHex: string): string;
   isPeerId(value: string): boolean;
   keyMatchesId(publicKeyHex: string, id: string): boolean;
+  /** The v3 id of an identity record, or null for an invalid record. */
+  peerIdOfRecord(publicKeyHex: string, prekeyRootHex: string, epoch: number): string | null;
+  recordMatchesId(publicKeyHex: string, prekeyRootHex: string, epoch: number, id: string): boolean;
+  /** Whether `prekeyHex` is the prekey at `index` under the root, through nine sibling hashes. */
+  prekeyProofMatches(index: number, prekeyHex: string, pathHex: string[], prekeyRootHex: string): boolean;
+  /** The period `nowSeconds` falls in under `epoch`, or null before it or past the schedule. */
+  prekeyPeriod(epoch: number, nowSeconds: number): number | null;
   conversationTopic(convoId: string): string;
   handshakeTopic(handshakeId: string): string;
   hqnMsg1Length(payloadLen: number): number;
@@ -250,6 +257,7 @@ export interface CoreAddon {
   readonly PEER_ID_LENGTH: number;
   readonly HQC_PUBLIC_KEY_BYTES: number;
   readonly HQC_REVISION: string;
+  readonly PROTOCOL_REVISION: string;
   readonly HQN_VERSION: number;
   GatewayKeyPair: new (key: GatewayKey) => GatewayKeyPair;
   HqnGatewayHandshake: HqnGatewayHandshakeClass;
@@ -276,6 +284,10 @@ export const CORE_EXPORTS: readonly (keyof CoreAddon)[] = [
   "peerId",
   "isPeerId",
   "keyMatchesId",
+  "peerIdOfRecord",
+  "recordMatchesId",
+  "prekeyProofMatches",
+  "prekeyPeriod",
   "conversationTopic",
   "handshakeTopic",
   "hqnMsg1Length",
@@ -284,6 +296,7 @@ export const CORE_EXPORTS: readonly (keyof CoreAddon)[] = [
   "PEER_ID_LENGTH",
   "HQC_PUBLIC_KEY_BYTES",
   "HQC_REVISION",
+  "PROTOCOL_REVISION",
   "HQN_VERSION",
   "GatewayKeyPair",
   "HqnGatewayHandshake",

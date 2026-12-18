@@ -137,6 +137,7 @@ core() {
   for mode in decode encode round; do
     run "differential handshake $mode" bash -c "cd '$server' && $fuzz/handshake-differential.ts --mode $mode --iterations 10000 --seed $seed"
   done
+  run "differential prekey proof" bash -c "cd '$server' && $fuzz/prekey-proof-differential.ts --iterations 20000 --seed $seed"
   for mode in frames msg2; do
     run "differential noise $mode" bash -c "cd '$server' && $fuzz/noise-differential.ts --mode $mode --iterations 10000 --seed $seed"
   done

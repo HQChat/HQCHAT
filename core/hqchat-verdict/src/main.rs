@@ -9,6 +9,7 @@
 //! hqchat-verdict envelope-v3-encode <batch.jsonl>
 //! hqchat-verdict handshake <decode|encode|round> <batch.jsonl>
 //! hqchat-verdict noise <frames|msg2> <batch.jsonl> <noise-hqn-vectors.json>
+//! hqchat-verdict prekey-proof <batch.jsonl>
 //! ```
 //!
 //! The formats are documented beside each mode below and in the Swift files
@@ -43,6 +44,7 @@ fn main() -> ExitCode {
         ["noise", mode @ ("frames" | "msg2"), file, vectors] => {
             read(file).and_then(|raw| noise_verdicts(mode, &raw, vectors))
         }
+        ["prekey-proof", file] => read(file).map(|raw| prekey_proof_verdicts(&raw)),
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -60,7 +62,7 @@ fn main() -> ExitCode {
 
 const USAGE: &str = "usage: hqchat-verdict envelope-v3 <batch> | envelope-v3-encode <batch> \
                      | handshake <decode|encode|round> <batch> \
-                     | noise <frames|msg2> <batch> <vectors.json>";
+                     | noise <frames|msg2> <batch> <vectors.json> | prekey-proof <batch>";
 
 fn read(path: &str) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
@@ -465,4 +467,36 @@ impl Kem for PinnedKem {
     fn decapsulate(&self, _sk: &SecretKey, _ct: &Ciphertext) -> Result<SharedSecret, Error> {
         Ok(SharedSecret::from_bytes(self.ss))
     }
+}
+
+// ── prekey-proof ────────────────────────────────────────────────────────────
+//
+// In: one JSON object per line, `{"index": n, "prekey": b64, "path": [b64…],
+// "root": b64}`. Out: `T` when the prekey verifies at that index under that
+// root, `R` otherwise, including for an index that is not a u32.
+
+fn prekey_proof_verdicts(raw: &str) -> String {
+    raw.lines()
+        .map(|line| {
+            let accepted = prekey_proof(line).unwrap_or(false);
+            if accepted { "T\n" } else { "R\n" }
+        })
+        .collect()
+}
+
+fn prekey_proof(line: &str) -> Option<bool> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let index = u32::try_from(v.get("index")?.as_i64()?).ok()?;
+    let b64 = |field: &Value| field.as_str().and_then(|s| B64.decode(s).ok());
+    let prekey = b64(v.get("prekey")?)?;
+    let root: [u8; 32] = b64(v.get("root")?)?.try_into().ok()?;
+    let path: Option<Vec<[u8; 32]>> = v
+        .get("path")?
+        .as_array()?
+        .iter()
+        .map(|s| b64(s).and_then(|b| b.try_into().ok()))
+        .collect();
+    Some(hqchat_protocol::prekey_schedule::verify(
+        index, &prekey, &path?, &root,
+    ))
 }
