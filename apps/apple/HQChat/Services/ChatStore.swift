@@ -23,6 +23,8 @@ final class ChatStore: ObservableObject {
     @Published private(set) var unlockDeclined = false
     /// Messages of the conversations opened so far, oldest first, by peer.
     @Published private(set) var conversations: [String: [ChatMessage]] = [:]
+    /// Friends who asked to reset the secure session, waiting for an answer.
+    @Published private(set) var resetRequests: Set<String> = []
     /// This profile's client id, once known.
     @Published private(set) var myID: String?
 
@@ -431,6 +433,43 @@ final class ChatStore: ObservableObject {
         }
     }
 
+    /// Starts the secure session with `peer` again, for a conversation that
+    /// stopped delivering. `peer` is asked to accept; if they asked first,
+    /// this accepts theirs.
+    func resetSession(_ peer: String) async throws {
+        guard let shell else { return }
+        if !isUnlocked, !(await unlock(retry: true)) { return }
+        do {
+            try await shell.perform { engine, now in try engine.resetSession(peer: peer, now: now) }
+            resetRequests.remove(peer)
+        } catch {
+            throw Self.appError(error)
+        }
+    }
+
+    /// Accepts the reset `peer` asked for.
+    func acceptReset(_ peer: String) async throws {
+        guard let shell else { return }
+        if !isUnlocked, !(await unlock(retry: true)) { return }
+        resetRequests.remove(peer)
+        do {
+            try await shell.perform { engine, now in try engine.acceptReset(peer: peer, now: now) }
+        } catch {
+            throw Self.appError(error)
+        }
+    }
+
+    /// Declines the reset `peer` asked for; the session stands.
+    func declineReset(_ peer: String) async throws {
+        guard let shell else { return }
+        resetRequests.remove(peer)
+        do {
+            try await shell.perform { engine, _ in try engine.declineReset(peer: peer) }
+        } catch {
+            throw Self.appError(error)
+        }
+    }
+
     /// Re-reads friends and invites now (a resume re-syncs the directory).
     func refresh() {
         start()
@@ -470,6 +509,11 @@ final class ChatStore: ObservableObject {
             if let i = contacts.firstIndex(where: { $0.peerID == peer }) {
                 contacts[i].isOnline = online
             }
+        case let .resetRequested(peer):
+            resetRequests.insert(peer)
+            // The held init carries a message: bring them to the conversation.
+            let name = contacts.first { $0.peerID == peer }?.username ?? String(peer.prefix(8))
+            NotificationService.shared.notifyMessage(from: name)
         case let .connection(state):
             connection = state
             // Signed in and synced: from here on a new request is announced.

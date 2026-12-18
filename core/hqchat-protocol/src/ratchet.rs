@@ -13,6 +13,11 @@
 //!           adopt peer_rk = rk, and encapsulate to it on the next step
 //! ```
 //!
+//! The step rides on every frame of the new chain, not only its first, until
+//! the peer shows it arrived (its own step, or a receipt the engine reports
+//! through [`confirm_step`]): a broker that loses one frame must not cost the
+//! conversation, and a receiver may enter a chain at any index.
+//!
 //! HQC rejects implicitly: a forged step decapsulates to a pseudo-random
 //! secret without error. So [`open`] computes everything into locals and
 //! writes the session only after the caller's AEAD open verifies the key.
@@ -92,9 +97,10 @@ pub struct MessageHeader {
     /// [`chain_id`] of the sender's current ratchet key, on every message, so
     /// `n` is always read against the chain that produced it.
     pub cid: [u8; 16],
-    /// On a step: the sender's new ratchet key.
+    /// While a step is unconfirmed: the sender's new ratchet key.
     pub rk: Option<PublicKey>,
-    /// On a step: encapsulated to the receiver's previous ratchet key.
+    /// While a step is unconfirmed: encapsulated to the receiver's previous
+    /// ratchet key.
     pub kem_ct: Option<Ciphertext>,
     /// Index in the sending chain.
     pub n: u32,
@@ -136,6 +142,18 @@ pub struct SessionState {
     /// commits, cleared when I step: the right to step passes back and forth
     /// with the steps themselves.
     pub peer_key_fresh: bool,
+    /// My last step, repeated on every frame until the peer shows it arrived
+    /// ([`confirm_step`], or a step of theirs against my new key).
+    pub pending_step: Option<PendingStep>,
+}
+
+/// A step's header fields, held until the peer confirms them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingStep {
+    /// My new ratchet key.
+    pub rk: PublicKey,
+    /// Encapsulated to the peer's key as it was when I stepped.
+    pub kem_ct: Ciphertext,
 }
 
 /// The peer's published bundle, as claimed from `/prekeys/claim`.
@@ -319,6 +337,7 @@ pub fn start_as_initiator(
         chain_started_at: i64::MIN,
         // The responder steps first, when it answers.
         peer_key_fresh: false,
+        pending_step: None,
     };
     Ok((state, header))
 }
@@ -357,6 +376,7 @@ pub fn start_as_responder(
         sent_on_chain: 0,
         chain_started_at: now,
         peer_key_fresh: true,
+        pending_step: None,
     })
 }
 
@@ -387,9 +407,9 @@ pub fn should_step(state: &SessionState, now: i64) -> bool {
 }
 
 /// Takes the next sending key, stepping first when [`should_step`] says so.
-/// The header must be bound as the payload's AAD.
+/// The header must be bound as the payload's AAD; it carries the step until
+/// the peer confirms it.
 pub fn seal(kem: &dyn Kem, state: &mut SessionState, now: i64) -> Result<Sealed, Error> {
-    let mut stepped = None;
     if should_step(state, now) {
         let peer_rk = state
             .peer_rk
@@ -404,7 +424,10 @@ pub fn seal(kem: &dyn Kem, state: &mut SessionState, now: i64) -> Result<Sealed,
             ck: next.chain,
             n: 0,
         });
-        stepped = Some((mine.public.clone(), ct));
+        state.pending_step = Some(PendingStep {
+            rk: mine.public.clone(),
+            kem_ct: ct,
+        });
         state.rk = mine;
         state.sent_on_chain = 0;
         state.chain_started_at = now;
@@ -421,8 +444,8 @@ pub fn seal(kem: &dyn Kem, state: &mut SessionState, now: i64) -> Result<Sealed,
     let key = message_key(&send.ck);
     send.ck = chain_next(&send.ck);
     state.sent_on_chain = state.sent_on_chain.saturating_add(1);
-    let (rk, kem_ct) = match stepped {
-        Some((rk, ct)) => (Some(rk), Some(ct)),
+    let (rk, kem_ct) = match &state.pending_step {
+        Some(step) => (Some(step.rk.clone()), Some(step.kem_ct.clone())),
         None => (None, None),
     };
     Ok(Sealed {
@@ -438,11 +461,22 @@ pub fn seal(kem: &dyn Kem, state: &mut SessionState, now: i64) -> Result<Sealed,
     })
 }
 
+/// Retires the repeated step once the peer shows it holds the chain `cid`
+/// (a receipt for a frame sealed on it). True when a pending step was
+/// retired; a receipt for an older chain changes nothing.
+pub fn confirm_step(state: &mut SessionState, cid: &[u8; 16]) -> bool {
+    if state.pending_step.is_none() || chain_id(state.rk.public.as_bytes()) != *cid {
+        return false;
+    }
+    state.pending_step = None;
+    true
+}
+
 /// Keys left on a retiring chain: its id and the (index, key) pairs.
 type ChainTail = ([u8; 16], Vec<(u32, SymmetricKey)>);
 
 /// A receiving step computed from a header, not yet committed.
-struct PendingStep {
+struct ReceivingStep {
     root: SymmetricKey,
     peer_rk: PublicKey,
     recv: Chain,
@@ -455,19 +489,18 @@ fn compute_step(
     kem: &dyn Kem,
     state: &SessionState,
     header: &MessageHeader,
-) -> Option<PendingStep> {
+) -> Option<ReceivingStep> {
     let (rk, kem_ct) = (header.rk.as_ref()?, header.kem_ct.as_ref()?);
-    // A step is always the first message of its chain: anything else is
-    // refused before the decapsulation it would cost.
-    if header.n != 0
-        || chain_id(rk.as_bytes()) != header.cid
-        || state.seen_chains.contains(&header.cid)
-    {
+    // A step rides every frame of its chain until confirmed, so any index
+    // may enter it; `open` bounds the walk by MAX_SKIPPED. A key that does
+    // not name its chain, or a chain already entered, is refused before the
+    // decapsulation it would cost.
+    if chain_id(rk.as_bytes()) != header.cid || state.seen_chains.contains(&header.cid) {
         return None;
     }
     let ss = kem.decapsulate(&state.rk.secret, kem_ct).ok()?;
     let next = root_step(&state.root, &ss);
-    Some(PendingStep {
+    Some(ReceivingStep {
         root: next.root,
         peer_rk: rk.clone(),
         recv: Chain {
@@ -568,6 +601,8 @@ pub fn open(
         state.root = step.root;
         state.peer_rk = Some(step.peer_rk);
         state.peer_key_fresh = true;
+        // Their step encapsulated to my current key: mine arrived.
+        state.pending_step = None;
         remember_chain(state, step.entered);
     }
     cache_skipped(state, header.cid, walk.skipped);

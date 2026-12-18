@@ -79,6 +79,12 @@ fn send(state: &mut SessionState, text: &str, now: i64) -> Sent {
     }
 }
 
+/// Whether a frame starts a new chain. The step's header then rides on the
+/// chain's later frames too, until the peer confirms it.
+fn is_step(sent: &Sent) -> bool {
+    sent.header.rk.is_some() && sent.header.n == 0
+}
+
 fn receive(state: &mut SessionState, sent: &Sent) -> Option<String> {
     let mut text = None;
     ratchet::open(
@@ -155,7 +161,7 @@ fn a_rapid_exchange_does_not_step_every_turn_and_a_run_steps_once_per_turn() {
     let run = ratchet::RATCHET_MAX_MESSAGES_PER_CHAIN * 3;
     for i in 0..run {
         let f = send(&mut bob, &format!("bulk{i}"), NOW + 1000);
-        assert!(f.header.rk.is_none(), "bulk {i} does not step");
+        assert!(!is_step(&f), "bulk {i} does not step");
         assert_eq!(receive(&mut alice, &f), Some(format!("bulk{i}")));
     }
 
@@ -164,7 +170,7 @@ fn a_rapid_exchange_does_not_step_every_turn_and_a_run_steps_once_per_turn() {
     let mut steps = 0;
     for i in 0..run {
         let f = send(&mut alice, &format!("a{i}"), NOW + 1000);
-        if f.header.rk.is_some() {
+        if is_step(&f) {
             steps += 1;
             assert_eq!(i, 0, "the init chain goes on the first turn");
         }
@@ -174,7 +180,7 @@ fn a_rapid_exchange_does_not_step_every_turn_and_a_run_steps_once_per_turn() {
 
     // The turn is Bob's again, and his chain is long past the cap.
     let f = send(&mut bob, "back", NOW + 1000);
-    assert!(f.header.rk.is_some(), "Bob steps on his turn");
+    assert!(is_step(&f), "Bob steps on his turn");
     assert_eq!(receive(&mut alice, &f).as_deref(), Some("back"));
 }
 
@@ -192,10 +198,7 @@ fn steps_due_on_both_sides_at_once_never_cross() {
         }
         let a = send(&mut alice, "from alice", NOW);
         let b = send(&mut bob, "from bob", NOW);
-        assert!(
-            a.header.rk.is_none() || b.header.rk.is_none(),
-            "at most one side steps"
-        );
+        assert!(!is_step(&a) || !is_step(&b), "at most one side steps");
         assert_eq!(receive(&mut bob, &a).as_deref(), Some("from alice"));
         assert_eq!(receive(&mut alice, &b).as_deref(), Some("from bob"));
     }
@@ -407,7 +410,7 @@ fn stragglers_from_the_previous_chain_resolve_after_the_receiver_moved_on() {
 }
 
 #[test]
-fn a_step_that_is_not_the_first_of_its_chain_is_refused_untouched() {
+fn a_step_frame_with_a_forged_index_is_refused_untouched() {
     let (mut alice, mut bob) = pair();
     receive(&mut alice, &send(&mut bob, "hi", NOW)).unwrap();
     let mut step = send(&mut alice, "step", NOW);
@@ -437,4 +440,100 @@ fn skipped_keys_expire_with_their_chain_after_enough_steps() {
     }
     assert!(bob.skipped.is_empty(), "the key went with its chain");
     assert_eq!(receive(&mut bob, &late), None);
+}
+
+const MINUTE: i64 = 60_000;
+
+/// A few turns, ending with Bob holding a fresh key from Alice: Bob's next
+/// send after a quiet spell steps.
+fn settled_pair() -> (SessionState, SessionState) {
+    let (mut alice, mut bob) = pair();
+    for t in 0..3 {
+        let b = send(&mut bob, &format!("b{t}"), NOW + t * MINUTE);
+        assert!(receive(&mut alice, &b).is_some());
+        let a = send(&mut alice, &format!("a{t}"), NOW + t * MINUTE);
+        assert!(receive(&mut bob, &a).is_some());
+    }
+    assert!(bob.peer_key_fresh && !alice.peer_key_fresh);
+    (alice, bob)
+}
+
+#[test]
+fn a_lost_step_frame_does_not_break_the_conversation() {
+    let (mut alice, mut bob) = settled_pair();
+    let later = NOW + 4 * 60 * MINUTE;
+    let lost = send(&mut bob, "lost", later);
+    assert!(lost.header.rk.is_some(), "the quiet spell makes Bob step");
+    // The broker drops it. Both sides carry on.
+    for t in 1..=3 {
+        let now = later + t * 20 * MINUTE;
+        let b = send(&mut bob, &format!("B{t}"), now);
+        assert_eq!(
+            receive(&mut alice, &b).as_deref(),
+            Some(format!("B{t}").as_str()),
+            "Bob's frame {t} after the lost step still opens"
+        );
+        let a = send(&mut alice, &format!("A{t}"), now);
+        assert_eq!(
+            receive(&mut bob, &a).as_deref(),
+            Some(format!("A{t}").as_str())
+        );
+    }
+    // The lost frame itself still opens if the broker finds it late.
+    assert_eq!(receive(&mut alice, &lost).as_deref(), Some("lost"));
+}
+
+#[test]
+fn a_step_rides_every_frame_until_the_peer_steps_back() {
+    let (mut alice, mut bob) = settled_pair();
+    let later = NOW + 4 * 60 * MINUTE;
+    let first = send(&mut bob, "one", later);
+    let second = send(&mut bob, "two", later);
+    assert_eq!(second.header.rk, first.header.rk, "the same step again");
+    assert_eq!(second.header.kem_ct, first.header.kem_ct);
+    assert_eq!((first.header.n, second.header.n), (0, 1));
+    assert!(receive(&mut alice, &second).is_some());
+    assert!(receive(&mut alice, &first).is_some());
+    // Alice steps back against Bob's new key: proof that it arrived.
+    let back = send(&mut alice, "back", later + 2 * MINUTE);
+    assert!(is_step(&back));
+    assert!(receive(&mut bob, &back).is_some());
+    // Bob's chain is young: no step of his own is due.
+    let after = send(&mut bob, "three", later + 3 * MINUTE);
+    assert!(
+        after.header.rk.is_none() && after.header.kem_ct.is_none(),
+        "the peer's step retires the repeated header"
+    );
+    assert!(receive(&mut alice, &after).is_some());
+}
+
+#[test]
+fn a_confirmed_step_stops_riding() {
+    let (mut alice, mut bob) = settled_pair();
+    let later = NOW + 4 * 60 * MINUTE;
+    let first = send(&mut bob, "one", later);
+    assert!(receive(&mut alice, &first).is_some());
+    // A receipt for "one" proves Alice holds the chain, before any step of hers.
+    assert!(
+        !ratchet::confirm_step(&mut bob, &[0; 16]),
+        "another chain confirms nothing"
+    );
+    assert!(bob.pending_step.is_some());
+    assert!(ratchet::confirm_step(&mut bob, &first.header.cid));
+    let next = send(&mut bob, "two", later);
+    assert!(next.header.rk.is_none() && next.header.kem_ct.is_none());
+    assert!(receive(&mut alice, &next).is_some());
+}
+
+#[test]
+fn a_repeated_step_is_not_entered_twice() {
+    let (mut alice, mut bob) = settled_pair();
+    let later = NOW + 4 * 60 * MINUTE;
+    let first = send(&mut bob, "one", later);
+    let second = send(&mut bob, "two", later);
+    assert!(receive(&mut alice, &first).is_some());
+    let root = alice.root.clone();
+    assert!(receive(&mut alice, &second).is_some());
+    assert_eq!(alice.root, root, "the second carrier reads the same chain");
+    assert_eq!(receive(&mut alice, &second), None, "and is not replayable");
 }

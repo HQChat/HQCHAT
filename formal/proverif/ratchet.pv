@@ -11,6 +11,12 @@
      step 2   A → B   ct2 = Encaps(b1), A's key a2:  mA2        root2 = KDF(root1 ‖ ss2)
      step 3   B → A   ct3 = Encaps(a2), B's key b3:  mB3        root3 = KDF(root2 ‖ ss3)
 
+   Each step goes out on two frames of its new chain (n=0 and n=1), both
+   carrying the step's key and ciphertext: the step rides every frame until the
+   peer confirms it, so a lost frame costs only its message. The receiver may
+   enter the chain from either frame; a state leak gives the chain key after
+   both.
+
    The steps alternate, as the turn rule makes them (a side steps only after a
    step from the peer). Three steps are enough for every property below: the
    first heals a compromise of A, the second one of B, and the third shows that
@@ -46,7 +52,8 @@
    Expected results: expected/ratchet.txt.
 
    Not modelled (README): the turn rule's liveness, crossing steps, the
-   skipped-key cache and its bounds, the 32-message / 15-minute step bounds,
+   skipped-key cache and its bounds (a receiver that entered at n=1 opens no
+   later n=0 here), retiring the repeated step, the 32-message / 15-minute step bounds,
    commit-after-authentication, chain-id replay memory, receipts. *)
 
 const leaklt: bitstring.
@@ -168,29 +175,38 @@ query b: bitstring, h: bitstring, m: bitstring;
 
 letfun root_of(root: bitstring, ss: bitstring) = kdf((root, ss), L_root).
 letfun chain_of(root: bitstring, ss: bitstring) = kdf((root, ss), L_chain).
+(* The chain key at index n of a chain whose first key is ck: a step's frame
+   names its index, and the receiver enters the chain there. *)
+reduc forall ck: bitstring; at_index(ck, n0) = ck;
+      forall ck: bitstring; at_index(ck, n1) = hkdf(salt, ck, L_ck).  (* chain_next *)
 
 (* A from step 1 on: open B's step, step to B's key, open B's step 3. *)
 let AStep(id_a: bitstring, id_b: bitstring, h: bitstring, root0: bitstring, a1: bitstring,
           x1: bitstring, c1: bitstring) =
-  let (=id_b, =id_a, rk_b1: bitstring, ct1: bitstring, =n0) = x1 in
+  let (=id_b, =id_a, rk_b1: bitstring, ct1: bitstring, i1: bitstring) = x1 in
   let ss1 = decaps(a1, ct1) in
   let root1 = root_of(root0, ss1) in
-  let mB1 = aead_dec(message_key(chain_of(root0, ss1)), x1, c1) in
+  let mB1 = aead_dec(message_key(at_index(chain_of(root0, ss1), i1)), x1, c1) in
   event RecvA1(id_b, h, x1, mB1);
   new m2[h]: bitstring; new s2[h]: bitstring; new a2[h]: bitstring; new mA2[h]: bitstring;
+  new mA2b[h]: bitstring;
   let ct2 = kemct(rk_b1, m2, s2) in
   let ss2 = kemK(rk_b1, m2, s2) in
   let root2 = root_of(root1, ss2) in
   let ck2 = chain_of(root1, ss2) in
   let x2 = (id_a, id_b, pk(a2), ct2, n0) in
+  let x2b = (id_a, id_b, pk(a2), ct2, n1) in
   insert sent_a2(h, x2);
+  insert sent_a2(h, x2b);
   event SentA2(id_b, h, x2, mA2);
   out(c, (x2, aead_enc(message_key(ck2), x2, mA2)));
-  ( (in(c, =leaka2); event LeakA2(h); out(c, (root2, chain_next(ck2), a2)))
+  event SentA2(id_b, h, x2b, mA2b);
+  out(c, (x2b, aead_enc(message_key(chain_next(ck2)), x2b, mA2b)));
+  ( (in(c, =leaka2); event LeakA2(h); out(c, (root2, chain_next(chain_next(ck2)), a2)))
   | (in(c, (x3: bitstring, c3: bitstring));
-     let (=id_b, =id_a, rk_b3: bitstring, ct3: bitstring, =n0) = x3 in
+     let (=id_b, =id_a, rk_b3: bitstring, ct3: bitstring, i3: bitstring) = x3 in
      let ss3 = decaps(a2, ct3) in
-     let mB3 = aead_dec(message_key(chain_of(root2, ss3)), x3, c3) in
+     let mB3 = aead_dec(message_key(at_index(chain_of(root2, ss3), i3)), x3, c3) in
      event RecvA3(id_b, h, x3, mB3)) ).
 
 let A(sk_a: bitstring, pk_b: bitstring, kind: bitstring) =
@@ -221,20 +237,24 @@ let A(sk_a: bitstring, pk_b: bitstring, kind: bitstring) =
 (* B from step 2 on: open A's step, step to A's key. *)
 let BStep(id_a: bitstring, id_b: bitstring, h: bitstring, root1: bitstring, b1: bitstring,
           x2: bitstring, c2: bitstring) =
-  let (=id_a, =id_b, rk_a2: bitstring, ct2: bitstring, =n0) = x2 in
+  let (=id_a, =id_b, rk_a2: bitstring, ct2: bitstring, i2: bitstring) = x2 in
   let ss2 = decaps(b1, ct2) in
   let root2 = root_of(root1, ss2) in
-  let mA2 = aead_dec(message_key(chain_of(root1, ss2)), x2, c2) in
+  let mA2 = aead_dec(message_key(at_index(chain_of(root1, ss2), i2)), x2, c2) in
   event RecvB2(id_b, h, x2, mA2);
   new m3[h]: bitstring; new s3[h]: bitstring; new b3[h]: bitstring; new mB3[h]: bitstring;
+  new mB3b[h]: bitstring;
   let ct3 = kemct(rk_a2, m3, s3) in
   let ss3 = kemK(rk_a2, m3, s3) in
   let root3 = root_of(root2, ss3) in
   let ckb3 = chain_of(root2, ss3) in
   let x3 = (id_b, id_a, pk(b3), ct3, n0) in
+  let x3b = (id_b, id_a, pk(b3), ct3, n1) in
   event SentB3(id_b, h, x3, mB3);
   out(c, (x3, aead_enc(message_key(ckb3), x3, mB3)));
-  (in(c, =leakb3); event LeakB3(h); out(c, (root3, chain_next(ckb3), b3))).
+  event SentB3(id_b, h, x3b, mB3b);
+  out(c, (x3b, aead_enc(message_key(chain_next(ckb3)), x3b, mB3b)));
+  (in(c, =leakb3); event LeakB3(h); out(c, (root3, chain_next(chain_next(ckb3)), b3))).
 
 let B(sk_b: bitstring, sk_mt: bitstring) =
   let id_b = H(pk(sk_b)) in
@@ -254,16 +274,21 @@ let B(sk_b: bitstring, sk_mt: bitstring) =
   let mA0b = aead_dec(message_key(ck1), x0b, c0b) in
   event RecvB0b(id_b, h, mA0b);
   new m1[h]: bitstring; new s1[h]: bitstring; new b1[h]: bitstring; new mB1[h]: bitstring;
+  new mB1b[h]: bitstring;
   ( (in(c, =leakb0); event LeakB0(h); out(c, (root0, chain_next(ck1))))
   | (let ct1 = kemct(rk_a1, m1, s1) in
      let ss1 = kemK(rk_a1, m1, s1) in
      let root1 = root_of(root0, ss1) in
      let ckb1 = chain_of(root0, ss1) in
      let x1 = (id_b, id_a, pk(b1), ct1, n0) in
+     let x1b = (id_b, id_a, pk(b1), ct1, n1) in
      insert sent_b1(h, x1);
+     insert sent_b1(h, x1b);
      event SentB1(id_b, h, x1, mB1);
      out(c, (x1, aead_enc(message_key(ckb1), x1, mB1)));
-     ( (in(c, =leakb1); event LeakB1(h); out(c, (root1, chain_next(ckb1), b1)))
+     event SentB1(id_b, h, x1b, mB1b);
+     out(c, (x1b, aead_enc(message_key(chain_next(ckb1)), x1b, mB1b)));
+     ( (in(c, =leakb1); event LeakB1(h); out(c, (root1, chain_next(chain_next(ckb1)), b1)))
      | (in(c, (x2: bitstring, c2: bitstring));
         if kind = healing then (get sent_a2(=h, =x2) in BStep(id_a, id_b, h, root1, b1, x2, c2))
         else BStep(id_a, id_b, h, root1, b1, x2, c2)) ) ) ).

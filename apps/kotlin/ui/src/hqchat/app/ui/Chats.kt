@@ -229,6 +229,19 @@ fun ConversationScreen(
             }
         }
         ErrorText(error)
+        if (peer in state.resetRequests) {
+            Column(Modifier.padding(12.dp).card(HQColor.warning).testTag("reset-request"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("@$name asks to reset your secure session", style = mono(12.sp, FontWeight.Bold, HQColor.warning))
+                Text(
+                    "Accept if messages stopped arriving between you. If you didn't expect this, compare safety numbers first: someone holding @$name's key could ask too.",
+                    style = ui(12.5.sp, color = HQColor.textMuted),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    InlineAction("accept", { scope.launch { runCatching { chat.acceptReset(peer) }.onFailure { error = it.message } } }, tint = HQColor.green)
+                    InlineAction("decline", { scope.launch { runCatching { chat.declineReset(peer) }.onFailure { error = it.message } } }, tint = HQColor.dangerLight)
+                }
+            }
+        }
         when {
             contact?.blocked == true ->
                 Row(Modifier.padding(12.dp).card(HQColor.warning).testTag("blocked-bar"), verticalAlignment = Alignment.CenterVertically) {

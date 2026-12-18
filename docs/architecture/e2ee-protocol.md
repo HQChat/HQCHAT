@@ -134,9 +134,15 @@ chain id:         cid = first 16 bytes of SHA-256(rkPub), as hex
 - **Out of order:** keys skipped on the way to a later message are cached by
   chain and index, at most 2,000 across all chains, oldest evicted, and
   dropped once their chain is 8 steps from the peer behind: a message that
-  late is lost rather than kept openable. A step is always the first message
-  of its chain (n = 0); the keys it leaves behind on the old chain (up to
-  `pn`) are walked only after it authenticates.
+  late is lost rather than kept openable. The keys a step leaves behind on
+  the old chain (up to `pn`) are walked only after it authenticates.
+- **Lost frames:** a step's `rk` and `kemCt` ride on every frame of its chain,
+  not only the first (n = 0), until the peer shows the step arrived: a step
+  of its own against the new key, or a receipt for a message sealed on the
+  new chain. A receiver may enter a chain at any index, caching the keys
+  before it. So a frame the broker loses costs that message only, never the
+  conversation: a step carried by one frame alone, once lost, would leave
+  the sender unable to step again and the receiver unable to open the chain.
 - **Replays and forged steps:** a cached key is consumed only if its payload
   authenticates; a chain already left is never re-entered (the last 64 chain
   ids are remembered); everything a step would change is computed first and
@@ -181,7 +187,8 @@ over-1-MiB fields, invalid UTF-8, trailing bytes, a malformed id, and an
 `init` whose sender key does not hash to `sender` are all refused.
 
 Approximate sizes: a plain message is about 130 bytes plus its text; a
-stepping message adds about 21.7 kB; an `init` with a one-time prekey is about
+stepping message, and each later one until the step is confirmed, adds
+about 21.7 kB; an `init` with a one-time prekey is about
 58 kB.
 
 ## Routing rules on receipt
