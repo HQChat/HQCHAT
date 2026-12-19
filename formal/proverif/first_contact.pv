@@ -17,12 +17,19 @@
 
    The schedule. Each identity commits, in its id, to a tree over its
    medium-term prekeys: id = H(L_id, pk, root). Two periods are enough to
-   model it: root = node(leaf(p0, mt0), leaf(p1, mt1)), and a period's path is
-   its sibling leaf. The initiator uses a medium-term key only with a path to
-   the root its pinned id commits to, so the server can no longer choose that
-   key; it can still choose the period, withhold the one-time key, and, in
-   TOFU mode, the whole record. The epoch is left out: it only places the
-   periods in time.
+   model it, and the tree is abstracted to a commitment with a public
+   opening: root = commit(mt0, mt1), open_at(root, p0) = mt0 and
+   open_at(root, p1) = mt1. That is what a path to the root amounts to when
+   SHA-256 has no collisions: the only key with a path at period i is the
+   committed one. The hash-path argument itself is computational, in
+   cryptoverif/init_fs_committed.cv. (Modelled as nested hashes with the
+   sibling served by the attacker, the model did not terminate.)
+
+   So the server can no longer choose the medium-term key. It can still
+   choose the period, withhold the one-time key, and, in TOFU mode, the whole
+   record. The epoch is left out: it only places the periods in time. In TOFU
+   mode the initiator takes the served medium-term key as is (see the
+   initiator).
 
    Attacker: the server and the network (lib/primitives.pvl), plus any number of
    accounts of its own, which honest clients may befriend, start sessions with and
@@ -44,8 +51,6 @@ const tofu: bitstring.            (* the peer's key is whatever the server said 
 const origin_honest: bitstring.   (* the origin the honest server runs at *)
 
 const L_id: bitstring.            (* "hqchat/v3/id" *)
-const L_leaf: bitstring.          (* "hqchat/v3/prekey/leaf" *)
-const L_node: bitstring.          (* "hqchat/v3/prekey/node" *)
 const p0: bitstring.              (* the period that ended: its key is deleted *)
 const p1: bitstring.              (* the current period: its key is in the device state *)
 
@@ -56,7 +61,7 @@ event HonestOt(bitstring).                                            (* one-tim
 event InitSent(bitstring, bitstring, bitstring, bitstring).           (* a, b, transcript, m *)
 event SentFirst(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring). (* a, b, period, one-time pk or no_ot, m, mode *)
 event MtOf(bitstring, bitstring).                                     (* id, a medium-term key its owner made *)
-event UsedMt(bitstring, bitstring, bitstring).                        (* a, b, the medium-term key a encapsulated to *)
+event UsedMt(bitstring, bitstring, bitstring, bitstring).             (* a, b, the medium-term key a encapsulated to, mode *)
 event RespAccept(bitstring, bitstring, bitstring, bitstring).         (* b, a, transcript, m *)
 event RespAcceptOt(bitstring, bitstring, bitstring, bitstring).       (* same, through a one-time prekey *)
 event ClientProof(bitstring, bitstring, bitstring).                   (* origin, id, challenge *)
@@ -133,9 +138,11 @@ query a: bitstring, b: bitstring, m: bitstring;
   event(SentFirst(a, b, p1, no_ot, m, verified)) && attacker(m) ==> false.
 
 (* Q10. The initiator encapsulates only to a medium-term key the owner of the
-   id it pinned made, whoever served the bundle and in either mode. *)
+   id it pinned and verified made, whoever served the bundle. Not asked in
+   TOFU mode, where the model takes the served key as is (see the
+   initiator). *)
 query a: bitstring, b: bitstring, k: bitstring;
-  event(UsedMt(a, b, k)) && event(HonestAgent(b)) ==> event(MtOf(b, k)).
+  event(UsedMt(a, b, k, verified)) && event(HonestAgent(b)) ==> event(MtOf(b, k)).
 
 (* ── Processes *)
 
@@ -153,13 +160,12 @@ letfun transcript(a: bitstring, b: bitstring, rk: bitstring, ct_id: bitstring, c
   H((L_transcript, a, b, rk, ct_id, ct_mt, idx, ct_ot, ot)).
 
 letfun id_of(pk_x: bitstring, root: bitstring) = H((L_id, pk_x, root)).
-letfun leaf(idx: bitstring, pk_mt: bitstring) = H((L_leaf, idx, pk_mt)).
-letfun node(l: bitstring, r: bitstring) = H((L_node, l, r)).
 
-(* The root a medium-term key's path leads to: its sibling leaf goes on the
-   left or the right as its period says. *)
-letfun root_of(idx: bitstring, pk_mt: bitstring, sibling: bitstring) =
-  if idx = p0 then node(leaf(p0, pk_mt), sibling) else node(sibling, leaf(p1, pk_mt)).
+(* The prekey tree over two periods, and the key a valid path at a period
+   proves: prekey_schedule.rs node, leaf and verify. *)
+fun commit(bitstring, bitstring): bitstring.
+reduc forall k0: bitstring, k1: bitstring; open_at(commit(k0, k1), p0) = k0;
+      forall k0: bitstring, k1: bitstring; open_at(commit(k0, k1), p1) = k1.
 
 letfun proof_of(ss: bitstring, nonce: bitstring, challenger: bitstring, prover: bitstring, t: bitstring) =
   hkdf(salt, ss, (L_hs, nonce, challenger, prover, t)).
@@ -171,15 +177,20 @@ letfun proof_of(ss: bitstring, nonce: bitstring, challenger: bitstring, prover: 
    as the code does: drawn before it, one session's message would be counted
    in the runs with and without a one-time prekey alike, a false attack on Q1.
 
-   The initiator. The bundle (a period, its medium-term key and path, the
-   one-time prekey) comes from the server; the peer's record (pk_b, root_b)
+   The initiator. The bundle (a period, its medium-term key with a path, the
+   one-time prekey) comes from the server, and the key is the one the path
+   proves; the peer's record (pk_b, root_b)
    comes from the out-of-band table (verified) or the server (tofu). *)
 let Initiator(sk_a: bitstring, root_a: bitstring, pk_b: bitstring, root_b: bitstring, mode: bitstring) =
   let pk_a = pk(sk_a) in
   let id_a = id_of(pk_a, root_a) in
   let id_b = id_of(pk_b, root_b) in
-  in(c, (idx: bitstring, pk_mt: bitstring, sibling: bitstring, pk_ot: bitstring, ot: bitstring));
-  if root_b = root_of(idx, pk_mt, sibling) then
+  in(c, (idx: bitstring, served_mt: bitstring, pk_ot: bitstring, ot: bitstring));
+  (* TOFU: the server chose the record, so the root constrains nothing and the
+     served key is taken as is. That gives the attacker no less than the code
+     does; checking the key against a root the attacker supplies, the model
+     did not terminate. *)
+  let pk_mt = if mode = verified then open_at(root_b, idx) else served_mt in
   new m_id: bitstring; new s_id: bitstring; new m_mt: bitstring; new s_mt: bitstring;
   new m_ot: bitstring; new s_ot: bitstring; new rk_sk: bitstring; new m: bitstring;
   let ct_id = kemct(pk_b, m_id, s_id) in
@@ -191,7 +202,7 @@ let Initiator(sk_a: bitstring, root_a: bitstring, pk_b: bitstring, root_b: bitst
   let rk = pk(rk_sk) in
   let t = transcript(id_a, id_b, rk, ct_id, ct_mt, idx, ct_ot, ot_wire) in
   let hdr = (id_a, id_b, rk, pk_a, root_a, ct_id, ct_mt, idx, ct_ot, ot_wire) in
-  event UsedMt(id_a, id_b, pk_mt);
+  event UsedMt(id_a, id_b, pk_mt, mode);
   event InitSent(id_a, id_b, t, m);
   event SentFirst(id_a, id_b, idx, pk_ot, m, mode);
   out(c, (hdr, aead_enc(message_key(ck0), hdr, m)));
@@ -265,12 +276,13 @@ let HonestServer =
 process
   ( ! new sk_id: bitstring; new sk_mt0: bitstring; new sk_mt1: bitstring;
       let pk_id = pk(sk_id) in
-      let root = node(leaf(p0, pk(sk_mt0)), leaf(p1, pk(sk_mt1))) in
+      let root = commit(pk(sk_mt0), pk(sk_mt1)) in
       let id = id_of(pk_id, root) in
-      insert honest_rec(pk_id, root);
-      event HonestAgent(id);
+      (* The keys are made before the record is published. *)
       event MtOf(id, pk(sk_mt0));
       event MtOf(id, pk(sk_mt1));
+      insert honest_rec(pk_id, root);
+      event HonestAgent(id);
       out(c, (pk_id, root, pk(sk_mt0), pk(sk_mt1)));
       ( (!  get honest_rec(pk_b, root_b) in Initiator(sk_id, root, pk_b, root_b, verified))
       | (!  in(c, (pk_b: bitstring, root_b: bitstring)); Initiator(sk_id, root, pk_b, root_b, tofu))
