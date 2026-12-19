@@ -56,6 +56,9 @@ final class ChatStore: ObservableObject {
     var onAccountDeleted: (() -> Void)?
     /// Called when the unlock found an identity from before HQC v5.1.
     var onLegacyIdentity: (() -> Void)?
+    /// Called when an unlock gave the profile another id: its first unlock
+    /// on protocol v3 moves a v2 identity to the id its record names.
+    var onIDChanged: ((String) -> Void)?
     /// Called on every effect, after the state is updated (tests, the log).
     var onEffect: ((Effect) -> Void)?
 
@@ -225,7 +228,9 @@ final class ChatStore: ObservableObject {
             try await shell.perform { engine, now in try engine.unlock(now: now) }
             isUnlocked = true
             unlockDeclined = false
+            let previous = myID
             myID = engine.myId()
+            if let id = myID, id != previous { onIDChanged?(id) }
             reloadContacts()
             for peer in conversations.keys { loadConversation(peer) }
             return true

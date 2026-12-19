@@ -128,8 +128,9 @@ impl Core {
     /// Makes the directory match `/friends`: new friends added, names and
     /// topic ids updated. A friend no longer listed is kept read-only when
     /// blocked, marked vanished when their username now belongs to another
-    /// id (a friend's or an invite's), and otherwise removed with their
-    /// session and history.
+    /// id (a friend's or an invite's) or a listed friend's account moved
+    /// away from their id (`was`, protocol v2 to v3), and otherwise removed
+    /// with their session and history.
     pub fn on_friends(&mut self, a: Answer, can_remove: bool, now: i64) {
         let Some(rows) = a
             .body
@@ -141,6 +142,7 @@ impl Core {
         };
         let me = self.me.clone();
         let mut live = BTreeMap::new();
+        let mut moved_from = BTreeSet::new();
         for row in rows {
             let text = |k: &str| {
                 row.get(k)
@@ -157,6 +159,9 @@ impl Core {
             };
             if Some(&id) == me.as_ref() {
                 continue;
+            }
+            if let Ok(was) = PeerId::parse(&text("was")) {
+                moved_from.insert(was);
             }
             let username = row
                 .get("username")
@@ -189,10 +194,11 @@ impl Core {
             // person reset or moved device and this identity is gone. Kept,
             // never merged into the new one (that would carry over a
             // verification the new key never earned).
-            if peer
-                .username
-                .as_deref()
-                .is_some_and(|u| live_names.contains(u))
+            if moved_from.contains(&id)
+                || peer
+                    .username
+                    .as_deref()
+                    .is_some_and(|u| live_names.contains(u))
             {
                 unsubscribe.extend(peer_topics(peer));
                 peer.vanished_at = Some(now);

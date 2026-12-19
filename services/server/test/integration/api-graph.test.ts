@@ -884,6 +884,29 @@ async function reportRow(id: string) {
   return r.rows[0] ?? null;
 }
 
+test("a conversation from before the friend moved to v3 may be reported under their v2 id", async () => {
+  const a = await account();
+  const pkHex = crypto.randomBytes(64).toString("hex");
+  const old = crypto.createHash("sha256").update(pkHex, "utf8").digest("hex");
+  await q(`INSERT INTO users (id, identity_pk) VALUES ($1, $2)`, [old, pkHex]);
+  created.push(old);
+  await DB.createFriendship(a.id, old);
+  const hash = await convoId(a.id, old);
+  const { id, record } = testIdentity(pkHex);
+  created.push(id);
+  assert.ok(await DB.ensureUser(id, record), "the account moved");
+
+  // A's read-only contact still names the old id.
+  const res = await call("POST", "/report", { conversation: hash, peer: old, category: "spam" }, a.token);
+  assert.equal(res.status, 200, res.text);
+  assert.equal((await reportRow(res.body.id))!.reported_id, id, "the report is against the account as it is now");
+
+  const stranger = crypto.randomBytes(32).toString("hex");
+  const wrong = await call("POST", "/report", { conversation: hash, peer: stranger, category: "spam" }, a.token);
+  assert.equal(wrong.status, 400, "any other id is still a mismatch");
+});
+
+
 test("a report names a conversation the reporter is in, and the server derives the subject", async () => {
   const [a, b] = await friends();
   const hash = await convoId(a.id, b.id);

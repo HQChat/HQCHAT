@@ -120,7 +120,7 @@ const authenticated: Record<string, Route> = {
   "POST /username": async ({ req, res, id }) => {
     const username = requireString(await readJson(req), "username", { min: 3, max: 32 });
     try {
-      await DB.setUsername(id, username, BOT_ID);
+      await DB.setUsername(id, username, BOT_ID && (await DB.currentId(BOT_ID)));
     } catch (e) {
       const code = (e as Error).message;
       if (code === "USERNAME_TAKEN") throw new HttpError(409, code, "That username is taken");
@@ -222,7 +222,10 @@ const authenticated: Record<string, Route> = {
     if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
     if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
     const reportedId = members[0] === id ? members[1]! : members[0]!;
-    if (requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase() !== reportedId) {
+    const peer = requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase();
+    // A conversation from before the reported account moved to protocol v3
+    // is the reporter's read-only contact, which still names the old id.
+    if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
       return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
     }
     const category = requireString(body, "category", { max: 32 }).toLowerCase();

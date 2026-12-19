@@ -108,6 +108,47 @@ test.after(async () => {
   await closePg();
 });
 
+/** The id `pkHex` had under protocol v2: sha256 of the lowercase hex key. */
+const v2Id = (pkHex: string) => crypto.createHash("sha256").update(pkHex, "utf8").digest("hex");
+
+test("a v2 account with a handle and a friend moves to the key's v3 id at its first sign-in", async () => {
+  const seed = crypto.randomBytes(32);
+  const me = identity(seed);
+  const old = v2Id(me.pkHex);
+  const handle = `mv${crypto.randomBytes(4).toString("hex")}`;
+  const friend = testIdentity(crypto.randomBytes(64).toString("hex"));
+  created.push(old, friend.id);
+  await q(`INSERT INTO users (id, identity_pk, username) VALUES ($1, $2, $3)`, [old, me.pkHex, handle]);
+  await DB.ensureUser(friend.id, friend.record);
+  await DB.createFriendship(old, friend.id);
+
+  const { verify } = await handshake(seed);
+  assert.equal(verify.status, 200, verify.text);
+  assert.equal(verify.body.id, me.id, "signed in under the v3 id");
+  assert.equal(verify.body.username, handle, "with the handle it had");
+  const seen = (await DB.getFriendsList(friend.id)).map((f) => [f.id, f.was]);
+  assert.deepEqual(seen, [[me.id, old]], "the friend sees the new id, and the one it replaces");
+  assert.equal(await DB.getIdByUsername(handle), me.id);
+
+  const again = await handshake(seed);
+  assert.equal(again.verify.status, 200, "the next sign-in is an ordinary one");
+  assert.equal(again.verify.body.username, handle);
+});
+
+test("a v2 key that was banned stays banned under v3", async () => {
+  const seed = crypto.randomBytes(32);
+  const me = identity(seed);
+  const old = v2Id(me.pkHex);
+  created.push(old);
+  await q(`INSERT INTO users (id, identity_pk) VALUES ($1, $2)`, [old, me.pkHex]);
+  await DB.banUser(old);
+
+  const { verify } = await handshake(seed);
+  assert.equal(verify.status, 403);
+  assert.equal(verify.body.error, "BANNED");
+  assert.equal(await DB.getUsername(me.id), null, "no account was made");
+});
+
 test("a client that holds the key gets a session", async () => {
   const { me, init, verify } = await handshake();
 

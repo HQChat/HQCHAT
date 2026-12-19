@@ -42,8 +42,8 @@ use crate::types::{CoreError, Delivery};
 
 /// The version of every record this module writes, but sessions. 2 is
 /// protocol v3: a prekey schedule, and friends pinned by identity record.
-/// A format-1 state belongs to an id no server accepts any more, and opens as
-/// [`CoreError::LegacyIdentity`].
+/// A format-1 state is protocol v2, moved to v3 at its first unlock, or older
+/// than HQC v5.1, which opens as [`CoreError::LegacyIdentity`].
 pub(crate) const FORMAT: u16 = 2;
 /// The version of a session record. 3 is protocol v3, whose init names the
 /// responder's prekey period. Sessions of earlier formats ran between v2 ids,
@@ -367,7 +367,8 @@ pub(crate) struct StoredFormat {
     pub format: u16,
 }
 
-/// The format-1 `state`, read only to give its profile a new identity.
+/// The format-1 `state`, read only to move it to protocol v3, or to give a
+/// profile from before HQC v5.1 a new identity.
 #[derive(Deserialize)]
 #[expect(
     dead_code,

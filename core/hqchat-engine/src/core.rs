@@ -332,8 +332,9 @@ impl Core {
         });
     }
 
-    /// Opens `state` (one hardware ECDH) and adopts it.
-    pub fn open_state(&mut self) -> Result<(), CoreError> {
+    /// Opens `state` (one hardware ECDH) and adopts it. A protocol v2 state
+    /// is moved to v3 first (`upgrade_v2`), which takes seconds, once.
+    pub fn open_state(&mut self, now: i64) -> Result<(), CoreError> {
         if !self.has_identity {
             return Err(CoreError::NoIdentity);
         }
@@ -344,10 +345,10 @@ impl Core {
         let plain = persist::open_state(self.vault.as_ref(), &blob)?;
         let (format, _) = postcard::take_from_bytes::<StoredFormat>(&plain)
             .map_err(|e| CoreError::State(format!("state: {e}")))?;
-        // A format-1 state is a protocol v2 identity, or an older one: its id
-        // is refused by every server now, so it takes a new one.
+        // A format-1 state is a protocol v2 identity, or one from before HQC
+        // v5.1.
         if format.format == 1 {
-            return Err(CoreError::LegacyIdentity);
+            return self.upgrade_v2(&plain, now);
         }
         let state: StoredState = persist::decode(persist::STATE, &plain)?;
         if state.format != persist::FORMAT {
@@ -456,9 +457,82 @@ impl Core {
         })
     }
 
-    /// Gives a profile whose identity predates protocol v3 (and so HQC v5.1
-    /// or an older id rule) a new one: a fresh key pair and prekey schedule,
-    /// so a new id, under the same data key, so the history stays readable.
+    /// Moves a protocol v2 profile to v3 at its first unlock on a v3 build:
+    /// the same HQC key with a new prekey schedule, so the id its record
+    /// names. The server moves the account, its handle and friendships to
+    /// that id at the next sign-in. Friends keep their ids until they move
+    /// too, then come back under the new ones, the old contact kept
+    /// read-only (`Directory::on_friends`). What only the v2 id could use
+    /// goes: sessions, one-time prekeys and the outbox. Verification marks
+    /// were earned by v2 ids, whose records nobody pinned, so they go too.
+    ///
+    /// A key from before HQC v5.1 can never sign in again: that is
+    /// [`CoreError::LegacyIdentity`], for the user to renew.
+    fn upgrade_v2(&mut self, plain: &[u8], now: i64) -> Result<(), CoreError> {
+        let state: StoredStateV1 = persist::decode(persist::STATE, plain)?;
+        if state.identity_sk.len() != hqc::SECRET_KEY_BYTES {
+            return Err(CoreError::LegacyIdentity);
+        }
+        let bad = |e: hqc::Error| CoreError::State(e.to_string());
+        let identity = KeyPair {
+            public: PublicKey::from_bytes(&state.identity_pk).map_err(bad)?,
+            secret: SecretKey::from_bytes(&state.identity_sk).map_err(bad)?,
+        };
+        let schedule = Schedule::create(crate::schedule::chain_seed()?, epoch_for(secs(now)))?;
+        let mut peers = BTreeMap::new();
+        for p in &state.peers {
+            let id = PeerId::parse(&p.id)?;
+            peers.insert(
+                id.clone(),
+                Peer {
+                    id,
+                    username: p.username.clone(),
+                    convo: p.convo_id.as_deref().map(TopicId::parse).transpose()?,
+                    handshake: p.handshake_id.as_deref().map(TopicId::parse).transpose()?,
+                    pinned: None,
+                    online: false,
+                    unread: p.unread,
+                    read_until: p.read_until,
+                    pending: 0,
+                    blocked_at: p.blocked_at,
+                    vanished_at: p.vanished_at,
+                    verified: false,
+                },
+            );
+        }
+        self.me = Some(PeerId::of_record(&schedule.record(&identity.public)?));
+        self.sent = state
+            .sent
+            .iter()
+            .map(|(to, at)| crate::types::SentInviteView {
+                to: to.clone(),
+                at: *at,
+            })
+            .collect();
+        self.convo.outbox.clear();
+        self.names = Some(persist::SlotNames::of(&state.data_key));
+        self.unlocked = Some(Unlocked {
+            identity,
+            data_key: Zeroizing::new(state.data_key),
+            schedule,
+            prekeys: None,
+            sessions: HashMap::new(),
+        });
+        // The tree first: a state that names a root with no tree beside it
+        // would never open, while a tree with a v2 state beside it is
+        // replaced by the next unlock's.
+        self.save_schedule()?;
+        let ids: Vec<PeerId> = peers.keys().cloned().collect();
+        self.peers = peers;
+        for id in &ids {
+            self.forget_session(id);
+        }
+        self.save_state()
+    }
+
+    /// Gives a profile whose identity predates HQC v5.1 a new one: a fresh
+    /// key pair and prekey schedule, so a new id, under the same data key,
+    /// so the history stays readable.
     /// Every friend becomes read-only (vanished): their ids are of the old
     /// rule too and none of them can sign in again. Sessions, prekeys, the
     /// outbox and sent requests go, since none of them can be used.
@@ -472,9 +546,9 @@ impl Core {
             .ok_or(CoreError::NoIdentity)?;
         let plain = persist::open_state(self.vault.as_ref(), &blob)?;
         let state: StoredStateV1 = persist::decode(persist::STATE, &plain)?;
-        if state.format != 1 {
+        if state.format != 1 || state.identity_sk.len() == hqc::SECRET_KEY_BYTES {
             return Err(CoreError::State(
-                "this profile's identity is a protocol v3 one".into(),
+                "this profile's key is HQC v5.1 or later: unlock keeps it".into(),
             ));
         }
         let identity = hqc::keypair_from_seed(&hqc::Seed::generate()?)?;

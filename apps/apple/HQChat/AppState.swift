@@ -213,6 +213,11 @@ class AppState: ObservableObject {
             }
         }
         store.onLegacyIdentity = { [weak self] in self?.migration = .legacy(.core) }
+        store.onIDChanged = { [weak self] id in
+            guard let self, let profile = self.profileManager?.currentProfile, profile.clientID != id else { return }
+            profile.clientID = id
+            try? self.modelContext?.save()
+        }
         store.onAccountDeleted = { [weak self] in
             Task { await self?.forgetDeletedAccount() }
         }
