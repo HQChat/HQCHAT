@@ -576,6 +576,7 @@ mod tests {
             allow_hqn: true,
             hqn_pins: vec![],
             media_url: None,
+            moderation_key: None,
         };
         vault.create().unwrap();
         let identity = hqc::keypair_from_seed(&hqc::Seed::from_bytes([4; 32])).unwrap();

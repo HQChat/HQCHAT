@@ -382,6 +382,7 @@ impl JsEngine {
             allow_hqn: o.hqn.unwrap_or(true),
             hqn_pins: vec![],
             media_url: None,
+            moderation_key: None,
         };
         Ok(Self {
             engine: Engine::new(config, vault.clone(), store).map_err(err)?,

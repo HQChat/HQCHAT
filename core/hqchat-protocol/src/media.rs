@@ -283,19 +283,26 @@ impl Sealed {
 
 /// Seals `content` under a fresh secret drawn from `entropy`.
 pub fn seal(content: &[u8], entropy: &mut dyn Entropy) -> Result<(FileSecret, Sealed), Error> {
+    let mut secret = FileSecret(Zeroizing::new([0u8; 32]));
+    entropy.fill(secret.0.as_mut())?;
+    let sealed = reseal(content, &secret)?;
+    Ok((secret, sealed))
+}
+
+/// Seals `content` under a known secret. Sealing is deterministic, so the
+/// same file and secret give the same blob: a moderator holding a reported
+/// file and its pointer can show that this exact blob was uploaded.
+pub fn reseal(content: &[u8], secret: &FileSecret) -> Result<Sealed, Error> {
     if content.len() > MAX_CONTENT_BYTES {
         return Err(Error::Invalid("media: file too large"));
     }
-    let mut secret = FileSecret(Zeroizing::new([0u8; 32]));
-    entropy.fill(secret.0.as_mut())?;
-
     let padded = padme(
         LENGTH_BYTES
             .checked_add(content.len())
             .ok_or(Error::Invalid("media: file too large"))?,
     )?;
     let layout = Layout::of_stream(padded).ok_or(Error::Invalid("media: file too large"))?;
-    let keys = Keys::derive(&secret);
+    let keys = Keys::derive(secret);
     let header = header(&layout, &keys.commitment)?;
 
     let content_len =
@@ -333,15 +340,12 @@ pub fn seal(content: &[u8], entropy: &mut dyn Entropy) -> Result<(FileSecret, Se
     let blob_len =
         u64::try_from(blob.len()).map_err(|_| Error::Invalid("media: file too large"))?;
     let hash = Sha256::digest(&blob).into();
-    Ok((
-        secret,
-        Sealed {
-            blob,
-            hash,
-            blob_len,
-            segments: layout.segments,
-        },
-    ))
+    Ok(Sealed {
+        blob,
+        hash,
+        blob_len,
+        segments: layout.segments,
+    })
 }
 
 // ---- Opening -----------------------------------------------------------------------

@@ -24,6 +24,18 @@ pub struct Config {
     /// registrable domain of its own. `None` turns fetching off; a file is
     /// fetched from here by its id, never from a URL a friend sent.
     pub media_url: Option<String>,
+    /// The operator's moderation key, which a reported file is sealed to.
+    /// `None` lets this build report text only.
+    pub moderation_key: Option<ModerationKey>,
+}
+
+/// The operator's public moderation key, as the app ships it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModerationKey {
+    /// Names the key, so a rotated one can be told apart.
+    pub id: u32,
+    /// Its HQC public key.
+    pub public: Vec<u8>,
 }
 
 /// The kind of device, as the server's push registration names it.
@@ -209,7 +221,8 @@ pub struct ReportInput {
     pub peer: String,
     /// The reason chosen.
     pub reason: String,
-    /// The one message, sent by the friend, whose text is the excerpt.
+    /// The one message the friend sent that the report hands in: its text as
+    /// the excerpt, or its file sealed to the operator's moderation key.
     pub msg_id: Option<String>,
     /// What the user added, if anything.
     pub note: Option<String>,

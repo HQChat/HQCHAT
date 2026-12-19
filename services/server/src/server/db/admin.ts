@@ -28,6 +28,8 @@ export interface AdminReport {
   note: string | null;
   excerpt: string | null;
   hasFrame: boolean;
+  /** A reported file is attached, sealed to the moderation key. */
+  hasEvidence: boolean;
   /** Reports against the same account, this one included. */
   againstSubject: number;
   handledAt: Date | null;
@@ -148,6 +150,7 @@ export const admin = {
       reporter_note: string | null;
       message_excerpt: string | null;
       has_frame: boolean;
+      has_evidence: boolean;
       against_subject: number;
       handled_at: Date | null;
       disposition: string | null;
@@ -157,6 +160,7 @@ export const admin = {
               (ru.id IS NOT NULL) AS reported_exists, (b.id IS NOT NULL) AS reported_banned,
               r.reporter_id, rr.username::text AS reporter_username,
               r.reporter_note, r.message_excerpt, (r.message_frame IS NOT NULL) AS has_frame,
+              (r.media_evidence IS NOT NULL) AS has_evidence,
               (SELECT count(*) FROM reports a WHERE a.reported_id = r.reported_id)::int AS against_subject,
               r.handled_at, r.disposition
          FROM reports r
@@ -185,10 +189,19 @@ export const admin = {
       note: x.reporter_note,
       excerpt: x.message_excerpt,
       hasFrame: x.has_frame,
+      hasEvidence: x.has_evidence,
       againstSubject: x.against_subject,
       handledAt: x.handled_at,
       disposition: x.disposition,
     }));
+  },
+
+  /** A report's sealed file, which only the offline review tool opens. */
+  async adminReportEvidence(id: string): Promise<Buffer | null> {
+    const res = await q<{ media_evidence: Buffer | null }>(`SELECT media_evidence FROM reports WHERE id = $1::uuid`, [
+      id,
+    ]);
+    return res.rows[0]?.media_evidence ?? null;
   },
 
   /** Bans, newest first. */

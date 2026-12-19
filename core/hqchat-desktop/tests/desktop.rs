@@ -33,6 +33,7 @@ fn config() -> Config {
         device: Device::Linux,
         hqn_pins: vec![],
         media_url: None,
+        moderation_key: None,
     }
 }
 

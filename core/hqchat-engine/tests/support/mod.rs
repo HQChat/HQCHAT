@@ -35,6 +35,12 @@ pub fn seeded(seed: [u8; 32]) -> IdentityRecord {
     hqchat_engine::seeded_record(&seed, EPOCH).unwrap()
 }
 
+/// The operator's moderation key pair for these tests.
+pub fn moderator() -> &'static hqc::KeyPair {
+    static KEY: std::sync::OnceLock<hqc::KeyPair> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| hqc::generate_keypair().unwrap())
+}
+
 pub fn config(profile: &str) -> Config {
     Config {
         server_url: "https://hqchat.test".into(),
@@ -43,6 +49,10 @@ pub fn config(profile: &str) -> Config {
         allow_hqn: true,
         hqn_pins: vec![],
         media_url: Some("https://media.test".into()),
+        moderation_key: Some(hqchat_engine::ModerationKey {
+            id: 7,
+            public: moderator().public.as_bytes().to_vec(),
+        }),
     }
 }
 

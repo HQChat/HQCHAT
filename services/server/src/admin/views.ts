@@ -171,7 +171,15 @@ ${
   r.excerpt
     ? html`<p class="label warn">Message they handed in — UNVERIFIED: the reporter's own copy, not proof of what was said</p>
 <blockquote class="excerpt">${r.excerpt}</blockquote>`
-    : html`<p class="muted">No message attached${r.hasFrame ? " (an encrypted frame is attached)" : ""}.</p>`
+    : r.hasEvidence
+      ? ""
+      : html`<p class="muted">No message attached${r.hasFrame ? " (an encrypted frame is attached)" : ""}.</p>`
+}
+${
+  r.hasEvidence
+    ? html`<p class="label warn">A reported file is attached, sealed to the moderation key. It is never shown here: download it and open it only with the review tool, on a machine with no access to production.</p>
+<p><a href="/reports/${r.id}/evidence" download>Download sealed file</a></p>`
+    : ""
 }
 ${actions}
 <p class="muted small">report <code>${r.id}</code></p>

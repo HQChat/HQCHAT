@@ -268,6 +268,7 @@ fn a_gateway_key_this_build_does_not_pin_is_refused_and_wss_is_used() {
     let config = hqchat_engine::Config {
         hqn_pins: vec!["00".repeat(32)],
         media_url: None,
+        moderation_key: None,
         ..support::config("a")
     };
     let a = Client::signed_in_with(&server, "a", config);
@@ -286,6 +287,7 @@ fn a_pinned_gateway_key_is_used() {
     let config = hqchat_engine::Config {
         hqn_pins: vec![pin],
         media_url: None,
+        moderation_key: None,
         ..support::config("a")
     };
     let a = Client::signed_in_with(&server, "a", config);

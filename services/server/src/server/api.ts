@@ -41,6 +41,12 @@ const MAX_REPORT_NOTE = 2000;
 const MAX_REPORT_EXCERPT = 4000;
 const MAX_REPORT_FRAME_BYTES = 96 * 1024;
 const MAX_REPORT_MESSAGE_ID_BYTES = 128;
+/** A sealed reported file: 16 MiB at most, plus header, HQC ciphertext, pointer and tag (evidence.rs). */
+const MAX_REPORT_EVIDENCE_BYTES = 16 * 1024 * 1024 + 64 * 1024;
+/** What a sealed report starts with: "HQCR" and its version. */
+const REPORT_EVIDENCE_MAGIC = Buffer.from("HQCR\x01", "latin1");
+/** Only /report takes a body this large, and only after its daily limit. */
+const MAX_REPORT_BODY_BYTES = Math.ceil(MAX_REPORT_EVIDENCE_BYTES / 3) * 4 + MAX_BODY_BYTES;
 const DAY_SECONDS = 24 * 60 * 60;
 /** The deployment's helper bot, the only identity allowed a reserved username. */
 const BOT_ID = (process.env.BOT_ID || "").toLowerCase() || null;
@@ -98,6 +104,18 @@ function reportNote(body: Record<string, unknown>): string | null {
 function reportExcerpt(body: Record<string, unknown>): string | null {
   const value = optionalString(body, "excerpt", { max: MAX_REPORT_EXCERPT });
   return value === null ? null : value.replace(new RegExp(REPORT_TEXT_CONTROL.source, "g"), "\ufffd");
+}
+
+/**
+ * A reported file, sealed by the reporter's app to the operator's moderation
+ * key. The server cannot open it; it checks only that it is one.
+ */
+function reportEvidence(body: Record<string, unknown>): Buffer | null {
+  const sealed = optionalBase64(body, "evidence", MAX_REPORT_EVIDENCE_BYTES);
+  if (sealed && !sealed.subarray(0, REPORT_EVIDENCE_MAGIC.length).equals(REPORT_EVIDENCE_MAGIC)) {
+    throw new HttpError(400, "INVALID_FIELD", "evidence must be a sealed media report");
+  }
+  return sealed;
 }
 
 function reportMessageId(body: Record<string, unknown>): string | null {
@@ -218,7 +236,7 @@ const authenticated: Record<string, Route> = {
     if (!(await withinDailyLimit(`report:day:${id}`, REPORTS_PER_DAY))) {
       return send(res, 429, { error: "RATE_LIMITED", limit: REPORTS_PER_DAY });
     }
-    const body = await readJson(req);
+    const body = await readJson(req, MAX_REPORT_BODY_BYTES);
     const conversation = requireHex(body, "conversation", 32).toLowerCase();
     // An ended friendship still counts for a while, so unfriending first does not make abuse unreportable.
     const members = await DB.reportableMembers(conversation);
@@ -244,12 +262,12 @@ const authenticated: Record<string, Route> = {
       excerpt: reportExcerpt(body),
       frame: optionalBase64(body, "frame", MAX_REPORT_FRAME_BYTES),
       messageId: reportMessageId(body),
+      evidence: reportEvidence(body),
     });
-    // Every report is a journal line; Sentry gets the first and then a count per window.
-    logger.eventBatched(
-      "[report] reports filed",
-      `[report] filed ${reportId}: ${category} against ${reportedId.slice(0, 12)}…`,
-    );
+    // Every report is a journal line, which the operator's alert emails on:
+    // the report id and category only, never who or what. Sentry gets the
+    // first and then a count per window.
+    logger.eventBatched("[report] reports filed", `[report] report.created ${reportId} ${category}`);
     ok(res, { id: reportId });
   },
 

@@ -3989,6 +3989,12 @@ data class Config (
      * turns fetching off.
      */
     var `mediaUrl`: kotlin.String? = null 
+    , 
+    /**
+     * The operator's moderation key, which a reported file is sealed to;
+     * none lets this build report text only.
+     */
+    var `moderationKey`: ModerationKey? = null 
     
 ){
     
@@ -4010,6 +4016,7 @@ public object FfiConverterTypeConfig: FfiConverterRustBuffer<Config> {
             FfiConverterTypeDevice.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalTypeModerationKey.read(buf),
         )
     }
 
@@ -4018,7 +4025,8 @@ public object FfiConverterTypeConfig: FfiConverterRustBuffer<Config> {
             FfiConverterString.allocationSize(value.`profileId`) +
             FfiConverterTypeDevice.allocationSize(value.`device`) +
             FfiConverterSequenceString.allocationSize(value.`hqnPins`) +
-            FfiConverterOptionalString.allocationSize(value.`mediaUrl`)
+            FfiConverterOptionalString.allocationSize(value.`mediaUrl`) +
+            FfiConverterOptionalTypeModerationKey.allocationSize(value.`moderationKey`)
     )
 
     override fun write(value: Config, buf: ByteBuffer) {
@@ -4027,6 +4035,7 @@ public object FfiConverterTypeConfig: FfiConverterRustBuffer<Config> {
             FfiConverterTypeDevice.write(value.`device`, buf)
             FfiConverterSequenceString.write(value.`hqnPins`, buf)
             FfiConverterOptionalString.write(value.`mediaUrl`, buf)
+            FfiConverterOptionalTypeModerationKey.write(value.`moderationKey`, buf)
     }
 }
 
@@ -5371,6 +5380,53 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterLong.write(value.`at`, buf)
             FfiConverterOptionalTypeDelivery.write(value.`delivery`, buf)
             FfiConverterOptionalTypeAttachment.write(value.`attachment`, buf)
+    }
+}
+
+
+
+/**
+ * The operator's public moderation key, as the app ships it.
+ */
+data class ModerationKey (
+    /**
+     * Names the key, so a rotated one can be told apart.
+     */
+    var `id`: kotlin.UInt
+    , 
+    /**
+     * Its HQC public key.
+     */
+    var `public`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeModerationKey: FfiConverterRustBuffer<ModerationKey> {
+    override fun read(buf: ByteBuffer): ModerationKey {
+        return ModerationKey(
+            FfiConverterUInt.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ModerationKey) = (
+            FfiConverterUInt.allocationSize(value.`id`) +
+            FfiConverterByteArray.allocationSize(value.`public`)
+    )
+
+    override fun write(value: ModerationKey, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`id`, buf)
+            FfiConverterByteArray.write(value.`public`, buf)
     }
 }
 
@@ -8443,6 +8499,38 @@ public object FfiConverterOptionalTypeImportSessionData: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypeImportSessionData.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeModerationKey: FfiConverterRustBuffer<ModerationKey?> {
+    override fun read(buf: ByteBuffer): ModerationKey? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeModerationKey.read(buf)
+    }
+
+    override fun allocationSize(value: ModerationKey?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeModerationKey.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ModerationKey?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeModerationKey.write(value, buf)
         }
     }
 }
