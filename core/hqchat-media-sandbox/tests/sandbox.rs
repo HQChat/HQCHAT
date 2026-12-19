@@ -43,6 +43,53 @@ mod linux {
     }
 
     #[test]
+    fn the_real_worker_decodes_a_jpeg_under_confinement() {
+        let _serial = serial();
+        let jpeg = include_bytes!("fixtures/progressive.jpg");
+        let sandbox = Sandbox::new(worker(), Limits::default());
+        match sandbox.run(Job::DecodeJpeg, jpeg).unwrap() {
+            Output::Image {
+                width,
+                height,
+                pixels,
+            } => assert_eq!((width, height, pixels.len()), (64, 48, 64 * 48 * 4)),
+            other => panic!("{other:?}"),
+        }
+        let small = Limits {
+            max_width: 32,
+            ..Limits::default()
+        };
+        let err = Sandbox::new(worker(), small)
+            .run(Job::DecodeJpeg, jpeg)
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                SandboxError::Refused(hqchat_media_sandbox::JobError::TooLarge)
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn the_real_worker_cleans_text_under_confinement() {
+        let _serial = serial();
+        let sandbox = Sandbox::new(worker(), Limits::default());
+        let out = sandbox
+            .run(Job::CleanText, "a\r\nb\u{202e}c".as_bytes())
+            .unwrap();
+        assert_eq!(out, Output::Bytes(b"a\nbc".to_vec()));
+        let err = sandbox.run(Job::CleanText, b"\xff").unwrap_err();
+        assert!(
+            matches!(
+                err,
+                SandboxError::Refused(hqchat_media_sandbox::JobError::Corrupt)
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
     fn a_confined_worker_is_killed_when_it_opens_a_file() {
         let _serial = serial();
         let status = Command::new(worker())

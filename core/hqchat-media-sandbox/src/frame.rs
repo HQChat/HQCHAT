@@ -3,7 +3,8 @@
 //! next.
 //!
 //! ```text
-//! request  = "HQMQ" ‖ 0x01 ‖ job u8 ‖ input_len u32 ‖ input
+//! request  = "HQMQ" ‖ 0x01 ‖ job u8 ‖ max_width u32 ‖ max_height u32
+//!            ‖ max_output u32 ‖ input_len u32 ‖ input
 //! response = "HQMR" ‖ 0x01 ‖ 0x00 ‖ confinement u8 ‖ output
 //!          | "HQMR" ‖ 0x01 ‖ 0x01 ‖ error u8
 //! output   = 0x01 ‖ width u32 ‖ height u32 ‖ pixels_len u32 ‖ pixels   (RGBA8, rows packed)
@@ -32,28 +33,45 @@ pub enum Job {
     /// sandbox with media: it proves a worker starts, confines itself and
     /// answers on this device.
     SelfTest,
+    /// Decode a baseline or progressive JPEG to RGBA8 pixels.
+    DecodeJpeg,
+    /// Check that the input is UTF-8 text and clean it for display (see
+    /// [`crate::text`]).
+    CleanText,
 }
 
 impl Job {
     fn tag(self) -> u8 {
         match self {
             Self::SelfTest => 1,
+            Self::DecodeJpeg => 2,
+            Self::CleanText => 3,
         }
     }
 
     fn from_tag(tag: u8) -> Result<Self, FrameError> {
         match tag {
             1 => Ok(Self::SelfTest),
+            2 => Ok(Self::DecodeJpeg),
+            3 => Ok(Self::CleanText),
             other => Err(FrameError::UnknownTag(other)),
         }
     }
 }
 
-/// One job and its input.
+/// One job, the caps its output must fit, and its input. The worker refuses
+/// early what would break the caps; the app checks the output against its
+/// own copy of them regardless.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     /// The job.
     pub job: Job,
+    /// Widest image accepted, in pixels.
+    pub max_width: u32,
+    /// Tallest image accepted, in pixels.
+    pub max_height: u32,
+    /// Largest output accepted, in bytes.
+    pub max_output_bytes: u32,
     /// The untrusted bytes it runs on.
     pub input: Vec<u8>,
 }
@@ -188,10 +206,13 @@ impl Request {
         if len > MAX_INPUT_BYTES {
             return Err(FrameError::TooLarge);
         }
-        let mut out = Vec::with_capacity(self.input.len().saturating_add(10));
+        let mut out = Vec::with_capacity(self.input.len().saturating_add(22));
         out.extend_from_slice(REQUEST_MAGIC);
         out.push(VERSION);
         out.push(self.job.tag());
+        out.extend_from_slice(&self.max_width.to_be_bytes());
+        out.extend_from_slice(&self.max_height.to_be_bytes());
+        out.extend_from_slice(&self.max_output_bytes.to_be_bytes());
         out.extend_from_slice(&len.to_be_bytes());
         out.extend_from_slice(&self.input);
         Ok(out)
@@ -202,13 +223,22 @@ impl Request {
         let mut r = Reader::new(bytes);
         r.magic(REQUEST_MAGIC)?;
         let job = Job::from_tag(r.u8()?)?;
+        let max_width = r.u32()?;
+        let max_height = r.u32()?;
+        let max_output_bytes = r.u32()?;
         let len = r.u32()?;
         if len > MAX_INPUT_BYTES {
             return Err(FrameError::TooLarge);
         }
         let input = r.bytes(len)?.to_vec();
         r.end()?;
-        Ok(Self { job, input })
+        Ok(Self {
+            job,
+            max_width,
+            max_height,
+            max_output_bytes,
+            input,
+        })
     }
 }
 
@@ -359,6 +389,16 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    fn request(input: Vec<u8>) -> Request {
+        Request {
+            job: Job::SelfTest,
+            max_width: 2,
+            max_height: 3,
+            max_output_bytes: 4,
+            input,
+        }
+    }
+
     fn image() -> Response {
         Response::Done {
             confinement: Confinement::Full,
@@ -372,12 +412,12 @@ mod tests {
 
     #[test]
     fn request_round_trips() {
-        let req = Request {
-            job: Job::SelfTest,
-            input: b"abc".to_vec(),
-        };
+        let req = request(b"abc".to_vec());
         let bytes = req.encode().unwrap();
-        assert_eq!(bytes, b"HQMQ\x01\x01\x00\x00\x00\x03abc");
+        assert_eq!(
+            bytes,
+            b"HQMQ\x01\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x04\x00\x00\x00\x03abc"
+        );
         assert_eq!(Request::decode(&bytes).unwrap(), req);
     }
 
@@ -406,12 +446,7 @@ mod tests {
                 "{n}"
             );
         }
-        let req = Request {
-            job: Job::SelfTest,
-            input: vec![9; 5],
-        }
-        .encode()
-        .unwrap();
+        let req = request(vec![9; 5]).encode().unwrap();
         for n in 0..req.len() {
             assert_eq!(
                 Request::decode(&req[..n]),
@@ -426,12 +461,7 @@ mod tests {
         let mut bytes = image().encode().unwrap();
         bytes.push(0);
         assert_eq!(Response::decode(&bytes, 1024), Err(FrameError::Trailing));
-        let mut req = Request {
-            job: Job::SelfTest,
-            input: vec![],
-        }
-        .encode()
-        .unwrap();
+        let mut req = request(vec![]).encode().unwrap();
         req.push(0);
         assert_eq!(Request::decode(&req), Err(FrameError::Trailing));
     }
@@ -439,15 +469,21 @@ mod tests {
     #[test]
     fn magic_version_and_tags_are_checked() {
         assert_eq!(
-            Request::decode(b"HQMR\x01\x01\x00\x00\x00\x00"),
+            Request::decode(
+                b"HQMR\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            ),
             Err(FrameError::BadMagic)
         );
         assert_eq!(
-            Request::decode(b"HQMQ\x02\x01\x00\x00\x00\x00"),
+            Request::decode(
+                b"HQMQ\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            ),
             Err(FrameError::BadVersion)
         );
         assert_eq!(
-            Request::decode(b"HQMQ\x01\x07\x00\x00\x00\x00"),
+            Request::decode(
+                b"HQMQ\x01\x07\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            ),
             Err(FrameError::UnknownTag(7))
         );
         assert_eq!(
@@ -462,9 +498,11 @@ mod tests {
 
     #[test]
     fn lengths_over_the_cap_allocate_nothing() {
-        // Claims 4 GiB of input in a ten-byte frame.
+        // Claims 4 GiB of input in a 22-byte frame.
         assert_eq!(
-            Request::decode(b"HQMQ\x01\x01\xff\xff\xff\xff"),
+            Request::decode(
+                b"HQMQ\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff"
+            ),
             Err(FrameError::TooLarge)
         );
         let bytes = image().encode().unwrap();

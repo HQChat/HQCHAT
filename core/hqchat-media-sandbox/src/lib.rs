@@ -4,7 +4,8 @@
 //!
 //! - [`frame`]: the request and response bytes between app and worker.
 //! - [`confine`]: what the worker does to itself before reading input.
-//! - [`worker`]: the worker's loop of one job.
+//! - [`worker`]: the worker's loop of one job: [`jpeg`] decoding and
+//!   [`text`] cleaning.
 //! - [`supervisor`]: the app's side, with the wall-clock deadline.
 //! - [`validate`]: the checks on a worker's output before the app uses it.
 //!
@@ -15,7 +16,9 @@
 
 pub mod confine;
 pub mod frame;
+pub mod jpeg;
 pub mod supervisor;
+pub mod text;
 pub mod validate;
 pub mod worker;
 

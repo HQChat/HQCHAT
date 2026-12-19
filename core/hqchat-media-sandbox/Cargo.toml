@@ -14,6 +14,10 @@ path = "src/bin/hqchat-media-worker.rs"
 
 [dependencies]
 thiserror = "2"
+# The JPEG decoder, without its SIMD features: built that way the crate
+# declares forbid(unsafe_code).
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+zune-core = { version = "0.5", default-features = false, features = ["std"] }
 
 # Resource limits the worker sets on itself, through the rlimit crate's safe API.
 [target.'cfg(unix)'.dependencies]

@@ -84,6 +84,9 @@ impl Sandbox {
         let required = Self::required_confinement().ok_or(SandboxError::Unsupported)?;
         let request = Request {
             job,
+            max_width: self.limits.max_width,
+            max_height: self.limits.max_height,
+            max_output_bytes: self.limits.max_output_bytes,
             input: input.to_vec(),
         }
         .encode()

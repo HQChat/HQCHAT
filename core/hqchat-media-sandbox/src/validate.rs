@@ -5,6 +5,7 @@
 use thiserror::Error;
 
 use crate::frame::{Job, Output};
+use crate::text;
 
 /// The caps one job runs under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +61,9 @@ pub enum ValidationError {
     /// The self-test did not echo its input.
     #[error("the self-test answer is wrong")]
     SelfTestMismatch,
+    /// Text that is not UTF-8 or still holds what cleaning removes.
+    #[error("the text is not clean")]
+    UncleanText,
 }
 
 /// Checks `output` of `job`, run on `input`, against `limits`.
@@ -78,7 +82,23 @@ pub fn check(
                 Err(ValidationError::SelfTestMismatch)
             }
         }
-        (Job::SelfTest, Output::Image { .. }) => Err(ValidationError::WrongKind),
+        (
+            Job::DecodeJpeg,
+            Output::Image {
+                width,
+                height,
+                pixels,
+            },
+        ) => check_image(*width, *height, pixels, limits),
+        (Job::CleanText, Output::Bytes(bytes)) => {
+            within(bytes.len(), limits)?;
+            if bytes.len() > input.len() || !text::is_clean(bytes) {
+                return Err(ValidationError::UncleanText);
+            }
+            Ok(())
+        }
+        (Job::SelfTest | Job::CleanText, Output::Image { .. })
+        | (Job::DecodeJpeg, Output::Bytes(_)) => Err(ValidationError::WrongKind),
     }
 }
 
@@ -175,6 +195,37 @@ mod tests {
         assert_eq!(
             check_image(65_536, 65_536, &[0; 4], &l),
             Err(ValidationError::BufferLength)
+        );
+    }
+
+    #[test]
+    fn decoded_images_and_cleaned_text_are_held_to_their_job() {
+        let l = small();
+        let image = Output::Image {
+            width: 1,
+            height: 1,
+            pixels: vec![0; 4],
+        };
+        assert_eq!(check(Job::DecodeJpeg, b"x", &image, &l), Ok(()));
+        assert_eq!(
+            check(Job::DecodeJpeg, b"x", &Output::Bytes(vec![]), &l),
+            Err(ValidationError::WrongKind)
+        );
+        assert_eq!(
+            check(Job::CleanText, b"ab", &Output::Bytes(b"ab".to_vec()), &l),
+            Ok(())
+        );
+        assert_eq!(
+            check(Job::CleanText, b"ab", &Output::Bytes(b"a\rb".to_vec()), &l),
+            Err(ValidationError::UncleanText)
+        );
+        assert_eq!(
+            check(Job::CleanText, b"a", &Output::Bytes(b"ab".to_vec()), &l),
+            Err(ValidationError::UncleanText)
+        );
+        assert_eq!(
+            check(Job::CleanText, b"a", &image, &l),
+            Err(ValidationError::WrongKind)
         );
     }
 
