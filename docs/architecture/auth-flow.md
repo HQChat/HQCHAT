@@ -13,10 +13,15 @@ public key.
   hardware key and state secret ([at rest](e2ee-protocol.md#at-rest-on-the-device)),
   so opening them needs the profile's protection tier: inbound frames wait, as
   ciphertext, for the unlock.
-- **Client id:** `id = sha256(lowercase hex of the public key)`, 64 hex
-  characters. Every topic, route and graph row names a client by its id. An id
-  commits to its key (anyone can check a key against it) and proves nothing on
-  its own (anyone holding the key can compute it).
+- **Prekey schedule:** 512 weekly medium-term prekeys, committed to by the
+  root of a hash tree, created with the key pair
+  ([prekeys](e2ee-protocol.md#identity-record-and-prekeys-protocol-v3)).
+- **Client id (protocol v3):** `id = SHA-256("hqchat/v3/id" ‖ pk ‖ prekeyRoot
+  ‖ u64 epoch)`, as 64 hex characters; the three fields are the identity
+  record. Every topic, route and graph row names a client by its id. An id
+  commits to its key and its whole prekey schedule (anyone can check a record
+  against it) and proves nothing on its own (anyone holding the record can
+  compute it).
 - **Handle:** an optional username, 3–32 characters of `[A-Za-z0-9_]`, unique
   case-insensitively, with reserved names refused. Claimed after the first
   sign-in with `POST /username`.
@@ -28,16 +33,16 @@ sequenceDiagram
     participant C as Client
     participant S as hqcat-server
     participant DB as Postgres
-    C->>S: POST /auth/init { pk, origin, kem }
+    C->>S: POST /auth/init { pk, prekeyRoot, epoch, origin, kem, proto }
     S->>S: origin allowed? rate limits (20/min per IP, 6/min per key and IP)
     S->>S: (ct, ss) = HQC.Encaps(pk); proof = signInProof(ss, origin, pk, ct)
     S->>DB: keep proof (never ss), 60 s, 4 open per key and source
     S-->>C: { ct, challenge }
     C->>C: ss = HQC.Decaps(sk, ct)  (needs the key's tier)
     C->>C: new Ed25519 key pair for MQTT
-    C->>S: POST /auth/verify { pk, solution: signInProof(ss, origin, pk, ct), mqttSigningKey, challenge }
+    C->>S: POST /auth/verify { pk, prekeyRoot, epoch, solution: signInProof(ss, origin, pk, ct), mqttSigningKey, challenge }
     S->>DB: match the challenge in constant time, spend only it
-    S->>DB: ensure user, befriend the bot, mint bearer, register signing key
+    S->>DB: id = digest of the record; ensure user, befriend the bot, mint bearer, register signing key
     S-->>C: { id, pk, username, sessionToken, serverTime, mqttKeyId, mqttKeyExpiresAt }
 ```
 
@@ -60,6 +65,12 @@ sequenceDiagram
   `"hqc-5.1"`). Revisions do not interoperate, so any other value, or none
   (every build before v5.1), gets `426 UPGRADE_REQUIRED` before any counter
   or challenge is touched, and the app asks for an update.
+- `proto` names the protocol revision (`PROTOCOL_REVISION`, `"hqchat-3"`)
+  and is checked the same way: a v2 build, which sends none, gets `426`.
+- The server computes the id from the record and refuses a record that is
+  not one (wrong sizes, an `epoch` off a week boundary). The proof binds the
+  key; a different root or epoch is simply a different id, which only the
+  key's holder can sign in as.
 
 ### Identities from before HQC v5.1
 
