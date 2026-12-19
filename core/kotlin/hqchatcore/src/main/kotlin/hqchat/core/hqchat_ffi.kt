@@ -851,6 +851,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_sent_invites(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_set_media_allowed(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_set_presence(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_set_username(
@@ -984,6 +986,8 @@ internal object UniffiLib {
     external fun uniffi_hqchat_ffi_fn_method_engine_send_text(`ptr`: Long,`peer`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_sent_invites(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_set_media_allowed(`ptr`: Long,`peer`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`allowed`: Byte,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_set_presence(`ptr`: Long,`online`: Byte,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1299,6 +1303,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_sent_invites() and 0xFFFF) != 62020) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_set_media_allowed() and 0xFFFF) != 23549) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_set_presence() and 0xFFFF) != 17527) {
@@ -2024,6 +2031,13 @@ public interface EngineInterface {
      * Friend requests sent and not answered yet.
      */
     fun `sentInvites`(): List<SentInviteView>
+    
+    /**
+     * Allows or revokes one type of media from a friend. Before, nothing of
+     * theirs is fetched, opened or previewed; allowing fetches what recently
+     * arrived of that type, video excepted.
+     */
+    fun `setMediaAllowed`(`peer`: kotlin.String, `kind`: MediaKind, `allowed`: kotlin.Boolean, `now`: kotlin.Long): List<Effect>
     
     /**
      * Announces presence: offline on going to the background, online back.
@@ -2829,6 +2843,29 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     UniffiLib.uniffi_hqchat_ffi_fn_method_engine_sent_invites(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Allows or revokes one type of media from a friend. Before, nothing of
+     * theirs is fetched, opened or previewed; allowing fetches what recently
+     * arrived of that type, video excepted.
+     */
+    @Throws(CoreException::class)override fun `setMediaAllowed`(`peer`: kotlin.String, `kind`: MediaKind, `allowed`: kotlin.Boolean, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_set_media_allowed(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterTypeMediaKind.lower(`kind`),
+        FfiConverterBoolean.lower(`allowed`),
+        FfiConverterLong.lower(`now`),_status)
 }
     }
     )
@@ -4043,6 +4080,11 @@ data class FriendView (
      * The safety number was compared.
      */
     var `verified`: kotlin.Boolean
+    , 
+    /**
+     * The media types this user accepts from them; none until allowed.
+     */
+    var `mediaAllowed`: List<MediaKind> = listOf() 
     
 ){
     
@@ -4068,6 +4110,7 @@ public object FfiConverterTypeFriendView: FfiConverterRustBuffer<FriendView> {
             FfiConverterOptionalLong.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeMediaKind.read(buf),
         )
     }
 
@@ -4080,7 +4123,8 @@ public object FfiConverterTypeFriendView: FfiConverterRustBuffer<FriendView> {
             FfiConverterOptionalLong.allocationSize(value.`blockedAt`) +
             FfiConverterOptionalLong.allocationSize(value.`vanishedAt`) +
             FfiConverterBoolean.allocationSize(value.`hasKey`) +
-            FfiConverterBoolean.allocationSize(value.`verified`)
+            FfiConverterBoolean.allocationSize(value.`verified`) +
+            FfiConverterSequenceTypeMediaKind.allocationSize(value.`mediaAllowed`)
     )
 
     override fun write(value: FriendView, buf: ByteBuffer) {
@@ -4093,6 +4137,7 @@ public object FfiConverterTypeFriendView: FfiConverterRustBuffer<FriendView> {
             FfiConverterOptionalLong.write(value.`vanishedAt`, buf)
             FfiConverterBoolean.write(value.`hasKey`, buf)
             FfiConverterBoolean.write(value.`verified`, buf)
+            FfiConverterSequenceTypeMediaKind.write(value.`mediaAllowed`, buf)
     }
 }
 
@@ -8854,6 +8899,34 @@ public object FfiConverterSequenceTypeEffect: FfiConverterRustBuffer<List<Effect
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeEffect.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<MediaKind>> {
+    override fun read(buf: ByteBuffer): List<MediaKind> {
+        val len = buf.getInt()
+        return List<MediaKind>(len) {
+            FfiConverterTypeMediaKind.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MediaKind>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMediaKind.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<MediaKind>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMediaKind.write(it, buf)
         }
     }
 }

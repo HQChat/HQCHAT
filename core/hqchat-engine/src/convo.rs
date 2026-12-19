@@ -1291,7 +1291,7 @@ impl Core {
         }
         self.persist_state();
         if let Some(record) = kept {
-            self.announce_received(sender, record);
+            self.announce_received(sender, record, now);
         }
         self.send_receipt(sender, &frame.header.msg_id, now);
         if self.convo.yielded.remove(sender) {
@@ -1340,7 +1340,7 @@ impl Core {
             self.set_status(sender, &frame.header.msg_id, Delivery::Delivered);
         } else {
             if let Some(record) = kept {
-                self.announce_received(sender, record);
+                self.announce_received(sender, record, now);
             }
             self.send_receipt(sender, &frame.header.msg_id, now);
         }
@@ -1367,15 +1367,16 @@ impl Core {
     }
 
     /// Counts a newly kept message as unread and tells the UI.
-    fn announce_received(&mut self, sender: &PeerId, record: StoredMessage) {
+    fn announce_received(&mut self, sender: &PeerId, record: StoredMessage, now: i64) {
         if let Some(p) = self.peers.get_mut(sender) {
             p.unread = p.unread.saturating_add(1);
         }
         self.persist_state();
-        self.emit(Effect::MessageAdded(record.view(sender)));
+        self.emit(Effect::MessageAdded(self.view_of(sender, &record)));
         self.emit(Effect::Notify {
             peer: Some(sender.to_string()),
         });
+        self.auto_fetch(sender, &record, now);
     }
 
     /// Remembers `msg_id` as sealed on our unconfirmed step's chain `cid`.

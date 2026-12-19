@@ -818,6 +818,13 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func sentInvites()  -> [SentInviteView]
     
     /**
+     * Allows or revokes one type of media from a friend. Before, nothing of
+     * theirs is fetched, opened or previewed; allowing fetches what recently
+     * arrived of that type, video excepted.
+     */
+    func setMediaAllowed(peer: String, kind: MediaKind, allowed: Bool, now: Int64) throws  -> [Effect]
+    
+    /**
      * Announces presence: offline on going to the background, online back.
      */
     func setPresence(online: Bool, now: Int64)  -> [Effect]
@@ -1415,6 +1422,24 @@ open func sentInvites() -> [SentInviteView]  {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_method_engine_sent_invites(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Allows or revokes one type of media from a friend. Before, nothing of
+     * theirs is fetched, opened or previewed; allowing fetches what recently
+     * arrived of that type, video excepted.
+     */
+open func setMediaAllowed(peer: String, kind: MediaKind, allowed: Bool, now: Int64)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_set_media_allowed(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(peer),
+        FfiConverterTypeMediaKind_lower(kind),
+        FfiConverterBool.lower(allowed),
+        FfiConverterInt64.lower(now),uniffiCallStatus
     )
 })
 }
@@ -2422,6 +2447,10 @@ public struct FriendView: Equatable, Hashable {
      * The safety number was compared.
      */
     public var verified: Bool
+    /**
+     * The media types this user accepts from them; none until allowed.
+     */
+    public var mediaAllowed: [MediaKind]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2452,7 +2481,10 @@ public struct FriendView: Equatable, Hashable {
          */hasKey: Bool, 
         /**
          * The safety number was compared.
-         */verified: Bool) {
+         */verified: Bool, 
+        /**
+         * The media types this user accepts from them; none until allowed.
+         */mediaAllowed: [MediaKind] = []) {
         self.id = id
         self.username = username
         self.online = online
@@ -2462,6 +2494,7 @@ public struct FriendView: Equatable, Hashable {
         self.vanishedAt = vanishedAt
         self.hasKey = hasKey
         self.verified = verified
+        self.mediaAllowed = mediaAllowed
     }
 
     
@@ -2488,7 +2521,8 @@ public struct FfiConverterTypeFriendView: FfiConverterRustBuffer {
                 blockedAt: FfiConverterOptionInt64.read(from: &buf), 
                 vanishedAt: FfiConverterOptionInt64.read(from: &buf), 
                 hasKey: FfiConverterBool.read(from: &buf), 
-                verified: FfiConverterBool.read(from: &buf)
+                verified: FfiConverterBool.read(from: &buf), 
+                mediaAllowed: FfiConverterSequenceTypeMediaKind.read(from: &buf)
         )
     }
 
@@ -2502,6 +2536,7 @@ public struct FfiConverterTypeFriendView: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.vanishedAt, into: &buf)
         FfiConverterBool.write(value.hasKey, into: &buf)
         FfiConverterBool.write(value.verified, into: &buf)
+        FfiConverterSequenceTypeMediaKind.write(value.mediaAllowed, into: &buf)
     }
 }
 
@@ -7703,6 +7738,31 @@ fileprivate struct FfiConverterSequenceTypeEffect: FfiConverterRustBuffer {
         return seq
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer {
+    typealias SwiftType = [MediaKind]
+
+    public static func write(_ value: [MediaKind], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMediaKind.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MediaKind] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MediaKind]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMediaKind.read(from: &buf))
+        }
+        return seq
+    }
+}
 /**
  * The version of this API; shells check it against the bindings they ship.
  */
@@ -7962,6 +8022,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_sent_invites() != 62020) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_set_media_allowed() != 23549) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_set_presence() != 17527) {

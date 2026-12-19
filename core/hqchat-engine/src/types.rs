@@ -180,6 +180,8 @@ pub struct FriendView {
     pub has_key: bool,
     /// The user compared the safety number with them.
     pub verified: bool,
+    /// The media types this user accepts from them; none until allowed.
+    pub media_allowed: Vec<hqchat_protocol::media::MediaKind>,
 }
 
 /// A friend request this user sent, not answered yet.

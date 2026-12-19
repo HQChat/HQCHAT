@@ -14,6 +14,12 @@ fn pair() -> (std::rc::Rc<std::cell::RefCell<FakeServer>>, Client, Client) {
     let mut a = Client::signed_in(&server, "a");
     let mut b = Client::signed_in(&server, "b");
     Client::befriend(&mut a, &mut b);
+    // The receiver takes photos from the sender, so it sees the preview.
+    let e = b
+        .engine
+        .set_media_allowed(a.id(), MediaKind::Image, true, b.now)
+        .unwrap();
+    b.pump(e);
     (server, a, b)
 }
 

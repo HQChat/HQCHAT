@@ -70,6 +70,8 @@ pub(crate) const MESSAGE_PREFIX: &str = "msg/";
 pub(crate) const MEDIA_PREFIX: &str = "media/";
 /// The files still to upload, sealed with `data_key`.
 pub(crate) const UPLOADS: &str = "uploads";
+/// The media types allowed per friend, sealed with `data_key`.
+pub(crate) const OPT_IN: &str = "optin";
 
 /// Names slots by keyed tags of a friend's id and of message ids. Derived
 /// from `data_key`, and kept after a lock: a friend can be forgotten, and
