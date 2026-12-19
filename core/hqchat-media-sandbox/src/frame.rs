@@ -49,6 +49,9 @@ pub enum Job {
     /// Check that the input is UTF-8 text and clean it for display (see
     /// [`crate::text`]).
     CleanText,
+    /// Encode the app's own image (or PDF page) to the JPEG it sends (see
+    /// [`crate::encode`]).
+    EncodeJpeg,
 }
 
 impl Job {
@@ -57,6 +60,7 @@ impl Job {
             Self::SelfTest => 1,
             Self::DecodeJpeg => 2,
             Self::CleanText => 3,
+            Self::EncodeJpeg => 4,
         }
     }
 
@@ -65,6 +69,7 @@ impl Job {
             1 => Ok(Self::SelfTest),
             2 => Ok(Self::DecodeJpeg),
             3 => Ok(Self::CleanText),
+            4 => Ok(Self::EncodeJpeg),
             other => Err(FrameError::UnknownTag(other)),
         }
     }

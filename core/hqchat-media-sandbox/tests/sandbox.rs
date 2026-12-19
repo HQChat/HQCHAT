@@ -72,6 +72,26 @@ mod linux {
     }
 
     #[test]
+    fn the_real_worker_encodes_a_jpeg_under_confinement() {
+        let _serial = serial();
+        let (w, h) = (2500u32, 100u32);
+        let rgba: Vec<u8> = (0..w * h)
+            .flat_map(|i| [(i % 251) as u8, 64, 200, 255])
+            .collect();
+        let input = hqchat_media_sandbox::encode::input(w, h, &rgba).unwrap();
+        let sandbox = Sandbox::new(worker(), Limits::default());
+        match sandbox.run(Job::EncodeJpeg, &input).unwrap() {
+            Output::Bytes(jpeg) => {
+                assert_eq!(
+                    hqchat_media_sandbox::encode::check_encoded(&jpeg, 2048, 82),
+                    Ok(())
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn the_real_worker_cleans_text_under_confinement() {
         let _serial = serial();
         let sandbox = Sandbox::new(worker(), Limits::default());

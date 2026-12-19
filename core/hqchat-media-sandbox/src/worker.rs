@@ -5,7 +5,7 @@
 use std::io::{self, Read, Write};
 
 use crate::frame::{Confinement, Job, JobError, Output, Request, Response, request_cap};
-use crate::{jpeg, text};
+use crate::{encode, jpeg, text};
 
 /// Runs one job on its input, within the request's caps.
 pub fn run(request: Request) -> Result<Output, JobError> {
@@ -19,11 +19,8 @@ pub fn run(request: Request) -> Result<Output, JobError> {
     let output = match job {
         Job::SelfTest => Output::Bytes(input),
         Job::DecodeJpeg => jpeg::decode(&input, max_width, max_height, max_output_bytes)?,
-        Job::CleanText => Output::Bytes(
-            text::clean(&input)
-                .map_err(|_| JobError::Corrupt)?
-                .into_bytes(),
-        ),
+        Job::EncodeJpeg => encode::encode(&input, max_width, max_height, max_output_bytes)?,
+        Job::CleanText => Output::Bytes(text::clean(&input).map_err(JobError::from)?.into_bytes()),
     };
     let len = match &output {
         Output::Bytes(bytes) => bytes.len(),

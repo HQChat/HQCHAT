@@ -9,6 +9,8 @@ import hqchat.core.MediaException
 import hqchat.core.MediaJob
 import hqchat.core.MediaOutput
 import hqchat.core.mediaDefaultLimits
+import hqchat.core.mediaImageInput
+import hqchat.core.mediaSendLimits
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -45,6 +47,12 @@ class MediaSandboxTest {
     }
 
     @Test
+    fun textOverTheCapIsRefused() {
+        val text = ByteArray(mediaSendLimits().maxTextBytes.toInt() + 1) { 'a'.code.toByte() }
+        assertFailsWith<MediaException.TooLarge> { sandbox.run(MediaJob.CLEAN_TEXT, text) }
+    }
+
+    @Test
     fun badFilesAreRefusedWithTheirReason() {
         assertFailsWith<MediaException.Corrupt> { sandbox.run(MediaJob.DECODE_JPEG, "not a jpeg".toByteArray()) }
         val small = mediaDefaultLimits().copy(maxWidth = 8u)
@@ -55,11 +63,23 @@ class MediaSandboxTest {
 
     @Test
     fun aLargeInputCrossesThePipes() {
-        // Far past what one Binder transaction holds.
-        val text = ByteArray(8 * 1024 * 1024) { 'a'.code.toByte() }
-        val out = sandbox.run(MediaJob.CLEAN_TEXT, text)
+        // Far past what one Binder transaction holds, both ways: the echo.
+        val bytes = ByteArray(8 * 1024 * 1024) { i -> (i % 251).toByte() }
+        val out = sandbox.run(MediaJob.SELF_TEST, bytes)
         if (out !is MediaOutput.Bytes) fail("$out")
-        assertEquals(text.size, out.bytes.size)
+        assertContentEquals(bytes, out.bytes)
+    }
+
+    @Test
+    fun aPhotoIsEncodedForSendingAndDecodesOnReceipt() {
+        val (w, h) = 3000u to 2000u
+        val rgba = ByteArray(3000 * 2000 * 4) { i -> if (i % 4 == 3) -1 else (i % 251).toByte() }
+        val jpeg = sandbox.run(MediaJob.ENCODE_JPEG, mediaImageInput(w, h, rgba))
+        if (jpeg !is MediaOutput.Bytes) fail("$jpeg")
+        val decoded = sandbox.run(MediaJob.DECODE_JPEG, jpeg.bytes)
+        if (decoded !is MediaOutput.Image) fail("$decoded")
+        assertEquals(mediaSendLimits().longestSide, decoded.width)
+        assertEquals(1365u, decoded.height)
     }
 
     @Test
