@@ -1,0 +1,31 @@
+[package]
+name = "hqchat-media-sandbox"
+description = "Runs media jobs on untrusted bytes in a confined child process: the IPC, the worker, the supervisor and the checks on what comes back"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hqchat-media-worker"
+path = "src/bin/hqchat-media-worker.rs"
+
+[dependencies]
+thiserror = "2"
+
+# Resource limits the worker sets on itself, through the rlimit crate's safe API.
+[target.'cfg(unix)'.dependencies]
+rlimit = "0.12"
+
+# Linux confinement: a seccomp allow-list (Firecracker's seccompiler) and a
+# Landlock ruleset that handles every filesystem and network right and grants
+# none. libc gives the syscall numbers only.
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4"
+libc = "0.2"
+seccompiler = "0.5"
+
+[lints]
+workspace = true
