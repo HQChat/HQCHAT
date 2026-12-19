@@ -18,13 +18,13 @@ import { type AdminUser, DB } from "../server/db/api";
 import { type Enforcement, isDisposition, removeAccount, resolveReport } from "./actions";
 import {
   bansPage,
-  uploadPage,
   confirmPage,
   type Html,
   messagePage,
   type Page,
   reportsPage,
   STYLE,
+  uploadPage,
   userPage,
   usersPage,
 } from "./views";

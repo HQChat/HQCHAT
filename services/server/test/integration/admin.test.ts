@@ -308,7 +308,13 @@ test("the upload log shows who uploaded a blob and the hash the review tool chec
   const uploader = await account("uploader");
   const blobId = crypto.randomBytes(32).toString("hex");
   const sha256 = crypto.randomBytes(32).toString("hex");
-  await DB.recordMediaUpload({ blobId, uploaderId: uploader.id, sha256, size: 1234, deleteHash: crypto.randomBytes(32) });
+  await DB.recordMediaUpload({
+    blobId,
+    uploaderId: uploader.id,
+    sha256,
+    size: 1234,
+    deleteHash: crypto.randomBytes(32),
+  });
   try {
     const r = await get(`/uploads?blob=${blobId}`);
     assert.equal(r.status, 200);
@@ -319,7 +325,8 @@ test("the upload log shows who uploaded a blob and the hash the review tool chec
     assert.match(unknown.body, /No upload logged/);
     const junk = await get(`/uploads?blob=${encodeURIComponent("<script>")}`);
     assert.equal(junk.status, 200);
-    assert.doesNotMatch(junk.body, /<script>/);
+    // Anything but a blob id is dropped, never echoed back into the page.
+    assert.ok(!junk.body.toLowerCase().includes("script"), "the query is not echoed");
   } finally {
     await q(`DELETE FROM media_uploads WHERE blob_id = $1`, [blobId]);
   }
