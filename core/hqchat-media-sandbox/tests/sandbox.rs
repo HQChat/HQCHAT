@@ -44,6 +44,7 @@ mod linux {
 
     #[test]
     fn the_real_worker_decodes_a_jpeg_under_confinement() {
+        let _serial = serial();
         let jpeg = include_bytes!("fixtures/progressive.jpg");
         let sandbox = Sandbox::new(worker(), Limits::default());
         match sandbox.run(Job::DecodeJpeg, jpeg).unwrap() {
@@ -72,6 +73,7 @@ mod linux {
 
     #[test]
     fn the_real_worker_cleans_text_under_confinement() {
+        let _serial = serial();
         let sandbox = Sandbox::new(worker(), Limits::default());
         let out = sandbox
             .run(Job::CleanText, "a\r\nb\u{202e}c".as_bytes())
