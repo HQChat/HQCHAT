@@ -9,6 +9,7 @@
 
 pub mod aead;
 pub mod auth_proof;
+pub mod body;
 pub mod envelope;
 pub mod handshake;
 pub mod identity;
