@@ -40,6 +40,7 @@
 				ContentView.swift,
 				Deployment.swift,
 				Helpers/Announcement.swift,
+				Helpers/CrashReports.swift,
 				Helpers/DataHex.swift,
 				Helpers/Design/Backdrop.swift,
 				Helpers/Design/Controls.swift,

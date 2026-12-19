@@ -156,7 +156,11 @@ class DataResetService {
         for key in keys {
             UserDefaults.standard.removeObject(forKey: key)
         }
-        
+
+        // Unlike the terms, consent to send crash reports does not survive a
+        // reset: it goes back to off, and unsent reports are deleted with it.
+        CrashReports.reset()
+
         UserDefaults.standard.synchronize()
         return true
     }
