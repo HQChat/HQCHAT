@@ -1,0 +1,281 @@
+//! The media sandbox for apps that carry the bytes themselves (Android): the
+//! app encodes a request with [`media_request`], hands it to a worker running
+//! [`media_worker_respond`] in an isolated process, reads back at most
+//! [`media_answer_cap`] bytes, and checks them with [`media_accept_isolated`].
+//! Nothing a worker returns is used before that check.
+
+use hqchat_media_sandbox::frame::{self, Confinement};
+use hqchat_media_sandbox::validate::Limits;
+use hqchat_media_sandbox::{Job, JobError, Output, SandboxError, host, worker};
+
+/// A job for the worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MediaJob {
+    /// Echo: proves a worker starts isolated and answers.
+    SelfTest,
+    /// JPEG to RGBA8 pixels.
+    DecodeJpeg,
+    /// UTF-8 text, cleaned for display.
+    CleanText,
+}
+
+impl From<MediaJob> for Job {
+    fn from(job: MediaJob) -> Self {
+        match job {
+            MediaJob::SelfTest => Job::SelfTest,
+            MediaJob::DecodeJpeg => Job::DecodeJpeg,
+            MediaJob::CleanText => Job::CleanText,
+        }
+    }
+}
+
+/// The caps on one job. The app enforces the wall-clock limit itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MediaLimits {
+    /// Widest image accepted, in pixels.
+    pub max_width: u32,
+    /// Tallest image accepted, in pixels.
+    pub max_height: u32,
+    /// Largest output accepted, in bytes.
+    pub max_output_bytes: u32,
+    /// Seconds a job may take before the app gives up on its worker.
+    pub wall_seconds: u32,
+}
+
+impl From<MediaLimits> for Limits {
+    fn from(l: MediaLimits) -> Self {
+        Limits {
+            max_width: l.max_width,
+            max_height: l.max_height,
+            max_output_bytes: l.max_output_bytes,
+            wall_seconds: l.wall_seconds,
+            ..Limits::default()
+        }
+    }
+}
+
+/// A job's checked output.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum MediaOutput {
+    /// RGBA8 pixels, row by row, `width × height × 4` bytes.
+    Image {
+        /// Pixels across.
+        width: u32,
+        /// Pixels down.
+        height: u32,
+        /// The pixels.
+        pixels: Vec<u8>,
+    },
+    /// Bytes: the cleaned text (UTF-8), or the self-test's echo.
+    Bytes {
+        /// The bytes.
+        bytes: Vec<u8>,
+    },
+}
+
+impl From<Output> for MediaOutput {
+    fn from(out: Output) -> Self {
+        match out {
+            Output::Image {
+                width,
+                height,
+                pixels,
+            } => MediaOutput::Image {
+                width,
+                height,
+                pixels,
+            },
+            Output::Bytes(bytes) => MediaOutput::Bytes { bytes },
+        }
+    }
+}
+
+/// Why a media job produced nothing usable. Names no input or output.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum MediaError {
+    /// The input is over the largest a worker takes.
+    #[error("input too large")]
+    InputTooLarge,
+    /// The file is damaged or not what it claims to be.
+    #[error("corrupt")]
+    Corrupt,
+    /// The file uses a feature the decoder does not take.
+    #[error("unsupported")]
+    Unsupported,
+    /// The decoded file would be over the caps.
+    #[error("too large")]
+    TooLarge,
+    /// The worker's answer is malformed, invalid, or from a worker that was
+    /// not isolated; or the worker could not be started or died: treat the
+    /// worker as broken or compromised.
+    #[error("worker failed")]
+    Worker,
+    /// The worker missed its deadline. Raised by the app, which carries the
+    /// bytes and keeps the clock.
+    #[error("timed out")]
+    Timeout,
+}
+
+impl From<SandboxError> for MediaError {
+    fn from(e: SandboxError) -> Self {
+        match e {
+            SandboxError::Refused(JobError::Corrupt) => MediaError::Corrupt,
+            SandboxError::Refused(JobError::Unsupported) => MediaError::Unsupported,
+            SandboxError::Refused(JobError::TooLarge) => MediaError::TooLarge,
+            SandboxError::Timeout => MediaError::Timeout,
+            _ => MediaError::Worker,
+        }
+    }
+}
+
+/// The default caps: 8192 × 8192 pixels, 256 MiB of output, 15 seconds.
+#[uniffi::export]
+pub fn media_default_limits() -> MediaLimits {
+    let l = Limits::default();
+    MediaLimits {
+        max_width: l.max_width,
+        max_height: l.max_height,
+        max_output_bytes: l.max_output_bytes,
+        wall_seconds: l.wall_seconds,
+    }
+}
+
+/// The encoded request for `job` on `input`.
+#[uniffi::export]
+pub fn media_request(
+    job: MediaJob,
+    input: Vec<u8>,
+    limits: MediaLimits,
+) -> Result<Vec<u8>, MediaError> {
+    if u32::try_from(input.len()).map_or(true, |n| n > frame::MAX_INPUT_BYTES) {
+        return Err(MediaError::InputTooLarge);
+    }
+    host::request(job.into(), &input, &limits.into()).map_err(MediaError::from)
+}
+
+/// The most bytes a worker reads; the service stops reading there.
+#[uniffi::export]
+pub fn media_request_cap() -> u64 {
+    frame::request_cap()
+}
+
+/// The most bytes to read back from a worker. An answer this long or longer
+/// is refused.
+#[uniffi::export]
+pub fn media_answer_cap(limits: MediaLimits) -> u64 {
+    host::answer_cap(&limits.into())
+}
+
+/// Checks a worker's `answer` to `job` on `input`: well formed, from an
+/// isolated process, and fitting the job and `limits`.
+#[uniffi::export]
+pub fn media_accept_isolated(
+    job: MediaJob,
+    input: Vec<u8>,
+    answer: Vec<u8>,
+    limits: MediaLimits,
+) -> Result<MediaOutput, MediaError> {
+    host::accept(
+        job.into(),
+        &input,
+        &answer,
+        &limits.into(),
+        Confinement::Isolated,
+    )
+    .map(MediaOutput::from)
+    .map_err(MediaError::from)
+}
+
+/// Runs in the worker: answers one encoded request. `isolated` is whether
+/// this process is an isolated one (Android's `Process.isIsolated()`); the
+/// app refuses answers from any other.
+#[uniffi::export]
+pub fn media_worker_respond(request: Vec<u8>, isolated: bool) -> Vec<u8> {
+    let confinement = if isolated {
+        Confinement::Isolated
+    } else {
+        Confinement::ResourceLimitsOnly
+    };
+    worker::respond(&request, confinement)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const JPEG: &[u8] = include_bytes!("../../hqchat-media-sandbox/tests/fixtures/baseline.jpg");
+
+    fn run(job: MediaJob, input: &[u8], isolated: bool) -> Result<MediaOutput, MediaError> {
+        let limits = media_default_limits();
+        let request = media_request(job, input.to_vec(), limits)?;
+        let answer = media_worker_respond(request, isolated);
+        media_accept_isolated(job, input.to_vec(), answer, limits)
+    }
+
+    #[test]
+    fn jobs_round_trip_through_an_isolated_worker() {
+        assert_eq!(
+            run(MediaJob::SelfTest, b"ping", true),
+            Ok(MediaOutput::Bytes {
+                bytes: b"ping".to_vec()
+            })
+        );
+        assert_eq!(
+            run(MediaJob::CleanText, "a\u{202e}b".as_bytes(), true),
+            Ok(MediaOutput::Bytes {
+                bytes: b"ab".to_vec()
+            })
+        );
+        match run(MediaJob::DecodeJpeg, JPEG, true) {
+            Ok(MediaOutput::Image {
+                width,
+                height,
+                pixels,
+            }) => {
+                assert_eq!((width, height, pixels.len()), (64, 48, 64 * 48 * 4));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_worker_that_is_not_isolated_is_refused() {
+        assert_eq!(
+            run(MediaJob::SelfTest, b"ping", false),
+            Err(MediaError::Worker)
+        );
+    }
+
+    #[test]
+    fn refusals_map_to_their_reason() {
+        assert_eq!(
+            run(MediaJob::DecodeJpeg, b"nope", true),
+            Err(MediaError::Corrupt)
+        );
+        assert_eq!(
+            run(MediaJob::CleanText, b"\xff", true),
+            Err(MediaError::Corrupt)
+        );
+        let small = MediaLimits {
+            max_width: 8,
+            ..media_default_limits()
+        };
+        let request = media_request(MediaJob::DecodeJpeg, JPEG.to_vec(), small).unwrap();
+        let answer = media_worker_respond(request, true);
+        assert_eq!(
+            media_accept_isolated(MediaJob::DecodeJpeg, JPEG.to_vec(), answer, small),
+            Err(MediaError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn garbage_answers_are_worker_failures() {
+        let limits = media_default_limits();
+        for answer in [vec![], b"HQMR".to_vec(), vec![0; 64]] {
+            assert_eq!(
+                media_accept_isolated(MediaJob::SelfTest, vec![], answer, limits),
+                Err(MediaError::Worker)
+            );
+        }
+    }
+}

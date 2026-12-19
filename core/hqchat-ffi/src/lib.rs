@@ -14,6 +14,7 @@ use std::sync::Arc;
 use hqchat_engine as core;
 
 mod import;
+mod media;
 mod types;
 
 pub use import::{
@@ -22,6 +23,7 @@ pub use import::{
     ImportSkippedKey,
 };
 
+pub use media::*;
 pub use types::*;
 
 uniffi::setup_scaffolding!();

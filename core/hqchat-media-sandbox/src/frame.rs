@@ -25,6 +25,17 @@ const VERSION: u8 = 1;
 /// (64 MiB), with room for the media header and padding.
 pub const MAX_INPUT_BYTES: u32 = 80 * 1024 * 1024;
 
+/// A request's bytes before its input.
+pub const REQUEST_HEADER_BYTES: u32 = 22;
+
+/// The most a worker reads: a header, the largest input, and one byte more,
+/// so that an oversized request reads as too long rather than as cut short.
+pub fn request_cap() -> u64 {
+    u64::from(MAX_INPUT_BYTES)
+        .saturating_add(u64::from(REQUEST_HEADER_BYTES))
+        .saturating_add(1)
+}
+
 /// What a worker is asked to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -85,6 +96,10 @@ pub enum Confinement {
     Full,
     /// Resource limits only (other Unix systems). Not enough for media.
     ResourceLimitsOnly,
+    /// An Android isolated process: its own throwaway uid with no
+    /// permissions, in the `isolated_app` SELinux domain (no network, no app
+    /// or user files).
+    Isolated,
 }
 
 impl Confinement {
@@ -92,6 +107,7 @@ impl Confinement {
         match self {
             Self::Full => 1,
             Self::ResourceLimitsOnly => 2,
+            Self::Isolated => 3,
         }
     }
 
@@ -99,6 +115,7 @@ impl Confinement {
         match tag {
             1 => Ok(Self::Full),
             2 => Ok(Self::ResourceLimitsOnly),
+            3 => Ok(Self::Isolated),
             other => Err(FrameError::UnknownTag(other)),
         }
     }
@@ -491,8 +508,8 @@ mod tests {
             Err(FrameError::UnknownTag(9))
         );
         assert_eq!(
-            Response::decode(b"HQMR\x01\x00\x03\x02\x00\x00\x00\x00", 10),
-            Err(FrameError::UnknownTag(3))
+            Response::decode(b"HQMR\x01\x00\x04\x02\x00\x00\x00\x00", 10),
+            Err(FrameError::UnknownTag(4))
         );
     }
 

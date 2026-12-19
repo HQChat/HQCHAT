@@ -3653,6 +3653,95 @@ public func FfiConverterTypeInviteView_lower(_ value: InviteView) -> RustBuffer 
 
 
 /**
+ * The caps on one job. The app enforces the wall-clock limit itself.
+ */
+public struct MediaLimits: Equatable, Hashable {
+    /**
+     * Widest image accepted, in pixels.
+     */
+    public var maxWidth: UInt32
+    /**
+     * Tallest image accepted, in pixels.
+     */
+    public var maxHeight: UInt32
+    /**
+     * Largest output accepted, in bytes.
+     */
+    public var maxOutputBytes: UInt32
+    /**
+     * Seconds a job may take before the app gives up on its worker.
+     */
+    public var wallSeconds: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Widest image accepted, in pixels.
+         */maxWidth: UInt32, 
+        /**
+         * Tallest image accepted, in pixels.
+         */maxHeight: UInt32, 
+        /**
+         * Largest output accepted, in bytes.
+         */maxOutputBytes: UInt32, 
+        /**
+         * Seconds a job may take before the app gives up on its worker.
+         */wallSeconds: UInt32) {
+        self.maxWidth = maxWidth
+        self.maxHeight = maxHeight
+        self.maxOutputBytes = maxOutputBytes
+        self.wallSeconds = wallSeconds
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MediaLimits: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaLimits: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaLimits {
+        return
+            try MediaLimits(
+                maxWidth: FfiConverterUInt32.read(from: &buf), 
+                maxHeight: FfiConverterUInt32.read(from: &buf), 
+                maxOutputBytes: FfiConverterUInt32.read(from: &buf), 
+                wallSeconds: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MediaLimits, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.maxWidth, into: &buf)
+        FfiConverterUInt32.write(value.maxHeight, into: &buf)
+        FfiConverterUInt32.write(value.maxOutputBytes, into: &buf)
+        FfiConverterUInt32.write(value.wallSeconds, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaLimits_lift(_ buf: RustBuffer) throws -> MediaLimits {
+    return try FfiConverterTypeMediaLimits.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaLimits_lower(_ value: MediaLimits) -> RustBuffer {
+    return FfiConverterTypeMediaLimits.lower(value)
+}
+
+
+/**
  * A message as the UI shows it.
  */
 public struct Message: Equatable, Hashable {
@@ -5264,6 +5353,311 @@ public func FfiConverterTypeEndpoint_lower(_ value: Endpoint) -> RustBuffer {
 
 
 /**
+ * Why a media job produced nothing usable. Names no input or output.
+ */
+public 
+enum MediaError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    /**
+     * The input is over the largest a worker takes.
+     */
+    case InputTooLarge
+    /**
+     * The file is damaged or not what it claims to be.
+     */
+    case Corrupt
+    /**
+     * The file uses a feature the decoder does not take.
+     */
+    case Unsupported
+    /**
+     * The decoded file would be over the caps.
+     */
+    case TooLarge
+    /**
+     * The worker's answer is malformed, invalid, or from a worker that was
+     * not isolated; or the worker could not be started or died: treat the
+     * worker as broken or compromised.
+     */
+    case Worker
+    /**
+     * The worker missed its deadline. Raised by the app, which carries the
+     * bytes and keeps the clock.
+     */
+    case Timeout
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension MediaError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaError: FfiConverterRustBuffer {
+    typealias SwiftType = MediaError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .InputTooLarge
+        case 2: return .Corrupt
+        case 3: return .Unsupported
+        case 4: return .TooLarge
+        case 5: return .Worker
+        case 6: return .Timeout
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MediaError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case .InputTooLarge:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .Corrupt:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .Unsupported:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .TooLarge:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .Worker:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .Timeout:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaError_lift(_ buf: RustBuffer) throws -> MediaError {
+    return try FfiConverterTypeMediaError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaError_lower(_ value: MediaError) -> RustBuffer {
+    return FfiConverterTypeMediaError.lower(value)
+}
+
+
+/**
+ * A job for the worker.
+ */
+
+public enum MediaJob: Equatable, Hashable {
+    
+    /**
+     * Echo: proves a worker starts isolated and answers.
+     */
+    case selfTest
+    /**
+     * JPEG to RGBA8 pixels.
+     */
+    case decodeJpeg
+    /**
+     * UTF-8 text, cleaned for display.
+     */
+    case cleanText
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MediaJob: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaJob: FfiConverterRustBuffer {
+    typealias SwiftType = MediaJob
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaJob {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .selfTest
+        
+        case 2: return .decodeJpeg
+        
+        case 3: return .cleanText
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MediaJob, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .selfTest:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .decodeJpeg:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .cleanText:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaJob_lift(_ buf: RustBuffer) throws -> MediaJob {
+    return try FfiConverterTypeMediaJob.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaJob_lower(_ value: MediaJob) -> RustBuffer {
+    return FfiConverterTypeMediaJob.lower(value)
+}
+
+
+
+/**
+ * A job's checked output.
+ */
+
+public enum MediaOutput: Equatable, Hashable {
+    
+    /**
+     * RGBA8 pixels, row by row, `width × height × 4` bytes.
+     */
+    case image(
+        /**
+         * Pixels across.
+         */width: UInt32, 
+        /**
+         * Pixels down.
+         */height: UInt32, 
+        /**
+         * The pixels.
+         */pixels: Data
+    )
+    /**
+     * Bytes: the cleaned text (UTF-8), or the self-test's echo.
+     */
+    case bytes(
+        /**
+         * The bytes.
+         */bytes: Data
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MediaOutput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaOutput: FfiConverterRustBuffer {
+    typealias SwiftType = MediaOutput
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaOutput {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .image(width: try FfiConverterUInt32.read(from: &buf), height: try FfiConverterUInt32.read(from: &buf), pixels: try FfiConverterData.read(from: &buf)
+        )
+        
+        case 2: return .bytes(bytes: try FfiConverterData.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MediaOutput, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .image(width,height,pixels):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt32.write(width, into: &buf)
+            FfiConverterUInt32.write(height, into: &buf)
+            FfiConverterData.write(pixels, into: &buf)
+            
+        
+        case let .bytes(bytes):
+            writeInt(&buf, Int32(2))
+            FfiConverterData.write(bytes, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaOutput_lift(_ buf: RustBuffer) throws -> MediaOutput {
+    return try FfiConverterTypeMediaOutput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaOutput_lower(_ value: MediaOutput) -> RustBuffer {
+    return FfiConverterTypeMediaOutput.lower(value)
+}
+
+
+
+/**
  * An HTTP method.
  */
 
@@ -6374,6 +6768,80 @@ public func coreApiVersion() -> UInt32  {
     )
 })
 }
+/**
+ * Checks a worker's `answer` to `job` on `input`: well formed, from an
+ * isolated process, and fitting the job and `limits`.
+ */
+public func mediaAcceptIsolated(job: MediaJob, input: Data, answer: Data, limits: MediaLimits)throws  -> MediaOutput  {
+    return try  FfiConverterTypeMediaOutput_lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_accept_isolated(
+        FfiConverterTypeMediaJob_lower(job),
+        FfiConverterData.lower(input),
+        FfiConverterData.lower(answer),
+        FfiConverterTypeMediaLimits_lower(limits),uniffiCallStatus
+    )
+})
+}
+/**
+ * The most bytes to read back from a worker. An answer this long or longer
+ * is refused.
+ */
+public func mediaAnswerCap(limits: MediaLimits) -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_answer_cap(
+        FfiConverterTypeMediaLimits_lower(limits),uniffiCallStatus
+    )
+})
+}
+/**
+ * The default caps: 8192 × 8192 pixels, 256 MiB of output, 15 seconds.
+ */
+public func mediaDefaultLimits() -> MediaLimits  {
+    return try!  FfiConverterTypeMediaLimits_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_default_limits(uniffiCallStatus
+    )
+})
+}
+/**
+ * The encoded request for `job` on `input`.
+ */
+public func mediaRequest(job: MediaJob, input: Data, limits: MediaLimits)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_request(
+        FfiConverterTypeMediaJob_lower(job),
+        FfiConverterData.lower(input),
+        FfiConverterTypeMediaLimits_lower(limits),uniffiCallStatus
+    )
+})
+}
+/**
+ * The most bytes a worker reads; the service stops reading there.
+ */
+public func mediaRequestCap() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_request_cap(uniffiCallStatus
+    )
+})
+}
+/**
+ * Runs in the worker: answers one encoded request. `isolated` is whether
+ * this process is an isolated one (Android's `Process.isIsolated()`); the
+ * app refuses answers from any other.
+ */
+public func mediaWorkerRespond(request: Data, isolated: Bool) -> Data  {
+    return try!  FfiConverterData.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_worker_respond(
+        FfiConverterData.lower(request),
+        FfiConverterBool.lower(isolated),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -6391,6 +6859,24 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_hqchat_ffi_checksum_func_core_api_version() != 53909) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_media_accept_isolated() != 16294) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_media_answer_cap() != 42897) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_media_default_limits() != 48587) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_media_request() != 30092) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_media_request_cap() != 50519) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_media_worker_respond() != 15849) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_accept() != 6408) {
