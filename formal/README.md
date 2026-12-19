@@ -32,7 +32,8 @@ product does not claim it; stated in the docs) · — not applicable.
 |---|---|---|---|---|---|---|
 | Sign-in proof (P4) | ✅ | ✅ | ✅ | ✅ | — (HQC only) | `proverif/first_contact.pv` Q7 |
 | Init and prekeys (P1) | ✅ | ✅ | ✅ verified key · ⬜ TOFU (attack found, documented) | ✅ forward secrecy | — (HQC only) | `proverif/first_contact.pv` Q1–Q4 |
-| Handshake v2 (P2) | ✅ | ✅ | ✅ | ✅ | — | `proverif/first_contact.pv` Q5–Q6, `handshake_v1.pv` |
+| Committed prekeys (v3): the bundle served for a pinned id | ✅ | ✅ | ✅ only a key the id's owner made (Q10) · ✅ forward secrecy once the period's key is deleted, any bundle (Q8; v2 fails it: `first_contact_v2_control.pv`) | ⬜ a leaked device state opens a later init with no one-time key (Q9, the documented cost) | — (HQC only) | `proverif/first_contact.pv` Q8–Q10, `cryptoverif/init_fs_committed.cv` |
+| Handshake v3 (P2) | ✅ | ✅ | ✅ | ✅ | — | `proverif/first_contact.pv` Q5–Q6, `handshake_v1.pv` |
 | Ratchet, 3 steps (P3) | ✅ | ✅ | ✅ | ✅ FS, PCS, KCI bounds | — | `proverif/ratchet.pv` |
 | Ratchet, **any number** of steps; turn rule, crossing steps, skipped keys, commit-after-authentication, chain-id memory | 🔶 | 🔶 | 🔶 | 🔶 | — | Tamarin, brief F1 |
 | First-contact **state**: glare (lower id keeps), replay without a one-time prekey, one-time consumption, challenge bounds, proven-transcript memory | 🔶 | 🔶 | 🔶 | 🔶 | — | Tamarin, brief F2 |

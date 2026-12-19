@@ -1,0 +1,2 @@
+RESULT not (event(RespAccept(b,a,m)) && event(HonestAgent(a))) is false.
+RESULT not (event(SentFirst(a,b,o,m)) && attacker_p1(m)) is false.

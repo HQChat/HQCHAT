@@ -1,0 +1,98 @@
+(* G1d: forward secrecy of the first message over protocol v3's committed
+   prekeys, with the bundle chosen by the adversary.
+
+   Sources: as init_fs_mt.cv, and
+     core/hqchat-protocol/src/prekey_schedule.rs  leaf, node, verify
+     core/hqchat-engine/src/convo.rs              on_claim (the path is checked
+                                                  against the pinned root)
+   The symbolic twin: formal/proverif/first_contact.pv Q8, and its control
+   first_contact_v2_control.pv, where the same claim fails on the v2 bundle.
+
+   init_fs_mt.cv proves forward secrecy on the HYPOTHESIS that the initiator
+   used a genuine medium-term prekey; in v2 nothing ensured it. Here the
+   hypothesis is gone: the adversary hands the initiator any key and any path,
+   and the initiator goes on only if the path leads to the root the
+   responder's id commits to. Two periods are enough, as in the symbolic
+   model: root = node(leaf(0, pk0), leaf(1, pk1)). Period 0 has ended and its
+   secret was deleted, so it is never output; the period-1 secret is the
+   adversary's from the start, as a leaked device state would give it. The
+   claim is about inits on period 0: an init on period 1 is the adversary's
+   to read (first_contact.pv Q9), and its runs are left out.
+
+   The responder's identity key and every one-time prekey belong to the
+   adversary from the start, as in init_fs_mt.cv.
+
+   SHA-256 is collision resistant (Phash), once for the leaves and once for
+   the nodes, each under its own key: a path to the root names the key that
+   was committed, or two inputs collide. That is the whole step from
+   init_fs_mt.cv to here.
+
+   Expected: expected/init_fs_committed.txt. *)
+
+param NI, NR.
+
+channel c_start, c_pub, cI1, cI2, cR1, cR2.
+
+type leafh [fixed].           (* a leaf or node hash, prekey_schedule.rs *)
+
+(* leaf = H(L_leaf ‖ index ‖ pk); the index is one of two periods. *)
+expand CollisionResistant_hash_2(hashkey, bool, pkey, leafh, Hleaf, Hleaf_oracle, Phash).
+(* node = H(L_node ‖ left ‖ right) *)
+expand CollisionResistant_hash_2(hashkey, leafh, leafh, leafh, Hnode, Hnode_oracle, Phash).
+
+(* G1d. The adversary cannot tell which message was sealed on period 0,
+   although it chose the bundle and holds the responder's identity secret,
+   every one-time secret and the period-1 secret. *)
+query secret b public_vars root0S, ck1S [cv_bit].
+
+(* G1d-2, G1d-3. The sender's state after the first message, as in
+   init_fs_mt.cv. *)
+query secret root0S public_vars ck1S.
+query secret ck1S public_vars root0S.
+
+(* The initiator: the bundle (key and path) comes from the adversary. *)
+let Initiator(hk1: hashkey, hk2: hashkey, root: leafh, b0: bool) =
+  ! iI <= NI
+  in(cI1, (pk_mt: pkey, sibling: leafh, idA: id, idB: id, pkA: pkey, rk: pkey, ct_id: kemct, ss_id: sec,
+           ot: onetime, ss_ot: sec, m0: bitstring, m1: bitstring));
+  if Hnode(hk2, Hleaf(hk1, false, pk_mt), sibling) = root then         (* prekey_schedule.rs verify *)
+  if Z(m0) = Z(m1) then
+  let kempair(ss_mt, ct_mt) = encap(pk_mt) in                          (* ratchet.rs start_as_initiator *)
+  let ikm_root = (let ot_some(c: kemct, i: otid) = ot in ikm3m(ss_id, ss_ot, L_init_root)
+                  else ikm2m(ss_id, L_init_root)) in
+  let ikm_chain = (let ot_some(c2: kemct, i2: otid) = ot in ikm3m(ss_id, ss_ot, L_init_chain)
+                   else ikm2m(ss_id, L_init_chain)) in
+  let root0S: sec = kdf(ss_mt, ikm_root) in
+  let ck0 = kdf(ss_mt, ikm_chain) in
+  let mk = kdf(ck0, lbl(L_msg)) in
+  let ck1S: sec = kdf(ck0, lbl(L_ck)) in
+  let hdr = init_hdr(idA, idB, rk, pkA, ct_id, ct_mt, ot) in
+  let m = if_fun(b0, m1, m0) in
+  out(cI2, (hdr, enc(m, hdr, mk))).
+
+(* The responder on period 0: a decapsulation oracle on its secret. *)
+let Responder(sk_mt: skey) =
+  ! iR <= NR
+  in(cR1, (hdr: bitstring, payload: bitstring, ss_id: sec, ss_ot: sec));
+  let init_hdr(idA: id, idB: id, rk: pkey, pkA: pkey, ct_id: kemct, ct_mt: kemct, ot: onetime) = hdr in
+  let kem_injbot(ss_mt) = decap(ct_mt, sk_mt) in                       (* ratchet.rs start_as_responder *)
+  let ikm_chain = (let ot_some(c: kemct, i: otid) = ot in ikm3m(ss_id, ss_ot, L_init_chain)
+                   else ikm2m(ss_id, L_init_chain)) in
+  let ck0 = kdf(ss_mt, ikm_chain) in
+  let mk = kdf(ck0, lbl(L_msg)) in
+  let injbot(m) = dec(payload, hdr, mk) in out(cR2, true) else out(cR2, false).
+
+process
+  in(c_start, ());
+  new b: bool;
+  new hk1: hashkey;
+  new hk2: hashkey;
+  new s0: keyseed;
+  new s1: keyseed;
+  let pk0 = pkgen(s0) in
+  let sk0 = skgen(s0) in
+  let pk1 = pkgen(s1) in
+  let sk1 = skgen(s1) in
+  let root = Hnode(hk2, Hleaf(hk1, false, pk0), Hleaf(hk1, true, pk1)) in
+  out(c_pub, (pk0, pk1, sk1, root));
+  (Initiator(hk1, hk2, root, b) | Responder(sk0) | Hleaf_oracle(hk1) | Hnode_oracle(hk2))
