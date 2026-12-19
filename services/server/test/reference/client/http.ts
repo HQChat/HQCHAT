@@ -24,6 +24,8 @@ export async function requestJson<T = Record<string, unknown>>(
     headers,
     ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
     signal: AbortSignal.timeout(15_000),
+  }).catch((e: Error & { cause?: { code?: string; message?: string } }) => {
+    throw new Error(`${method} ${new URL(url).pathname}: ${e.cause?.code ?? e.cause?.message ?? e.message}`);
   });
   const text = await res.text();
   let body: unknown = null;
