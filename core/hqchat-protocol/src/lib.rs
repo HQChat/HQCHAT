@@ -14,6 +14,7 @@ pub mod handshake;
 pub mod identity;
 pub mod kdf;
 pub mod kem;
+pub mod media;
 pub mod mqtt;
 pub mod mqtt_proof;
 pub mod noise;
