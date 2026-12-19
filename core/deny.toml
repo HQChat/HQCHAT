@@ -34,6 +34,10 @@ allow = [
     "Unlicense",
 ]
 confidence-threshold = 0.9
+# jpeg-encoder ports libjpeg's code: its IJG licence is permissive and asks
+# for "this software is based in part on the work of the Independent JPEG
+# Group" in the documentation of what ships it (the apps' licence notices).
+exceptions = [{ allow = ["IJG"], crate = "jpeg-encoder" }]
 
 [bans]
 # Two versions of one crate is a cost, not a risk: reported, not refused.

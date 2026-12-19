@@ -769,9 +769,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_default_limits(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_image_input(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_request(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_request_cap(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_send_limits(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_worker_respond(
     ): Int
@@ -1013,10 +1017,14 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_hqchat_ffi_fn_func_media_default_limits(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_image_input(`width`: Int,`height`: Int,`rgba`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_request(`job`: RustBuffer.ByValue,`input`: RustBuffer.ByValue,`limits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_request_cap(uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_hqchat_ffi_fn_func_media_send_limits(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_worker_respond(`request`: RustBuffer.ByValue,`isolated`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_hqchat_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1150,10 +1158,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_default_limits() and 0xFFFF) != 48587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_image_input() and 0xFFFF) != 10783) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_request() and 0xFFFF) != 30092) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_request_cap() and 0xFFFF) != 50519) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_send_limits() and 0xFFFF) != 6983) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_worker_respond() and 0xFFFF) != 15849) {
@@ -4867,6 +4881,62 @@ public object FfiConverterTypeMediaLimits: FfiConverterRustBuffer<MediaLimits> {
 
 
 /**
+ * What the app sends at most: the longest side of an image or PDF page in
+ * pixels, the pages of a PDF, and the bytes of a text file.
+ */
+data class MediaSendLimits (
+    /**
+     * Longest side of a sent image or page, in pixels.
+     */
+    var `longestSide`: kotlin.UInt
+    , 
+    /**
+     * Most pages of a PDF.
+     */
+    var `maxPdfPages`: kotlin.UInt
+    , 
+    /**
+     * Most bytes of a text file, once cleaned.
+     */
+    var `maxTextBytes`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaSendLimits: FfiConverterRustBuffer<MediaSendLimits> {
+    override fun read(buf: ByteBuffer): MediaSendLimits {
+        return MediaSendLimits(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaSendLimits) = (
+            FfiConverterUInt.allocationSize(value.`longestSide`) +
+            FfiConverterUInt.allocationSize(value.`maxPdfPages`) +
+            FfiConverterUInt.allocationSize(value.`maxTextBytes`)
+    )
+
+    override fun write(value: MediaSendLimits, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`longestSide`, buf)
+            FfiConverterUInt.write(value.`maxPdfPages`, buf)
+            FfiConverterUInt.write(value.`maxTextBytes`, buf)
+    }
+}
+
+
+
+/**
  * A message as the UI shows it.
  */
 data class Message (
@@ -6679,9 +6749,14 @@ enum class MediaJob {
      */
     DECODE_JPEG,
     /**
-     * UTF-8 text, cleaned for display.
+     * UTF-8 text, cleaned for display, and for sending.
      */
-    CLEAN_TEXT;
+    CLEAN_TEXT,
+    /**
+     * The app's own image or PDF page, from [`media_image_input`], to the
+     * JPEG it sends.
+     */
+    ENCODE_JPEG;
 
     
 
@@ -8015,6 +8090,26 @@ public object FfiConverterSequenceTypeEffect: FfiConverterRustBuffer<List<Effect
     
 
         /**
+         * An [`MediaJob::EncodeJpeg`] input: RGBA8 pixels, row by row, as the
+         * platform decoded the user's photo (rotation applied) or rendered a PDF
+         * page. Fails when `rgba` is not `width × height × 4` bytes or the input
+         * would be over the largest a worker takes.
+         */
+    @Throws(MediaException::class) fun `mediaImageInput`(`width`: kotlin.UInt, `height`: kotlin.UInt, `rgba`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_image_input(
+    
+        
+        FfiConverterUInt.lower(`width`),
+        FfiConverterUInt.lower(`height`),
+        FfiConverterByteArray.lower(`rgba`),_status)
+}
+    )
+    }
+    
+
+        /**
          * The encoded request for `job` on `input`.
          */
     @Throws(MediaException::class) fun `mediaRequest`(`job`: MediaJob, `input`: kotlin.ByteArray, `limits`: MediaLimits): kotlin.ByteArray {
@@ -8037,6 +8132,19 @@ public object FfiConverterSequenceTypeEffect: FfiConverterRustBuffer<List<Effect
             return FfiConverterULong.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_hqchat_ffi_fn_func_media_request_cap(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * What the app sends at most.
+         */ fun `mediaSendLimits`(): MediaSendLimits {
+            return FfiConverterTypeMediaSendLimits.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_send_limits(
     
         _status)
 }

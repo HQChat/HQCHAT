@@ -18,6 +18,9 @@ thiserror = "2"
 # declares forbid(unsafe_code).
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 zune-core = { version = "0.5", default-features = false, features = ["std"] }
+# The JPEG encoder for what the app sends, likewise without SIMD, which
+# makes it forbid(unsafe_code).
+jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
 
 # Resource limits the worker sets on itself, through the rlimit crate's safe API.
 [target.'cfg(unix)'.dependencies]

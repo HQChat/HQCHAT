@@ -6,7 +6,7 @@
 
 use hqchat_media_sandbox::frame::{self, Confinement};
 use hqchat_media_sandbox::validate::Limits;
-use hqchat_media_sandbox::{Job, JobError, Output, SandboxError, host, worker};
+use hqchat_media_sandbox::{Job, JobError, Output, SandboxError, encode, host, text, worker};
 
 /// A job for the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -15,8 +15,11 @@ pub enum MediaJob {
     SelfTest,
     /// JPEG to RGBA8 pixels.
     DecodeJpeg,
-    /// UTF-8 text, cleaned for display.
+    /// UTF-8 text, cleaned for display, and for sending.
     CleanText,
+    /// The app's own image or PDF page, from [`media_image_input`], to the
+    /// JPEG it sends.
+    EncodeJpeg,
 }
 
 impl From<MediaJob> for Job {
@@ -25,6 +28,7 @@ impl From<MediaJob> for Job {
             MediaJob::SelfTest => Job::SelfTest,
             MediaJob::DecodeJpeg => Job::DecodeJpeg,
             MediaJob::CleanText => Job::CleanText,
+            MediaJob::EncodeJpeg => Job::EncodeJpeg,
         }
     }
 }
@@ -140,6 +144,41 @@ pub fn media_default_limits() -> MediaLimits {
     }
 }
 
+/// An [`MediaJob::EncodeJpeg`] input: RGBA8 pixels, row by row, as the
+/// platform decoded the user's photo (rotation applied) or rendered a PDF
+/// page. Fails when `rgba` is not `width × height × 4` bytes or the input
+/// would be over the largest a worker takes.
+#[uniffi::export]
+pub fn media_image_input(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>, MediaError> {
+    let input = encode::input(width, height, &rgba).ok_or(MediaError::Corrupt)?;
+    if u32::try_from(input.len()).map_or(true, |n| n > frame::MAX_INPUT_BYTES) {
+        return Err(MediaError::InputTooLarge);
+    }
+    Ok(input)
+}
+
+/// What the app sends at most: the longest side of an image or PDF page in
+/// pixels, the pages of a PDF, and the bytes of a text file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MediaSendLimits {
+    /// Longest side of a sent image or page, in pixels.
+    pub longest_side: u32,
+    /// Most pages of a PDF.
+    pub max_pdf_pages: u32,
+    /// Most bytes of a text file, once cleaned.
+    pub max_text_bytes: u32,
+}
+
+/// What the app sends at most.
+#[uniffi::export]
+pub fn media_send_limits() -> MediaSendLimits {
+    MediaSendLimits {
+        longest_side: encode::LONGEST_SIDE,
+        max_pdf_pages: encode::MAX_PDF_PAGES,
+        max_text_bytes: u32::try_from(text::MAX_TEXT_BYTES).unwrap_or(u32::MAX),
+    }
+}
+
 /// The encoded request for `job` on `input`.
 #[uniffi::export]
 pub fn media_request(
@@ -236,6 +275,28 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn an_image_is_encoded_for_sending_and_decodes_on_receipt() {
+        let (w, h) = (4000u32, 3000u32);
+        let rgba = vec![200u8; 4000 * 3000 * 4];
+        let input = media_image_input(w, h, rgba).unwrap();
+        let jpeg = match run(MediaJob::EncodeJpeg, &input, true) {
+            Ok(MediaOutput::Bytes { bytes }) => bytes,
+            other => panic!("{other:?}"),
+        };
+        match run(MediaJob::DecodeJpeg, &jpeg, true) {
+            Ok(MediaOutput::Image { width, height, .. }) => {
+                assert_eq!((width, height), (2048, 1536))
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            media_image_input(2, 2, vec![0; 15]),
+            Err(MediaError::Corrupt)
+        );
+        assert_eq!(media_send_limits().longest_side, 2048);
     }
 
     #[test]

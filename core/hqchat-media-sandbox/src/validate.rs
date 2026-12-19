@@ -5,7 +5,7 @@
 use thiserror::Error;
 
 use crate::frame::{Job, Output};
-use crate::text;
+use crate::{encode, text};
 
 /// The caps one job runs under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +64,10 @@ pub enum ValidationError {
     /// Text that is not UTF-8 or still holds what cleaning removes.
     #[error("the text is not clean")]
     UncleanText,
+    /// An encoded image that is not exactly what the encoder writes: it may
+    /// carry metadata, or is not the size the app sends.
+    #[error("the encoded image is not a plain JPEG")]
+    NotAPlainJpeg(encode::EncodedError),
 }
 
 /// Checks `output` of `job`, run on `input`, against `limits`.
@@ -92,12 +96,18 @@ pub fn check(
         ) => check_image(*width, *height, pixels, limits),
         (Job::CleanText, Output::Bytes(bytes)) => {
             within(bytes.len(), limits)?;
-            if bytes.len() > input.len() || !text::is_clean(bytes) {
+            if bytes.len() > text::max_cleaned_len(input.len()) || !text::is_clean(bytes) {
                 return Err(ValidationError::UncleanText);
             }
             Ok(())
         }
-        (Job::SelfTest | Job::CleanText, Output::Image { .. })
+        (Job::EncodeJpeg, Output::Bytes(bytes)) => {
+            within(bytes.len(), limits)?;
+            let (width, height) = encode::sent_size(input, limits.max_width, limits.max_height)
+                .ok_or(ValidationError::WrongKind)?;
+            encode::check_encoded(bytes, width, height).map_err(ValidationError::NotAPlainJpeg)
+        }
+        (Job::SelfTest | Job::CleanText | Job::EncodeJpeg, Output::Image { .. })
         | (Job::DecodeJpeg, Output::Bytes(_)) => Err(ValidationError::WrongKind),
     }
 }
@@ -220,7 +230,7 @@ mod tests {
             Err(ValidationError::UncleanText)
         );
         assert_eq!(
-            check(Job::CleanText, b"a", &Output::Bytes(b"ab".to_vec()), &l),
+            check(Job::CleanText, b"", &Output::Bytes(b"ab".to_vec()), &l),
             Err(ValidationError::UncleanText)
         );
         assert_eq!(

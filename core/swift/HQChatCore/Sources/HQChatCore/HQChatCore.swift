@@ -3742,6 +3742,86 @@ public func FfiConverterTypeMediaLimits_lower(_ value: MediaLimits) -> RustBuffe
 
 
 /**
+ * What the app sends at most: the longest side of an image or PDF page in
+ * pixels, the pages of a PDF, and the bytes of a text file.
+ */
+public struct MediaSendLimits: Equatable, Hashable {
+    /**
+     * Longest side of a sent image or page, in pixels.
+     */
+    public var longestSide: UInt32
+    /**
+     * Most pages of a PDF.
+     */
+    public var maxPdfPages: UInt32
+    /**
+     * Most bytes of a text file, once cleaned.
+     */
+    public var maxTextBytes: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Longest side of a sent image or page, in pixels.
+         */longestSide: UInt32, 
+        /**
+         * Most pages of a PDF.
+         */maxPdfPages: UInt32, 
+        /**
+         * Most bytes of a text file, once cleaned.
+         */maxTextBytes: UInt32) {
+        self.longestSide = longestSide
+        self.maxPdfPages = maxPdfPages
+        self.maxTextBytes = maxTextBytes
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MediaSendLimits: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaSendLimits: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaSendLimits {
+        return
+            try MediaSendLimits(
+                longestSide: FfiConverterUInt32.read(from: &buf), 
+                maxPdfPages: FfiConverterUInt32.read(from: &buf), 
+                maxTextBytes: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MediaSendLimits, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.longestSide, into: &buf)
+        FfiConverterUInt32.write(value.maxPdfPages, into: &buf)
+        FfiConverterUInt32.write(value.maxTextBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaSendLimits_lift(_ buf: RustBuffer) throws -> MediaSendLimits {
+    return try FfiConverterTypeMediaSendLimits.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaSendLimits_lower(_ value: MediaSendLimits) -> RustBuffer {
+    return FfiConverterTypeMediaSendLimits.lower(value)
+}
+
+
+/**
  * A message as the UI shows it.
  */
 public struct Message: Equatable, Hashable {
@@ -5492,9 +5572,14 @@ public enum MediaJob: Equatable, Hashable {
      */
     case decodeJpeg
     /**
-     * UTF-8 text, cleaned for display.
+     * UTF-8 text, cleaned for display, and for sending.
      */
     case cleanText
+    /**
+     * The app's own image or PDF page, from [`media_image_input`], to the
+     * JPEG it sends.
+     */
+    case encodeJpeg
 
 
 
@@ -5522,6 +5607,8 @@ public struct FfiConverterTypeMediaJob: FfiConverterRustBuffer {
         
         case 3: return .cleanText
         
+        case 4: return .encodeJpeg
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -5540,6 +5627,10 @@ public struct FfiConverterTypeMediaJob: FfiConverterRustBuffer {
         
         case .cleanText:
             writeInt(&buf, Int32(3))
+        
+        
+        case .encodeJpeg:
+            writeInt(&buf, Int32(4))
         
         }
     }
@@ -6806,6 +6897,22 @@ public func mediaDefaultLimits() -> MediaLimits  {
 })
 }
 /**
+ * An [`MediaJob::EncodeJpeg`] input: RGBA8 pixels, row by row, as the
+ * platform decoded the user's photo (rotation applied) or rendered a PDF
+ * page. Fails when `rgba` is not `width × height × 4` bytes or the input
+ * would be over the largest a worker takes.
+ */
+public func mediaImageInput(width: UInt32, height: UInt32, rgba: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_image_input(
+        FfiConverterUInt32.lower(width),
+        FfiConverterUInt32.lower(height),
+        FfiConverterData.lower(rgba),uniffiCallStatus
+    )
+})
+}
+/**
  * The encoded request for `job` on `input`.
  */
 public func mediaRequest(job: MediaJob, input: Data, limits: MediaLimits)throws  -> Data  {
@@ -6825,6 +6932,16 @@ public func mediaRequestCap() -> UInt64  {
     return try!  FfiConverterUInt64.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_func_media_request_cap(uniffiCallStatus
+    )
+})
+}
+/**
+ * What the app sends at most.
+ */
+public func mediaSendLimits() -> MediaSendLimits  {
+    return try!  FfiConverterTypeMediaSendLimits_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_send_limits(uniffiCallStatus
     )
 })
 }
@@ -6870,10 +6987,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_func_media_default_limits() != 48587) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_func_media_image_input() != 10783) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_func_media_request() != 30092) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_func_media_request_cap() != 50519) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_media_send_limits() != 6983) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_func_media_worker_respond() != 15849) {
