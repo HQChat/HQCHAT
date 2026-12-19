@@ -168,10 +168,6 @@ run "production" {
     error_message = "The edge sends HSTS and nosniff."
   }
   assert {
-    condition     = length(cloudflare_r2_bucket.media) == 0 && !contains(keys(output.bundle.app), "media_r2_access_key_id")
-    error_message = "No media bucket, token or bundle entry until the environment has a media block."
-  }
-  assert {
     condition     = alltrue([for k, _ in cloudflare_workers_route.site : !strcontains(k, "*")])
     error_message = "Worker routes are exact paths; a glob would route the API to the site."
   }
@@ -216,6 +212,10 @@ run "rescue_leaves_the_zone_alone" {
     condition     = keys(cloudflare_dns_record.origin) == ["rescue.hqchat.app"]
     error_message = "The rescue origin publishes its own hostname only."
   }
+  assert {
+    condition     = length(cloudflare_r2_bucket.media) == 0 && !contains(keys(output.bundle.app), "media_r2_access_key_id")
+    error_message = "No media bucket, token or bundle entry without a media block."
+  }
 }
 
 run "no_sim_without_its_size" {
@@ -258,17 +258,16 @@ run "admin_ssh_sources_from_the_secret" {
   }
 }
 
-# The media resources, on a copy of production that names a media block
-# (tests/media.json, reached through the environment's relative path).
+# Production's media block (infra/terraform/media.tf).
 run "media_bucket" {
   command = apply
 
   variables {
-    environment = "../terraform/tests/media"
+    environment = "production"
   }
 
   assert {
-    condition     = cloudflare_r2_bucket.media[0].name == "hqchat-media-test" && cloudflare_r2_bucket.media[0].jurisdiction == "default"
+    condition     = cloudflare_r2_bucket.media[0].name == "hqchat-media" && cloudflare_r2_bucket.media[0].jurisdiction == "default"
     error_message = "The media bucket is created with no jurisdiction."
   }
   assert {
@@ -284,7 +283,7 @@ run "media_bucket" {
     error_message = "The bucket has no r2.dev address."
   }
   assert {
-    condition     = cloudflare_r2_custom_domain.media[0].domain == "m.media.example" && cloudflare_r2_custom_domain.media[0].min_tls == "1.3"
+    condition     = cloudflare_r2_custom_domain.media[0].domain == "privatemedia.hqchat.app" && cloudflare_r2_custom_domain.media[0].min_tls == "1.3"
     error_message = "Blobs are served from the media domain only, over TLS 1.3."
   }
   assert {
@@ -294,7 +293,7 @@ run "media_bucket" {
   assert {
     condition = (
       length(cloudflare_account_token.media[0].policies) == 1 &&
-      jsondecode(cloudflare_account_token.media[0].policies[0].resources) == { "com.cloudflare.edge.r2.bucket.3af5c2d5a6075c173c3df5d9f59a2e48_default_hqchat-media-test" = "*" }
+      jsondecode(cloudflare_account_token.media[0].policies[0].resources) == { "com.cloudflare.edge.r2.bucket.3af5c2d5a6075c173c3df5d9f59a2e48_default_hqchat-media" = "*" }
     )
     error_message = "The server's token reaches the media bucket and nothing else."
   }

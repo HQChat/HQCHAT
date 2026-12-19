@@ -2,11 +2,12 @@
 # only through URLs the server signs. Nothing here exists until the
 # environment names a media block:
 #
-#   "media": { "bucket": "hqchat-media", "domain": "m.example.net", "zone": "example.net" }
+#   "media": { "bucket": "hqchat-media", "domain": "privatemedia.hqchat.app", "zone": "hqchat.app" }
 #
-# The zone is a separate registrable domain on the same account: blobs are
-# served from an origin that shares no cookies or storage with the site or
-# the API. Blobs are ciphertext under secrets the server never sees; the
+# The domain is its own origin, and nothing on the zone sets cookies or uses
+# web storage (the API authenticates with bearer tokens), so it shares none
+# with the site or the API. A cookie scoped to the whole zone would reach
+# it: never set one. Blobs are ciphertext under secrets the server never sees; the
 # bucket has no jurisdiction, no replication and no backups, and a blob is
 # gone 14 days after upload whether or not its receiver deleted it.
 
