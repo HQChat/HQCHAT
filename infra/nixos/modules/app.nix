@@ -56,6 +56,22 @@ let
   # ANTHROPIC_API_KEY secret is set.
   botAi = env.botAi or null;
 
+  # Media blobs (infra/terraform/media.tf): null, or { bucket, domain, zone }.
+  # Without it the server answers its media routes with 404. With it, the
+  # bucket's S3 key pair arrives in the bundle from Terraform.
+  media = env.media or null;
+  mediaCreds = lib.optionals (media != null) [
+    "media_r2_access_key_id"
+    "media_r2_secret_access_key"
+  ];
+  mediaEnv = lib.optionalAttrs (media != null) {
+    MEDIA_R2_ENDPOINT = "https://${env.cloudflare.accountId}.r2.cloudflarestorage.com";
+    MEDIA_R2_BUCKET = media.bucket;
+    MEDIA_R2_ACCESS_KEY_ID_FILE = "%d/media_r2_access_key_id";
+    MEDIA_R2_SECRET_ACCESS_KEY_FILE = "%d/media_r2_secret_access_key";
+    MEDIA_PUBLIC_BASE = "https://${media.domain}";
+  };
+
   bundleEntries = [
     "database_url"
     "database_url_direct"
@@ -109,6 +125,7 @@ let
   serverEnv =
     database
     // donationEnv
+    // mediaEnv
     // {
       PORT = "8090";
       LISTEN_HOST = "127.0.0.1,${wg.app}";
@@ -144,7 +161,7 @@ let
     ASC_SALES_START = sales.start;
     ASC_SALES_KEY_P8_FILE = "%d/asc_sales_key_p8";
   };
-  opsCreds = serverCreds ++ lib.optional (sales != null) "asc_sales_key_p8";
+  opsCreds = serverCreds ++ mediaCreds ++ lib.optional (sales != null) "asc_sales_key_p8";
 
   # Operator tools (scripts/reports.ts, scripts/check-push.ts, scripts/usage.ts)
   # run as a transient unit with the server's environment, credentials and sandbox:
@@ -199,7 +216,9 @@ in
 lib.mkIf (cfg.role == "app") {
   environment.systemPackages = [ ops ];
 
-  systemd.tmpfiles.rules = map (n: "f ${secrets}/${n} 0600 root root -") bundleEntries;
+  systemd.tmpfiles.rules = map (n: "f ${secrets}/${n} 0600 root root -") (
+    bundleEntries ++ mediaCreds
+  );
 
   hqcat.secretConsumers = [
     "hqcat-origin-cert.service"
@@ -250,7 +269,7 @@ lib.mkIf (cfg.role == "app") {
     mem = "1G";
     warn = 780;
     crit = 930;
-    creds = serverCreds;
+    creds = serverCreds ++ mediaCreds;
     afterUnits = [ "hqcat-db-migrate.service" ];
     env = serverEnv;
   };

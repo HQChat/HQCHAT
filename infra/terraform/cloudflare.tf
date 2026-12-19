@@ -1,8 +1,16 @@
 # DNS, the zone's TLS settings, the site Worker and the origin certificate.
 # The origin is proxied; the hqn/1 gateway is DNS-only on its own reserved IP.
+#
+# Provider v5. The v4 resources reach their v5 form without being recreated:
+# the DNS records by the moved blocks below, the rest by the provider's own
+# state upgraders (v5.19+). The zone settings' v4 resource has no v5 schema:
+# infra/scripts/terraform.sh drops its state entry, and each setting is then
+# "created", which for a zone setting is a PATCH to the value it already has.
 
 data "cloudflare_zone" "this" {
-  name = local.env.cloudflare.zone
+  filter = {
+    name = local.env.cloudflare.zone
+  }
 }
 
 locals {
@@ -11,14 +19,15 @@ locals {
   # call) reaches the same origin but never the Worker.
   site_hosts   = concat([local.env.domain], local.env.siteDomains)
   origin_hosts = concat(local.site_hosts, compact([try(local.env.apiHost, "")]))
-  record       = { for h in local.origin_hosts : h => h == local.env.cloudflare.zone ? "@" : trimsuffix(h, ".${local.env.cloudflare.zone}") }
   worker_paths = ["/", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate", "/robots.txt", "/sitemap.xml", "/announcement", "/announcement.json", "/announcement/edit", "/android"]
 }
 
-resource "cloudflare_record" "origin" {
-  for_each = local.record
+# Record names are written in full, as the v5 API returns them, so a plan
+# never shows a short name changing into its long form.
+resource "cloudflare_dns_record" "origin" {
+  for_each = toset(local.origin_hosts)
   zone_id  = local.zone_id
-  name     = each.value
+  name     = each.key
   type     = "A"
   # Marked sensitive so a plan or apply log never shows the origin's address.
   content = sensitive(digitalocean_droplet.host["app"].ipv4_address)
@@ -27,9 +36,9 @@ resource "cloudflare_record" "origin" {
   comment = "${local.name} origin"
 }
 
-resource "cloudflare_record" "hqn" {
+resource "cloudflare_dns_record" "hqn" {
   zone_id = local.zone_id
-  name    = trimsuffix(local.env.hqnHost, ".${local.env.cloudflare.zone}")
+  name    = local.env.hqnHost
   type    = "A"
   content = digitalocean_reserved_ip.hqn.ip_address
   proxied = false
@@ -37,10 +46,32 @@ resource "cloudflare_record" "hqn" {
   comment = "${local.name} hqn/1 gateway"
 }
 
-resource "cloudflare_zone_settings_override" "this" {
-  count   = local.env.cloudflare.zoneSettings ? 1 : 0
-  zone_id = local.zone_id
-  settings {
+moved {
+  from = cloudflare_record.origin
+  to   = cloudflare_dns_record.origin
+}
+
+moved {
+  from = cloudflare_record.hqn
+  to   = cloudflare_dns_record.hqn
+}
+
+moved {
+  from = cloudflare_record.caa
+  to   = cloudflare_dns_record.caa
+}
+
+# Zone-wide records, rules and settings belong to the environment that owns
+# the zone.
+locals {
+  zone_owner = local.env.cloudflare.zoneSettings
+  # The CAs Cloudflare's edge certificates come from; Cloudflare adds its own
+  # CAA entries for them too. The origin certificate is Cloudflare's private
+  # Origin CA and is not subject to CAA.
+  caa_issuers = try(local.env.cloudflare.caaIssuers, ["letsencrypt.org", "pki.goog", "ssl.com"])
+  # One cloudflare_zone_setting per setting (v5 has no single override
+  # resource). 0-RTT stays off: early data can be replayed.
+  zone_settings = local.zone_owner ? {
     ssl                      = "strict"
     always_use_https         = "on"
     automatic_https_rewrites = "on"
@@ -49,10 +80,25 @@ resource "cloudflare_zone_settings_override" "this" {
     websockets               = "on"
     brotli                   = "on"
     http3                    = "on"
-    zero_rtt                 = "off"
+    "0rtt"                   = "off"
     security_level           = "medium"
     browser_check            = "on"
-    security_header {
+  } : {}
+}
+
+resource "cloudflare_zone_setting" "this" {
+  for_each   = local.zone_settings
+  zone_id    = local.zone_id
+  setting_id = each.key
+  value      = each.value
+}
+
+resource "cloudflare_zone_setting" "security_header" {
+  count      = local.zone_owner ? 1 : 0
+  zone_id    = local.zone_id
+  setting_id = "security_header"
+  value = {
+    strict_transport_security = {
       enabled            = true
       max_age            = 31536000
       include_subdomains = true
@@ -62,32 +108,23 @@ resource "cloudflare_zone_settings_override" "this" {
   }
 }
 
-# Zone-wide records and rules belong to the environment that owns the zone
-# settings, like the settings themselves.
-locals {
-  zone_owner = local.env.cloudflare.zoneSettings
-  # The CAs Cloudflare's edge certificates come from; Cloudflare adds its own
-  # CAA entries for them too. The origin certificate is Cloudflare's private
-  # Origin CA and is not subject to CAA.
-  caa_issuers = try(local.env.cloudflare.caaIssuers, ["letsencrypt.org", "pki.goog", "ssl.com"])
-}
-
 # DNSSEC for the zone; the DS record at the registrar is set by hand.
 resource "cloudflare_zone_dnssec" "this" {
   count   = local.zone_owner ? 1 : 0
   zone_id = local.zone_id
+  status  = "active"
 }
 
 # Only these CAs may issue for the zone: the apps trust any public CA for the
 # API host, so a mis-issued certificate is otherwise accepted.
-resource "cloudflare_record" "caa" {
+resource "cloudflare_dns_record" "caa" {
   for_each = local.zone_owner ? toset(local.caa_issuers) : toset([])
   zone_id  = local.zone_id
-  name     = "@"
+  name     = local.env.cloudflare.zone
   type     = "CAA"
   ttl      = 3600
   comment  = "${local.name} CAA"
-  data {
+  data = {
     flags = 0
     tag   = "issue"
     value = each.value
@@ -105,18 +142,18 @@ resource "cloudflare_ruleset" "rate_limit" {
   kind    = "zone"
   phase   = "http_ratelimit"
 
-  rules {
+  rules = [{
     description = "sign-in and username lookup"
     expression  = "(starts_with(http.request.uri.path, \"/auth/\") or http.request.uri.path eq \"/users\")"
     action      = "block"
     enabled     = true
-    ratelimit {
+    ratelimit = {
       characteristics     = ["ip.src", "cf.colo.id"]
       period              = 10
       requests_per_period = 50
       mitigation_timeout  = 10
     }
-  }
+  }]
 }
 
 # The current announcement (/announcement, /announcement.json) and the editor's
@@ -131,40 +168,44 @@ resource "cloudflare_workers_kv_namespace" "announcements" {
 resource "cloudflare_workers_script" "site" {
   count              = local.env.cloudflare.site ? 1 : 0
   account_id         = local.env.cloudflare.accountId
-  name               = "hqchat-site"
+  script_name        = "hqchat-site"
   content            = file("${path.module}/../../apps/site/src/index.js")
-  module             = true
+  main_module        = "index.js"
   compatibility_date = "2025-01-01"
 
-  kv_namespace_binding {
-    name         = "ANNOUNCEMENTS"
-    namespace_id = cloudflare_workers_kv_namespace.announcements[0].id
-  }
-
-  # The front page's people-online line (GET /usage/online on the server). The
-  # API host never reaches the Worker, so the subrequest goes to the origin.
-  plain_text_binding {
-    name = "ONLINE_URL"
-    text = "https://${try(local.env.apiHost, local.env.domain)}/usage/online"
-  }
-
-  # Without the hash the editor answers 503; the page and feed still work.
-  dynamic "secret_text_binding" {
-    for_each = var.announce_password_hash == "" ? [] : [var.announce_password_hash]
-    content {
-      name = "ANNOUNCE_PASSWORD_HASH"
-      text = secret_text_binding.value
-    }
-  }
+  bindings = concat(
+    [
+      {
+        type         = "kv_namespace"
+        name         = "ANNOUNCEMENTS"
+        namespace_id = cloudflare_workers_kv_namespace.announcements[0].id
+      },
+      # The front page's people-online line (GET /usage/online on the server).
+      # The API host never reaches the Worker, so the subrequest goes to the origin.
+      {
+        type = "plain_text"
+        name = "ONLINE_URL"
+        text = "https://${try(local.env.apiHost, local.env.domain)}/usage/online"
+      },
+    ],
+    # Without the hash the editor answers 503; the page and feed still work.
+    var.announce_password_hash == "" ? [] : [
+      {
+        type = "secret_text"
+        name = "ANNOUNCE_PASSWORD_HASH"
+        text = var.announce_password_hash
+      },
+    ],
+  )
 }
 
 resource "cloudflare_workers_route" "site" {
   for_each = local.env.cloudflare.site ? {
     for pair in setproduct(local.site_hosts, local.worker_paths) : "${pair[0]}${pair[1]}" => pair
   } : {}
-  zone_id     = local.zone_id
-  pattern     = each.key
-  script_name = cloudflare_workers_script.site[0].name
+  zone_id = local.zone_id
+  pattern = each.key
+  script  = cloudflare_workers_script.site[0].script_name
 }
 
 resource "tls_private_key" "origin" {
@@ -177,12 +218,14 @@ resource "tls_cert_request" "origin" {
   subject {
     common_name = local.env.domain
   }
-  dns_names = keys(local.record)
+  # Sorted: another order is another CSR, and another CSR replaces (and so
+  # revokes) the certificate the origin serves.
+  dns_names = sort(local.origin_hosts)
 }
 
 resource "cloudflare_origin_ca_certificate" "origin" {
   csr                = tls_cert_request.origin.cert_request_pem
-  hostnames          = keys(local.record)
+  hostnames          = sort(local.origin_hosts)
   request_type       = "origin-ecc"
   requested_validity = 5475
 }

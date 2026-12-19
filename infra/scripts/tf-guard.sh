@@ -3,10 +3,11 @@
 # whose loss opens something or quietly breaks it:
 #
 #   state       droplets' disks, EMQX's volume, the database, the VPC, the
-#               published address
+#               published address, the media bucket
 #   exposure    the firewalls (a managed database without one accepts any
 #               address), the zone settings (their delete reverts TLS to the
-#               zone's earlier settings), the DNS records
+#               zone's earlier settings), the DNS records, the origin
+#               certificate (its delete revokes the one the origin serves)
 #   keys        host, WireGuard and origin keys, the database users'
 #               passwords: a new one reaches a running host only through a
 #               bundle, or not at all
@@ -21,9 +22,9 @@ plan="${1:?usage: tf-guard.sh <plan.json>}"
 protected='[
   "digitalocean_droplet", "digitalocean_volume", "digitalocean_database_cluster",
   "digitalocean_database_db", "digitalocean_reserved_ip", "digitalocean_vpc",
-  "digitalocean_firewall", "digitalocean_database_firewall", "cloudflare_zone_settings_override",
-  "cloudflare_record", "tls_private_key", "wireguard_asymmetric_key", "random_bytes",
-  "digitalocean_database_user"
+  "digitalocean_firewall", "digitalocean_database_firewall", "cloudflare_zone_setting",
+  "cloudflare_dns_record", "cloudflare_origin_ca_certificate", "cloudflare_r2_bucket",
+  "tls_private_key", "wireguard_asymmetric_key", "random_bytes", "digitalocean_database_user"
 ]'
 
 changes="$(jq -c '[.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"])

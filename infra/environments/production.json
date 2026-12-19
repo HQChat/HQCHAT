@@ -20,6 +20,11 @@
     "site": true,
     "zoneSettings": true
   },
+  "media": {
+    "bucket": "hqchat-media",
+    "domain": "privatemedia.hqchat.app",
+    "zone": "hqchat.app"
+  },
   "cache": {
     "url": "https://cache.hqchat.app",
     "bucket": "hqchat-nix-cache",

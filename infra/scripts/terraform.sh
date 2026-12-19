@@ -38,6 +38,15 @@ terraform init -input=false -reconfigure \
   -backend-config="skip_s3_checksum=true" \
   -backend-config="use_path_style=true"
 
+# Provider v5 has no schema for v4's cloudflare_zone_settings_override, so no
+# plan can read a state that still holds it. Its entry is dropped (nothing on
+# Cloudflare changes) and the next apply sets each one again, to the same
+# value, as a cloudflare_zone_setting (cloudflare.tf). A no-op once done.
+while read -r address; do
+  echo "dropping $address from the state (provider v5 migration)" >&2
+  terraform state rm -lock-timeout=5m "$address" >&2
+done < <(terraform state list | grep '^cloudflare_zone_settings_override\.' || true)
+
 plan() {
   terraform plan -input=false -lock-timeout=5m -out=tfplan
   terraform show -json tfplan >tfplan.json

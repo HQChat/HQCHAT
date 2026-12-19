@@ -13,7 +13,7 @@
 data "cloudflare_ip_ranges" "edge" {}
 
 locals {
-  cloudflare_ranges = concat(data.cloudflare_ip_ranges.edge.ipv4_cidr_blocks, data.cloudflare_ip_ranges.edge.ipv6_cidr_blocks)
+  cloudflare_ranges = concat(data.cloudflare_ip_ranges.edge.ipv4_cidrs, data.cloudflare_ip_ranges.edge.ipv6_cidrs)
   anywhere          = ["0.0.0.0/0", "::/0"]
   # The secret's list, else the environment file's, else anywhere.
   ssh_sources = length(var.admin_ssh_sources) > 0 ? var.admin_ssh_sources : try(local.env.adminSshSources, local.anywhere)
