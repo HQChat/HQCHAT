@@ -13,6 +13,8 @@ use hqchat_protocol::{HqcKem, Kem, OsEntropy};
 const KEM: HqcKem = HqcKem;
 const NOW: i64 = 1_700_000_000_000;
 
+const MEDIUM_INDEX: u32 = 30;
+
 struct Peer {
     identity: KeyPair,
     medium: KeyPair,
@@ -24,8 +26,8 @@ impl PrekeySecrets for Peer {
     fn identity_sk(&self) -> &SecretKey {
         &self.identity.secret
     }
-    fn medium_sk(&self) -> &SecretKey {
-        &self.medium.secret
+    fn medium_sk(&self, index: u32) -> Option<SecretKey> {
+        (index == MEDIUM_INDEX).then(|| self.medium.secret.clone())
     }
     fn one_time_sk(&self, id: u32) -> Option<&SecretKey> {
         self.one_time.get(&id)
@@ -45,6 +47,7 @@ fn peer(with_one_time: bool) -> Peer {
     let bundle = PrekeyBundle {
         identity_pk: identity.public.clone(),
         medium_pk: medium.public.clone(),
+        medium_index: MEDIUM_INDEX,
         one_time: ot_bundle,
     };
     Peer {

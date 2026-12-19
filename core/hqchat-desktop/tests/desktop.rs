@@ -62,7 +62,7 @@ fn an_identity_lives_on_the_desktop_vault_across_restarts() {
     assert_eq!(vault.create(Some(PASS.into())).unwrap(), Tier::Software);
     let engine = Engine::new(config(), vault.key_vault(), store.clone()).unwrap();
     assert_eq!(
-        engine.create_identity().unwrap(),
+        engine.create_identity(1_789_689_600_000).unwrap(),
         vec![Effect::TierChanged {
             tier: Tier::Software
         }]

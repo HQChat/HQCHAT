@@ -12,7 +12,6 @@ import { test } from "node:test";
 import { DB } from "../../src/server/db/api";
 import { createUser } from "../helpers/fixtures";
 import { closePg, requirePg } from "../pg-helper";
-import { peerId } from "../reference/protocol/identity";
 import { TOPIC_ID } from "../reference/protocol/topics";
 
 test.before(requirePg);
@@ -21,9 +20,7 @@ const tag = () => crypto.randomBytes(4).toString("hex");
 
 async function user(prefix: string): Promise<string> {
   const pk = crypto.randomBytes(64).toString("hex");
-  const id = peerId(pk);
-  await createUser(id, pk, `${prefix}_${tag()}`);
-  return id;
+  return await createUser(pk, `${prefix}_${tag()}`);
 }
 
 test("both members see the same ids; a third party is never handed them", async () => {

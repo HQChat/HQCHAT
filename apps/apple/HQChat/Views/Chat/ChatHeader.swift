@@ -1,14 +1,23 @@
 import SwiftUI
 
-/// The notices above a conversation: an unverified key, a vanished identity, a block.
+/// The notices above a conversation: a clock off by more than an hour, an
+/// unverified key, a vanished identity, a block.
 struct ChatBanners: View {
     let friend: Contact
     let isEmpty: Bool
     let onVerify: () -> Void
     var resetRequested = false
     var onReviewReset: () -> Void = {}
+    var clockSkew = false
 
     var body: some View {
+        if clockSkew {
+            HQBanner(
+                kind: .warning,
+                text: "check this device's clock — @\(friend.username)'s keys for this week don't match it, "
+                    + "so nothing could be sent. Set it to automatic, then try again."
+            )
+        }
         if resetRequested {
             HQBanner(
                 kind: .warning,

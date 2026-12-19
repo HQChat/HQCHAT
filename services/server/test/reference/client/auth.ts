@@ -1,8 +1,9 @@
 import { originOf, signInProof } from "../protocol/auth-proof";
 import { HQC_REVISION, HqcWrapper } from "../protocol/hqc";
 import { newSigningKey, type SigningKey, signConnect } from "../protocol/mqtt-proof";
+import { PROTOCOL_REVISION } from "../protocol/prekey-schedule";
 import { ApiError, requestJson } from "./http";
-import type { Identity } from "./identity";
+import { type Identity, recordOf } from "./identity";
 
 interface Grant {
   sessionToken?: string;
@@ -42,7 +43,7 @@ export class Auth {
     if (!origin) throw new Error(`not an http(s) origin: ${this.baseUrl}`);
     const init = await requestJson<{ ct?: string }>(`${this.baseUrl}/auth/init`, {
       method: "POST",
-      body: { pk: this.identity.pkHex, origin, kem: HQC_REVISION },
+      body: { ...this.record(), origin, kem: HQC_REVISION, proto: PROTOCOL_REVISION },
     });
     if (typeof init.ct !== "string") throw new Error("/auth/init returned no challenge");
     const ct = Buffer.from(init.ct, "base64");
@@ -51,7 +52,7 @@ export class Auth {
     const grant = await requestJson<Grant>(`${this.baseUrl}/auth/verify`, {
       method: "POST",
       body: {
-        pk: this.identity.pkHex,
+        ...this.record(),
         solution: signInProof(ss, origin, Buffer.from(this.identity.pkHex, "hex"), ct).toString("base64"),
         mqttSigningKey: signing.publicKeyB64,
       },
@@ -95,6 +96,12 @@ export class Auth {
       privateKey: this.signing.privateKey,
       nowSec: this.nowSec(),
     });
+  }
+
+  /** The identity record as sign-in carries it. */
+  private record(): { pk: string; prekeyRoot: string; epoch: number } {
+    const r = recordOf(this.identity);
+    return { pk: r.publicKey, prekeyRoot: r.prekeyRoot, epoch: r.epoch };
   }
 
   private adopt(signing: SigningKey, grant: Grant): void {

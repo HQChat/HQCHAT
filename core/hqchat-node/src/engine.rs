@@ -228,6 +228,10 @@ fn js(effect: Effect) -> JsEffect {
             peer: Some(peer),
             ..k("resetRequested")
         },
+        Effect::ClockSkew { peer } => JsEffect {
+            peer: Some(peer),
+            ..k("clockSkew")
+        },
         Effect::ActionFailed {
             action,
             status,
@@ -365,18 +369,20 @@ impl JsEngine {
     }
 
     #[napi(catch_unwind)]
-    pub fn create_identity(&self) -> napi::Result<Vec<JsEffect>> {
-        self.engine.create_identity().map(all).map_err(err)
+    pub fn create_identity(&self, now: i64) -> napi::Result<Vec<JsEffect>> {
+        self.engine.create_identity(now).map(all).map_err(err)
     }
 
     /// Brings the bot's identity into a profile that has none: the 32-byte
-    /// seed it always derived from, and the TS reference client's state file
-    /// (`stateJson`, null when there was none) with its friends' sessions and
-    /// its prekey secrets.
+    /// seed it always derived from, the epoch its prekey schedule starts at
+    /// (Unix seconds, on a period boundary: the id commits to it), and the TS
+    /// reference client's state file (`stateJson`, null when there was none)
+    /// with its friends' sessions and its one-time prekey secrets.
     #[napi(catch_unwind)]
     pub fn import_legacy(
         &self,
         seed: Buffer,
+        epoch: i64,
         state_json: Option<String>,
         now: i64,
     ) -> napi::Result<JsImport> {
@@ -384,8 +390,9 @@ impl JsEngine {
             .as_ref()
             .try_into()
             .map_err(|_| err("a seed is 32 bytes"))?;
+        let epoch = u64::try_from(epoch).map_err(|_| err("an epoch is not negative"))?;
         let (import, unreadable) =
-            crate::legacy::import_of(seed, state_json.as_deref()).map_err(err)?;
+            crate::legacy::import_of(seed, epoch, state_json.as_deref()).map_err(err)?;
         Ok(JsImport {
             effects: all(self.engine.import(import, now).map_err(err)?),
             unreadable,

@@ -77,6 +77,7 @@ function makePeer(kem: Kem, oneTimeCount = 1) {
       return {
         identityPk: identity.pk,
         mediumPk: medium.pk,
+        mediumIndex: 30,
         oneTimePk: ot ? ot.pk : null,
         oneTimeId: ot ? id : null,
       };
@@ -84,7 +85,7 @@ function makePeer(kem: Kem, oneTimeCount = 1) {
     secrets() {
       return {
         identitySk: identity.sk,
-        mediumSk: medium.sk,
+        mediumSk: (index: number) => (index === 30 ? medium.sk : null),
         oneTimeSk: (id: number) => oneTime[id]?.sk ?? null,
       };
     },

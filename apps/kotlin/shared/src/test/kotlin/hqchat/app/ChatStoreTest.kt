@@ -171,6 +171,23 @@ class ChatStoreTest {
         }
 
     @Test
+    fun aClockWarningStaysUntilAMessageGetsThrough() =
+        runBlocking {
+            val s = store()
+            s.apply(Effect.ClockSkew(alice))
+            assertEquals(setOf(alice), s.state.value.clockSkew)
+            // Still waiting: the warning stands.
+            s.apply(Effect.MessageAdded(message(alice, "m1", "hi", outgoing = true, delivery = Delivery.SENDING)))
+            assertEquals(setOf(alice), s.state.value.clockSkew)
+            s.apply(Effect.MessageStatus("m1", Delivery.QUEUED))
+            assertTrue(s.state.value.clockSkew.isEmpty())
+
+            s.apply(Effect.ClockSkew(alice))
+            s.apply(Effect.MessageAdded(message(alice, "m2", "back")))
+            assertTrue(s.state.value.clockSkew.isEmpty(), "a message from them clears it too")
+        }
+
+    @Test
     fun anActionWaitsForTheServersAnswer() =
         runBlocking {
             val s = store()

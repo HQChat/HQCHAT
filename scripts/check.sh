@@ -77,7 +77,7 @@ unit() {
   run "common unit" bash -c "cd '$services/common' && npm run --silent test:unit"
   run "server unit" bash -c "cd '$server' && npm run --silent test:unit"
   run "bot unit" bash -c "cd '$services/bot' && npm run --silent test:unit"
-  run "envelope fuzz" bash -c "cd '$server' && npx tsx test/fuzz/envelope-v3-invariants.ts --iterations 200000 --seed ${FUZZ_SEED:-1}"
+  run "envelope fuzz" bash -c "cd '$server' && npx tsx test/fuzz/envelope-v4-invariants.ts --iterations 200000 --seed ${FUZZ_SEED:-1}"
   run "http body fuzz" bash -c "cd '$server' && npx tsx test/fuzz/http-body.ts --iterations 400 --seed ${FUZZ_SEED:-1}"
   run "site" bash -c "cd '$site' && node --test test/*.test.mjs"
   run "log review" "$root/infra/nixos/log-review/test.sh"
@@ -128,15 +128,18 @@ core() {
   run "clippy tests" bash -c "cd '$root/core' && cargo clippy --workspace --tests --locked -- -D warnings $test_lints"
   run "cargo deny" bash -c "cd '$root/core' && cargo deny --locked check"
   run "core tests" bash -c "cd '$root/core' && cargo test --locked"
+  run "clippy test schedules" bash -c "cd '$root/core' && cargo clippy -p hqchat-engine --lib --tests --features fixed-test-schedules --locked -- -D warnings $test_lints"
+  run "test schedule cache" bash -c "cd '$root/core' && HQCHAT_SCHEDULE_CACHE='$root/core/target/schedule-cache' cargo test --locked -p hqchat-engine --features fixed-test-schedules --lib schedule"
   run "node addon" bash -c "'$root/core/hqchat-node/build.sh' && cd '$server' && node --import tsx --test ../../core/hqchat-node/test/*.test.ts"
   # Rust against TypeScript on mutated frames: same verdicts, same bytes.
   run "verdict build" bash -c "cd '$root/core' && cargo build --locked --release -p hqchat-verdict"
   local seed="${FUZZ_SEED:-1}" fuzz="npx tsx test/fuzz"
-  run "differential envelope" bash -c "cd '$server' && $fuzz/envelope-v3-differential.ts --iterations 50000 --seed $seed"
-  run "differential encode" bash -c "cd '$server' && $fuzz/envelope-v3-encode-differential.ts --iterations 50000 --seed $seed"
+  run "differential envelope" bash -c "cd '$server' && $fuzz/envelope-v4-differential.ts --iterations 50000 --seed $seed"
+  run "differential encode" bash -c "cd '$server' && $fuzz/envelope-v4-encode-differential.ts --iterations 50000 --seed $seed"
   for mode in decode encode round; do
     run "differential handshake $mode" bash -c "cd '$server' && $fuzz/handshake-differential.ts --mode $mode --iterations 10000 --seed $seed"
   done
+  run "differential prekey proof" bash -c "cd '$server' && $fuzz/prekey-proof-differential.ts --iterations 20000 --seed $seed"
   for mode in frames msg2; do
     run "differential noise $mode" bash -c "cd '$server' && $fuzz/noise-differential.ts --mode $mode --iterations 10000 --seed $seed"
   done

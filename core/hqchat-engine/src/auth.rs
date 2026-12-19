@@ -6,6 +6,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hqchat_protocol::mqtt_proof::{self, SigningKey};
+use hqchat_protocol::prekey_schedule::PROTOCOL_REVISION;
 use hqchat_protocol::{OsEntropy, PeerId, auth_proof};
 use serde_json::json;
 
@@ -55,6 +56,8 @@ impl Core {
         match self.unlocked.as_ref() {
             Some(u) => {
                 let pk = hex::encode(u.identity.public.as_bytes());
+                let root = hex::encode(u.schedule.tree.root());
+                let epoch = u.schedule.epoch;
                 let Some(origin) = auth_proof::origin_of(&self.config.server_url) else {
                     return self.emit(Effect::Dropped {
                         reason: "the server URL is not an http(s) origin".into(),
@@ -64,12 +67,21 @@ impl Core {
                 self.emit(Effect::Connection(ConnState::Authenticating));
                 // The origin is the one this client signs in at: the proof
                 // is bound to it, and the server refuses one it is not. The
-                // HQC revision lets the server refuse a build it cannot talk
-                // to with 426 rather than a challenge that cannot be answered.
+                // HQC and protocol revisions let the server refuse a build it
+                // cannot talk to with 426 rather than a challenge that cannot
+                // be answered. The record is what the server derives the id
+                // from.
                 self.request(
                     Method::Post,
                     "/auth/init",
-                    Some(json!({ "pk": pk, "origin": origin, "kem": hqc::REVISION })),
+                    Some(json!({
+                        "pk": pk,
+                        "prekeyRoot": root,
+                        "epoch": epoch,
+                        "origin": origin,
+                        "kem": hqc::REVISION,
+                        "proto": PROTOCOL_REVISION,
+                    })),
                     false,
                     Pending::AuthInit,
                 );
@@ -109,6 +121,8 @@ impl Core {
         };
         let body = json!({
             "pk": pk,
+            "prekeyRoot": hex::encode(u.schedule.tree.root()),
+            "epoch": u.schedule.epoch,
             "solution": STANDARD.encode(proof),
             "mqttSigningKey": STANDARD.encode(signing.public_key()),
         });

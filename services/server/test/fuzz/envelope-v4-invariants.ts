@@ -11,7 +11,7 @@
  * at the exact moment that decoder became the only one.
  *
  * ── WHY A SECOND HARNESS AT ALL ─────────────────────────────────────────────
- * `envelope-v3-differential.ts` is the stronger check — it compares against the
+ * `envelope-v4-differential.ts` is the stronger check — it compares against the
  * Swift implementation on identical bytes — but it cannot run here. So CI gets
  * the properties that hold for the TypeScript side ALONE, and the
  * cross-language oracle stays on the Apple gate (apps/apple/verify.sh).
@@ -55,7 +55,7 @@ import * as path from "node:path";
 import { decodeFrame, encodeFrame, frameHeader, looksLikeFrame } from "../reference/protocol/envelope";
 import { makeRng, type Rng } from "./rng";
 
-const VECTORS = path.join(__dirname, "..", "helpers", "envelope-v3-vectors.json");
+const VECTORS = path.join(__dirname, "..", "helpers", "envelope-v4-vectors.json");
 
 /** The pinned frames, as bytes. Five cases: msg, stepping, init, an init with
  *  no one-time prekey, and a multi-byte msgId. */
@@ -204,8 +204,8 @@ function main() {
 
   const elapsed = (Date.now() - started) / 1000;
   console.log(
-    `v3 frame invariants: ${iterations} inputs, seed ${seed}, ` +
-      `${looked} looked like v3, ${accepted} decoded, ${elapsed.toFixed(1)}s`,
+    `v4 frame invariants: ${iterations} inputs, seed ${seed}, ` +
+      `${looked} looked like v4, ${accepted} decoded, ${elapsed.toFixed(1)}s`,
   );
 
   // A run where nothing decoded proves nothing, and would pass. The mutator is

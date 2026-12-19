@@ -15,11 +15,25 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hqchat_engine::software::{MemoryStore, SoftwareVault};
 use hqchat_engine::{Config, Device, Effect, Engine, Method};
+use hqchat_protocol::identity::IdentityRecord;
+use hqchat_protocol::prekey_schedule::{self, PROTOCOL_REVISION};
 use hqchat_protocol::{PeerId, auth_proof};
 use serde_json::{Value, json};
 use sha2::Digest as _;
 
 pub const NOW: i64 = 1_790_000_000_000;
+/// The epoch every identity created at [`NOW`] takes.
+pub const EPOCH: u64 = 1_789_603_200;
+
+/// The v3 id a seeded identity starting at [`EPOCH`] has.
+pub fn seeded_id(seed: [u8; 32]) -> String {
+    PeerId::of_record(&seeded(seed)).to_string()
+}
+
+/// The record of a seeded identity starting at [`EPOCH`].
+pub fn seeded(seed: [u8; 32]) -> IdentityRecord {
+    hqchat_engine::seeded_record(&seed, EPOCH).unwrap()
+}
 
 pub fn config(profile: &str) -> Config {
     Config {
@@ -34,12 +48,40 @@ pub fn config(profile: &str) -> Config {
 #[derive(Default)]
 pub struct User {
     pub pk_hex: String,
+    pub root_hex: String,
+    pub epoch: u64,
     pub username: Option<String>,
     pub signing_keys: Vec<(String, [u8; 32])>,
     pub push: Option<Value>,
-    pub medium: Option<String>,
+    /// Medium-term prekeys by period: (prekey hex, path).
+    pub medium: std::collections::BTreeMap<u32, (String, Value)>,
     pub one_time: Vec<(u64, String)>,
     pub blocked: Vec<String>,
+    /// The id this account had before it moved to protocol v3.
+    pub was: Option<String>,
+}
+
+/// A user's identity record as the server holds it, in hex.
+#[derive(Clone, Debug)]
+pub struct Rec {
+    pub id: String,
+    pub pk_hex: String,
+    pub root_hex: String,
+    pub epoch: u64,
+}
+
+impl Rec {
+    pub fn pk(&self) -> Vec<u8> {
+        hex::decode(&self.pk_hex).unwrap()
+    }
+
+    pub fn root(&self) -> [u8; 32] {
+        hex::decode(&self.root_hex).unwrap().try_into().unwrap()
+    }
+
+    pub fn peer_id(&self) -> PeerId {
+        PeerId::parse(&self.id).unwrap()
+    }
 }
 
 /// A friendship's two topic ids.
@@ -56,8 +98,10 @@ pub struct FakeServer {
     challenges: HashMap<String, [u8; 32]>,
     tokens: HashMap<String, String>,
     next: u64,
-    /// Seconds the server clock is ahead of the clients'.
+    /// Seconds the server clock is ahead of the calling client's.
     pub skew_sec: i64,
+    /// The server clock in Unix seconds, set from the calling client's.
+    pub now_sec: i64,
     /// Every request, for assertions: (method, path).
     pub log: Vec<(Method, String)>,
     /// Refuse `/auth/refresh` as if the session lapsed.
@@ -78,6 +122,16 @@ fn err(status: u16, code: &str) -> Reply {
     (status, json!({ "error": code }))
 }
 
+/// The identity record a sign-in body carries, refused as the server does.
+fn record_of(body: &Value) -> Option<IdentityRecord> {
+    let pk = hqc::PublicKey::from_bytes(&hex::decode(body["pk"].as_str()?).ok()?).ok()?;
+    let root: [u8; 32] = hex::decode(body["prekeyRoot"].as_str()?)
+        .ok()?
+        .try_into()
+        .ok()?;
+    IdentityRecord::new(pk, root, body["epoch"].as_u64()?).ok()
+}
+
 impl FakeServer {
     pub fn shared() -> Rc<RefCell<FakeServer>> {
         Rc::new(RefCell::new(FakeServer::default()))
@@ -88,7 +142,7 @@ impl FakeServer {
         format!("{:032x}", self.next)
     }
 
-    fn topic_id(&mut self) -> String {
+    pub fn topic_id(&mut self) -> String {
         self.next += 1;
         hex::encode(sha2::Sha256::digest(self.next.to_be_bytes()))
     }
@@ -112,6 +166,22 @@ impl FakeServer {
             (a.into(), b.into())
         } else {
             (b.into(), a.into())
+        }
+    }
+
+    /// Sets the server clock from the calling client's.
+    pub fn clock(&mut self, client_now: i64) {
+        self.now_sec = client_now / 1000 + self.skew_sec;
+    }
+
+    /// The record of the user `id`.
+    pub fn record(&self, id: &str) -> Rec {
+        let u = &self.users[id];
+        Rec {
+            id: id.to_owned(),
+            pk_hex: u.pk_hex.clone(),
+            root_hex: u.root_hex.clone(),
+            epoch: u.epoch,
         }
     }
 
@@ -156,40 +226,48 @@ impl FakeServer {
             .unwrap()
             .signing_keys
             .push((key_id.clone(), key));
-        let server_now = NOW / 1000 + self.skew_sec;
+        let server_now = self.now_sec;
         json!({ "serverTime": server_now, "mqttKeyId": key_id, "mqttKeyExpiresAt": server_now + 12 * 3600 })
     }
 
+    /// One request, answered at the calling client's `client_now` plus the
+    /// server's skew.
     pub fn http(
         &mut self,
         method: Method,
         path: &str,
         authorization: &Option<String>,
         body: &[u8],
+        client_now: i64,
     ) -> Reply {
+        self.clock(client_now);
         self.log.push((method, path.to_owned()));
         let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
         match (method, path) {
             (Method::Post, "/auth/init") => {
-                if body["kem"].as_str() != Some(hqc::REVISION) {
+                if body["kem"].as_str() != Some(hqc::REVISION)
+                    || body["proto"].as_str() != Some(PROTOCOL_REVISION)
+                {
                     return err(426, "UPGRADE_REQUIRED");
                 }
-                let pk_hex = body["pk"].as_str().unwrap_or("").to_owned();
-                let Ok(pk) = hqc::PublicKey::from_bytes(&hex::decode(&pk_hex).unwrap_or_default())
-                else {
-                    return err(400, "bad public key");
+                let Some(record) = record_of(&body) else {
+                    return err(400, "INVALID_RECORD");
                 };
                 if body["origin"].as_str() != Some("https://hqchat.test") {
                     return err(400, "BAD_ORIGIN");
                 }
-                let (ct, proof) = auth_proof::challenge(&pk, "https://hqchat.test").unwrap();
+                let (ct, proof) =
+                    auth_proof::challenge(record.public_key(), "https://hqchat.test").unwrap();
                 self.challenges
-                    .insert(PeerId::of_hex(&pk_hex).to_string(), proof);
+                    .insert(PeerId::of_record(&record).to_string(), proof);
                 (200, json!({ "ct": STANDARD.encode(ct.as_bytes()) }))
             }
             (Method::Post, "/auth/verify") => {
-                let pk_hex = body["pk"].as_str().unwrap_or("").to_owned();
-                let id = PeerId::of_hex(&pk_hex).to_string();
+                let Some(record) = record_of(&body) else {
+                    return err(400, "INVALID_RECORD");
+                };
+                let pk_hex = hex::encode(record.public_key().as_bytes());
+                let id = PeerId::of_record(&record).to_string();
                 let solution = STANDARD
                     .decode(body["solution"].as_str().unwrap_or(""))
                     .unwrap_or_default();
@@ -199,6 +277,8 @@ impl FakeServer {
                 }
                 self.users.entry(id.clone()).or_insert_with(|| User {
                     pk_hex,
+                    root_hex: hex::encode(record.prekey_root()),
+                    epoch: record.epoch(),
                     ..Default::default()
                 });
                 let token = self.mint();
@@ -262,8 +342,10 @@ impl FakeServer {
                     .friends_of(&id)
                     .into_iter()
                     .map(|(peer, f)| {
-                        let username = self.users.get(&peer).and_then(|u| u.username.clone()).unwrap_or_default();
-                        json!({ "id": peer, "username": username, "convo_id": f.convo, "handshake_id": f.handshake })
+                        let user = self.users.get(&peer);
+                        let username = user.and_then(|u| u.username.clone()).unwrap_or_default();
+                        let was = user.and_then(|u| u.was.clone());
+                        json!({ "id": peer, "username": username, "convo_id": f.convo, "handshake_id": f.handshake, "was": was })
                     })
                     .collect();
                 (200, json!({ "friends": friends }))
@@ -378,7 +460,26 @@ impl FakeServer {
                     return err(401, "");
                 };
                 let user = self.users.get_mut(&id).unwrap();
-                user.medium = body["medium"].as_str().map(str::to_owned);
+                let root: [u8; 32] = hex::decode(&user.root_hex).unwrap().try_into().unwrap();
+                let mut medium = Vec::new();
+                for m in body["medium"].as_array().cloned().unwrap_or_default() {
+                    let index = m["index"].as_u64().and_then(|i| u32::try_from(i).ok());
+                    let pk = m["prekey"].as_str().and_then(|h| hex::decode(h).ok());
+                    let path = m["path"].as_array().and_then(|p| {
+                        p.iter()
+                            .map(|h| hex::decode(h.as_str()?).ok()?.try_into().ok())
+                            .collect::<Option<Vec<[u8; 32]>>>()
+                    });
+                    match (index, pk, path) {
+                        (Some(i), Some(pk), Some(path))
+                            if prekey_schedule::verify(i, &pk, &path, &root) =>
+                        {
+                            medium.push((i, (hex::encode(pk), m["path"].clone())));
+                        }
+                        _ => return err(400, "INVALID_PREKEY_PROOF"),
+                    }
+                }
+                user.medium.extend(medium);
                 for k in body["oneTime"].as_array().cloned().unwrap_or_default() {
                     user.one_time.push((
                         k["id"].as_u64().unwrap(),
@@ -404,9 +505,15 @@ impl FakeServer {
                 let Some(user) = self.users.get_mut(&peer) else {
                     return err(404, "NO_PREKEYS");
                 };
-                let Some(medium) = user.medium.clone() else {
+                let period =
+                    prekey_schedule::period(user.epoch, u64::try_from(self.now_sec).unwrap())
+                        .and_then(|p| u32::try_from(p).ok());
+                let Some((index, (prekey, path))) =
+                    period.and_then(|i| user.medium.get(&i).map(|m| (i, m.clone())))
+                else {
                     return err(404, "NO_PREKEYS");
                 };
+                let medium = json!({ "index": index, "prekey": prekey, "path": path });
                 let one_time = if user.one_time.is_empty() {
                     Value::Null
                 } else {
@@ -418,7 +525,10 @@ impl FakeServer {
             (Method::Get, p) if p.starts_with("/peer/") && p.ends_with("/key") => {
                 let id = &p["/peer/".len()..p.len() - "/key".len()];
                 match self.users.get(id) {
-                    Some(u) => (200, json!({ "publicKey": u.pk_hex })),
+                    Some(u) => (
+                        200,
+                        json!({ "id": id, "publicKey": u.pk_hex, "prekeyRoot": u.root_hex, "epoch": u.epoch }),
+                    ),
                     None => err(404, "NOT_FOUND"),
                 }
             }
@@ -473,7 +583,7 @@ impl Client {
         config: Config,
     ) -> Client {
         let mut c = Client::with_config(server, profile, config);
-        let e = c.engine.create_identity().unwrap();
+        let e = c.engine.create_identity(NOW).unwrap();
         c.pump(e);
         let before: Vec<String> = server.borrow().users.keys().cloned().collect();
         c.start(NOW);
@@ -542,10 +652,13 @@ impl Client {
                         authorization,
                         body,
                     } => {
-                        let (status, reply) =
-                            self.server
-                                .borrow_mut()
-                                .http(method, &path, &authorization, &body);
+                        let (status, reply) = self.server.borrow_mut().http(
+                            method,
+                            &path,
+                            &authorization,
+                            &body,
+                            now,
+                        );
                         queue.extend(self.engine.on_http(
                             req,
                             status,
@@ -564,9 +677,9 @@ impl Client {
                         }
                     }
                     Effect::Write { conn, bytes } => {
-                        self.server
-                            .borrow_mut()
-                            .mqtt_bytes(&self.profile, conn, &bytes);
+                        let mut server = self.server.borrow_mut();
+                        server.clock(now);
+                        server.mqtt_bytes(&self.profile, conn, &bytes);
                     }
                     Effect::Close { conn } => {
                         self.server.borrow_mut().mqtt_closed(&self.profile, conn);

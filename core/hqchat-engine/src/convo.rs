@@ -21,20 +21,24 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hqc::{Ciphertext, PublicKey};
+use hqc::{Ciphertext, PublicKey, SecretKey};
 use hqchat_protocol::envelope::{self, Frame, Header, InitFields, Kind, OneTime};
 use hqchat_protocol::handshake::{self, HandshakeFrame};
+use hqchat_protocol::identity::IdentityRecord;
+use hqchat_protocol::prekey_schedule;
 use hqchat_protocol::ratchet::{self, InitHeader, MessageHeader, PrekeyBundle, SessionState};
 use hqchat_protocol::topics;
 use hqchat_protocol::{Kem, OsEntropy, PeerId, aead, padding};
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::core::Core;
+use crate::core::{Core, Secrets, secs};
+use crate::directory::record_of;
 use crate::effect::{Effect, Method};
 use crate::http::{Answer, Pending};
 use crate::net::InFlight;
 use crate::persist::{self, StoredMessage, StoredPending};
+use crate::schedule::Schedule;
 use crate::types::{CoreError, Delivery, Message};
 
 /// How long an issued challenge stands.
@@ -76,8 +80,19 @@ struct Challenge {
     peer: PeerId,
     nonce: [u8; 32],
     expected: [u8; 32],
+    /// The prekey period the init was made to.
+    mt_index: u32,
     /// The frames of that init, held until the proof, in arrival order.
     held: Vec<(Frame, Vec<u8>)>,
+    expires_at: i64,
+}
+
+/// A medium-term secret derived for an outstanding challenge just before the
+/// schedule moved past its period, so the proof can still open the init.
+pub(crate) struct HeldKey {
+    peer: PeerId,
+    index: u32,
+    secret: SecretKey,
     expires_at: i64,
 }
 
@@ -107,6 +122,8 @@ pub(crate) struct Convo {
     reset_offers: HashMap<PeerId, ResetOffer>,
     /// Transcripts of resets the user declined: not offered again.
     declined_resets: HashSet<[u8; 32]>,
+    /// Keys kept past a schedule advance for outstanding challenges.
+    held_keys: Vec<HeldKey>,
 }
 
 /// A friend's request to start the conversation's session again.
@@ -120,6 +137,44 @@ impl Convo {
     pub(crate) fn forget_session_state(&mut self, peer: &PeerId) {
         self.step_carriers.remove(peer);
         self.reset_offers.remove(peer);
+    }
+
+    /// The keys an advance of `schedule` at `now` would wipe while a
+    /// challenge about an init made to them is still open.
+    pub(crate) fn hold_keys_before_advance(&self, schedule: &Schedule, now: i64) -> Vec<HeldKey> {
+        let t = secs(now);
+        let after = schedule.after_advance(t);
+        if after == schedule.view() {
+            return Vec::new();
+        }
+        self.challenges
+            .values()
+            .filter(|c| c.expires_at > now)
+            .filter(|c| {
+                schedule.can_answer(c.mt_index, t) && !schedule.can_answer_in(after, c.mt_index, t)
+            })
+            .filter_map(|c| {
+                Some(HeldKey {
+                    peer: c.peer.clone(),
+                    index: c.mt_index,
+                    secret: schedule.medium_sk(c.mt_index, t)?,
+                    expires_at: c.expires_at,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn adopt_held_keys(&mut self, keys: Vec<HeldKey>, now: i64) {
+        self.held_keys.retain(|k| k.expires_at > now);
+        self.held_keys.extend(keys);
+    }
+
+    /// The key held for `peer`'s init to period `index`, if any.
+    fn held_key(&self, peer: &PeerId, index: u32, now: i64) -> Option<(u32, SecretKey)> {
+        self.held_keys
+            .iter()
+            .find(|k| k.peer == *peer && k.index == index && k.expires_at > now)
+            .map(|k| (k.index, k.secret.clone()))
     }
 }
 
@@ -179,7 +234,21 @@ fn init_header(h: &Header) -> Option<InitHeader> {
         },
         rk: PublicKey::from_bytes(h.rk.as_deref()?).ok()?,
         cid: h.cid,
+        mt_index: init.mt_index,
     })
+}
+
+/// The identity record an init carries for its sender. The decoder already
+/// checked that it hashes to the sender's id.
+fn sender_record(h: &Header) -> Option<IdentityRecord> {
+    let init = h.init.as_ref()?;
+    let record = IdentityRecord::new(
+        PublicKey::from_bytes(&init.sender_pk).ok()?,
+        init.sender_prekey_root,
+        init.sender_epoch,
+    )
+    .ok()?;
+    h.sender.matches_record(&record).then_some(record)
 }
 
 impl Core {
@@ -287,10 +356,19 @@ impl Core {
         {
             return;
         }
-        match self.session(peer) {
-            Ok(Some(_)) => {}
+        let stale = match self.session(peer) {
+            Ok(Some(s)) => s.pending_init.as_ref().map(|i| i.mt_index),
             Ok(None) => return self.start_session(peer),
             Err(_) => return,
+        };
+        // An init the friend has not answered by the end of its period's
+        // grace can no longer be opened: it is rebuilt on a current prekey.
+        if let Some(index) = stale
+            && let Some(record) = self.peers.get(peer).and_then(|p| p.pinned.as_ref())
+            && prekey_schedule::init_expired(record.epoch(), index, secs(now))
+        {
+            self.forget_session(peer);
+            return self.start_session(peer);
         }
         let waiting: Vec<String> = self
             .convo
@@ -346,7 +424,10 @@ impl Core {
         now: i64,
     ) -> Result<(String, Vec<u8>), CoreError> {
         let me = self.me_or_err()?;
-        let my_pk = self.unlocked()?.identity.public.as_bytes().to_vec();
+        let u = self.unlocked()?;
+        let my_pk = u.identity.public.as_bytes().to_vec();
+        let my_root = u.schedule.tree.root();
+        let my_epoch = u.schedule.epoch;
         let convo = self
             .peers
             .get(peer)
@@ -377,8 +458,11 @@ impl Core {
             },
             init: init.as_ref().map(|i| InitFields {
                 sender_pk: my_pk.clone(),
+                sender_prekey_root: my_root,
+                sender_epoch: my_epoch,
                 ct_id: i.ct_id.as_bytes().to_vec(),
                 ct_mt: i.ct_mt.as_bytes().to_vec(),
+                mt_index: i.mt_index,
             }),
             one_time: init
                 .as_ref()
@@ -441,16 +525,16 @@ impl Core {
         );
     }
 
-    pub fn on_peer_key(&mut self, peer: PeerId, a: Answer, now: i64) {
-        let key = a
-            .str("publicKey")
-            .and_then(|h| hex::decode(h.to_lowercase()).ok())
-            .and_then(|b| PublicKey::from_bytes(&b).ok())
-            .filter(|k| peer.matches(k) && a.ok());
-        match key {
-            Some(key) => {
-                if let Some(p) = self.peers.get_mut(&peer) {
-                    p.pinned = Some(key);
+    /// V1: the record served must hash to the id asked for. V6: a record
+    /// once pinned is never replaced; there is only one per id.
+    pub fn on_peer_key(&mut self, peer: PeerId, a: Answer) {
+        let record = record_of(&a).filter(|r| a.ok() && peer.matches_record(r));
+        match record {
+            Some(record) => {
+                if let Some(p) = self.peers.get_mut(&peer)
+                    && p.pinned.is_none()
+                {
+                    p.pinned = Some(record);
                 }
                 self.persist_state();
                 self.claim(&peer);
@@ -458,26 +542,54 @@ impl Core {
             None => {
                 self.convo.starting.remove(&peer);
                 self.drop_frame(format!(
-                    "the key served for {} does not hash to that id",
+                    "the record served for {} does not hash to that id",
                     topics::short(&peer)
                 ));
                 self.fail_outbox(&peer);
             }
         }
-        let _ = now;
     }
 
+    /// V2: the medium-term prekey claimed must sit at its period's leaf
+    /// under the root the friend's id commits to. V3: that period must be
+    /// live on this device's clock; when it is not, the clock is the likely
+    /// fault, and the user is told so.
     pub fn on_claim(&mut self, peer: PeerId, a: Answer, now: i64) {
         self.convo.starting.remove(&peer);
-        let medium = a
-            .str("medium")
-            .and_then(|h| hex::decode(h).ok())
-            .and_then(|b| PublicKey::from_bytes(&b).ok());
-        let (Some(medium), true, Some(identity)) = (
-            medium,
-            a.ok(),
-            self.peers.get(&peer).and_then(|p| p.pinned.clone()),
-        ) else {
+        let Some(record) = self.peers.get(&peer).and_then(|p| p.pinned.clone()) else {
+            return self.fail_outbox(&peer);
+        };
+        let medium = a.body.get("medium").filter(|_| a.ok()).and_then(|m| {
+            let index = u32::try_from(m.get("index")?.as_u64()?).ok()?;
+            let pk = hex::decode(m.get("prekey")?.as_str()?).ok()?;
+            let path = m
+                .get("path")?
+                .as_array()?
+                .iter()
+                .map(|h| {
+                    let b = hex::decode(h.as_str()?).ok()?;
+                    <[u8; 32]>::try_from(b).ok()
+                })
+                .collect::<Option<Vec<[u8; 32]>>>()?;
+            Some((index, pk, path))
+        });
+        let Some((index, pk, path)) = medium else {
+            return self.fail_outbox(&peer);
+        };
+        if !prekey_schedule::verify(index, &pk, &path, record.prekey_root()) {
+            self.drop_frame(format!(
+                "the prekey served for {} is not on its schedule",
+                topics::short(&peer)
+            ));
+            return self.fail_outbox(&peer);
+        }
+        if !prekey_schedule::live(record.epoch(), index, secs(now)) {
+            self.emit(Effect::ClockSkew {
+                peer: peer.as_str().to_owned(),
+            });
+            return self.fail_outbox(&peer);
+        }
+        let Ok(medium) = PublicKey::from_bytes(&pk) else {
             return self.fail_outbox(&peer);
         };
         let one_time = a
@@ -491,8 +603,9 @@ impl Core {
                 Some((pk, id))
             });
         let bundle = PrekeyBundle {
-            identity_pk: identity,
+            identity_pk: record.public_key().clone(),
             medium_pk: medium,
+            medium_index: index,
             one_time,
         };
         let kem = self.kem;
@@ -919,10 +1032,19 @@ impl Core {
         frame: Frame,
         aad: Vec<u8>,
         transcript: [u8; 32],
-        _init: &InitHeader,
+        init: &InitHeader,
         now: i64,
     ) {
         self.convo.challenges.retain(|_, c| c.expires_at > now);
+        // V5: no challenge, and no key derived, for an init to a period this
+        // client can no longer open, or not yet.
+        let answerable = self
+            .unlocked
+            .as_ref()
+            .is_some_and(|u| u.schedule.can_answer(init.mt_index, secs(now)));
+        if !answerable {
+            return self.drop_frame("init to a prekey period this client does not open");
+        }
         let held_bytes: usize = self
             .convo
             .challenges
@@ -943,14 +1065,10 @@ impl Core {
         let Some(handshake_id) = self.peers.get(peer).and_then(|p| p.handshake.clone()) else {
             return self.drop_frame("init without a handshake topic");
         };
-        let Some(sender_pk) = frame
-            .header
-            .init
-            .as_ref()
-            .and_then(|i| PublicKey::from_bytes(&i.sender_pk).ok())
-        else {
-            return self.drop_frame("init without a sender key");
+        let Some(sender) = sender_record(&frame.header) else {
+            return self.drop_frame("init without a sender record");
         };
+        let sender_pk = sender.public_key().clone();
         let open_for_peer = self
             .convo
             .challenges
@@ -978,6 +1096,7 @@ impl Core {
                 peer: peer.clone(),
                 nonce,
                 expected,
+                mt_index: init.mt_index,
                 held: vec![(frame, aad)],
                 expires_at: now.saturating_add(CHALLENGE_TTL_MS),
             },
@@ -1084,29 +1203,29 @@ impl Core {
             return;
         };
         let kem = self.kem;
-        let Some(session) = self
-            .unlocked
-            .as_ref()
-            .and_then(|u| u.prekeys.as_ref())
-            .and_then(|secrets| ratchet::start_as_responder(&kem, secrets, &init, now))
-        else {
+        let held = self.convo.held_key(sender, init.mt_index, now);
+        let Some(session) = self.unlocked.as_ref().and_then(|u| {
+            let secrets = Secrets {
+                identity_sk: &u.identity.secret,
+                prekeys: u.prekeys.as_ref(),
+                schedule: &u.schedule,
+                held: held.as_ref(),
+                now: secs(now),
+            };
+            ratchet::start_as_responder(&kem, &secrets, &init, now)
+        }) else {
             return self.drop_frame(
-                "init did not open a session (no prekeys, or a consumed one-time key)",
+                "init did not open a session (a period past its grace, or a consumed one-time key)",
             );
         };
         let mut session = session;
         let Some(text) = open_with(&kem, &mut session, frame, aad) else {
             return self.drop_frame("init payload did not authenticate");
         };
-        let sender_pk = frame
-            .header
-            .init
-            .as_ref()
-            .and_then(|i| PublicKey::from_bytes(&i.sender_pk).ok());
         if let Some(p) = self.peers.get_mut(sender)
             && p.pinned.is_none()
         {
-            p.pinned = sender_pk;
+            p.pinned = sender_record(&frame.header);
         }
         // The message before the session: kept once by id, so if a later
         // write fails, the frame that comes again is not lost as a replay.

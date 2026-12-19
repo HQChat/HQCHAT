@@ -20,6 +20,11 @@ import { StripeService, type SupporterEvent, supporterFromEvent } from "./stripe
 
 const HQC_PUBLIC_KEY_BYTES = 7237;
 const MAX_ONETIME_PER_UPLOAD = 8;
+/** Medium-term prekeys per upload: a client keeps four periods published. */
+const MAX_MEDIUM_PER_UPLOAD = 4;
+/** Periods in a schedule, and the siblings in a path to its root. */
+const PREKEY_COUNT = 512;
+const PREKEY_PATH_LENGTH = 9;
 /** Largest one-time prekey id: the column is a Postgres integer. */
 const MAX_PREKEY_ID = 2 ** 31 - 1;
 const PREKEY_UPLOADS_PER_DAY = Number(process.env.PREKEY_UPLOADS_PER_DAY || 30);
@@ -39,7 +44,11 @@ const DAY_SECONDS = 24 * 60 * 60;
 /** The deployment's helper bot, the only identity allowed a reserved username. */
 const BOT_ID = (process.env.BOT_ID || "").toLowerCase() || null;
 
-if ((MAX_ONETIME_PER_UPLOAD + 1) * HQC_PUBLIC_KEY_BYTES * 2 > MAX_BODY_BYTES / 2) {
+// Hex keys, the paths of the medium-term ones, and room for the JSON around them.
+const MAX_PREKEY_UPLOAD_BYTES =
+  (MAX_ONETIME_PER_UPLOAD + MAX_MEDIUM_PER_UPLOAD) * (HQC_PUBLIC_KEY_BYTES * 2 + 64) +
+  MAX_MEDIUM_PER_UPLOAD * PREKEY_PATH_LENGTH * 67;
+if (MAX_PREKEY_UPLOAD_BYTES > MAX_BODY_BYTES - 4096) {
   throw new Error("a prekey upload can exceed MAX_BODY_BYTES; lower MAX_ONETIME_PER_UPLOAD");
 }
 if (Math.ceil(MAX_REPORT_FRAME_BYTES / 3) * 4 + MAX_REPORT_NOTE + MAX_REPORT_EXCERPT + 512 > MAX_BODY_BYTES) {
@@ -111,7 +120,7 @@ const authenticated: Record<string, Route> = {
   "POST /username": async ({ req, res, id }) => {
     const username = requireString(await readJson(req), "username", { min: 3, max: 32 });
     try {
-      await DB.setUsername(id, username, BOT_ID);
+      await DB.setUsername(id, username, BOT_ID && (await DB.currentId(BOT_ID)));
     } catch (e) {
       const code = (e as Error).message;
       if (code === "USERNAME_TAKEN") throw new HttpError(409, code, "That username is taken");
@@ -213,7 +222,10 @@ const authenticated: Record<string, Route> = {
     if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
     if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
     const reportedId = members[0] === id ? members[1]! : members[0]!;
-    if (requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase() !== reportedId) {
+    const peer = requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase();
+    // A conversation from before the reported account moved to protocol v3
+    // is the reporter's read-only contact, which still names the old id.
+    if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
       return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
     }
     const category = requireString(body, "category", { max: 32 }).toLowerCase();
@@ -243,7 +255,35 @@ const authenticated: Record<string, Route> = {
       return send(res, 429, { error: "RATE_LIMITED", limit: PREKEY_UPLOADS_PER_DAY });
     }
     const body = await readJson(req);
-    const medium = requireHex(body, "medium", HQC_PUBLIC_KEY_BYTES);
+    const record = await DB.identityRecord(id);
+    if (!record) return send(res, 403, { error: "NOT_A_V3_IDENTITY" });
+    if (body.medium !== undefined && !Array.isArray(body.medium)) {
+      throw new HttpError(400, "INVALID_FIELD", "medium must be a list of { index, prekey, path }");
+    }
+    const rawMedium: unknown[] = Array.isArray(body.medium) ? body.medium : [];
+    if (rawMedium.length > MAX_MEDIUM_PER_UPLOAD) {
+      throw new HttpError(400, "TOO_MANY_PREKEYS", `at most ${MAX_MEDIUM_PER_UPLOAD} medium-term prekeys per upload`);
+    }
+    const medium = rawMedium.map((entry, i) => {
+      const item = entry as Record<string, unknown>;
+      const index = item?.index;
+      if (!Number.isInteger(index) || (index as number) < 0 || (index as number) >= PREKEY_COUNT) {
+        throw new HttpError(400, "INVALID_FIELD", `medium[${i}].index must be an integer in 0..${PREKEY_COUNT - 1}`);
+      }
+      const prekey = requireHex(item, "prekey", HQC_PUBLIC_KEY_BYTES);
+      const path = Array.isArray(item.path) ? item.path : [];
+      if (
+        path.length !== PREKEY_PATH_LENGTH ||
+        !path.every((h): h is string => typeof h === "string" && /^[0-9a-f]{64}$/.test(h))
+      ) {
+        throw new HttpError(400, "INVALID_FIELD", `medium[${i}].path must be ${PREKEY_PATH_LENGTH} hashes`);
+      }
+      // V2: only a key on the schedule this id commits to is ever served.
+      if (!core.prekeyProofMatches(index as number, prekey, path, record.prekeyRoot)) {
+        throw new HttpError(400, "INVALID_PREKEY_PROOF", `medium[${i}] is not under this identity's prekey root`);
+      }
+      return { index: index as number, prekey, path };
+    });
     const raw: unknown[] = Array.isArray(body.oneTime) ? body.oneTime : [];
     if (raw.length > MAX_ONETIME_PER_UPLOAD) {
       throw new HttpError(400, "TOO_MANY_PREKEYS", `at most ${MAX_ONETIME_PER_UPLOAD} one-time prekeys per upload`);
@@ -255,7 +295,9 @@ const authenticated: Record<string, Route> = {
       }
       return { id: item.id as number, prekey: requireHex(item, "prekey", HQC_PUBLIC_KEY_BYTES) };
     });
-    ok(res, { accepted: await DB.putPrekeyBundle(id, medium, oneTime) });
+    // The previous period stays for initiators whose clock is a little behind.
+    const current = core.prekeyPeriod(record.epoch, Math.floor(Date.now() / 1000)) ?? 0;
+    ok(res, { accepted: await DB.putPrekeyBundle(id, medium, oneTime, Math.max(0, current - 1)) });
   },
 
   "POST /prekeys/claim": async ({ req, res, id }) => {
@@ -266,8 +308,12 @@ const authenticated: Record<string, Route> = {
     if (!peer || !(await DB.areFriends(id, peer))) return send(res, 403, { error: "NOT_FRIENDS" });
     // One friend cannot drain another's pool: past the per-pair allowance a
     // claim still gets the medium-term key, and the one-time keys stay for others.
+    const record = await DB.identityRecord(peer);
+    const period = record && core.prekeyPeriod(record.epoch, Math.floor(Date.now() / 1000));
+    if (period === null || period === undefined) return send(res, 404, { error: "NO_PREKEYS" });
     const pairClaims = await DB.bumpCounter(`prekeys:pair:${id}:${peer}`, ONETIME_CLAIM_WINDOW_SECONDS);
-    const claimed = await DB.claimPrekey(peer, pairClaims <= ONETIME_CLAIMS_PER_PAIR);
+    // The server's current period: the initiator checks it is live on its own clock.
+    const claimed = await DB.claimPrekey(peer, period, pairClaims <= ONETIME_CLAIMS_PER_PAIR);
     if (!claimed) return send(res, 404, { error: "NO_PREKEYS" });
     send(res, 200, claimed);
   },
@@ -340,8 +386,9 @@ async function publicRoute(res: http.ServerResponse, method: string, url: string
     }
     if (!isPeerId(id))
       throw new HttpError(400, "INVALID_FIELD", `id must be ${core.PEER_ID_LENGTH} lowercase hex characters`);
-    const publicKey = await DB.identityKey(id);
-    if (publicKey) send(res, 200, { id, publicKey });
+    // The record the id is the digest of: the client checks it before pinning it.
+    const record = await DB.identityRecord(id);
+    if (record) send(res, 200, { id, ...record });
     else send(res, 404, { error: "UNKNOWN_PEER" });
   }
   return true;

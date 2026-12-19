@@ -43,6 +43,8 @@ pub(crate) enum Pending {
         can_remove: bool,
     },
     PrekeyCount,
+    /// Prekeys published, with every period below this one.
+    PublishedPrekeys(u32),
     Transport,
     PeerKey(hqchat_protocol::PeerId),
     Claim(hqchat_protocol::PeerId),
@@ -132,8 +134,19 @@ impl Core {
             Pending::Invites { can_remove } => self.on_invites(answer, can_remove),
             Pending::Friends { can_remove } => self.on_friends(answer, can_remove, now),
             Pending::PrekeyCount => self.on_prekey_count(answer, now),
+            Pending::PublishedPrekeys(until) => {
+                let ok = answer.ok();
+                self.on_prekeys_published(until, &answer);
+                if ok {
+                    self.emit(Effect::ActionDone {
+                        action: Action::PublishPrekeys,
+                    });
+                } else {
+                    self.fail(Action::PublishPrekeys, &answer);
+                }
+            }
             Pending::Transport => self.on_transport(answer, now),
-            Pending::PeerKey(peer) => self.on_peer_key(peer, answer, now),
+            Pending::PeerKey(peer) => self.on_peer_key(peer, answer),
             Pending::Claim(peer) => self.on_claim(peer, answer, now),
         }
     }

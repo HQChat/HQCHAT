@@ -1,20 +1,20 @@
 //! Friends and prekeys: the directory synced from `/friends/blocked`,
 //! `/friends` and `/friends/invites`, the friendship actions, read state,
-//! the safety number, and the
-//! prekey bundle kept published (a medium-term key rotated weekly and a
-//! pool of one-time keys topped up to 8 when it falls to 4, as the TS and
-//! Swift clients do).
+//! the safety number, and the prekeys kept published: the coming periods of
+//! the identity's schedule, each with its path to the root its id commits
+//! to, and a pool of one-time keys topped up to 8 when it falls to 4.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use hqc::KeyPair;
 use hqchat_protocol::PeerId;
+use hqchat_protocol::identity::IdentityRecord;
 use hqchat_protocol::mqtt::QoS;
 use hqchat_protocol::topics::TopicId;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::core::{Core, Peer, Prekeys};
+use crate::core::{Core, Peer, Prekeys, secs};
 use crate::effect::{Action, Effect, Method};
 use crate::http::{Answer, Pending};
 use crate::types::{CoreError, InviteView, ReportInput, SentInviteView};
@@ -23,13 +23,11 @@ use crate::types::{CoreError, InviteView, ReportInput, SentInviteView};
 pub(crate) const PREKEY_POOL: u32 = 8;
 /// Replenish once the published pool falls to this.
 pub(crate) const PREKEY_REPLENISH_AT: u32 = 4;
-/// The medium-term prekey's lifetime: the forward-secrecy window of a
-/// session that misses the one-time pool.
-pub(crate) const MEDIUM_TERM_LIFETIME_MS: i64 = 7 * 24 * 3600 * 1000;
 
-/// The safety number of two identity keys: SHA-256 of the two keys sorted
-/// and concatenated, as 12 groups of 5 digits in 3 rows. Both sides compute
-/// the same, as in Swift's `KeyFingerprint`.
+/// The safety number of two ids: SHA-256 of the two raw ids sorted and
+/// concatenated, as 12 groups of 5 digits in 3 rows. Both sides compute the
+/// same. A v3 id commits to the identity key and the whole prekey schedule,
+/// so comparing it covers both.
 pub fn safety_number(mine: &[u8], theirs: &[u8]) -> String {
     let (first, second) = if mine < theirs {
         (mine, theirs)
@@ -130,8 +128,9 @@ impl Core {
     /// Makes the directory match `/friends`: new friends added, names and
     /// topic ids updated. A friend no longer listed is kept read-only when
     /// blocked, marked vanished when their username now belongs to another
-    /// id (a friend's or an invite's), and otherwise removed with their
-    /// session and history.
+    /// id (a friend's or an invite's) or a listed friend's account moved
+    /// away from their id (`was`, protocol v2 to v3), and otherwise removed
+    /// with their session and history.
     pub fn on_friends(&mut self, a: Answer, can_remove: bool, now: i64) {
         let Some(rows) = a
             .body
@@ -143,6 +142,7 @@ impl Core {
         };
         let me = self.me.clone();
         let mut live = BTreeMap::new();
+        let mut moved_from = BTreeSet::new();
         for row in rows {
             let text = |k: &str| {
                 row.get(k)
@@ -159,6 +159,9 @@ impl Core {
             };
             if Some(&id) == me.as_ref() {
                 continue;
+            }
+            if let Ok(was) = PeerId::parse(&text("was")) {
+                moved_from.insert(was);
             }
             let username = row
                 .get("username")
@@ -191,10 +194,11 @@ impl Core {
             // person reset or moved device and this identity is gone. Kept,
             // never merged into the new one (that would carry over a
             // verification the new key never earned).
-            if peer
-                .username
-                .as_deref()
-                .is_some_and(|u| live_names.contains(u))
+            if moved_from.contains(&id)
+                || peer
+                    .username
+                    .as_deref()
+                    .is_some_and(|u| live_names.contains(u))
             {
                 unsubscribe.extend(peer_topics(peer));
                 peer.vanished_at = Some(now);
@@ -445,19 +449,15 @@ impl Core {
 
     pub fn on_pin_key(&mut self, peer: PeerId, a: Answer) {
         self.key_fetches.remove(&peer);
-        let key = a
-            .str("publicKey")
-            .and_then(|h| hex::decode(h.to_lowercase()).ok())
-            .and_then(|b| hqc::PublicKey::from_bytes(&b).ok())
-            .filter(|k| peer.matches(k) && a.ok());
-        let Some(key) = key else {
-            // Unknown (a deleted account) or not their key: nothing is pinned.
+        let record = record_of(&a).filter(|r| a.ok() && peer.matches_record(r));
+        let Some(record) = record else {
+            // Unknown (a deleted account) or not their record: nothing is pinned.
             return;
         };
         if let Some(p) = self.peers.get_mut(&peer)
             && p.pinned.is_none()
         {
-            p.pinned = Some(key);
+            p.pinned = Some(record);
             self.persist_state();
             self.emit(Effect::FriendsChanged);
         }
@@ -530,27 +530,29 @@ impl Core {
         }
     }
 
+    /// The safety number with a friend whose record is pinned.
     pub fn fingerprint(&self, peer: &PeerId) -> Option<String> {
-        let mine = self.unlocked.as_ref()?.identity.public.as_bytes().to_vec();
-        let theirs = self.peers.get(peer)?.pinned.as_ref()?;
-        Some(safety_number(&mine, theirs.as_bytes()))
+        let mine = self.me.as_ref()?;
+        let theirs = self.peers.get(peer).filter(|p| p.pinned.is_some())?;
+        Some(safety_number(&mine.to_bytes(), &theirs.id.to_bytes()))
     }
 
     // ── Prekeys ────────────────────────────────────────────────────────────
 
-    /// Keeps a bundle published: rotates the medium-term key when due, else
-    /// asks how many one-time keys are left.
+    /// Keeps a bundle published: moves the schedule to the current period,
+    /// publishes the coming periods not published yet, and keeps the
+    /// one-time pool topped up.
     pub fn ensure_prekeys(&mut self, now: i64) {
+        self.advance_prekeys(now);
         let Some(u) = self.unlocked.as_ref() else {
             return;
         };
-        let due = u
-            .prekeys
-            .as_ref()
-            .is_none_or(|p| now.saturating_sub(p.rotated_at) > MEDIUM_TERM_LIFETIME_MS);
-        if due {
-            self.publish_prekeys(now, true, PREKEY_POOL);
-        } else {
+        let fresh = u.prekeys.is_none();
+        let periods = u.schedule.unpublished(secs(now));
+        if fresh || !periods.is_empty() {
+            self.publish_prekeys(now, if fresh { PREKEY_POOL } else { 0 });
+        }
+        if !fresh {
             self.request(
                 Method::Get,
                 "/prekeys/count",
@@ -558,6 +560,24 @@ impl Core {
                 true,
                 Pending::PrekeyCount,
             );
+        }
+    }
+
+    /// Moves the schedule to the current period. A challenge outstanding
+    /// for an init to a period the move would wipe gets that period's key
+    /// first, so its proof can still open it.
+    pub fn advance_prekeys(&mut self, now: i64) {
+        let Some(u) = self.unlocked.as_ref() else {
+            return;
+        };
+        let held = self.convo.hold_keys_before_advance(&u.schedule, now);
+        let Some(u) = self.unlocked.as_mut() else {
+            return;
+        };
+        let changed = u.schedule.advance(secs(now));
+        self.convo.adopt_held_keys(held, now);
+        if changed {
+            self.persist_state();
         }
     }
 
@@ -572,56 +592,49 @@ impl Core {
             .and_then(Value::as_u64)
             .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX));
         if remaining <= PREKEY_REPLENISH_AT {
-            self.publish_prekeys(now, false, PREKEY_POOL.saturating_sub(remaining));
+            self.publish_prekeys(now, PREKEY_POOL.saturating_sub(remaining));
         }
     }
 
-    /// Mints `count` one-time keys (and a new medium-term key when `rotate`),
-    /// saves the secrets, then publishes the public halves.
-    fn publish_prekeys(&mut self, now: i64, rotate: bool, count: u32) {
+    /// Mints `count` one-time keys and saves their secrets, then publishes
+    /// them with every coming period not published yet, each with its path
+    /// to the root this client's id commits to.
+    fn publish_prekeys(&mut self, now: i64, count: u32) {
         let Some(u) = self.unlocked.as_mut() else {
             return;
         };
-        let identity_sk = u.identity.secret.clone();
+        let periods = u.schedule.unpublished(secs(now));
+        let mut medium = Vec::new();
+        for index in periods.clone() {
+            let Ok((public, path)) = u.schedule.published(index) else {
+                return;
+            };
+            medium.push(json!({
+                "index": index,
+                "prekey": hex::encode(public.as_bytes()),
+                "path": path.iter().map(hex::encode).collect::<Vec<_>>(),
+            }));
+        }
+        let p = u.prekeys.get_or_insert_with(|| Prekeys {
+            one_time: BTreeMap::new(),
+            next_id: 0,
+        });
         let mut minted = Vec::new();
-        let result: Result<(), CoreError> = (|| {
-            if rotate || u.prekeys.is_none() {
-                let medium = hqc::generate_keypair()?;
-                let (one_time, next_id) = u
-                    .prekeys
-                    .take()
-                    .map_or((BTreeMap::new(), 0), |p| (p.one_time, p.next_id));
-                u.prekeys = Some(Prekeys {
-                    identity_sk,
-                    medium,
-                    rotated_at: now,
-                    one_time,
-                    next_id,
-                });
-            }
-            let p = u
-                .prekeys
-                .as_mut()
-                .ok_or_else(|| CoreError::State("no prekeys to extend".into()))?;
-            for _ in 0..count {
-                let KeyPair { public, secret } = hqc::generate_keypair()?;
-                let id = p.next_id;
-                p.next_id = p.next_id.wrapping_add(1);
-                p.one_time.insert(id, secret);
-                minted.push(json!({ "id": id, "prekey": hex::encode(public.as_bytes()) }));
-            }
-            Ok(())
-        })();
-        if result.is_err() {
+        for _ in 0..count {
+            let Ok(KeyPair { public, secret }) = hqc::generate_keypair() else {
+                return;
+            };
+            let id = p.next_id;
+            p.next_id = p.next_id.wrapping_add(1);
+            p.one_time.insert(id, secret);
+            minted.push(json!({ "id": id, "prekey": hex::encode(public.as_bytes()) }));
+        }
+        if medium.is_empty() && minted.is_empty() {
             return;
         }
-        let Some(medium) = u
-            .prekeys
-            .as_ref()
-            .map(|p| hex::encode(p.medium.public.as_bytes()))
-        else {
-            return;
-        };
+        if !medium.is_empty() {
+            u.schedule.in_flight_until = Some(periods.end);
+        }
         // Secrets are saved before the public halves leave.
         if self.save_state().is_err() {
             return;
@@ -632,9 +645,52 @@ impl Core {
             "/prekeys",
             Some(body),
             true,
-            Pending::Action(Action::PublishPrekeys),
+            Pending::PublishedPrekeys(periods.end),
         );
     }
+
+    /// The server took the periods below `until`, or refused them (then
+    /// the next tick sends them again).
+    pub fn on_prekeys_published(&mut self, until: u32, a: &Answer) {
+        let Some(u) = self.unlocked.as_mut() else {
+            return;
+        };
+        u.schedule.in_flight_until = None;
+        if a.ok() && until > u.schedule.published_until {
+            u.schedule.published_until = until;
+            self.persist_state();
+        }
+    }
+
+    /// On a timer: moves the schedule into a new period and publishes the
+    /// period that comes into reach, while signed in.
+    pub fn keep_schedule(&mut self, now: i64) {
+        let due = self
+            .unlocked
+            .as_ref()
+            .is_some_and(|u| u.schedule.due(secs(now)));
+        if !due {
+            return;
+        }
+        self.advance_prekeys(now);
+        let unpublished = self
+            .unlocked
+            .as_ref()
+            .is_some_and(|u| !u.schedule.unpublished(secs(now)).is_empty());
+        if unpublished && self.auth.token.is_some() {
+            self.publish_prekeys(now, 0);
+        }
+    }
+}
+
+/// An identity record as `GET /peer/{id}/key` returns it, checked for shape
+/// (sizes, an epoch on a period boundary) but not yet against an id.
+pub(crate) fn record_of(a: &Answer) -> Option<IdentityRecord> {
+    let hex32 = |k: &str| a.str(k).and_then(|h| hex::decode(h.to_lowercase()).ok());
+    let pk = hqc::PublicKey::from_bytes(&hex32("publicKey")?).ok()?;
+    let root: [u8; 32] = hex32("prekeyRoot")?.try_into().ok()?;
+    let epoch = a.body.get("epoch")?.as_u64()?;
+    IdentityRecord::new(pk, root, epoch).ok()
 }
 
 /// A friend's topics as MQTTService.swift follows them: conversation and
@@ -662,14 +718,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_safety_number_matches_swift_and_is_symmetric() {
-        let a = [1u8; 7237];
-        let b = [2u8; 7237];
+    fn the_safety_number_is_symmetric_and_covers_both_ids() {
+        let a = [1u8; 32];
+        let b = [2u8; 32];
         let n = safety_number(&a, &b);
-        assert_eq!(
-            n,
-            "50949 50985 38914 00946\n40248 47042 64465 02094\n62630 10301 59543 20533"
-        );
         assert_eq!(safety_number(&b, &a), n);
+        assert_eq!(n.lines().count(), 3);
+        assert_eq!(n.split_whitespace().count(), 12);
+        assert_ne!(safety_number(&a, &[3u8; 32]), n);
     }
 }

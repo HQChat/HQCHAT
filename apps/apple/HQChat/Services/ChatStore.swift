@@ -25,6 +25,10 @@ final class ChatStore: ObservableObject {
     @Published private(set) var conversations: [String: [ChatMessage]] = [:]
     /// Friends who asked to reset the secure session, waiting for an answer.
     @Published private(set) var resetRequests: Set<String> = []
+    /// Friends whose keys for this week are not live on this device's clock:
+    /// the clock is likely wrong. Cleared once a message to or from them
+    /// gets through.
+    @Published private(set) var clockSkew: Set<String> = []
     /// This profile's client id, once known.
     @Published private(set) var myID: String?
 
@@ -52,6 +56,9 @@ final class ChatStore: ObservableObject {
     var onAccountDeleted: (() -> Void)?
     /// Called when the unlock found an identity from before HQC v5.1.
     var onLegacyIdentity: (() -> Void)?
+    /// Called when an unlock gave the profile another id: its first unlock
+    /// on protocol v3 moves a v2 identity to the id its record names.
+    var onIDChanged: ((String) -> Void)?
     /// Called on every effect, after the state is updated (tests, the log).
     var onEffect: ((Effect) -> Void)?
 
@@ -161,7 +168,7 @@ final class ChatStore: ObservableObject {
     /// sealed to the device key's public half.
     func createIdentity() async throws {
         guard let engine, let shell else { return }
-        try await shell.perform { engine, _ in try engine.createIdentity() }
+        try await shell.perform { engine, now in try engine.createIdentity(now: now) }
         isUnlocked = true
         myID = engine.myId()
     }
@@ -221,7 +228,9 @@ final class ChatStore: ObservableObject {
             try await shell.perform { engine, now in try engine.unlock(now: now) }
             isUnlocked = true
             unlockDeclined = false
+            let previous = myID
             myID = engine.myId()
+            if let id = myID, id != previous { onIDChanged?(id) }
             reloadContacts()
             for peer in conversations.keys { loadConversation(peer) }
             return true
@@ -486,17 +495,22 @@ final class ChatStore: ObservableObject {
                 conversations[m.peer, default: []].append(m)
             }
             lastMessages[m.peer] = m
+            if !m.isOutgoing || m.deliveryStatus.gotThrough { clockSkew.remove(m.peer) }
             reloadContacts()
         case let .messageStatus(msgId, status):
             let next = ChatMessage.DeliveryStatus(status)
             for (peer, list) in conversations {
                 if let i = list.firstIndex(where: { $0.id == msgId }) {
                     conversations[peer]?[i].deliveryStatus = next
+                    if next.gotThrough { clockSkew.remove(peer) }
                 }
             }
             for (peer, m) in lastMessages where m.id == msgId {
                 lastMessages[peer]?.deliveryStatus = next
+                if next.gotThrough { clockSkew.remove(peer) }
             }
+        case let .clockSkew(peer):
+            clockSkew.insert(peer)
         case .friendsChanged:
             reloadContacts()
             greetNewFriends()

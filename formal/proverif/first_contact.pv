@@ -1,4 +1,5 @@
-(* First contact: P1 (init), P2 (handshake v2) and P4 (sign-in proof).
+(* First contact: P1 (init), P2 (handshake v3) and P4 (sign-in proof), over
+   protocol v3's hash-committed prekeys.
 
    They are one model because they share one key: the HQC identity key is
    encapsulated to by an init (ss_id), by a peer's handshake challenge, and by
@@ -8,9 +9,27 @@
    Sources:
      init      core/hqchat-protocol/src/ratchet.rs start_as_initiator, start_as_responder, init_root
      handshake core/hqchat-protocol/src/handshake.rs init_transcript, handshake_proof
-               core/hqchat-engine/src/convo.rs (challenge, proof, accept_init)
+               core/hqchat-engine/src/convo.rs (challenge, proof, accept_init, on_claim)
+     schedule  core/hqchat-protocol/src/prekey_schedule.rs leaf, node, verify
+     id        core/hqchat-protocol/src/identity.rs PeerId::of_record
      sign-in   core/hqchat-protocol/src/auth_proof.rs sign_in_proof
      frame     core/hqchat-protocol/src/envelope.rs (the header is the AAD)
+
+   The schedule. Each identity commits, in its id, to a tree over its
+   medium-term prekeys: id = H(L_id, pk, root). Two periods are enough to
+   model it, and the tree is abstracted to a commitment with a public
+   opening: root = commit(mt0, mt1), open_at(root, p0) = mt0 and
+   open_at(root, p1) = mt1. That is what a path to the root amounts to when
+   SHA-256 has no collisions: the only key with a path at period i is the
+   committed one. The hash-path argument itself is computational, in
+   cryptoverif/init_fs_committed.cv. (Modelled as nested hashes with the
+   sibling served by the attacker, the model did not terminate.)
+
+   So the server can no longer choose the medium-term key. It can still
+   choose the period, withhold the one-time key, and, in TOFU mode, the whole
+   record. The epoch is left out: it only places the periods in time. In TOFU
+   mode the initiator takes the served medium-term key as is (see the
+   initiator).
 
    Attacker: the server and the network (lib/primitives.pvl), plus any number of
    accounts of its own, which honest clients may befriend, start sessions with and
@@ -18,10 +37,12 @@
    medium-term and one-time prekeys, or withhold the one-time one) and, in TOFU
    mode, the peer's identity key itself.
 
-   Compromise: in phase 1, after every session has run, every honest identity
-   key and medium-term prekey is revealed. One-time prekeys are never revealed:
-   the code deletes them once used. Phase-0 queries are plain secrecy; queries
-   over both phases are forward secrecy.
+   Compromise: in phase 1, after every session has run, every honest device
+   state leaks: the identity key and the chain from period 1 on, which yields
+   mt1. Period 0 has ended and its key mt0 was deleted, so it does not leak
+   (the chain only moves forward). One-time prekeys never leak: the code
+   deletes them once used. Phase-0 queries are plain secrecy; queries over
+   both phases are forward secrecy.
 
    Expected results: expected/first_contact.txt. *)
 
@@ -29,12 +50,18 @@ const verified: bitstring.        (* the peer's key was compared out of band: sa
 const tofu: bitstring.            (* the peer's key is whatever the server said *)
 const origin_honest: bitstring.   (* the origin the honest server runs at *)
 
-table honest_pk(bitstring).       (* honest identity keys: the out-of-band channel *)
+const L_id: bitstring.            (* "hqchat/v3/id" *)
+const p0: bitstring.              (* the period that ended: its key is deleted *)
+const p1: bitstring.              (* the current period: its key is in the device state *)
+
+table honest_rec(bitstring, bitstring).  (* honest records (pk, root): the out-of-band channel *)
 
 event HonestAgent(bitstring).                                         (* id *)
 event HonestOt(bitstring).                                            (* one-time prekey *)
 event InitSent(bitstring, bitstring, bitstring, bitstring).           (* a, b, transcript, m *)
-event SentFirst(bitstring, bitstring, bitstring, bitstring, bitstring). (* a, b, one-time pk or no_ot, m, mode *)
+event SentFirst(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring). (* a, b, period, one-time pk or no_ot, m, mode *)
+event MtOf(bitstring, bitstring).                                     (* id, a medium-term key its owner made *)
+event UsedMt(bitstring, bitstring, bitstring, bitstring).             (* a, b, the medium-term key a encapsulated to, mode *)
 event RespAccept(bitstring, bitstring, bitstring, bitstring).         (* b, a, transcript, m *)
 event RespAcceptOt(bitstring, bitstring, bitstring, bitstring).       (* same, through a one-time prekey *)
 event ClientProof(bitstring, bitstring, bitstring).                   (* origin, id, challenge *)
@@ -53,25 +80,25 @@ query o: bitstring, i: bitstring, x: bitstring;
 
 (* Q1. Verified key, honest one-time prekey: secret even once the responder's
    identity and medium-term keys are revealed. Secrecy and forward secrecy. *)
-query a: bitstring, b: bitstring, o: bitstring, m: bitstring;
-  event(SentFirst(a, b, o, m, verified)) && event(HonestOt(o)) && attacker(m) ==> false.
+query a: bitstring, b: bitstring, i: bitstring, o: bitstring, m: bitstring;
+  event(SentFirst(a, b, i, o, m, verified)) && event(HonestOt(o)) && attacker(m) ==> false.
 
 (* Q2. Verified key, any bundle (substituted or withheld prekeys): secret while
    the responder's keys are not revealed. A substituted prekey yields nothing
    without ss_id. *)
-query a: bitstring, b: bitstring, o: bitstring, m: bitstring;
-  event(SentFirst(a, b, o, m, verified)) && attacker(m) phase 0 ==> false.
+query a: bitstring, b: bitstring, i: bitstring, o: bitstring, m: bitstring;
+  event(SentFirst(a, b, i, o, m, verified)) && attacker(m) phase 0 ==> false.
 
 (* Q3. EXPECTED ATTACK. Withheld one-time prekey, keys revealed later: the first
-   message is read. Forward secrecy then rests on the 7-day medium-term key's
-   deletion (e2ee-protocol.md, Prekeys). *)
-query a: bitstring, b: bitstring, m: bitstring;
-  event(SentFirst(a, b, no_ot, m, verified)) && attacker(m) ==> false.
+   message is read when the server picks the period whose key leaks. Forward
+   secrecy then rests on the medium-term key's deletion: Q8. *)
+query a: bitstring, b: bitstring, i: bitstring, m: bitstring;
+  event(SentFirst(a, b, i, no_ot, m, verified)) && attacker(m) ==> false.
 
 (* Q4. EXPECTED ATTACK. TOFU: the server substitutes the peer's identity key and
    reads the first message (the site's "We do not claim MITM protection"). *)
-query a: bitstring, b: bitstring, o: bitstring, m: bitstring;
-  event(SentFirst(a, b, o, m, tofu)) && attacker(m) phase 0 ==> false.
+query a: bitstring, b: bitstring, i: bitstring, o: bitstring, m: bitstring;
+  event(SentFirst(a, b, i, o, m, tofu)) && attacker(m) phase 0 ==> false.
 
 (* ── P2 the responder authenticates the initiator *)
 
@@ -95,6 +122,28 @@ query a: bitstring, b: bitstring, t: bitstring, m: bitstring;
 query o: bitstring, i: bitstring, x: bitstring;
   inj-event(ServerAccept(o, i, x)) && event(HonestAgent(i)) ==> inj-event(ClientProof(o, i, x)).
 
+(* ── v3: what the committed schedule adds *)
+
+(* Q8. Verified id, any bundle (the one-time key withheld or the server's own),
+   on the period whose key was deleted: secret even once the responder's
+   device state leaks. In v2 this fails (first_contact_v2_control.pv): the
+   server served its own medium-term key. *)
+query a: bitstring, b: bitstring, o: bitstring, m: bitstring;
+  event(SentFirst(a, b, p0, o, m, verified)) && attacker(m) ==> false.
+
+(* Q9. EXPECTED ATTACK, the documented cost. A leaked device state (identity
+   key and chain) opens the first message of an init on a period that chain
+   still yields, when no one-time key was used. *)
+query a: bitstring, b: bitstring, m: bitstring;
+  event(SentFirst(a, b, p1, no_ot, m, verified)) && attacker(m) ==> false.
+
+(* Q10. The initiator encapsulates only to a medium-term key the owner of the
+   id it pinned and verified made, whoever served the bundle. Not asked in
+   TOFU mode, where the model takes the served key as is (see the
+   initiator). *)
+query a: bitstring, b: bitstring, k: bitstring;
+  event(UsedMt(a, b, k, verified)) && event(HonestAgent(b)) ==> event(MtOf(b, k)).
+
 (* ── Processes *)
 
 (* With no one-time prekey the code puts an empty ctOt and otId 0xffffffff
@@ -107,8 +156,16 @@ letfun init_ikm(ss_id: bitstring, ss_mt: bitstring, pk_ot: bitstring, m_ot: bits
   if pk_ot = no_ot then (ss_id, ss_mt) else (ss_id, ss_mt, kemK(pk_ot, m_ot, s_ot)).
 
 letfun transcript(a: bitstring, b: bitstring, rk: bitstring, ct_id: bitstring, ct_mt: bitstring,
-                  ct_ot: bitstring, ot: bitstring) =
-  H((L_transcript, a, b, rk, ct_id, ct_mt, ct_ot, ot)).
+                  idx: bitstring, ct_ot: bitstring, ot: bitstring) =
+  H((L_transcript, a, b, rk, ct_id, ct_mt, idx, ct_ot, ot)).
+
+letfun id_of(pk_x: bitstring, root: bitstring) = H((L_id, pk_x, root)).
+
+(* The prekey tree over two periods, and the key a valid path at a period
+   proves: prekey_schedule.rs node, leaf and verify. *)
+fun commit(bitstring, bitstring): bitstring.
+reduc forall k0: bitstring, k1: bitstring; open_at(commit(k0, k1), p0) = k0;
+      forall k0: bitstring, k1: bitstring; open_at(commit(k0, k1), p1) = k1.
 
 letfun proof_of(ss: bitstring, nonce: bitstring, challenger: bitstring, prover: bitstring, t: bitstring) =
   hkdf(salt, ss, (L_hs, nonce, challenger, prover, t)).
@@ -120,13 +177,20 @@ letfun proof_of(ss: bitstring, nonce: bitstring, challenger: bitstring, prover: 
    as the code does: drawn before it, one session's message would be counted
    in the runs with and without a one-time prekey alike, a false attack on Q1.
 
-   The initiator. The bundle (medium-term and one-time prekeys) comes from the
-   server; pk_b comes from the out-of-band table (verified) or the server (tofu). *)
-let Initiator(sk_a: bitstring, pk_b: bitstring, mode: bitstring) =
+   The initiator. The bundle (a period, its medium-term key with a path, the
+   one-time prekey) comes from the server, and the key is the one the path
+   proves; the peer's record (pk_b, root_b)
+   comes from the out-of-band table (verified) or the server (tofu). *)
+let Initiator(sk_a: bitstring, root_a: bitstring, pk_b: bitstring, root_b: bitstring, mode: bitstring) =
   let pk_a = pk(sk_a) in
-  let id_a = H(pk_a) in
-  let id_b = H(pk_b) in
-  in(c, (pk_mt: bitstring, pk_ot: bitstring, ot: bitstring));
+  let id_a = id_of(pk_a, root_a) in
+  let id_b = id_of(pk_b, root_b) in
+  in(c, (idx: bitstring, served_mt: bitstring, pk_ot: bitstring, ot: bitstring));
+  (* TOFU: the server chose the record, so the root constrains nothing and the
+     served key is taken as is. That gives the attacker no less than the code
+     does; checking the key against a root the attacker supplies, the model
+     did not terminate. *)
+  let pk_mt = if mode = verified then open_at(root_b, idx) else served_mt in
   new m_id: bitstring; new s_id: bitstring; new m_mt: bitstring; new s_mt: bitstring;
   new m_ot: bitstring; new s_ot: bitstring; new rk_sk: bitstring; new m: bitstring;
   let ct_id = kemct(pk_b, m_id, s_id) in
@@ -136,10 +200,11 @@ let Initiator(sk_a: bitstring, pk_b: bitstring, mode: bitstring) =
   let ikm = init_ikm(kemK(pk_b, m_id, s_id), kemK(pk_mt, m_mt, s_mt), pk_ot, m_ot, s_ot) in
   let ck0 = kdf(ikm, L_init_chain) in
   let rk = pk(rk_sk) in
-  let t = transcript(id_a, id_b, rk, ct_id, ct_mt, ct_ot, ot_wire) in
-  let hdr = (id_a, id_b, rk, pk_a, ct_id, ct_mt, ct_ot, ot_wire) in
+  let t = transcript(id_a, id_b, rk, ct_id, ct_mt, idx, ct_ot, ot_wire) in
+  let hdr = (id_a, id_b, rk, pk_a, root_a, ct_id, ct_mt, idx, ct_ot, ot_wire) in
+  event UsedMt(id_a, id_b, pk_mt, mode);
   event InitSent(id_a, id_b, t, m);
-  event SentFirst(id_a, id_b, pk_ot, m, mode);
+  event SentFirst(id_a, id_b, idx, pk_ot, m, mode);
   out(c, (hdr, aead_enc(message_key(ck0), hdr, m)));
   (* The prover: answers challenges from the peer it sent this init to, for as
      long as the init is pending, and only about this init (convo.rs). *)
@@ -158,64 +223,82 @@ let Challenge(id_b: bitstring, id_a: bitstring, pk_a: bitstring, t: bitstring, h
   if one_time then event RespAcceptOt(id_b, id_a, t, m)
   else event RespAccept(id_b, id_a, t, m).
 
-(* An init without a one-time prekey. Any sender: honest, or one of the
-   attacker's own accounts. The sender key must hash to the sender id. *)
-let Responder(sk_b: bitstring, sk_mt: bitstring) =
+(* An init without a one-time prekey, on period idx, whose secret is sk_mt:
+   one responder per period, so the init's index picks the key. Any sender:
+   honest, or one of the attacker's own accounts. The sender's record must
+   hash to the sender id. *)
+let Responder(sk_b: bitstring, root_b: bitstring, idx: bitstring, sk_mt: bitstring) =
   new nonce: bitstring; new m_c: bitstring; new s_c: bitstring;
-  let id_b = H(pk(sk_b)) in
+  let id_b = id_of(pk(sk_b), root_b) in
   in(c, (hdr: bitstring, payload: bitstring));
-  let (id_a: bitstring, =id_b, rk: bitstring, pk_a: bitstring, ct_id: bitstring, ct_mt: bitstring,
-       =no_ot, =no_ot) = hdr in
-  if id_a = H(pk_a) then
+  let (id_a: bitstring, =id_b, rk: bitstring, pk_a: bitstring, root_a: bitstring, ct_id: bitstring,
+       ct_mt: bitstring, =idx, =no_ot, =no_ot) = hdr in
+  if id_a = id_of(pk_a, root_a) then
   let ck0 = kdf((decaps(sk_b, ct_id), decaps(sk_mt, ct_mt)), L_init_chain) in
-  Challenge(id_b, id_a, pk_a, transcript(id_a, id_b, rk, ct_id, ct_mt, no_ot, no_ot), hdr,
+  Challenge(id_b, id_a, pk_a, transcript(id_a, id_b, rk, ct_id, ct_mt, idx, no_ot, no_ot), hdr,
             ck0, payload, false, nonce, m_c, s_c).
 
-(* An init through one one-time prekey. Run once: the secret is consumed. *)
-let ResponderOt(sk_b: bitstring, sk_mt: bitstring, sk_ot: bitstring, ot: bitstring) =
+(* An init through one one-time prekey, on period idx. Run once: the secret
+   is consumed. *)
+let ResponderOt(sk_b: bitstring, root_b: bitstring, idx: bitstring, sk_mt: bitstring,
+                sk_ot: bitstring, ot: bitstring) =
   new nonce: bitstring; new m_c: bitstring; new s_c: bitstring;
-  let id_b = H(pk(sk_b)) in
+  let id_b = id_of(pk(sk_b), root_b) in
   in(c, (hdr: bitstring, payload: bitstring));
-  let (id_a: bitstring, =id_b, rk: bitstring, pk_a: bitstring, ct_id: bitstring, ct_mt: bitstring,
-       ct_ot: bitstring, =ot) = hdr in
-  if id_a = H(pk_a) then
+  let (id_a: bitstring, =id_b, rk: bitstring, pk_a: bitstring, root_a: bitstring, ct_id: bitstring,
+       ct_mt: bitstring, =idx, ct_ot: bitstring, =ot) = hdr in
+  if id_a = id_of(pk_a, root_a) then
   let ck0 = kdf((decaps(sk_b, ct_id), decaps(sk_mt, ct_mt), decaps(sk_ot, ct_ot)), L_init_chain) in
-  Challenge(id_b, id_a, pk_a, transcript(id_a, id_b, rk, ct_id, ct_mt, ct_ot, ot), hdr,
+  Challenge(id_b, id_a, pk_a, transcript(id_a, id_b, rk, ct_id, ct_mt, idx, ct_ot, ot), hdr,
             ck0, payload, true, nonce, m_c, s_c).
 
 (* The client answers any sign-in challenge, from any server, at the origin it
    believes it is signing in to: a decapsulation oracle bound to that origin. *)
-let SignInClient(sk_a: bitstring) =
-  let id_a = H(pk(sk_a)) in
+let SignInClient(sk_a: bitstring, root_a: bitstring) =
+  let id_a = id_of(pk(sk_a), root_a) in
   in(c, (origin: bitstring, ct: bitstring));
   event ClientProof(origin, id_a, ct);
   out(c, hkdf(L_signin, decaps(sk_a, ct), (L_signin, origin, id_a, H(ct)))).
 
-(* The honest server: /auth/init then /auth/verify. *)
+(* The honest server: /auth/init then /auth/verify. The id is the record's. *)
 let HonestServer =
   new m_s: bitstring; new s_s: bitstring;
-  in(c, pk_x: bitstring);
+  in(c, (pk_x: bitstring, root_x: bitstring));
+  let id_x = id_of(pk_x, root_x) in
   let ct = kemct(pk_x, m_s, s_s) in
   out(c, ct);
   in(c, answer: bitstring);
-  if answer = hkdf(L_signin, kemK(pk_x, m_s, s_s), (L_signin, origin_honest, H(pk_x), H(ct))) then
-  event ServerAccept(origin_honest, H(pk_x), ct).
+  if answer = hkdf(L_signin, kemK(pk_x, m_s, s_s), (L_signin, origin_honest, id_x, H(ct))) then
+  event ServerAccept(origin_honest, id_x, ct).
 
+(* Each honest identity makes its two periods' keys, commits to them in its
+   record and publishes the record and both keys with their paths. *)
 process
-  ( ! new sk_id: bitstring; new sk_mt: bitstring;
+  ( ! new sk_id: bitstring; new sk_mt0: bitstring; new sk_mt1: bitstring;
       let pk_id = pk(sk_id) in
-      insert honest_pk(pk_id);
-      event HonestAgent(H(pk_id));
-      out(c, (pk_id, pk(sk_mt)));
-      ( (!  get honest_pk(pk_b) in Initiator(sk_id, pk_b, verified))
-      | (!  in(c, pk_b: bitstring); Initiator(sk_id, pk_b, tofu))
-      | (! Responder(sk_id, sk_mt))
+      let root = commit(pk(sk_mt0), pk(sk_mt1)) in
+      let id = id_of(pk_id, root) in
+      (* The keys are made before the record is published. *)
+      event MtOf(id, pk(sk_mt0));
+      event MtOf(id, pk(sk_mt1));
+      insert honest_rec(pk_id, root);
+      event HonestAgent(id);
+      out(c, (pk_id, root, pk(sk_mt0), pk(sk_mt1)));
+      ( (!  get honest_rec(pk_b, root_b) in Initiator(sk_id, root, pk_b, root_b, verified))
+      | (!  in(c, (pk_b: bitstring, root_b: bitstring)); Initiator(sk_id, root, pk_b, root_b, tofu))
+      | (! Responder(sk_id, root, p0, sk_mt0))
+      | (! Responder(sk_id, root, p1, sk_mt1))
+      (* A one-time key is handed out with one period's bundle. *)
       | (! new sk_ot: bitstring; new ot: bitstring;
            event HonestOt(pk(sk_ot));
            out(c, (pk(sk_ot), ot));
-           ResponderOt(sk_id, sk_mt, sk_ot, ot))
-      | (! SignInClient(sk_id))
-      | (phase 1; out(c, (sk_id, sk_mt)))
+           ResponderOt(sk_id, root, p0, sk_mt0, sk_ot, ot))
+      | (! new sk_ot: bitstring; new ot: bitstring;
+           event HonestOt(pk(sk_ot));
+           out(c, (pk(sk_ot), ot));
+           ResponderOt(sk_id, root, p1, sk_mt1, sk_ot, ot))
+      | (! SignInClient(sk_id, root))
+      | (phase 1; out(c, (sk_id, sk_mt1)))
       )
   )
   | (! HonestServer)

@@ -9,11 +9,11 @@ use hqc::{KeyPair, SecretKey};
 use hqchat_engine::software::{MemoryStore, SoftwareVault};
 use hqchat_engine::{
     CoreError, Delivery, Effect, Engine, Import, ImportIdentity, ImportMessage, ImportPeer,
-    ImportPending,
+    ImportPending, ImportSchedule,
 };
+use hqchat_protocol::HqcKem;
 use hqchat_protocol::ratchet::{self, PrekeyBundle, PrekeySecrets};
-use hqchat_protocol::{HqcKem, PeerId};
-use support::{Client, FakeServer, NOW, User, settle};
+use support::{Client, EPOCH, FakeServer, NOW, User, seeded, seeded_id, settle};
 
 fn seed(fill: u8) -> [u8; 32] {
     [fill; 32]
@@ -23,9 +23,17 @@ fn identity(fill: u8) -> KeyPair {
     hqc::keypair_from_seed(&hqc::Seed::from_bytes(seed(fill))).unwrap()
 }
 
+fn seeded_schedule() -> ImportSchedule {
+    ImportSchedule {
+        chain: None,
+        epoch: EPOCH,
+    }
+}
+
 fn only_seed(fill: u8) -> Import {
     Import {
         identity: ImportIdentity::Seed(seed(fill)),
+        schedule: seeded_schedule(),
         prekeys: None,
         peers: vec![],
         messages: vec![],
@@ -44,19 +52,25 @@ fn a_seed_imports_as_the_identity_it_derives_and_survives_a_restart() {
         vec![Effect::TierChanged(hqchat_engine::Tier::Software)]
     );
     assert!(
-        engine.create_identity().is_err(),
+        engine.create_identity(NOW).is_err(),
         "an imported profile has its identity"
     );
     assert!(engine.import(only_seed(9), 0).is_err(), "imports once");
 
     let restarted = Engine::new(support::config("p"), vault, store).unwrap();
     restarted.unlock(0).unwrap();
-    let peer = PeerId::of(&identity(1).public).to_string();
+    assert_eq!(engine.my_id().unwrap(), seeded_id(seed(9)));
+    assert_eq!(
+        restarted.my_id().unwrap(),
+        seeded_id(seed(9)),
+        "the same id"
+    );
+    let peer = "a".repeat(64);
     assert_eq!(restarted.history(peer, None, 1), Ok(vec![]));
 }
 
 #[test]
-fn a_key_that_does_not_hash_to_its_peer_is_refused_and_nothing_is_kept() {
+fn a_record_that_does_not_hash_to_its_peer_is_refused_and_nothing_is_kept() {
     let store = Arc::new(MemoryStore::default());
     let engine = Engine::new(
         support::config("p"),
@@ -66,11 +80,11 @@ fn a_key_that_does_not_hash_to_its_peer_is_refused_and_nothing_is_kept() {
     .unwrap();
     let mut import = only_seed(9);
     import.peers.push(ImportPeer {
-        id: PeerId::of(&identity(1).public).to_string(),
+        id: seeded_id(seed(1)),
         username: None,
         convo_id: None,
         handshake_id: None,
-        pinned_pk: Some(identity(2).public.as_bytes().to_vec()),
+        pinned_record: Some(seeded(seed(2)).encode()),
         session: None,
         blocked_at: None,
         vanished_at: None,
@@ -97,6 +111,10 @@ fn an_identity_whose_halves_do_not_match_is_refused() {
             public: public.public.as_bytes().to_vec(),
             secret: zeroize::Zeroizing::new(secret.secret.as_bytes().to_vec()),
         },
+        schedule: ImportSchedule {
+            chain: Some(zeroize::Zeroizing::new([3; 32])),
+            epoch: EPOCH,
+        },
         ..only_seed(0)
     };
     assert!(matches!(
@@ -109,6 +127,44 @@ fn an_identity_whose_halves_do_not_match_is_refused() {
         .expect("a matching pair imports");
 }
 
+#[test]
+fn a_key_pair_from_before_v3_gets_a_fresh_schedule_and_a_new_id() {
+    let pair = identity(4);
+    let import = |chain: Option<[u8; 32]>| Import {
+        identity: ImportIdentity::KeyPair {
+            public: pair.public.as_bytes().to_vec(),
+            secret: zeroize::Zeroizing::new(pair.secret.as_bytes().to_vec()),
+        },
+        schedule: ImportSchedule {
+            chain: chain.map(zeroize::Zeroizing::new),
+            epoch: EPOCH,
+        },
+        ..only_seed(0)
+    };
+    // The id the server registers when the imported profile signs in.
+    let id_of = |chain: Option<[u8; 32]>| {
+        let server = FakeServer::shared();
+        let mut c = Client::new(&server, "p");
+        c.engine.import(import(chain), NOW).unwrap();
+        c.start(NOW);
+        let ids: Vec<String> = server.borrow().users.keys().cloned().collect();
+        assert_eq!(ids.len(), 1, "signed in");
+        ids.into_iter().next().unwrap()
+    };
+    let fresh = id_of(None);
+    assert_ne!(
+        fresh,
+        hqchat_protocol::PeerId::of(&pair.public).to_string(),
+        "not the v2 id"
+    );
+    assert_ne!(fresh, id_of(None), "each import draws its own chain");
+    assert_eq!(
+        id_of(Some([3; 32])),
+        id_of(Some([3; 32])),
+        "a given chain keeps its id"
+    );
+}
+
 /// Bob's prekey secrets, as `start_as_responder` reads them.
 struct Secrets {
     identity: SecretKey,
@@ -119,8 +175,8 @@ impl PrekeySecrets for Secrets {
     fn identity_sk(&self) -> &SecretKey {
         &self.identity
     }
-    fn medium_sk(&self) -> &SecretKey {
-        &self.medium
+    fn medium_sk(&self, _index: u32) -> Option<SecretKey> {
+        Some(self.medium.clone())
     }
     fn one_time_sk(&self, _id: u32) -> Option<&SecretKey> {
         None
@@ -131,11 +187,12 @@ impl PrekeySecrets for Secrets {
 fn imported_sessions_keep_the_conversation_going_both_ways() {
     // A session two other clients opened before moving to the core: alice
     // started it, bob answered.
-    let (alice_id, bob_id) = (identity(1), identity(2));
+    let bob_id = identity(2);
     let medium = hqc::generate_keypair().unwrap();
     let bundle = PrekeyBundle {
         identity_pk: bob_id.public.clone(),
         medium_pk: medium.public.clone(),
+        medium_index: 0,
         one_time: None,
     };
     let (alice_session, init) = ratchet::start_as_initiator(&HqcKem, &bundle).unwrap();
@@ -147,17 +204,17 @@ fn imported_sessions_keep_the_conversation_going_both_ways() {
 
     // The server already knows both accounts and their friendship.
     let server = FakeServer::shared();
-    let (a, b) = (
-        PeerId::of(&alice_id.public).to_string(),
-        PeerId::of(&bob_id.public).to_string(),
-    );
+    let (alice_rec, bob_rec) = (seeded(seed(1)), seeded(seed(2)));
+    let (a, b) = (seeded_id(seed(1)), seeded_id(seed(2)));
     let (convo, handshake) = {
         let mut s = server.borrow_mut();
-        for k in [&alice_id, &bob_id] {
+        for (id, r) in [(&a, &alice_rec), (&b, &bob_rec)] {
             s.users.insert(
-                PeerId::of(&k.public).to_string(),
+                id.clone(),
                 User {
-                    pk_hex: hex::encode(k.public.as_bytes()),
+                    pk_hex: hex::encode(r.public_key().as_bytes()),
+                    root_hex: hex::encode(r.prekey_root()),
+                    epoch: r.epoch(),
                     ..Default::default()
                 },
             );
@@ -169,12 +226,12 @@ fn imported_sessions_keep_the_conversation_going_both_ways() {
         s.friendships.insert(FakeServer::pair_of(&a, &b), f.clone());
         (f.convo, f.handshake)
     };
-    let peer = |id: &str, key: &KeyPair, session| ImportPeer {
+    let peer = |id: &str, record: &hqchat_protocol::identity::IdentityRecord, session| ImportPeer {
         id: id.into(),
         username: None,
         convo_id: Some(convo.clone()),
         handshake_id: Some(handshake.clone()),
-        pinned_pk: Some(key.public.as_bytes().to_vec()),
+        pinned_record: Some(record.encode()),
         session: Some(session),
         blocked_at: None,
         vanished_at: None,
@@ -187,6 +244,7 @@ fn imported_sessions_keep_the_conversation_going_both_ways() {
             .import(
                 Import {
                     identity: ImportIdentity::Seed(seed(fill)),
+                    schedule: seeded_schedule(),
                     prekeys: None,
                     peers,
                     messages: vec![],
@@ -197,13 +255,13 @@ fn imported_sessions_keep_the_conversation_going_both_ways() {
             )
             .unwrap();
         c.pump(e);
-        c.engine_id = PeerId::of(&identity(fill).public).to_string();
+        c.engine_id = seeded_id(seed(fill));
         c.start(NOW);
         c
     };
     let alice_copy = alice_session.clone();
-    let mut alice = start("a", 1, vec![peer(&b, &bob_id, alice_session)]);
-    let mut bob = start("b", 2, vec![peer(&a, &alice_id, bob_session)]);
+    let mut alice = start("a", 1, vec![peer(&b, &bob_rec, alice_session)]);
+    let mut bob = start("b", 2, vec![peer(&a, &alice_rec, bob_session)]);
 
     let e = bob
         .engine
@@ -254,8 +312,9 @@ fn imported_sessions_keep_the_conversation_going_both_ways() {
         .import(
             Import {
                 identity: ImportIdentity::Seed(seed(1)),
+                schedule: seeded_schedule(),
                 prekeys: None,
-                peers: vec![peer(&b, &bob_id, alice_copy)],
+                peers: vec![peer(&b, &bob_rec, alice_copy)],
                 messages: vec![],
                 pending: vec![ImportPending {
                     topic: from_bob.0,
@@ -280,7 +339,7 @@ fn history_imports_in_order_and_new_messages_sort_after_it() {
         Arc::new(MemoryStore::default()),
     )
     .unwrap();
-    let friend = PeerId::of(&identity(1).public).to_string();
+    let friend = "a".repeat(64);
     let message = |id: &str, outgoing, at| ImportMessage {
         peer: friend.clone(),
         msg_id: id.into(),
@@ -328,13 +387,13 @@ fn read_flags_and_friend_states_come_across() {
         Arc::new(MemoryStore::default()),
     )
     .unwrap();
-    let id = |fill| PeerId::of(&identity(fill).public).to_string();
+    let id = |fill: u8| format!("{fill:02x}").repeat(32);
     let friend = |fill, blocked_at, vanished_at| ImportPeer {
         id: id(fill),
         username: None,
         convo_id: Some("c".repeat(64)),
         handshake_id: Some("d".repeat(64)),
-        pinned_pk: None,
+        pinned_record: None,
         session: None,
         blocked_at,
         vanished_at,

@@ -18,7 +18,8 @@ mod types;
 
 pub use import::{
     ImportChain, ImportData, ImportInit, ImportMessageData, ImportOneTimeKey, ImportPeerData,
-    ImportPendingData, ImportPrekeysData, ImportSentData, ImportSessionData, ImportSkippedKey,
+    ImportPendingData, ImportPrekeysData, ImportScheduleData, ImportSentData, ImportSessionData,
+    ImportSkippedKey,
 };
 
 pub use types::*;
@@ -130,15 +131,16 @@ impl Engine {
         Ok(Arc::new(Self { inner }))
     }
 
-    /// Creates the device key and a new identity.
-    pub fn create_identity(&self) -> Result<Vec<Effect>, CoreError> {
-        Ok(effects(self.inner.create_identity()?))
+    /// Creates the device key and a new identity, whose prekey schedule
+    /// starts in the week of `now` (milliseconds).
+    pub fn create_identity(&self, now: i64) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.create_identity(now)?))
     }
     /// Brings another implementation's identity, prekeys, friends, sessions,
     /// history and unopened frames into this profile, which must have no
     /// identity yet; then opens those frames. All or nothing.
     pub fn import_state(&self, data: ImportData, now: i64) -> Result<Vec<Effect>, CoreError> {
-        Ok(effects(self.inner.import(data.try_into()?, now)?))
+        Ok(effects(self.inner.import(data.into_import(now)?, now)?))
     }
     /// Starts (and resumes): signs in, connects, re-reads what changed.
     pub fn start(&self, now: i64, network: NetworkInfo) -> Vec<Effect> {

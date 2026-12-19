@@ -4,36 +4,49 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import type { Api, Friend, PrekeyClaim } from "../reference/client/api";
+import type { Api, Friend, MediumPrekey, PrekeyClaim } from "../reference/client/api";
 import { Conversations, initHeaderOf, messageHeaderOf, type Outbound } from "../reference/client/conversation";
 import { ApiError } from "../reference/client/http";
-import { type Identity, identityFromSeed, newSeed } from "../reference/client/identity";
+import { type Identity, identityFromSeed, newSeed, recordOf } from "../reference/client/identity";
 import { decodeSession, encodeSession, FileStore, MemoryStore } from "../reference/client/store";
 import { openPayload, sealPayload } from "../reference/protocol/aead";
 import { decodeFrame, encodeFrame } from "../reference/protocol/envelope";
 import { hqcKem } from "../reference/protocol/hqc";
+import type { IdentityRecord } from "../reference/protocol/identity";
+import { period } from "../reference/protocol/prekey-schedule";
 import { startAsInitiator } from "../reference/protocol/ratchet";
 import { conversationTopic, handshakeTopic, inboxTopic } from "../reference/protocol/topics";
 
 const topicId = () => crypto.randomBytes(32).toString("hex");
 
-/** The prekey and key directory both test clients share, standing in for the server. */
+/** The prekey and record directory both test clients share, standing in for the server. */
 class Directory {
-  readonly keys = new Map<string, Buffer>();
-  readonly bundles = new Map<string, { medium: Buffer; oneTime: Array<{ id: number; pk: Buffer }> }>();
+  readonly records = new Map<string, IdentityRecord>();
+  readonly bundles = new Map<
+    string,
+    { medium: Map<number, MediumPrekey>; oneTime: Array<{ id: number; pk: Buffer }> }
+  >();
 
   apiFor(id: string): Api {
     return {
-      peerKey: async (peer: string) => this.keys.get(peer)!,
+      peerRecord: async (peer: string) => this.records.get(peer)!,
+      // As the server does: the period current on its clock.
       claimPrekeys: async (peer: string): Promise<PrekeyClaim> => {
         const b = this.bundles.get(peer);
-        if (!b) throw new ApiError(404, "NO_PREKEYS", "no prekeys");
+        const epoch = this.records.get(peer)?.epoch ?? 0;
+        const medium = b?.medium.get(period(epoch, Math.floor(Date.now() / 1000)) ?? -1);
+        if (!b || !medium) throw new ApiError(404, "NO_PREKEYS", "no prekeys");
         const ot = b.oneTime.shift();
-        return { medium: b.medium.toString("hex"), oneTime: ot ? { id: ot.id, prekey: ot.pk.toString("hex") } : null };
+        return { medium, oneTime: ot ? { id: ot.id, prekey: ot.pk.toString("hex") } : null };
       },
-      publishPrekeys: async (medium: Buffer, oneTime: Array<{ id: number; pk: Buffer }>) => {
-        const b = this.bundles.get(id);
-        this.bundles.set(id, { medium, oneTime: [...(b?.oneTime ?? []), ...oneTime] });
+      publishPrekeys: async (medium: MediumPrekey[], oneTime: Array<{ id: number; pk: Buffer }>) => {
+        const b = this.bundles.get(id) ?? {
+          medium: new Map<number, MediumPrekey>(),
+          oneTime: [] as Array<{ id: number; pk: Buffer }>,
+        };
+        for (const m of medium) b.medium.set(m.index, m);
+        b.oneTime.push(...oneTime);
+        this.bundles.set(id, b);
       },
       prekeyCount: async () => this.bundles.get(id)?.oneTime.length ?? 0,
     } as unknown as Api;
@@ -41,7 +54,7 @@ class Directory {
 }
 
 function client(dir: Directory, identity = identityFromSeed(newSeed())) {
-  dir.keys.set(identity.id, identity.pk);
+  dir.records.set(identity.id, recordOf(identity));
   const c = new Conversations({ identity, kem: hqcKem, api: dir.apiFor(identity.id), store: new MemoryStore() });
   return { identity, c };
 }
@@ -240,6 +253,7 @@ test("a session survives the store codec byte for byte, and junk is refused", ()
   const { state } = startAsInitiator(hqcKem, {
     identityPk: responder.pk,
     mediumPk: medium.pk,
+    mediumIndex: 0,
     oneTimePk: null,
     oneTimeId: null,
   });

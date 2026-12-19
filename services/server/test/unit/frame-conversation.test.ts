@@ -6,7 +6,11 @@ import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
 import { test } from "node:test";
 import { decodeFrame, encodeFrame, type Frame, frameHeader } from "../reference/protocol/envelope";
-import { peerId } from "../reference/protocol/identity";
+import { peerIdOfRecordFields } from "../reference/protocol/identity";
+
+const EPOCH = 1_778_112_000;
+const idOf = (fill: number) => peerIdOfRecordFields(Buffer.alloc(7237, fill), Buffer.alloc(32, fill), EPOCH);
+
 import {
   type Kem,
   open,
@@ -55,12 +59,13 @@ function makePeer(kem: Kem) {
     bundle: () => ({
       identityPk: identity.pk,
       mediumPk: medium.pk,
+      mediumIndex: 30,
       oneTimePk: oneTime.pk,
       oneTimeId: 0,
     }),
     secrets: () => ({
       identitySk: identity.sk,
-      mediumSk: medium.sk,
+      mediumSk: (index: number) => (index === 30 ? medium.sk : null),
       oneTimeSk: (id: number) => (id === 0 ? oneTime.sk : null),
     }),
   };
@@ -87,18 +92,19 @@ test("a conversation runs end to end", () => {
   const kem = stubKem();
   const bobPeer = makePeer(kem);
   // Real-shaped ids, and Alice's id is derived from the key she puts on the
-  // init: both parsers refuse a frame whose `senderPk` does not hash to its
+  // init: both parsers refuse a frame whose sender record does not hash to its
   // `sender`, the check that makes the id a commitment rather than a label.
   const alicePk = crypto.randomBytes(7237);
-  const aliceId = peerId(alicePk.toString("hex"));
-  const bobId = peerId(crypto.randomBytes(7237).toString("hex"));
+  const aliceRoot = crypto.randomBytes(32);
+  const aliceId = peerIdOfRecordFields(alicePk, aliceRoot, EPOCH);
+  const bobId = peerIdOfRecordFields(crypto.randomBytes(7237), crypto.randomBytes(32), EPOCH);
 
   /** Everything a sender does for one message. */
   function send(state: SessionState, from: string, to: string, text: string, senderPk?: Buffer): Buffer {
     const sealed = seal(kem, state);
     const isInit = sealed.initHeader !== undefined;
     const fields: Omit<Frame, "payload"> = {
-      v: 3,
+      v: 4,
       t: isInit ? "init" : "msg",
       sender: from,
       to,
@@ -111,7 +117,8 @@ test("a conversation runs end to end", () => {
             rk: sealed.initHeader!.rk,
             ctId: sealed.initHeader!.ctId,
             ctMt: sealed.initHeader!.ctMt,
-            ...(senderPk ? { senderPk } : {}),
+            mtIndex: sealed.initHeader!.mtIndex,
+            ...(senderPk ? { senderPk, senderPrekeyRoot: aliceRoot, senderEpoch: EPOCH } : {}),
             ...(sealed.initHeader!.ctOt ? { ctOt: sealed.initHeader!.ctOt, otId: sealed.initHeader!.otId ?? 0 } : {}),
           }
         : {
@@ -212,10 +219,10 @@ test("a frame names its recipient, and the name is bound", () => {
   // It is defence in depth now rather than load-bearing, it is cheap, and it is
   // what caught a real bug.
   const fields: Omit<Frame, "payload"> = {
-    v: 3,
+    v: 4,
     t: "msg",
-    sender: peerId(Buffer.alloc(7237, 1).toString("hex")),
-    to: peerId(Buffer.alloc(7237, 2).toString("hex")),
+    sender: idOf(1),
+    to: idOf(2),
     msgId: "01HQZX9K2M4N6P8R",
     cid: "0123456789abcdef0123456789abcdef",
     n: 0,
@@ -232,7 +239,7 @@ test("a frame names its recipient, and the name is bound", () => {
 
   // Re-addressing it produces a different AAD, so the payload sealed under the
   // first one cannot open under the second. Asserted rather than argued.
-  const elsewhere = peerId(Buffer.alloc(7237, 3).toString("hex"));
+  const elsewhere = idOf(3);
   const reaimed = decodeFrame(encodeFrame({ ...fields, to: elsewhere, payload })!)!;
   assert.ok(!reaimed.aad.equals(got.aad), "changing the recipient must change what a receiver binds");
 });

@@ -7,8 +7,8 @@ import * as crypto from "node:crypto";
 import { test } from "node:test";
 import { DB } from "../../src/server/db/api";
 import { q } from "../../src/server/db/pg";
+import { testIdentity } from "../helpers/fixtures";
 import { closePg, requirePg } from "../pg-helper";
-import { peerId } from "../reference/protocol/identity";
 
 test.before(requirePg);
 
@@ -20,8 +20,8 @@ const simHandle = () => `echo_${crypto.randomInt(100_000, 999_999)}`;
 
 async function account(username?: string): Promise<string> {
   const pkHex = crypto.randomBytes(64).toString("hex");
-  const id = peerId(pkHex);
-  await DB.ensureUser(id, pkHex);
+  const { id, record } = testIdentity(pkHex);
+  await DB.ensureUser(id, record);
   if (username) await q(`UPDATE users SET username = $2 WHERE id = $1`, [id, username]);
   created.push(id);
   return id;

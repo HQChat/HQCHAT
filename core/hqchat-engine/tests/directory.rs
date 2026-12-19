@@ -257,13 +257,55 @@ fn a_username_under_a_new_id_leaves_the_old_identity_vanished() {
 }
 
 #[test]
+fn a_friend_who_moved_to_v3_is_kept_read_only_beside_the_new_id_without_a_username() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let e = a.engine.send_text(b.id(), "hello".into(), a.now).unwrap();
+    a.pump(e);
+
+    // The server moved Bob's account: his old id is gone, the friendship is
+    // the new id's, under new topics, and the row names the id it replaces.
+    let mut c = Client::signed_in(&server, "c");
+    {
+        let mut s = server.borrow_mut();
+        s.friendships.remove(&FakeServer::pair_of(&a.id(), &b.id()));
+        s.users.remove(&b.id());
+        s.users.get_mut(&c.id()).unwrap().was = Some(b.id().to_string());
+        let moved = support::Friendship {
+            convo: s.topic_id(),
+            handshake: s.topic_id(),
+        };
+        s.friendships
+            .insert(FakeServer::pair_of(&a.id(), &c.id()), moved);
+    }
+    a.start(a.now);
+    c.start(c.now);
+    support::settle(&mut [&mut a, &mut c]);
+
+    let friends = a.engine.friends();
+    assert_eq!(friends.len(), 2, "the old contact is not removed");
+    let old = friends.iter().find(|f| f.id == b.id()).unwrap();
+    let new = friends.iter().find(|f| f.id == c.id()).unwrap();
+    assert!(old.vanished_at.is_some() && !old.has_session);
+    assert!(new.vanished_at.is_none());
+    assert_eq!(
+        a.engine.history(b.id(), None, 10).unwrap().len(),
+        1,
+        "and its history is kept"
+    );
+}
+
+#[test]
 fn signing_in_publishes_a_full_bundle_and_tops_it_up_when_low() {
     let server = FakeServer::shared();
     let mut a = Client::signed_in(&server, "a");
     {
         let s = server.borrow();
         let user = &s.users[&a.id()];
-        assert!(user.medium.is_some());
+        // The current period and the three after it, each with its path.
+        assert_eq!(user.medium.len(), 4);
         assert_eq!(user.one_time.len(), 8);
     }
     server

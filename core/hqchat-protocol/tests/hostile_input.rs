@@ -59,7 +59,7 @@ fn vector_bytes(file: &str, pick: impl Fn(&Value) -> Vec<String>) -> Vec<Vec<u8>
 
 #[test]
 fn the_frame_decoder_survives_mutations_of_every_vector_frame() {
-    let seeds = vector_bytes("envelope-v3-vectors.json", |v| {
+    let seeds = vector_bytes("envelope-v4-vectors.json", |v| {
         v["cases"]
             .as_object()
             .unwrap()

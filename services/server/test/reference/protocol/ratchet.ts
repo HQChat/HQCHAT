@@ -88,6 +88,8 @@ export interface MessageHeader {
 export interface InitHeader {
   ctId: Buffer;
   ctMt: Buffer;
+  /** The responder's prekey period that ctMt is encapsulated to. */
+  mtIndex: number;
   ctOt: Buffer | null;
   otId: number | null;
   rk: Buffer;
@@ -99,6 +101,8 @@ export interface InitHeader {
 export interface PrekeyBundle {
   identityPk: Buffer;
   mediumPk: Buffer;
+  /** Its period, already verified against the pinned prekey root. */
+  mediumIndex: number;
   /** Null when the peer's one-time pool was exhausted. */
   oneTimePk: Buffer | null;
   oneTimeId: number | null;
@@ -107,7 +111,8 @@ export interface PrekeyBundle {
 /** My own prekey secrets, needed to answer an `init`. */
 export interface PrekeySecrets {
   identitySk: Buffer;
-  mediumSk: Buffer;
+  /** The medium-term secret for a period, or null once it is gone. */
+  mediumSk(index: number): Buffer | null;
   /** Looked up by the `otId` the initiator echoed back. */
   oneTimeSk(id: number): Buffer | null;
 }
@@ -133,6 +138,7 @@ export function startAsInitiator(
   const header: InitHeader = {
     ctId: id.ct,
     ctMt: mt.ct,
+    mtIndex: bundle.mediumIndex,
     ctOt: ot?.ct ?? null,
     otId: bundle.oneTimeId,
     rk: mine.pk,
@@ -160,8 +166,8 @@ export function startAsInitiator(
 
 /**
  * Responder side: rebuilds the root from an `init` and opens the matching
- * receiving chain. Null when a ciphertext does not decapsulate or the one-time
- * secret is gone; callers must keep any existing session in that case, so a
+ * receiving chain. Null when a ciphertext does not decapsulate or the
+ * medium-term or one-time secret is gone; callers must keep any existing session in that case, so a
  * replayed `init` cannot reset a conversation.
  */
 export function startAsResponder(
@@ -172,7 +178,9 @@ export function startAsResponder(
 ): SessionState | null {
   try {
     const ssId = kem.decapsulate(secrets.identitySk, header.ctId);
-    const ssMt = kem.decapsulate(secrets.mediumSk, header.ctMt);
+    const mediumSk = secrets.mediumSk(header.mtIndex);
+    if (!mediumSk) return null;
+    const ssMt = kem.decapsulate(mediumSk, header.ctMt);
 
     let ssOt: Buffer | undefined;
     if (header.ctOt) {

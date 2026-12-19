@@ -73,6 +73,9 @@ class AppState: ObservableObject {
     }
 
     enum ConnectionStatus: Equatable {
+        /// A new identity's prekey schedule is being built (a second or two
+        /// on a phone): nothing can connect until it is.
+        case makingKeys
         case disconnected
         case connecting
         case connected
@@ -210,6 +213,11 @@ class AppState: ObservableObject {
             }
         }
         store.onLegacyIdentity = { [weak self] in self?.migration = .legacy(.core) }
+        store.onIDChanged = { [weak self] id in
+            guard let self, let profile = self.profileManager?.currentProfile, profile.clientID != id else { return }
+            profile.clientID = id
+            try? self.modelContext?.save()
+        }
         store.onAccountDeleted = { [weak self] in
             Task { await self?.forgetDeletedAccount() }
         }
@@ -226,11 +234,13 @@ class AppState: ObservableObject {
                 migration = .legacy(.beforeCore)
                 return
             } else {
+                connectionStatus = .makingKeys
                 do {
                     try await chat.createIdentity()
                     profile.clientID = chat.myID
                     try? context.save()
                 } catch {
+                    connectionStatus = .disconnected
                     lastError = .keychain("This profile's key could not be created: \(error.localizedDescription)")
                     return
                 }

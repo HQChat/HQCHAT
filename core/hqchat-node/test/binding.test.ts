@@ -12,7 +12,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { originOf, signInProof } from "../../../services/server/test/reference/protocol/auth-proof";
+import { peerIdOfRecordFields } from "../../../services/server/test/reference/protocol/identity";
 import { FrameReader, HqnInitiator, type Kem, x25519KeyPair } from "../../../services/server/test/reference/protocol/noise";
+import { buildSchedule, root, seededChain } from "../../../services/server/test/reference/protocol/prekey-schedule";
 
 const require = createRequire(__filename);
 const core = require("../hqchat_node.node");
@@ -119,7 +121,7 @@ test("the Engine keeps an identity on disk and starts by signing in", () => {
     const opts = { serverUrl: "https://hqchat.test", profileId: "bot", dir };
     const e = new core.Engine(opts);
     assert.equal(e.deviceKey, null);
-    assert.deepEqual(e.createIdentity().map((x: { kind: string }) => x.kind), ["tierChanged"]);
+    assert.deepEqual(e.createIdentity(1_790_000_000_000).map((x: { kind: string }) => x.kind), ["tierChanged"]);
     const deviceKey: Buffer = e.deviceKey;
     assert.equal(deviceKey.length, 32);
     const first = e.start(1_790_000_000_000, "wired");
@@ -134,4 +136,52 @@ test("the Engine keeps an identity on disk and starts by signing in", () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a seed's v3 id and prekey leaves are the TS reference schedule's", () => {
+  const seed = randomBytes(32);
+  const epoch = 1_789_603_200;
+  // Built in TS end to end, HQC aside: the chain, every leaf, the tree.
+  const levels = buildSchedule(seededChain(seed), (s) => core.hqcKeypairFromSeed(s));
+  const pk = core.hqcKeypairFromSeed(seed).pk;
+  assert.equal(core.seededPeerId(seed, epoch), peerIdOfRecordFields(pk, root(levels), epoch));
+  assert.ok(core.prekeyLeaves(seededChain(seed)).equals(Buffer.concat(levels[0]!)), "the leaves, in order");
+  assert.throws(() => core.seededPeerId(seed, epoch + 1), "an epoch off a week boundary");
+  assert.throws(() => core.prekeyLeaves(Buffer.alloc(31)), /32 bytes/);
+});
+
+test("v3 identity records hash to the ids the shared vectors pin, or are refused", () => {
+  const v = JSON.parse(fs.readFileSync(path.join(helpers, "identity-vectors.json"), "utf8"));
+  for (const r of v.records) {
+    assert.equal(core.peerIdOfRecord(r.publicKey, r.prekeyRoot, r.epoch), r.id, r.label);
+    if (r.id) assert.equal(core.recordMatchesId(r.publicKey, r.prekeyRoot, r.epoch, r.id), true, r.label);
+  }
+  const r = v.records[0];
+  assert.equal(core.peerIdOfRecord(r.publicKey.slice(2), r.prekeyRoot, r.epoch), null, "short key");
+  assert.equal(core.peerIdOfRecord(r.publicKey, r.prekeyRoot, -604800), null, "negative epoch");
+  assert.equal(core.recordMatchesId(r.publicKey, r.prekeyRoot, r.epoch + 604800, r.id), false);
+});
+
+test("a prekey proof verifies against the schedule vector's root, and nothing else does", () => {
+  const s = JSON.parse(fs.readFileSync(path.join(helpers, "prekey-schedule-vectors.json"), "utf8")).schedule;
+  // mtPk_5, rebuilt by stepping the chain five times through the reference.
+  const { chainKey, chainStep } = require("../../../services/server/test/reference/protocol/prekey-schedule");
+  let c: Buffer = Buffer.from(s.c0, "hex");
+  for (let i = 0; i < 5; i++) c = chainStep(c);
+  const pk = core.hqcKeypairFromSeed(chainKey(c)).pk.toString("hex");
+  assert.equal(core.prekeyProofMatches(5, pk, s.path5, s.root), true);
+  assert.equal(core.prekeyProofMatches(4, pk, s.path5, s.root), false, "shifted index");
+  assert.equal(core.prekeyProofMatches(512, pk, s.path5, s.root), false, "past the schedule");
+  assert.equal(core.prekeyProofMatches(5, pk, s.path5.slice(1), s.root), false, "short path");
+  assert.equal(core.prekeyProofMatches(5, pk, [...s.path5.slice(1), "zz"], s.root), false, "bad hex");
+  assert.equal(core.prekeyProofMatches(5, pk.slice(2), s.path5, s.root), false, "short key");
+});
+
+test("prekeyPeriod counts weeks from the epoch inside the schedule", () => {
+  const epoch = 2940 * 604800;
+  assert.equal(core.prekeyPeriod(epoch, epoch - 1), null);
+  assert.equal(core.prekeyPeriod(epoch, epoch), 0);
+  assert.equal(core.prekeyPeriod(epoch, epoch + 3 * 604800 + 5), 3);
+  assert.equal(core.prekeyPeriod(epoch, epoch + 512 * 604800), null);
+  assert.equal(core.PROTOCOL_REVISION, "hqchat-3");
 });

@@ -63,7 +63,8 @@ const emqxStub = {
 // Required AFTER the stub, so the handler closes over it.
 const { createApiHandler } = require("../../src/server/api") as typeof import("../../src/server/api");
 const { DB } = require("../../src/server/db/api") as typeof import("../../src/server/db/api");
-const { peerId } = require("../reference/protocol/identity") as typeof import("../reference/protocol/identity");
+const { currentPeriod, TestSchedule, testIdentity } =
+  require("../helpers/fixtures") as typeof import("../helpers/fixtures");
 
 const { REPORT_CATEGORIES } = require("../../src/server/db/api") as typeof import("../../src/server/db/api");
 
@@ -88,23 +89,25 @@ interface Account {
   pkHex: string;
   token: string;
   username: string;
+  /** Its prekey schedule, whose root its record carries. */
+  schedule: InstanceType<typeof TestSchedule>;
 }
 
 /** A registered account with a session, made directly rather than through the
  *  handshake — this file is about what happens after login, and the handshake
  *  has its own file. */
 async function account(): Promise<Account> {
-  // The id is DERIVED, not chosen: `users` carries
-  // CHECK (encode(pk_digest(identity_pk), 'hex') = id), so the database itself
-  // refuses a row whose id does not name its key. Inventing the two
-  // independently — which is what I tried first — fails at the constraint.
+  // The id is DERIVED, not chosen: `users` carries a CHECK that the id is the
+  // digest of the identity record, so the database itself refuses a row
+  // whose id does not name its record.
   const pkHex = crypto.randomBytes(64).toString("hex");
-  const id = peerId(pkHex);
+  const schedule = new TestSchedule();
+  const { id, record } = testIdentity(pkHex, schedule.root);
   const username = `t${crypto.randomBytes(6).toString("hex")}`;
-  await DB.ensureUser(id, pkHex);
+  await DB.ensureUser(id, record);
   await DB.setUsername(id, username);
   created.push(id);
-  return { id, pkHex, token: await DB.mintSessionToken(id), username };
+  return { id, pkHex, token: await DB.mintSessionToken(id), username, schedule };
 }
 
 /** Two accounts that are already friends. */
@@ -356,7 +359,7 @@ test("a one-time prekey is handed out once and never again", async () => {
     "POST",
     "/prekeys",
     {
-      medium: KEY(0xaa),
+      medium: [b.schedule.entry(currentPeriod())],
       oneTime: [
         { id: 1, prekey: KEY(0xb1) },
         { id: 2, prekey: KEY(0xb2) },
@@ -371,7 +374,11 @@ test("a one-time prekey is handed out once and never again", async () => {
   for (const claimer of [a, c]) {
     const res = await call("POST", "/prekeys/claim", { peer: b.username }, claimer.token);
     assert.equal(res.status, 200, res.text);
-    assert.equal(res.body.medium, KEY(0xaa), "the medium-term key comes with every claim");
+    assert.deepEqual(
+      res.body.medium,
+      b.schedule.entry(currentPeriod()),
+      "the current period's medium-term key and its path come with every claim",
+    );
     assert.ok(res.body.oneTime, `a claim by ${claimer.username} returned no one-time key`);
     assert.ok(!seen.has(res.body.oneTime.id), `one-time key ${res.body.oneTime.id} was served twice`);
     seen.add(res.body.oneTime.id);
@@ -385,12 +392,84 @@ test("an exhausted pool falls back to the medium-term key rather than failing", 
   // initiator also encapsulates to the peer's PINNED identity key. So an empty
   // pool is a degraded handshake, not a refused one.
   const [a, b] = await friends();
-  await call("POST", "/prekeys", { medium: KEY(0xaa), oneTime: [] }, b.token);
+  await call("POST", "/prekeys", { medium: [b.schedule.entry(currentPeriod())], oneTime: [] }, b.token);
 
   const res = await call("POST", "/prekeys/claim", { peer: b.username }, a.token);
   assert.equal(res.status, 200, res.text);
-  assert.equal(res.body.medium, KEY(0xaa));
+  assert.deepEqual(res.body.medium, b.schedule.entry(currentPeriod()));
   assert.equal(res.body.oneTime, null, "an empty pool must not invent a key");
+});
+
+test("an upload whose path does not reach the uploader's root is refused, and stores nothing", async () => {
+  const [a, b] = await friends();
+  const p = currentPeriod();
+  const good = b.schedule.entry(p);
+  for (const bad of [
+    a.schedule.entry(p),
+    { ...good, index: p + 1 },
+    { ...good, prekey: b.schedule.entry(p + 1).prekey },
+    { ...good, path: [...good.path.slice(1), good.path[0]!] },
+  ]) {
+    const res = await call("POST", "/prekeys", { medium: [bad], oneTime: [{ id: 1, prekey: KEY(0xb1) }] }, b.token);
+    assert.equal(res.status, 400, res.text);
+    assert.equal(res.body.error, "INVALID_PREKEY_PROOF");
+  }
+  assert.equal((await call("POST", "/prekeys/claim", { peer: b.id }, a.token)).status, 404, "nothing was stored");
+  assert.equal((await call("GET", "/prekeys/count", undefined, b.token)).body.remaining, 0);
+});
+
+test("a claim gets the period current on the server's clock, or a 404 when it is not published", async () => {
+  const [a, b] = await friends();
+  const p = currentPeriod();
+  const ahead = [1, 2, 3].map((d) => b.schedule.entry(p + d));
+  assert.equal((await call("POST", "/prekeys", { medium: ahead, oneTime: [] }, b.token)).status, 200);
+  const early = await call("POST", "/prekeys/claim", { peer: b.id }, a.token);
+  assert.equal(early.status, 404, "only later periods are published");
+  assert.equal((await call("POST", "/prekeys", { medium: [b.schedule.entry(p)], oneTime: [] }, b.token)).status, 200);
+  const res = await call("POST", "/prekeys/claim", { peer: b.id }, a.token);
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.body.medium.index, p);
+});
+
+test("medium is a list of at most four periods", async () => {
+  const a = await account();
+  const p = currentPeriod();
+  const five = [0, 1, 2, 3, 4].map((d) => a.schedule.entry(p + d));
+  const many = await call("POST", "/prekeys", { medium: five, oneTime: [] }, a.token);
+  assert.equal(many.status, 400, many.text);
+  assert.equal(many.body.error, "TOO_MANY_PREKEYS");
+  for (const medium of [KEY(0xaa), { index: p }, 7]) {
+    const res = await call("POST", "/prekeys", { medium, oneTime: [] }, a.token);
+    assert.equal(res.status, 400, `${JSON.stringify(medium).slice(0, 30)} -> ${res.status}`);
+    assert.equal(res.body.error, "INVALID_FIELD");
+  }
+  for (const entry of [
+    { ...a.schedule.entry(p), index: 512 },
+    { ...a.schedule.entry(p), path: a.schedule.entry(p).path.slice(1) },
+    { ...a.schedule.entry(p), path: [...a.schedule.entry(p).path.slice(1), "zz".repeat(32)] },
+  ]) {
+    const res = await call("POST", "/prekeys", { medium: [entry], oneTime: [] }, a.token);
+    assert.equal(res.status, 400, res.text);
+    assert.equal(res.body.error, "INVALID_FIELD");
+  }
+});
+
+test("a peer's record is served whole, and an account from before v3 has none to serve", async () => {
+  const [a, b] = await friends();
+  const res = await call("GET", `/peer/${b.id}/key`, undefined, a.token);
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, { id: b.id, ...testIdentity(b.pkHex, b.schedule.root).record });
+
+  // A v2 row: the key alone, its id the key's digest.
+  const pk = crypto.randomBytes(64).toString("hex");
+  const v2 = crypto.createHash("sha256").update(pk).digest("hex");
+  await q(`INSERT INTO users (id, identity_pk) VALUES ($1, $2)`, [v2, pk]);
+  created.push(v2);
+  assert.equal((await call("GET", `/peer/${v2}/key`, undefined, a.token)).status, 404);
+  const token = await DB.mintSessionToken(v2);
+  const upload = await call("POST", "/prekeys", { medium: [], oneTime: [] }, token);
+  assert.equal(upload.status, 403, upload.text);
+  assert.equal(upload.body.error, "NOT_A_V3_IDENTITY");
 });
 
 test("a peer with no bundle at all is a 404", async () => {
@@ -413,7 +492,7 @@ test("a stranger cannot drain a pool, however many sessions they hold", async ()
     "POST",
     "/prekeys",
     {
-      medium: KEY(0xaa),
+      medium: [victim.schedule.entry(currentPeriod())],
       oneTime: [{ id: 1, prekey: KEY(0xb1) }],
     },
     victim.token,
@@ -438,12 +517,17 @@ test("one friend cannot drain another's one-time pool", async () => {
   await DB.createFriendship(owner.id, greedy.id);
   await DB.createFriendship(owner.id, honest.id);
   const oneTime = Array.from({ length: 8 }, (_, i) => ({ id: i, prekey: KEY(0xb0 + i) }));
-  assert.equal((await call("POST", "/prekeys", { medium: KEY(0xaa), oneTime }, owner.token)).status, 200);
+  assert.equal(
+    (await call("POST", "/prekeys", { medium: [owner.schedule.entry(currentPeriod())], oneTime }, owner.token)).status,
+    200,
+  );
 
   const greedyClaims = [];
   for (let i = 0; i < 8; i++) greedyClaims.push(await call("POST", "/prekeys/claim", { peer: owner.id }, greedy.token));
   assert.ok(
-    greedyClaims.every((r) => r.status === 200 && r.body.medium === KEY(0xaa)),
+    greedyClaims.every(
+      (r) => r.status === 200 && r.body.medium?.prekey === owner.schedule.entry(currentPeriod()).prekey,
+    ),
     "every claim still gets the bundle",
   );
   assert.equal(greedyClaims.filter((r) => r.body.oneTime).length, 1, "one friend took more than one one-time key");
@@ -457,7 +541,11 @@ test("the one-time pool is capped, keeping the newest", async () => {
   const owner = await account();
   for (let batch = 0; batch < 6; batch++) {
     const oneTime = Array.from({ length: 8 }, (_, i) => ({ id: batch * 8 + i, prekey: KEY(0xb0 + i) }));
-    assert.equal((await call("POST", "/prekeys", { medium: KEY(0xaa), oneTime }, owner.token)).status, 200);
+    assert.equal(
+      (await call("POST", "/prekeys", { medium: [owner.schedule.entry(currentPeriod())], oneTime }, owner.token))
+        .status,
+      200,
+    );
   }
   const count = (await call("GET", "/prekeys/count", undefined, owner.token)).body;
   assert.equal(count.remaining, 32, "six uploads of eight were all kept");
@@ -473,7 +561,12 @@ test("prekey uploads are limited per day", async () => {
   await q(`INSERT INTO rate_counters (key, n, window_ends_at) VALUES ($1, 30, now() + interval '1 day')`, [
     `prekeys:day:${owner.id}`,
   ]);
-  const res = await call("POST", "/prekeys", { medium: KEY(0xaa), oneTime: [] }, owner.token);
+  const res = await call(
+    "POST",
+    "/prekeys",
+    { medium: [owner.schedule.entry(currentPeriod())], oneTime: [] },
+    owner.token,
+  );
   assert.equal(res.status, 429, res.text);
 });
 
@@ -483,7 +576,7 @@ test("a one-time prekey id past the column's range is a 400, not a 500", async (
     const res = await call(
       "POST",
       "/prekeys",
-      { medium: KEY(0xaa), oneTime: [{ id, prekey: KEY(0xb1) }] },
+      { medium: [owner.schedule.entry(currentPeriod())], oneTime: [{ id, prekey: KEY(0xb1) }] },
       owner.token,
     );
     assert.equal(res.status, 400, `${id}: ${res.text}`);
@@ -492,7 +585,7 @@ test("a one-time prekey id past the column's range is a 400, not a 500", async (
   const top = await call(
     "POST",
     "/prekeys",
-    { medium: KEY(0xaa), oneTime: [{ id: 2 ** 31 - 1, prekey: KEY(0xb1) }] },
+    { medium: [owner.schedule.entry(currentPeriod())], oneTime: [{ id: 2 ** 31 - 1, prekey: KEY(0xb1) }] },
     owner.token,
   );
   assert.equal(top.status, 200, top.text);
@@ -504,7 +597,7 @@ test("an upload larger than the cap is refused whole", async () => {
   // wire cost, which is the easy way to size this wrong.
   const a = await account();
   const nine = Array.from({ length: 9 }, (_, i) => ({ id: i, prekey: KEY(0xb0 + i) }));
-  const res = await call("POST", "/prekeys", { medium: KEY(0xaa), oneTime: nine }, a.token);
+  const res = await call("POST", "/prekeys", { medium: [a.schedule.entry(currentPeriod())], oneTime: nine }, a.token);
   assert.equal(res.status, 400, res.text);
   assert.equal(res.body.error, "TOO_MANY_PREKEYS");
   assert.equal(
@@ -523,7 +616,12 @@ test("a malformed prekey entry names the index that is wrong", async () => {
     { id: 1, prekey: "not hex" },
     { id: 1 },
   ]) {
-    const res = await call("POST", "/prekeys", { medium: KEY(0xaa), oneTime: [bad] }, a.token);
+    const res = await call(
+      "POST",
+      "/prekeys",
+      { medium: [a.schedule.entry(currentPeriod())], oneTime: [bad] },
+      a.token,
+    );
     assert.equal(res.status, 400, `${JSON.stringify(bad).slice(0, 40)} -> ${res.status}`);
     assert.ok(/oneTime\[0\]|prekey/.test(res.body.message ?? res.body.error), res.text);
   }
@@ -535,7 +633,7 @@ test("/prekeys/count reports the caller's own pool and the target", async () => 
     "POST",
     "/prekeys",
     {
-      medium: KEY(0xaa),
+      medium: [a.schedule.entry(currentPeriod())],
       oneTime: [
         { id: 5, prekey: KEY(0xb1) },
         { id: 9, prekey: KEY(0xb2) },
@@ -566,7 +664,12 @@ test("deleting an account leaves no row anywhere, and ends the live connection",
   // load-bearing, and this test says so rather than appearing to cover them.
   const [a, b] = await friends();
   await DB.setPushToken(a.id, "ios", "production", "a".repeat(64));
-  await call("POST", "/prekeys", { medium: KEY(0xaa), oneTime: [{ id: 1, prekey: KEY(0xb1) }] }, a.token);
+  await call(
+    "POST",
+    "/prekeys",
+    { medium: [a.schedule.entry(currentPeriod())], oneTime: [{ id: 1, prekey: KEY(0xb1) }] },
+    a.token,
+  );
   const otherSession = await DB.mintSessionToken(a.id);
 
   // Moderation state on both sides, so the exception below is asserted against
@@ -686,8 +789,8 @@ test("a blocked account that deletes itself and signs back in is still blocked",
   assert.equal((await call("POST", "/account/delete", {}, abuser.token)).status, 200);
 
   // What /auth/verify does for a returning key: the same id, a new session.
-  assert.equal(await DB.identityKey(abuser.id), null, "the account is gone");
-  await DB.ensureUser(abuser.id, abuser.pkHex);
+  assert.equal(await DB.identityRecord(abuser.id), null, "the account is gone");
+  await DB.ensureUser(abuser.id, testIdentity(abuser.pkHex, abuser.schedule.root).record);
   const token = await DB.mintSessionToken(abuser.id);
 
   assert.deepEqual(
@@ -780,6 +883,28 @@ async function reportRow(id: string) {
   }>(`SELECT * FROM reports WHERE id = $1::uuid`, [id]);
   return r.rows[0] ?? null;
 }
+
+test("a conversation from before the friend moved to v3 may be reported under their v2 id", async () => {
+  const a = await account();
+  const pkHex = crypto.randomBytes(64).toString("hex");
+  const old = crypto.createHash("sha256").update(pkHex, "utf8").digest("hex");
+  await q(`INSERT INTO users (id, identity_pk) VALUES ($1, $2)`, [old, pkHex]);
+  created.push(old);
+  await DB.createFriendship(a.id, old);
+  const hash = await convoId(a.id, old);
+  const { id, record } = testIdentity(pkHex);
+  created.push(id);
+  assert.ok(await DB.ensureUser(id, record), "the account moved");
+
+  // A's read-only contact still names the old id.
+  const res = await call("POST", "/report", { conversation: hash, peer: old, category: "spam" }, a.token);
+  assert.equal(res.status, 200, res.text);
+  assert.equal((await reportRow(res.body.id))!.reported_id, id, "the report is against the account as it is now");
+
+  const stranger = crypto.randomBytes(32).toString("hex");
+  const wrong = await call("POST", "/report", { conversation: hash, peer: stranger, category: "spam" }, a.token);
+  assert.equal(wrong.status, 400, "any other id is still a mismatch");
+});
 
 test("a report names a conversation the reporter is in, and the server derives the subject", async () => {
   const [a, b] = await friends();

@@ -135,7 +135,7 @@ class KeystoreVaultTest {
         try {
             val v = vault(profile)
             Engine(config, v, hqchat.app.FileStore(root)).use { engine ->
-                assertEquals(listOf<Effect>(Effect.TierChanged(v.tier())), engine.createIdentity())
+                assertEquals(listOf<Effect>(Effect.TierChanged(v.tier())), engine.createIdentity(System.currentTimeMillis()))
             }
             Engine(config, vault(profile), hqchat.app.FileStore(root)).use { restarted ->
                 ScreenLock.lock()

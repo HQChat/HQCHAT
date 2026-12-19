@@ -1,13 +1,15 @@
-//! The client-to-client frame (v3): length-prefixed binary whose header is
+//! The client-to-client frame (v4): length-prefixed binary whose header is
 //! also the AAD the payload is sealed against. A receiver binds the exact
 //! bytes that arrived; there is no second canonical encoding.
 //!
 //! ```text
-//! 0   magic "HQCE" · 4 version u8 (3) · 5 kind u8 · 6 flags u8
+//! 0   magic "HQCE" · 4 version u8 (4) · 5 kind u8 · 6 flags u8
 //!     (bit0 rk, bit1 kemCt, bit2 one-time, bit3 padded payload)
 //! 7   sender 32 B · 39 to 32 B · 71 cid 16 B · 87 n u32 · 91 pn u32
 //! 95  msgIdLen u8 (1..128) · 96 msgId UTF-8
-//!     [rk] [kemCt] [init: senderPk, ctId, ctMt] [oneTime: ctOt, otId u32]
+//!     [rk] [kemCt]
+//!     [init: senderPk, senderPrekeyRoot 32 B, senderEpoch u64, ctId, ctMt, mtIndex u32]
+//!     [oneTime: ctOt, otId u32]
 //!     payload
 //! ```
 //!
@@ -16,12 +18,18 @@
 //! the ratchet's to check, exactly as in the TS and Swift decoders, so all
 //! three accept and refuse the same frames. Encoders refuse rather than pad,
 //! clip or wrap, so every implementation produces the same bytes or none.
+//!
+//! The one check a decoder makes beyond shape is that an init's sender
+//! record (key, prekey root, epoch) hashes to `sender`, with the epoch on a
+//! period boundary and `mtIndex` inside the schedule.
 
+use crate::prekey_schedule::{PREKEY_COUNT, epoch_is_aligned};
 use crate::wire::{Reader, len_u8, len_u32, usize_from};
 use crate::{Error, PeerId};
 
-/// The frame version this crate speaks.
-pub const FRAME_VERSION: u8 = 3;
+/// The frame version this crate speaks: v4 carries the initiator's identity
+/// record and the responder's prekey period in an init.
+pub const FRAME_VERSION: u8 = 4;
 /// The longest message id, in bytes.
 pub const MAX_MSG_ID_BYTES: usize = 128;
 /// Upper bound on any blob, so a hostile length is not an allocation request.
@@ -69,12 +77,32 @@ impl Kind {
 /// The handshake fields only an `init` carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitFields {
-    /// The initiator's identity key; must hash to `sender`.
+    /// The initiator's identity key. With the two fields after it, the
+    /// initiator's identity record, which must hash to `sender`.
     pub sender_pk: Vec<u8>,
+    /// The root of the initiator's prekey tree.
+    pub sender_prekey_root: [u8; 32],
+    /// When the initiator's period 0 starts, on a period boundary.
+    pub sender_epoch: u64,
     /// Encapsulated to the responder's identity key.
     pub ct_id: Vec<u8>,
     /// Encapsulated to the responder's medium-term prekey.
     pub ct_mt: Vec<u8>,
+    /// That prekey's period in the responder's schedule, below 512.
+    pub mt_index: u32,
+}
+
+impl InitFields {
+    /// Whether the sender record names `sender` and the period is in range.
+    fn names(&self, sender: &PeerId) -> bool {
+        self.mt_index < PREKEY_COUNT
+            && epoch_is_aligned(self.sender_epoch)
+            && PeerId::of_record_fields(
+                &self.sender_pk,
+                &self.sender_prekey_root,
+                self.sender_epoch,
+            ) == *sender
+    }
 }
 
 /// A one-time prekey encapsulation and the id of the prekey it used.
@@ -164,9 +192,11 @@ pub fn validate(h: &Header) -> Result<(), Error> {
             return Err(Error::Invalid("an init must not carry a kemCt"));
         }
         if let Some(init) = &h.init
-            && PeerId::of_hex(&hex::encode(&init.sender_pk)) != h.sender
+            && !init.names(&h.sender)
         {
-            return Err(Error::Invalid("senderPk does not hash to sender"));
+            return Err(Error::Invalid(
+                "the sender record does not hash to sender, or mtIndex is out of range",
+            ));
         }
     } else if h.rk.is_some() != h.kem_ct.is_some() {
         return Err(Error::Invalid(
@@ -207,8 +237,11 @@ pub fn header_bytes(h: &Header) -> Result<Vec<u8>, Error> {
     }
     if let Some(init) = &h.init {
         put_blob(&mut out, &init.sender_pk)?;
+        out.extend_from_slice(&init.sender_prekey_root);
+        out.extend_from_slice(&init.sender_epoch.to_be_bytes());
         put_blob(&mut out, &init.ct_id)?;
         put_blob(&mut out, &init.ct_mt)?;
+        out.extend_from_slice(&init.mt_index.to_be_bytes());
     }
     if let Some(one_time) = &h.one_time {
         put_blob(&mut out, &one_time.ct_ot)?;
@@ -238,10 +271,11 @@ pub fn looks_like_frame(raw: &[u8]) -> bool {
 /// Decodes a frame and returns it with its AAD, the header bytes exactly as
 /// they arrived. Refuses unknown kinds and flags, broken pairing rules, empty
 /// or oversized fields, invalid UTF-8, trailing bytes, and an init whose
-/// `senderPk` does not hash to `sender`.
+/// sender record does not hash to `sender` or whose `mtIndex` is past the
+/// schedule.
 pub fn decode(raw: &[u8]) -> Result<(Frame, Vec<u8>), Error> {
     if !looks_like_frame(raw) {
-        return Err(Error::Malformed("not a v3 frame"));
+        return Err(Error::Malformed("not a v4 frame"));
     }
     let mut r = Reader::new(raw, "truncated");
     r.take(MAGIC.len().saturating_add(1))?;
@@ -286,8 +320,11 @@ pub fn decode(raw: &[u8]) -> Result<(Frame, Vec<u8>), Error> {
     let init = if kind == Kind::Init {
         Some(InitFields {
             sender_pk: blob(&mut r)?,
+            sender_prekey_root: *r.array::<32>()?,
+            sender_epoch: r.u64()?,
             ct_id: blob(&mut r)?,
             ct_mt: blob(&mut r)?,
+            mt_index: r.u32()?,
         })
     } else {
         None
@@ -305,9 +342,11 @@ pub fn decode(raw: &[u8]) -> Result<(Frame, Vec<u8>), Error> {
     r.finish()?;
 
     if let Some(init) = &init
-        && PeerId::of_hex(&hex::encode(&init.sender_pk)) != sender
+        && !init.names(&sender)
     {
-        return Err(Error::Malformed("senderPk does not hash to sender"));
+        return Err(Error::Malformed(
+            "the sender record does not hash to sender, or mtIndex is out of range",
+        ));
     }
     let aad = raw
         .get(..header_len)
@@ -349,8 +388,10 @@ fn blob(r: &mut Reader<'_>) -> Result<Vec<u8>, Error> {
 mod tests {
     use super::*;
 
+    const EPOCH: u64 = 2940 * 604_800;
+
     fn id(fill: u8) -> PeerId {
-        PeerId::of_hex(&hex::encode([fill; 7237]))
+        PeerId::of_record_fields(&[fill; 7237], &[fill; 32], EPOCH)
     }
 
     fn msg() -> Header {
@@ -371,15 +412,17 @@ mod tests {
     }
 
     fn init() -> Header {
-        let sender_pk = vec![0x11; 7237];
         Header {
             kind: Kind::Init,
-            sender: PeerId::of_hex(&hex::encode(&sender_pk)),
+            sender: id(0x11),
             rk: Some(vec![0x33; 32]),
             init: Some(InitFields {
-                sender_pk,
+                sender_pk: vec![0x11; 7237],
+                sender_prekey_root: [0x11; 32],
+                sender_epoch: EPOCH,
                 ct_id: vec![0x44; 64],
                 ct_mt: vec![0x55; 64],
+                mt_index: 30,
             }),
             ..msg()
         }
@@ -447,6 +490,28 @@ mod tests {
     }
 
     #[test]
+    fn a_decoder_refuses_an_init_the_encoder_would_refuse() {
+        let frame = Frame {
+            header: init(),
+            payload: vec![9; 40],
+        };
+        let raw = encode(&frame).unwrap();
+        // mtIndex is the last four header bytes before the payload's length.
+        let at = header_bytes(&frame.header).unwrap().len() - 4;
+        let mut past = raw.clone();
+        past[at..at + 4].copy_from_slice(&512u32.to_be_bytes());
+        assert!(decode(&past).is_err(), "mtIndex 512");
+        let mut root = raw.clone();
+        // The prekey root follows senderPk's length and 7237 bytes.
+        let root_at = OFF_MSGID + frame.header.msg_id.len() + 4 + 32 + 4 + 7237;
+        root[root_at] ^= 1;
+        assert!(decode(&root).is_err(), "a flipped prekey root");
+        let mut v3 = raw;
+        v3[4] = 3;
+        assert!(decode(&v3).is_err(), "a v3 frame");
+    }
+
+    #[test]
     fn the_encoders_refuse_what_could_not_be_read_back() {
         assert!(
             header_bytes(&Header {
@@ -485,8 +550,28 @@ mod tests {
         };
         assert!(
             header_bytes(&substituted).is_err(),
-            "a senderPk that does not hash to sender"
+            "a sender record that does not hash to sender"
         );
+        let with = |edit: fn(&mut InitFields)| {
+            let mut h = init();
+            if let Some(i) = h.init.as_mut() {
+                edit(i);
+            }
+            h
+        };
+        assert!(
+            header_bytes(&with(|i| i.sender_prekey_root[0] ^= 1)).is_err(),
+            "another prekey root"
+        );
+        assert!(
+            header_bytes(&with(|i| i.sender_epoch += 604_800)).is_err(),
+            "another epoch"
+        );
+        assert!(
+            header_bytes(&with(|i| i.mt_index = 512)).is_err(),
+            "a period past the schedule"
+        );
+        assert!(header_bytes(&with(|i| i.mt_index = 511)).is_ok());
         assert!(
             encode(&Frame {
                 header: msg(),

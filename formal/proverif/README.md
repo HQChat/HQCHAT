@@ -43,7 +43,8 @@ waits on it.
 |---|---|---|
 | `lib/primitives.pvl` | SHA-256, HKDF, AES-256-GCM with AAD, the HKDF labels | `kdf.rs`, `aead.rs` |
 | `lib/kem_ideal.pvl` | HQC-256 as a KEM with implicit rejection | `native/hqc/upstream/src/common/hqc-kem.c` |
-| `first_contact.pv` | **P1** init, **P2** handshake v2, **P4** sign-in proof | `ratchet.rs` `start_as_*`, `handshake.rs`, `convo.rs`, `auth_proof.rs` |
+| `first_contact.pv` | **P1** init over committed prekeys (protocol v3), **P2** handshake v3, **P4** sign-in proof | `ratchet.rs` `start_as_*`, `handshake.rs`, `convo.rs`, `auth_proof.rs`, `prekey_schedule.rs`, `identity.rs` |
+| `first_contact_v2_control.pv` | Q8 on the v2 bundle (control: must find the attack v3 closes) | the v2 `start_as_initiator` |
 | `handshake_v1.pv` | The version-1 handshake (regression: must find its attack) | the v1 description in `e2ee-protocol.md` |
 | `ratchet.pv` | **P3** the KEM ratchet: init chain plus three steps | `ratchet.rs` `init_root`, `root_step`, `message_key`, `chain_next` |
 | `access.pv` (+ `lib/sig.pvl`) | Session credentials, MQTT CONNECT, topic capabilities | `auth.rs`, `mqtt_proof.rs`, `topics.rs`, `auth-flow.md` |
@@ -67,11 +68,22 @@ reachability checks (the honest run completes), so no proof is vacuous.
 |---|---|---|
 | Q1 | First message secret, verified key, honest one-time prekey, **even after** the responder's identity and medium-term keys leak (forward secrecy) | true |
 | Q2 | First message secret, verified key, **any** bundle (prekeys substituted or withheld by the server) | true |
-| Q3 | **No one-time prekey, keys leak later: first message read.** Forward secrecy rests on the medium-term key's deletion | **false** |
+| Q3 | **No one-time prekey, keys leak later: first message read** when the server picks the period whose key leaks. Forward secrecy rests on the medium-term key's deletion (Q8) | **false** |
 | Q4 | **TOFU: the server substitutes the identity key and reads the first message.** No MITM protection without verification | **false** |
-| Q5 | The responder opens an init as coming from honest A only if A sent that very init and message (handshake v2) | true |
+| Q5 | The responder opens an init as coming from honest A only if A sent that very init and message (handshake v3) | true |
 | Q6 | The same, injective, through a one-time prekey | true |
 | Q7 | The honest server accepts a sign-in only for a challenge the client answered at that server's origin, once | true |
+| Q8 | First message secret, verified id, **any** bundle, on the period whose key was deleted, **even after** the responder's device state (identity key, chain from the next period on) leaks. False on the v2 bundle: `first_contact_v2_control.pv` | true |
+| Q9 | **A leaked device state opens a first message sent with no one-time prekey on a period its chain still yields.** The documented cost of v3 | **false** |
+| Q10 | The initiator encapsulates only to a medium-term key the owner of the pinned (verified) id made | true |
+
+The v3 schedule is two periods, and the tree is a commitment with a public
+opening (`open_at(commit(k0, k1), p_i) = k_i`): what a path to the root
+proves when SHA-256 has no collisions. The hash-path argument itself is
+computational (`cryptoverif/init_fs_committed.cv`). In TOFU mode the
+initiator takes the served medium-term key as is, which gives the attacker
+no less than the code does; checking it against a root the attacker supplies,
+saturation did not terminate.
 | v1 | **The v1 handshake lets a forged init be released by the contact's proof for its genuine one** | **false** |
 
 ### Ratchet (`ratchet.pv`)

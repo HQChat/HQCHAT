@@ -19,12 +19,29 @@ export async function requestJson<T = Record<string, unknown>>(
   const headers: Record<string, string> = { "user-agent": "hqchat-client/1" };
   if (opts.body !== undefined) headers["content-type"] = "application/json";
   if (opts.bearer) headers.authorization = `Bearer ${opts.bearer}`;
-  const res = await fetch(url, {
-    method,
-    headers,
-    ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
-    signal: AbortSignal.timeout(15_000),
-  });
+  const send = () =>
+    fetch(url, {
+      method,
+      headers,
+      ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+      signal: AbortSignal.timeout(15_000),
+    });
+  const failure = (e: unknown) => {
+    const cause = (e as { cause?: { code?: string; message?: string } }).cause;
+    return { code: cause?.code, text: cause?.code ?? cause?.message ?? (e as Error).message };
+  };
+  // A pooled connection the server closed for idling as the request went
+  // out: the server read nothing, so it is sent once more on a new one.
+  // fetch retries this itself only for idempotent methods. Building a v3
+  // identity keeps the process busy for about the server's 5 s keep-alive.
+  const res = await send()
+    .catch((e: unknown) => {
+      if (failure(e).code === "UND_ERR_SOCKET") return send();
+      throw e;
+    })
+    .catch((e: unknown) => {
+      throw new Error(`${method} ${new URL(url).pathname}: ${failure(e).text}`);
+    });
   const text = await res.text();
   let body: unknown = null;
   try {

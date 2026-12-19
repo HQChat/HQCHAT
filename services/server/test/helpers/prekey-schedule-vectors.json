@@ -1,0 +1,33 @@
+{
+  "_comment": "Protocol v3 prekey schedule: chain, leaves, root and a path. Regenerate with test/reference/vectors/gen-prekey-schedule-vectors.ts.",
+  "version": 1,
+  "periodSeconds": 604800,
+  "treeDepth": 9,
+  "prekeys": 512,
+  "schedule": {
+    "identitySeed": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "c0": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "epoch": 1778112000,
+    "k0": "68b2151beea4b5b28b96abb069e3f7ad71d38ce8b7bc59a63ef32dd8a064f2f2",
+    "c1": "7c4b5cfa4918fcf49cec7a7cda066a90ac38ca6331abaf89bd9be8cbf01ae213",
+    "identityPkSha256": "680f59c637cc0e5b1fb70fa04bd1ce220224d69e9fd4bc08ea9063f3a63824b5",
+    "mtPk0Sha256": "24ef73903dc2d23f9f78c6976651c77b7e5ac935770b1e65fdf7de4f1afd0b6c",
+    "leaves": {
+      "0": "ab47b62752baa56f260e1916e2fcac3a11f66d0f76422a8b25501e5783b304b5",
+      "5": "71a44a40787c77f8afa787f636f4a5f09dec169df31a38a6c8b6a9bbb50bf687",
+      "511": "413ce13919d9d310082aed7fd8d3674f440615d656191aec006c0b87e0c1dd1c"
+    },
+    "root": "e5509f56253d3cec422e8a5a7f33f4cb877e46bb6d4ca3789d4d175395e67500",
+    "path5": [
+      "1dfffdfe23935bbe52582b2267fbedc116a8fd370a6d3c061fb1d872b452e618",
+      "ff389e75bc876d134398d9eb5426b69d2a8e3f15717bca742f2db9eedb7fa4f0",
+      "0adcf562b81d8a4dfc26536c41b4b3c4a03cc20947bd952fd28e6c949ad0ca30",
+      "fd356e2eb2cdcf2f9ff1a0fcc537fcf636f107a2dbb5961420536c570a3e820f",
+      "e4ad8f6e32017bb66b262c1ec2ddbc0ebab5e6a60b72f5d805d5ef062e93d7c1",
+      "236c5341f65b8d635bb635aaa39a77ba25cd4ce4f54cdfb88269ffd3e10bd5fc",
+      "28833e1ebac9824bdb3cf96a55c275ea3dca92b5618ec1a8f2b027290a72f41f",
+      "22547e34d75b7c32f0653c8f8bae2e6568421ec1f7b9a85c6f25fd508a713989",
+      "7a731bad7aa17c19a6495a87ff800ce6f628cc4ad34d2052767e9fe7b4211b5e"
+    ]
+  }
+}

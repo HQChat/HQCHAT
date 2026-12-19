@@ -173,6 +173,13 @@ pub enum Effect {
         /// The friend's id.
         peer: String,
     },
+    /// A friend's current prekey period is not live on this device's clock:
+    /// the clock is likely wrong by more than an hour. Ask the user to check
+    /// it; what waits for the friend failed and is retried later.
+    ClockSkew {
+        /// The friend's id.
+        peer: String,
+    },
     /// The link's state changed.
     Connection(ConnState),
     /// The device key's tier changed (a TPM appeared, biometrics removed).

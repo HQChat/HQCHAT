@@ -1,25 +1,28 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { IdentityRecord } from "../protocol/identity";
 import type { InitHeader, SessionState } from "../protocol/ratchet";
 
 /** What a client knows about one friend. */
 export interface Peer {
   id: string;
   username?: string;
-  /** Identity public key, hex; present only once verified against `id`. */
-  pk?: string;
+  /** Identity record; present only once verified against `id`, and never replaced. */
+  record?: IdentityRecord;
   session?: SessionState;
   convoId?: string;
   handshakeId?: string;
 }
 
-/** This client's prekey secrets. */
+/**
+ * This client's one-time prekey secrets, and how far its schedule is
+ * published. The medium-term keys come from the identity's prekey chain.
+ */
 export interface Prekeys {
-  mediumPk: Buffer;
-  mediumSk: Buffer;
   oneTime: Map<number, Buffer>;
   nextId: number;
-  rotatedAt: number;
+  /** Periods below this one are published. */
+  publishedUntil: number;
 }
 
 /** Everything a client persists between runs. */
@@ -84,17 +87,23 @@ export interface EncodedSession {
   seenChains: string[];
   sentOnChain: number;
   chainStartedAt: number;
-  pendingInit?: { ctId: Base64; ctMt: Base64; ctOt: Base64 | null; otId: number | null; rk: Base64; cid: string };
+  pendingInit?: {
+    ctId: Base64;
+    ctMt: Base64;
+    mtIndex: number;
+    ctOt: Base64 | null;
+    otId: number | null;
+    rk: Base64;
+    cid: string;
+  };
 }
 
 interface EncodedState {
   peers: Record<string, Omit<Peer, "session"> & { session?: EncodedSession }>;
   prekeys: {
-    mediumPk: Base64;
-    mediumSk: Base64;
     oneTime: Record<string, Base64>;
     nextId: number;
-    rotatedAt: number;
+    publishedUntil: number;
   } | null;
 }
 
@@ -117,6 +126,7 @@ export function encodeSession(s: SessionState): EncodedSession {
           pendingInit: {
             ctId: b64(s.pendingInit.ctId),
             ctMt: b64(s.pendingInit.ctMt),
+            mtIndex: s.pendingInit.mtIndex,
             ctOt: s.pendingInit.ctOt ? b64(s.pendingInit.ctOt) : null,
             otId: s.pendingInit.otId,
             rk: b64(s.pendingInit.rk),
@@ -152,6 +162,7 @@ export function decodeSession(raw: unknown): SessionState | null {
           pendingInit: {
             ctId: buf(pending.ctId),
             ctMt: buf(pending.ctMt),
+            mtIndex: Number(pending.mtIndex ?? 0),
             ctOt: pending.ctOt ? buf(pending.ctOt) : null,
             otId: pending.otId ?? null,
             rk: buf(pending.rk),
@@ -172,11 +183,9 @@ function encodeState(s: ClientState): EncodedState {
     ),
     prekeys: s.prekeys
       ? {
-          mediumPk: b64(s.prekeys.mediumPk),
-          mediumSk: b64(s.prekeys.mediumSk),
           oneTime: Object.fromEntries([...s.prekeys.oneTime].map(([id, sk]) => [id, b64(sk)])),
           nextId: s.prekeys.nextId,
-          rotatedAt: s.prekeys.rotatedAt,
+          publishedUntil: s.prekeys.publishedUntil,
         }
       : null,
   };
@@ -190,7 +199,7 @@ function decodeState(raw: unknown): ClientState {
     peers[id] = {
       id,
       ...(p.username ? { username: String(p.username) } : {}),
-      ...(p.pk ? { pk: String(p.pk) } : {}),
+      ...(p.record ? { record: p.record } : {}),
       ...(p.convoId ? { convoId: String(p.convoId) } : {}),
       ...(p.handshakeId ? { handshakeId: String(p.handshakeId) } : {}),
       ...(session ? { session } : {}),
@@ -201,11 +210,9 @@ function decodeState(raw: unknown): ClientState {
     peers,
     prekeys: k
       ? {
-          mediumPk: buf(k.mediumPk),
-          mediumSk: buf(k.mediumSk),
           oneTime: new Map(Object.entries(k.oneTime ?? {}).map(([id, sk]) => [Number(id), buf(sk)])),
           nextId: Number(k.nextId ?? 0),
-          rotatedAt: Number(k.rotatedAt ?? 0),
+          publishedUntil: Number(k.publishedUntil ?? 0),
         }
       : null,
   };

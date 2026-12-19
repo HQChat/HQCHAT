@@ -40,16 +40,23 @@ use zeroize::Zeroizing;
 use crate::ports::{KeyVault, Store};
 use crate::types::{CoreError, Delivery};
 
-/// The version of every record this module writes, but sessions.
-pub(crate) const FORMAT: u16 = 1;
-/// The version of a session record. 2 added `pending_step` at the end; a
-/// format-1 record reads as format 2 with no pending step.
-pub(crate) const SESSION_FORMAT: u16 = 2;
+/// The version of every record this module writes, but sessions. 2 is
+/// protocol v3: a prekey schedule, and friends pinned by identity record.
+/// A format-1 state is protocol v2, moved to v3 at its first unlock, or older
+/// than HQC v5.1, which opens as [`CoreError::LegacyIdentity`].
+pub(crate) const FORMAT: u16 = 2;
+/// The version of a session record. 3 is protocol v3, whose init names the
+/// responder's prekey period. Sessions of earlier formats ran between v2 ids,
+/// which no longer exist, and are not read.
+pub(crate) const SESSION_FORMAT: u16 = 3;
 const SEAL_VERSION: u8 = 1;
 const STATE_SEAL_VERSION: u8 = 2;
 const P256_POINT: usize = 65;
 
 pub(crate) const STATE: &str = "state";
+/// The prekey tree's nodes, sealed with `data_key`: written once, with the
+/// identity, and checked against the root `state` holds on every unlock.
+pub(crate) const SCHEDULE: &str = "schedule";
 
 pub(crate) const SESSION_PREFIX: &str = "session/";
 pub(crate) const MESSAGE_PREFIX: &str = "msg/";
@@ -333,6 +340,7 @@ pub(crate) struct StoredState {
     pub identity_pk: Vec<u8>,
     pub identity_sk: Vec<u8>,
     pub data_key: [u8; 32],
+    pub schedule: StoredSchedule,
     pub prekeys: Option<StoredPrekeys>,
     pub peers: Vec<StoredPeer>,
     /// Outgoing messages not yet acknowledged by the broker: (peer, msg id).
@@ -341,11 +349,75 @@ pub(crate) struct StoredState {
     pub sent: Vec<(String, i64)>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
-pub(crate) struct StoredPrekeys {
+/// The secret half of the prekey schedule; the tree is in [`SCHEDULE`].
+#[derive(Serialize, Deserialize)]
+pub(crate) struct StoredSchedule {
+    pub epoch: u64,
+    pub root: [u8; 32],
+    pub chain: [u8; 32],
+    pub index: u32,
+    pub grace: Option<(u32, [u8; 32])>,
+    pub published_until: u32,
+}
+
+/// Just the first field, to tell a format-1 state from a current one before
+/// decoding the rest.
+#[derive(Deserialize)]
+pub(crate) struct StoredFormat {
+    pub format: u16,
+}
+
+/// The format-1 `state`, read only to move it to protocol v3, or to give a
+/// profile from before HQC v5.1 a new identity.
+#[derive(Deserialize)]
+#[expect(
+    dead_code,
+    reason = "postcard reads fields in order: every one is decoded to reach the next"
+)]
+pub(crate) struct StoredStateV1 {
+    pub format: u16,
+    pub identity_pk: Vec<u8>,
+    pub identity_sk: Vec<u8>,
+    pub data_key: [u8; 32],
+    pub prekeys: Option<StoredPrekeysV1>,
+    pub peers: Vec<StoredPeerV1>,
+    pub outbox: Vec<(String, String)>,
+    pub sent: Vec<(String, i64)>,
+}
+
+#[derive(Deserialize)]
+#[expect(
+    dead_code,
+    reason = "postcard reads fields in order: every one is decoded to reach the next"
+)]
+pub(crate) struct StoredPrekeysV1 {
     pub medium_pk: Vec<u8>,
     pub medium_sk: Vec<u8>,
     pub rotated_at: i64,
+    pub one_time: Vec<(u32, Vec<u8>)>,
+    pub next_id: u32,
+}
+
+#[derive(Deserialize)]
+#[expect(
+    dead_code,
+    reason = "postcard reads fields in order: every one is decoded to reach the next"
+)]
+pub(crate) struct StoredPeerV1 {
+    pub id: String,
+    pub username: Option<String>,
+    pub convo_id: Option<String>,
+    pub handshake_id: Option<String>,
+    pub pinned_pk: Option<Vec<u8>>,
+    pub unread: u32,
+    pub read_until: i64,
+    pub blocked_at: Option<i64>,
+    pub vanished_at: Option<i64>,
+    pub verified: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct StoredPrekeys {
     pub one_time: Vec<(u32, Vec<u8>)>,
     pub next_id: u32,
 }
@@ -356,7 +428,8 @@ pub(crate) struct StoredPeer {
     pub username: Option<String>,
     pub convo_id: Option<String>,
     pub handshake_id: Option<String>,
-    pub pinned_pk: Option<Vec<u8>>,
+    /// Their identity record, 7,277 bytes, once fetched and checked.
+    pub pinned_record: Option<Vec<u8>>,
     pub unread: u32,
     pub read_until: i64,
     pub blocked_at: Option<i64>,
@@ -413,6 +486,7 @@ struct StoredChain {
 struct StoredInit {
     ct_id: Vec<u8>,
     ct_mt: Vec<u8>,
+    mt_index: u32,
     one_time: Option<(Vec<u8>, u32)>,
     rk: Vec<u8>,
     cid: [u8; 16],
@@ -459,6 +533,7 @@ impl StoredSession {
             pending_init: s.pending_init.as_ref().map(|i| StoredInit {
                 ct_id: i.ct_id.as_bytes().to_vec(),
                 ct_mt: i.ct_mt.as_bytes().to_vec(),
+                mt_index: i.mt_index,
                 one_time: i
                     .one_time
                     .as_ref()
@@ -477,27 +552,18 @@ impl StoredSession {
         }
     }
 
-    /// Reads a session record of format 1 or 2. Postcard writes fields in
-    /// order with no framing, and `None` is the single byte 0, so a format-1
-    /// record followed by that byte is the same session in format 2 with no
-    /// pending step.
+    /// Reads a session record of the current format.
     pub(crate) fn decode(slot: &str, plain: &[u8]) -> Result<Self, CoreError> {
         let (format, _) = postcard::take_from_bytes::<u16>(plain)
             .map_err(|e| CoreError::State(format!("{slot}: {e}")))?;
         match format {
             SESSION_FORMAT => decode(slot, plain),
-            1 => {
-                let mut padded = Zeroizing::new(Vec::with_capacity(plain.len().saturating_add(1)));
-                padded.extend_from_slice(plain);
-                padded.push(0);
-                decode(slot, &padded)
-            }
             other => Err(CoreError::State(format!("{slot}: session format {other}"))),
         }
     }
 
     pub(crate) fn to_session(&self) -> Result<SessionState, CoreError> {
-        if self.format != SESSION_FORMAT && self.format != 1 {
+        if self.format != SESSION_FORMAT {
             return Err(CoreError::State(format!("session format {}", self.format)));
         }
         let chain = |c: &Option<StoredChain>| {
@@ -510,6 +576,7 @@ impl StoredSession {
             Some(i) => Some(InitHeader {
                 ct_id: Ciphertext::from_bytes(&i.ct_id).map_err(state_err)?,
                 ct_mt: Ciphertext::from_bytes(&i.ct_mt).map_err(state_err)?,
+                mt_index: i.mt_index,
                 one_time: match &i.one_time {
                     Some((ct, id)) => Some((Ciphertext::from_bytes(ct).map_err(state_err)?, *id)),
                     None => None,
@@ -578,10 +645,37 @@ impl Drop for StoredState {
     }
 }
 
-impl Drop for StoredPrekeys {
+impl Drop for StoredSchedule {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.chain.zeroize();
+        if let Some((_, c)) = &mut self.grace {
+            c.zeroize();
+        }
+    }
+}
+
+impl Drop for StoredStateV1 {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.identity_sk.zeroize();
+        self.data_key.zeroize();
+    }
+}
+
+impl Drop for StoredPrekeysV1 {
     fn drop(&mut self) {
         use zeroize::Zeroize;
         self.medium_sk.zeroize();
+        for (_, sk) in &mut self.one_time {
+            sk.zeroize();
+        }
+    }
+}
+
+impl Drop for StoredPrekeys {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
         for (_, sk) in &mut self.one_time {
             sk.zeroize();
         }
@@ -701,6 +795,7 @@ mod tests {
         let bundle = hqchat_protocol::ratchet::PrekeyBundle {
             identity_pk: bob.public,
             medium_pk: medium.public,
+            medium_index: 3,
             one_time: None,
         };
         let (mut s, _) = hqchat_protocol::ratchet::start_as_initiator(&kem, &bundle).unwrap();
@@ -716,25 +811,6 @@ mod tests {
         assert_eq!(back.rk.public, s.rk.public);
     }
 
-    /// A session as format 1 wrote it: the format-2 fields minus the last.
-    #[derive(Serialize)]
-    struct SessionV1<'a> {
-        format: u16,
-        root: [u8; 32],
-        rk_pk: &'a [u8],
-        rk_sk: &'a [u8],
-        peer_rk: Option<&'a [u8]>,
-        send: Option<(&'a [u8; 32], u32)>,
-        recv: Option<(&'a [u8; 32], u32)>,
-        prev_send_n: u32,
-        skipped: Vec<([u8; 16], u32, [u8; 32])>,
-        pending_init: Option<()>,
-        seen_chains: &'a [[u8; 16]],
-        sent_on_chain: u32,
-        chain_started_at: i64,
-        peer_key_fresh: bool,
-    }
-
     fn stepped_session() -> SessionState {
         let kem = hqchat_protocol::HqcKem;
         let bob = hqc::generate_keypair().unwrap();
@@ -744,6 +820,7 @@ mod tests {
             &hqchat_protocol::ratchet::PrekeyBundle {
                 identity_pk: bob.public.clone(),
                 medium_pk: medium.public.clone(),
+                medium_index: 3,
                 one_time: None,
             },
         )
@@ -754,8 +831,8 @@ mod tests {
             fn identity_sk(&self) -> &SecretKey {
                 &self.0.secret
             }
-            fn medium_sk(&self) -> &SecretKey {
-                &self.1.secret
+            fn medium_sk(&self, index: u32) -> Option<SecretKey> {
+                (index == 3).then(|| self.1.secret.clone())
             }
             fn one_time_sk(&self, _: u32) -> Option<&SecretKey> {
                 None
@@ -782,33 +859,16 @@ mod tests {
     }
 
     #[test]
-    fn a_format_1_session_reads_with_no_pending_step() {
+    fn a_session_of_an_earlier_format_is_not_read() {
         let s = stepped_session();
-        let v1 = SessionV1 {
-            format: 1,
-            root: s.root.0,
-            rk_pk: s.rk.public.as_bytes(),
-            rk_sk: s.rk.secret.as_bytes(),
-            peer_rk: s.peer_rk.as_ref().map(|k| k.as_bytes().as_slice()),
-            send: s.send.as_ref().map(|c| (&c.ck.0, c.n)),
-            recv: s.recv.as_ref().map(|c| (&c.ck.0, c.n)),
-            prev_send_n: s.prev_send_n,
-            skipped: Vec::new(),
-            pending_init: None,
-            seen_chains: s.seen_chains.as_slice(),
-            sent_on_chain: s.sent_on_chain,
-            chain_started_at: s.chain_started_at,
-            peer_key_fresh: s.peer_key_fresh,
-        };
-        let bytes = postcard::to_allocvec(&v1).unwrap();
-        let back = StoredSession::decode("session/x", &bytes)
-            .unwrap()
-            .to_session()
-            .unwrap();
-        assert_eq!(back.root, s.root);
-        assert_eq!(back.send.as_ref().unwrap().n, s.send.as_ref().unwrap().n);
-        assert_eq!(back.seen_chains, s.seen_chains);
-        assert!(back.pending_step.is_none());
+        let mut bytes = encode(&StoredSession::from_session(&s)).unwrap();
+        assert!(StoredSession::decode("session/x", &bytes).is_ok());
+        // The format is the first field, a one-byte varint for small values.
+        bytes[0] = 2;
+        assert!(
+            StoredSession::decode("session/x", &bytes).is_err(),
+            "format 2"
+        );
         assert!(
             StoredSession::decode("session/x", &[9]).is_err(),
             "unknown format"

@@ -6,7 +6,7 @@
  * Layout (integers big-endian; bytes 0 up to the payload length are the AAD):
  *
  *   0   magic     4 bytes   "HQCE"
- *   4   version   u8        3
+ *   4   version   u8        4
  *   5   kind      u8        0 = msg, 1 = init, 2 = receipt
  *   6   flags     u8        bit0 rk, bit1 kemCt, bit2 one-time (ctOt + otId)
  *   7   sender    32 bytes  sender client id
@@ -18,15 +18,19 @@
  *   96  msgId     UTF-8
  *       [rk]      u32 len + bytes
  *       [kemCt]   u32 len + bytes
- *       [init]    u32 len + senderPk, u32 len + ctId, u32 len + ctMt
+ *       [init]    u32 len + senderPk, senderPrekeyRoot 32 bytes, senderEpoch u64,
+ *                 u32 len + ctId, u32 len + ctMt, mtIndex u32
  *       [oneTime] u32 len + ctOt, u32 otId
  *       payload   u32 len + bytes
  *
  * Sending: build the header with `frameHeader`, seal the payload against it,
  * then `encodeFrame`, which derives the same header.
+ *
+ * An init's sender record (senderPk, senderPrekeyRoot, senderEpoch) must hash
+ * to `sender` (identity.ts), and its mtIndex must be inside the schedule.
  */
 
-import { keyMatchesId, PEER_ID_RE } from "./identity";
+import { PEER_ID_RE, peerIdOfRecordFields } from "./identity";
 
 /**
  * Whether a frame opens a session, carries a message inside one, or
@@ -38,7 +42,9 @@ const KIND_BYTE: Record<EnvelopeKind, number> = { msg: 0, init: 1, receipt: 2 };
 const KIND_OF_BYTE: readonly EnvelopeKind[] = ["msg", "init", "receipt"];
 
 const MAGIC = Buffer.from("HQCE", "ascii");
-export const FRAME_VERSION = 3;
+export const FRAME_VERSION = 4;
+/** Periods in a prekey schedule; an init's mtIndex is below it. */
+const PREKEY_COUNT = 512;
 
 /**
  * `rk` and `kemCt` have independent bits: a `msg` carries both or neither, an
@@ -74,7 +80,7 @@ export const MAX_COUNTER = 0xffffffff;
 
 /** A decoded frame. Ids are lowercase hex; binary fields are Buffers. */
 export interface Frame {
-  v: 3;
+  v: 4;
   t: EnvelopeKind;
   /** 64 hex chars. */
   sender: string;
@@ -93,8 +99,14 @@ export interface Frame {
   otId?: number;
   /** The payload's plaintext is padded to 256-byte classes. */
   padded?: boolean;
-  /** The initiator's public key; must hash to `sender`. */
+  /** The initiator's public key; with the root and epoch, its identity record, which must hash to `sender`. */
   senderPk?: Buffer;
+  /** The root of the initiator's prekey tree, 32 bytes. */
+  senderPrekeyRoot?: Buffer;
+  /** When the initiator's period 0 starts, on a period boundary. */
+  senderEpoch?: number;
+  /** The responder's prekey period that ctMt is encapsulated to. */
+  mtIndex?: number;
   payload: Buffer;
 }
 
@@ -102,6 +114,17 @@ function u32(value: number): Buffer {
   const b = Buffer.alloc(4);
   b.writeUInt32BE(value, 0);
   return b;
+}
+
+function u64(value: number): Buffer {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64BE(BigInt(value), 0);
+  return b;
+}
+
+/** A Unix time on a period boundary, within what a JS number holds exactly. */
+function isEpoch(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value % 604_800 === 0;
 }
 
 /** A length-prefixed blob. */
@@ -153,10 +176,17 @@ export function validateFrame(f: Omit<Frame, "payload">): string | null {
     if (f.rk === undefined) return "an init must advertise rk";
     if (f.kemCt !== undefined) return "an init must not carry a kemCt";
     if (f.senderPk === undefined) return "an init must carry senderPk";
-    if (f.ctId === undefined || f.ctMt === undefined) return "an init needs ctId and ctMt";
-    if (!keyMatchesId(f.senderPk.toString("hex"), f.sender)) {
-      return "senderPk does not hash to sender";
+    if (f.senderPrekeyRoot === undefined || f.senderPrekeyRoot.length !== 32) {
+      return "an init must carry a 32-byte senderPrekeyRoot";
     }
+    if (!isEpoch(f.senderEpoch)) return "senderEpoch is not a period boundary";
+    if (f.ctId === undefined || f.ctMt === undefined) return "an init needs ctId and ctMt";
+    if (!isCounter(f.mtIndex) || f.mtIndex >= PREKEY_COUNT) return "mtIndex is past the schedule";
+    if (peerIdOfRecordFields(f.senderPk, f.senderPrekeyRoot, f.senderEpoch) !== f.sender) {
+      return "the sender record does not hash to sender";
+    }
+  } else if (f.senderPrekeyRoot !== undefined || f.senderEpoch !== undefined || f.mtIndex !== undefined) {
+    return "only an init carries senderPrekeyRoot, senderEpoch and mtIndex";
   }
   if ((f.ctOt === undefined) !== (f.otId === undefined)) {
     return "ctOt and otId travel together or not at all";
@@ -198,7 +228,16 @@ export function frameHeader(f: Omit<Frame, "payload">): Buffer | null {
   const parts: Buffer[] = [fixed, msgId];
   if (hasRk) parts.push(blob(f.rk!));
   if (hasKemCt) parts.push(blob(f.kemCt!));
-  if (f.t === "init") parts.push(blob(f.senderPk!), blob(f.ctId!), blob(f.ctMt!));
+  if (f.t === "init") {
+    parts.push(
+      blob(f.senderPk!),
+      f.senderPrekeyRoot!,
+      u64(f.senderEpoch!),
+      blob(f.ctId!),
+      blob(f.ctMt!),
+      u32(f.mtIndex!),
+    );
+  }
   if (hasOneTime) parts.push(blob(f.ctOt!), u32(f.otId!));
   return Buffer.concat(parts);
 }
@@ -235,6 +274,23 @@ class FrameReader {
     return out;
   }
 
+  /** Exactly `len` raw bytes. */
+  bytes(len: number): Buffer {
+    if (this.raw.length < this.cursor + len) throw MALFORMED;
+    const out = this.raw.subarray(this.cursor, this.cursor + len);
+    this.cursor += len;
+    return out;
+  }
+
+  /** A u64 that a JS number holds exactly; anything larger is malformed. */
+  u64(): number {
+    if (this.raw.length < this.cursor + 8) throw MALFORMED;
+    const value = this.raw.readBigUInt64BE(this.cursor);
+    this.cursor += 8;
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw MALFORMED;
+    return Number(value);
+  }
+
   u32(): number {
     if (this.raw.length < this.cursor + 4) throw MALFORMED;
     const value = this.raw.readUInt32BE(this.cursor);
@@ -246,8 +302,8 @@ class FrameReader {
 /**
  * Decodes a frame and returns the AAD as the exact header bytes received, or
  * null for anything malformed: unknown flags, broken pairing rules, empty or
- * oversized fields, invalid UTF-8, trailing bytes, or an init whose `senderPk`
- * does not hash to `sender`.
+ * oversized fields, invalid UTF-8, trailing bytes, or an init whose sender
+ * record does not hash to `sender` or whose mtIndex is past the schedule.
  */
 export function decodeFrame(raw: Buffer): { frame: Frame; aad: Buffer } | null {
   try {
@@ -282,7 +338,17 @@ function readFrame(raw: Buffer): { frame: Frame; aad: Buffer } | null {
   const r = new FrameReader(raw, OFF_MSGID + msgIdLen);
   const rk = hasRk ? r.blob() : undefined;
   const kemCt = hasKemCt ? r.blob() : undefined;
-  const init = t === "init" ? { senderPk: r.blob(), ctId: r.blob(), ctMt: r.blob() } : undefined;
+  const init =
+    t === "init"
+      ? {
+          senderPk: r.blob(),
+          senderPrekeyRoot: r.bytes(32),
+          senderEpoch: r.u64(),
+          ctId: r.blob(),
+          ctMt: r.blob(),
+          mtIndex: r.u32(),
+        }
+      : undefined;
   const oneTime = hasOneTime ? { ctOt: r.blob(), otId: r.u32() } : undefined;
   const headerEnd = r.cursor;
   const payload = r.blob();
@@ -292,11 +358,14 @@ function readFrame(raw: Buffer): { frame: Frame; aad: Buffer } | null {
   const to = raw.subarray(OFF_TO, OFF_TO + ID_BYTES).toString("hex");
   const cid = raw.subarray(OFF_CID, OFF_CID + CID_BYTES).toString("hex");
   if (!PEER_ID_RE.test(sender) || !PEER_ID_RE.test(to)) return null;
-  if (init && !keyMatchesId(init.senderPk.toString("hex"), sender)) return null;
+  if (init) {
+    if (init.mtIndex >= PREKEY_COUNT || !isEpoch(init.senderEpoch)) return null;
+    if (peerIdOfRecordFields(init.senderPk, init.senderPrekeyRoot, init.senderEpoch) !== sender) return null;
+  }
 
   const copy = (b: Buffer) => Buffer.from(b);
   const frame: Frame = {
-    v: 3,
+    v: 4,
     t,
     sender,
     to,
@@ -307,7 +376,16 @@ function readFrame(raw: Buffer): { frame: Frame; aad: Buffer } | null {
     payload: copy(payload),
     ...(rk ? { rk: copy(rk) } : {}),
     ...(kemCt ? { kemCt: copy(kemCt) } : {}),
-    ...(init ? { senderPk: copy(init.senderPk), ctId: copy(init.ctId), ctMt: copy(init.ctMt) } : {}),
+    ...(init
+      ? {
+          senderPk: copy(init.senderPk),
+          senderPrekeyRoot: copy(init.senderPrekeyRoot),
+          senderEpoch: init.senderEpoch,
+          ctId: copy(init.ctId),
+          ctMt: copy(init.ctMt),
+          mtIndex: init.mtIndex,
+        }
+      : {}),
     ...(oneTime ? { ctOt: copy(oneTime.ctOt), otId: oneTime.otId } : {}),
     ...(flags & FLAG_PADDED ? { padded: true } : {}),
   };

@@ -2,6 +2,25 @@ import { isPeerId } from "@hqchat/common/core";
 import type { PoolClient } from "pg";
 import { one, q, tx } from "./pg";
 
+/** An identity record, as hex and a number: what a v3 id is the digest of. */
+export interface IdentityRecord {
+  publicKey: string;
+  prekeyRoot: string;
+  /** Unix seconds; at most 2^53 - 1, so a JS number holds it exactly. */
+  epoch: number;
+}
+
+/** How long an ended friendship's conversation can still be reported. */
+export const ENDED_REPORTABLE_SECONDS = 30 * 24 * 60 * 60;
+
+/** What `ensureUser` did with a v2 account of the same key, if there was one. */
+export interface Moved {
+  /** The account's v2 id, deleted by the move. */
+  from: string;
+  /** Its friends, whose clients have to read /friends again. */
+  friends: string[];
+}
+
 const RESERVED_USERNAMES = new Set([
   "admin",
   "administrator",
@@ -46,25 +65,139 @@ async function deleteAccountRows(c: PoolClient, id: string): Promise<void> {
   await c.query(`DELETE FROM users WHERE id = $1`, [id]);
 }
 
+/** `a` and `b` in the order the friendship tables keep them. */
+const LO = (a: string, b: string) => `CASE WHEN ${a} COLLATE "C" < ${b} COLLATE "C" THEN ${a} ELSE ${b} END`;
+const HI = (a: string, b: string) => `CASE WHEN ${a} COLLATE "C" < ${b} COLLATE "C" THEN ${b} ELSE ${a} END`;
+
+/**
+ * Moves the account of v2 id `from` to v3 id `to`, whose row was just added
+ * with the same key, and deletes `from`. Kept: the handle, the creation date,
+ * friendships, invites, blocks either way, reports either way and ended
+ * friendships. Dropped: what only the old id could use (prekeys, sessions,
+ * MQTT keys, push tokens, open challenges).
+ *
+ * A moved friendship gets new topic ids: the friend's client keeps the old
+ * contact read-only beside the new one, and two contacts must never share a
+ * topic. The old conversation stays reportable as an ended friendship.
+ */
+async function moveAccount(c: PoolClient, from: string, to: string): Promise<string[]> {
+  const old = await c.query<{ username: string | null; created_at: Date }>(
+    `SELECT username::text AS username, created_at FROM users WHERE id = $1`,
+    [from],
+  );
+  // The handle is unique: off the old row before it goes on the new one.
+  await c.query(`UPDATE users SET username = NULL WHERE id = $1`, [from]);
+  await c.query(`UPDATE users SET username = $2, created_at = $3, legacy_id = $4 WHERE id = $1`, [
+    to,
+    old.rows[0]?.username ?? null,
+    old.rows[0]?.created_at ?? new Date(),
+    from,
+  ]);
+
+  const other = `CASE WHEN id_lo = $1 THEN id_hi ELSE id_lo END`;
+  const moved = await c.query<{ friend: string }>(
+    `WITH gone AS (
+       DELETE FROM friendships WHERE id_lo = $1 OR id_hi = $1
+       RETURNING ${other} AS friend, convo_id, created_at
+     ),
+     kept AS (
+       INSERT INTO ended_friendships (convo_id, id_lo, id_hi, expires_at)
+       SELECT convo_id, ${LO("friend", "$2")}, ${HI("friend", "$2")}, now() + $3::interval FROM gone
+       ON CONFLICT (convo_id) DO NOTHING
+     ),
+     added AS (
+       INSERT INTO friendships (id_lo, id_hi, created_at)
+       SELECT ${LO("friend", "$2")}, ${HI("friend", "$2")}, created_at FROM gone
+     )
+     SELECT friend FROM gone`,
+    [from, to, `${ENDED_REPORTABLE_SECONDS} seconds`],
+  );
+  await c.query(
+    `UPDATE ended_friendships SET id_lo = ${LO(other, "$2")}, id_hi = ${HI(other, "$2")}
+      WHERE id_lo = $1 OR id_hi = $1`,
+    [from, to],
+  );
+  await c.query(`UPDATE invites SET to_id = $2 WHERE to_id = $1`, [from, to]);
+  await c.query(`UPDATE invites SET from_id = $2 WHERE from_id = $1`, [from, to]);
+  await c.query(`UPDATE blocks SET blocker_id = $2 WHERE blocker_id = $1`, [from, to]);
+  await c.query(`UPDATE blocks SET blocked_id = $2 WHERE blocked_id = $1`, [from, to]);
+  await c.query(`UPDATE reports SET reporter_id = $2 WHERE reporter_id = $1`, [from, to]);
+  await c.query(`UPDATE reports SET reported_id = $2 WHERE reported_id = $1`, [from, to]);
+  for (const table of [
+    "sessions",
+    "mqtt_session_keys",
+    "auth_challenges",
+    "push_tokens",
+    "prekeys_medium",
+    "prekeys_onetime",
+    "active_today",
+    "users",
+  ]) {
+    await c.query(`DELETE FROM ${table} WHERE id = $1`, [from]);
+  }
+  return moved.rows.map((r) => r.friend);
+}
+
 /** Accounts: identities, usernames, account deletion and bans. */
 export const users = {
   /**
-   * Records an identity: its id and the public key it names. Idempotent.
+   * Records an identity: its id and the record it is the digest of. Idempotent.
    * Throws `BANNED` for an id an operator banned, and records nothing.
+   *
+   * The first time a key signs in under protocol v3, the account its v2 id
+   * holds moves to the new id in the same transaction (`moveAccount`).
    */
-  async ensureUser(id: string, identityPk: string): Promise<void> {
-    const res = await q(
-      `INSERT INTO users (id, identity_pk)
-       SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM banned_ids WHERE id = $1)
-       ON CONFLICT (id) DO NOTHING`,
-      [id, identityPk.toLowerCase()],
-    );
-    if (!res.rowCount && (await users.isBanned(id))) throw new Error("BANNED");
+  async ensureUser(id: string, record: IdentityRecord): Promise<Moved | null> {
+    const pk = record.publicKey.toLowerCase();
+    return tx(async (c) => {
+      const res = await c.query(
+        `INSERT INTO users (id, identity_pk, prekey_root, epoch)
+         SELECT $1, $2, $3, $4
+          WHERE NOT EXISTS (SELECT 1 FROM banned_ids WHERE id = $1 OR id = encode(pk_digest($2), 'hex'))
+         ON CONFLICT (id) DO NOTHING`,
+        [id, pk, record.prekeyRoot.toLowerCase(), record.epoch],
+      );
+      if (!res.rowCount) {
+        if (await users.isBanned(id, pk)) throw new Error("BANNED");
+        return null;
+      }
+      const legacy = await c.query<{ id: string }>(
+        `SELECT id FROM users WHERE id = encode(pk_digest($1), 'hex') AND prekey_root IS NULL FOR UPDATE`,
+        [pk],
+      );
+      const from = legacy.rows[0]?.id;
+      if (!from) return null;
+      return { from, friends: await moveAccount(c, from, id) };
+    });
   },
 
-  /** Whether an operator banned this id. */
-  async isBanned(id: string): Promise<boolean> {
-    return (await one(`SELECT 1 FROM banned_ids WHERE id = $1`, [id])) !== null;
+  /**
+   * Whether an operator banned this id, or, given its key, the v2 id the
+   * same key had: a ban from before protocol v3 follows the key.
+   */
+  async isBanned(id: string, publicKey?: string): Promise<boolean> {
+    const row = publicKey
+      ? await one(`SELECT 1 FROM banned_ids WHERE id = $1 OR id = encode(pk_digest($2), 'hex')`, [
+          id,
+          publicKey.toLowerCase(),
+        ])
+      : await one(`SELECT 1 FROM banned_ids WHERE id = $1`, [id]);
+    return row !== null;
+  },
+
+  /**
+   * The id an account goes by now: `id` itself, or the v3 id of the account
+   * that moved away from v2 id `id`. Null when neither exists.
+   */
+  async currentId(id: string): Promise<string | null> {
+    const row = await one<{ id: string }>(`SELECT id FROM users WHERE id = $1 OR legacy_id = $1 LIMIT 1`, [id]);
+    return row?.id ?? null;
+  },
+
+  /** The v2 id an account had before it moved to protocol v3, or null. */
+  async legacyId(id: string): Promise<string | null> {
+    const row = await one<{ legacy_id: string | null }>(`SELECT legacy_id FROM users WHERE id = $1`, [id]);
+    return row?.legacy_id ?? null;
   },
 
   /**
@@ -96,10 +229,17 @@ export const users = {
     return row?.username ?? null;
   },
 
-  /** The public key an id names. Callers must verify it with `keyMatchesId`. */
-  async identityKey(id: string): Promise<string | null> {
-    const row = await one<{ identity_pk: string }>(`SELECT identity_pk FROM users WHERE id = $1`, [id]);
-    return row?.identity_pk ?? null;
+  /**
+   * The identity record a v3 id names, or null for an unknown or v2 id.
+   * Clients check it against the id themselves.
+   */
+  async identityRecord(id: string): Promise<IdentityRecord | null> {
+    const row = await one<{ identity_pk: string; prekey_root: string | null; epoch: string | null }>(
+      `SELECT identity_pk, prekey_root, epoch::text FROM users WHERE id = $1`,
+      [id],
+    );
+    if (!row?.prekey_root || row.epoch === null) return null;
+    return { publicKey: row.identity_pk, prekeyRoot: row.prekey_root, epoch: Number(row.epoch) };
   },
 
   /** Case-insensitive username lookup. */

@@ -648,6 +648,7 @@ impl Core {
             self.connect(now);
         }
         self.resend_unanswered(now);
+        self.keep_schedule(now);
         self.schedule(now);
     }
 
@@ -671,6 +672,18 @@ impl Core {
         }
         for (t, _) in self.convo.unanswered.values() {
             at(*t);
+        }
+        // Only while linked: a shell with nothing else armed may stop, and
+        // the next sign-in moves the schedule anyway.
+        if let Some(t) = self
+            .unlocked
+            .as_ref()
+            .filter(|_| self.link_up())
+            .and_then(|u| u.schedule.next_change())
+            .and_then(|s| i64::try_from(s).ok())
+            .map(|s| s.saturating_mul(1000))
+        {
+            at(t);
         }
         if let Some(at) = next
             && next != self.net.scheduled

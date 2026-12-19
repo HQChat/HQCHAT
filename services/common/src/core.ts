@@ -126,6 +126,7 @@ export interface CoreEffect {
     | "tierChanged"
     | "notify"
     | "resetRequested"
+    | "clockSkew"
     | "actionFailed"
     | "accountDeleted"
     | "dropped"
@@ -179,9 +180,14 @@ export interface CoreInvite {
 export interface Engine {
   /** The device key to keep for the next run; null before `createIdentity`. */
   readonly deviceKey: Buffer | null;
-  createIdentity(): CoreEffect[];
-  /** The bot's seed and the TS reference client's state file, into a profile with no identity. */
-  importLegacy(seed: Buffer, stateJson: string | null, now: number): CoreImport;
+  /** A new identity, whose prekey schedule starts in the week of `now` (ms). */
+  createIdentity(now: number): CoreEffect[];
+  /**
+   * The bot's seed, with its seeded prekey schedule starting at `epoch` (Unix
+   * seconds on a week boundary; the id commits to it), and the TS reference
+   * client's state file, into a profile with no identity.
+   */
+  importLegacy(seed: Buffer, epoch: number, stateJson: string | null, now: number): CoreImport;
   start(now: number, network: string): CoreEffect[];
   unlock(now: number): CoreEffect[];
   lock(): CoreEffect[];
@@ -242,6 +248,17 @@ export interface CoreAddon {
   peerId(publicKeyHex: string): string;
   isPeerId(value: string): boolean;
   keyMatchesId(publicKeyHex: string, id: string): boolean;
+  /** The v3 id of an identity record, or null for an invalid record. */
+  peerIdOfRecord(publicKeyHex: string, prekeyRootHex: string, epoch: number): string | null;
+  recordMatchesId(publicKeyHex: string, prekeyRootHex: string, epoch: number, id: string): boolean;
+  /** Whether `prekeyHex` is the prekey at `index` under the root, through nine sibling hashes. */
+  prekeyProofMatches(index: number, prekeyHex: string, pathHex: string[], prekeyRootHex: string): boolean;
+  /** The period `nowSeconds` falls in under `epoch`, or null before it or past the schedule. */
+  prekeyPeriod(epoch: number, nowSeconds: number): number | null;
+  /** The id of a seed's identity with its seeded schedule from `epoch`: what BOT_ID and SIM_SEEDS name. */
+  seededPeerId(seed: Buffer, epoch: number): string;
+  /** The 512 leaves of the prekey tree chain state `c0` starts, 32 bytes each, leaf 0 first. */
+  prekeyLeaves(c0: Buffer): Buffer;
   conversationTopic(convoId: string): string;
   handshakeTopic(handshakeId: string): string;
   hqnMsg1Length(payloadLen: number): number;
@@ -250,6 +267,7 @@ export interface CoreAddon {
   readonly PEER_ID_LENGTH: number;
   readonly HQC_PUBLIC_KEY_BYTES: number;
   readonly HQC_REVISION: string;
+  readonly PROTOCOL_REVISION: string;
   readonly HQN_VERSION: number;
   GatewayKeyPair: new (key: GatewayKey) => GatewayKeyPair;
   HqnGatewayHandshake: HqnGatewayHandshakeClass;
@@ -276,6 +294,12 @@ export const CORE_EXPORTS: readonly (keyof CoreAddon)[] = [
   "peerId",
   "isPeerId",
   "keyMatchesId",
+  "peerIdOfRecord",
+  "recordMatchesId",
+  "prekeyProofMatches",
+  "prekeyPeriod",
+  "seededPeerId",
+  "prekeyLeaves",
   "conversationTopic",
   "handshakeTopic",
   "hqnMsg1Length",
@@ -284,6 +308,7 @@ export const CORE_EXPORTS: readonly (keyof CoreAddon)[] = [
   "PEER_ID_LENGTH",
   "HQC_PUBLIC_KEY_BYTES",
   "HQC_REVISION",
+  "PROTOCOL_REVISION",
   "HQN_VERSION",
   "GatewayKeyPair",
   "HqnGatewayHandshake",

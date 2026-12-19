@@ -20,7 +20,7 @@ import {
   handshakeProof,
   initTranscript,
 } from "../protocol/handshake";
-import { peerId } from "../protocol/identity";
+import { peerIdOfRecordFields } from "../protocol/identity";
 
 function bytes(label: string, length: number): Buffer {
   const out: Buffer[] = [];
@@ -34,8 +34,17 @@ function bytes(label: string, length: number): Buffer {
   return Buffer.concat(out).subarray(0, length);
 }
 
-const CHALLENGER = peerId(bytes("hqchat/handshake-vector/challenger", 7237).toString("hex"));
-const PROVER = peerId(bytes("hqchat/handshake-vector/prover", 7237).toString("hex"));
+const EPOCH = 1_778_112_000;
+const CHALLENGER = peerIdOfRecordFields(
+  bytes("hqchat/handshake-vector/challenger", 7237),
+  bytes("hqchat/handshake-vector/challenger-root", 32),
+  EPOCH,
+);
+const PROVER = peerIdOfRecordFields(
+  bytes("hqchat/handshake-vector/prover", 7237),
+  bytes("hqchat/handshake-vector/prover-root", 32),
+  EPOCH,
+);
 const NONCE = bytes("hqchat/handshake-vector/nonce", HANDSHAKE_NONCE_BYTES);
 const SS = bytes("hqchat/handshake-vector/ss", 32);
 const CT = bytes("hqchat/handshake-vector/ct", 14421);
@@ -45,6 +54,7 @@ const INIT = {
   rk: bytes("hqchat/handshake-vector/init/rk", 7237),
   ctId: bytes("hqchat/handshake-vector/init/ctId", 14421),
   ctMt: bytes("hqchat/handshake-vector/init/ctMt", 14421),
+  mtIndex: 30,
   ctOt: bytes("hqchat/handshake-vector/init/ctOt", 14421),
   otId: 7,
   cid: "00".repeat(16),
@@ -61,13 +71,13 @@ console.log(
     {
       _comment:
         "The client-to-client handshake proof, asserted by BOTH " +
-        "services/server/test/handshake.test.ts and apps/apple/tests/HandshakeTests.swift, " +
+        "services/server/test/unit/handshake.test.ts and core/hqchat-protocol/tests/handshake_vectors.rs, " +
         "which READ this file. `proof` is HKDF-SHA256(ikm=ss, salt='salt', " +
-        "info='hqchat/handshake/v2'||nonce||challenger||prover||transcript, 32) — every component " +
+        "info='hqchat/handshake/v3'||nonce||challenger||prover||transcript, 32) — every component " +
         "fixed-width, so there are no delimiters for the two sides to disagree about. " +
         "`proofSwapped` pins that the two ids are bound IN ORDER: a proof cannot be " +
         "reflected back at its own author. `transcript` is initTranscript(prover, challenger, init): " +
-        "SHA-256('hqchat/handshake/v2/init'||sender||to||lp(rk)||lp(ctId)||lp(ctMt)||lp(ctOt or empty)" +
+        "SHA-256('hqchat/handshake/v3/init'||sender||to||lp(rk)||lp(ctId)||lp(ctMt)||u32(mtIndex)||lp(ctOt or empty)" +
         "||u32(otId or 0xffffffff)), lp = u32 big-endian length + bytes. The init's large fields are " +
         "derived by sha256-chaining their labels (see the generator), not stored here.",
       version: HANDSHAKE_VERSION,

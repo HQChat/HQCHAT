@@ -11,7 +11,7 @@ use hqchat_protocol::noise::{self, FrameReader, HqnResponder, ServerStatic, Tran
 use hqchat_protocol::topics::{self, Route};
 use hqchat_protocol::{HqcKem, OsEntropy, PeerId, mqtt_proof};
 
-use super::{FakeServer, NOW};
+use super::FakeServer;
 
 /// Bytes or a close for one client's connection.
 pub enum Out {
@@ -252,7 +252,9 @@ impl FakeServer {
         let Some((_, key)) = user.signing_keys.iter().find(|(k, _)| *k == proof.key_id) else {
             return false;
         };
-        let server_now = NOW / 1000 + self.skew_sec;
+        // The clock of the client whose request or connection came last,
+        // plus the skew: the server's.
+        let server_now = self.now_sec;
         mqtt_proof::is_fresh_timestamp(proof.ts, server_now)
             && mqtt_proof::verify_signature(
                 key,

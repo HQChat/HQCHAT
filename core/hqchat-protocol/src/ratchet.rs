@@ -83,6 +83,8 @@ pub struct InitHeader {
     pub ct_id: Ciphertext,
     /// Encapsulated to the responder's medium-term prekey.
     pub ct_mt: Ciphertext,
+    /// The period of that prekey in the responder's schedule (below 512).
+    pub mt_index: u32,
     /// Encapsulated to a one-time prekey, with its id.
     pub one_time: Option<(Ciphertext, u32)>,
     /// The initiator's first ratchet key.
@@ -163,6 +165,9 @@ pub struct PrekeyBundle {
     pub identity_pk: PublicKey,
     /// The peer's medium-term prekey.
     pub medium_pk: PublicKey,
+    /// Its period in the peer's schedule, already verified against the
+    /// pinned prekey root.
+    pub medium_index: u32,
     /// One one-time prekey and its id, while the pool lasted.
     pub one_time: Option<(PublicKey, u32)>,
 }
@@ -171,8 +176,9 @@ pub struct PrekeyBundle {
 pub trait PrekeySecrets {
     /// My identity secret key.
     fn identity_sk(&self) -> &SecretKey;
-    /// My medium-term prekey secret.
-    fn medium_sk(&self) -> &SecretKey;
+    /// My medium-term prekey secret for a period, owned because it may be
+    /// derived on the spot from the seed chain; `None` once it is gone.
+    fn medium_sk(&self, index: u32) -> Option<SecretKey>;
     /// The one-time secret for the id the initiator echoed, if not consumed.
     fn one_time_sk(&self, id: u32) -> Option<&SecretKey>;
 }
@@ -314,6 +320,7 @@ pub fn start_as_initiator(
     let header = InitHeader {
         ct_id,
         ct_mt,
+        mt_index: bundle.medium_index,
         one_time: one_time.map(|((ct, _), id)| (ct, id)),
         cid: chain_id(mine.public.as_bytes()),
         rk: mine.public.clone(),
@@ -343,9 +350,9 @@ pub fn start_as_initiator(
 }
 
 /// Responder side: rebuilds the root from an `init` and opens the matching
-/// receiving chain. `None` when the one-time secret is gone or the KEM fails;
-/// callers keep any existing session then, so a replayed init cannot reset a
-/// conversation.
+/// receiving chain. `None` when the medium-term or one-time secret is gone or
+/// the KEM fails; callers keep any existing session then, so a replayed init
+/// cannot reset a conversation.
 pub fn start_as_responder(
     kem: &dyn Kem,
     secrets: &dyn PrekeySecrets,
@@ -353,7 +360,9 @@ pub fn start_as_responder(
     now: i64,
 ) -> Option<SessionState> {
     let ss_id = kem.decapsulate(secrets.identity_sk(), &init.ct_id).ok()?;
-    let ss_mt = kem.decapsulate(secrets.medium_sk(), &init.ct_mt).ok()?;
+    let ss_mt = kem
+        .decapsulate(&secrets.medium_sk(init.mt_index)?, &init.ct_mt)
+        .ok()?;
     let ss_ot = match &init.one_time {
         Some((ct, id)) => Some(kem.decapsulate(secrets.one_time_sk(*id)?, ct).ok()?),
         None => None,

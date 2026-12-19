@@ -36,27 +36,34 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Frame, validateFrame } from "../reference/protocol/envelope";
-import { peerId } from "../reference/protocol/identity";
+import { peerIdOfRecordFields } from "../reference/protocol/identity";
+
+const EPOCH = 1_778_112_000;
+/** The v3 id of a record whose key and root are filled with one byte. */
+const idOf = (fill: number) => peerIdOfRecordFields(Buffer.alloc(7237, fill), Buffer.alloc(32, fill), EPOCH);
 
 /** A well-formed init, built rather than loaded: the fields a test mutates are
- *  binary in v3, and the vector file carries the frame as hex rather than as an
- *  object to spread. `senderPk` has to hash to `sender` or nothing parses — the
- *  check that makes an id a commitment rather than a label. */
+ *  binary, and the vector file carries the frame as hex rather than as an
+ *  object to spread. The sender record (senderPk, senderPrekeyRoot,
+ *  senderEpoch) has to hash to `sender` or nothing parses: the check that makes
+ *  an id a commitment rather than a label. */
 function init(): Omit<Frame, "payload"> {
-  const senderPk = Buffer.alloc(7237, 0x11);
   return {
-    v: 3,
+    v: 4,
     t: "init",
-    sender: peerId(senderPk.toString("hex")),
-    to: peerId(Buffer.alloc(7237, 0x22).toString("hex")),
+    sender: idOf(0x11),
+    to: idOf(0x22),
     msgId: "01HQZX9K2M4N6P8T",
     cid: "0123456789abcdef0123456789abcdef",
     n: 0,
     pn: 0,
-    senderPk,
+    senderPk: Buffer.alloc(7237, 0x11),
+    senderPrekeyRoot: Buffer.alloc(32, 0x11),
+    senderEpoch: EPOCH,
     rk: Buffer.alloc(32, 0x33),
     ctId: Buffer.alloc(64, 0x44),
     ctMt: Buffer.alloc(64, 0x55),
+    mtIndex: 30,
   };
 }
 
@@ -92,15 +99,19 @@ test("an init must carry the key its sender id names", () => {
     /hash/,
     "a senderPk that does not hash to sender is refused, not pinned",
   );
+  assert.match(validateFrame({ ...init(), senderPrekeyRoot: Buffer.alloc(32, 0x99) })!, /hash/, "another prekey root");
+  assert.match(validateFrame({ ...init(), senderEpoch: EPOCH + 604_800 })!, /hash/, "another epoch");
+  assert.match(validateFrame({ ...init(), senderEpoch: EPOCH + 1 })!, /period/, "an unaligned epoch");
+  assert.match(validateFrame({ ...init(), mtIndex: 512 })!, /mtIndex/, "a period past the schedule");
 });
 
 test("a msg frame still needs both halves of a step", () => {
   // The pairing rule is right for `msg`; it was only ever wrong for `init`.
   const msg: Omit<Frame, "payload"> = {
-    v: 3,
+    v: 4,
     t: "msg",
-    sender: peerId(Buffer.alloc(7237, 0x11).toString("hex")),
-    to: peerId(Buffer.alloc(7237, 0x22).toString("hex")),
+    sender: idOf(0x11),
+    to: idOf(0x22),
     msgId: "01HQZX9K2M4N6P8R",
     cid: "0123456789abcdef0123456789abcdef",
     n: 1,

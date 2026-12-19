@@ -667,21 +667,22 @@ const downloadBlock = () =>
 /** Mutual encapsulation. Not a Diffie–Hellman, and there is no initiator. */
 const HANDSHAKE = `<pre>  alice                        <s># bob can be offline until the challenge</s>           bob
     │                                                                              │
-    │  <b>1.</b> fetch bob's identity key, and <u>CHECK sha256(pk) == the id you have</u>        │
-    │     <s># a substituted key produces no session, not a wrong one</s>                 │
+    │  <b>1.</b> fetch bob's record, and <u>CHECK sha256(record) == the id you have</u>          │
+    │     <s># record = identity_pk ‖ prekey_root ‖ epoch: a swapped one fails here</s>   │
     │                                                                              │
-    │  <b>2.</b> claim a prekey bundle <b>{medium_pk, onetime_pk?}</b>                           │
+    │  <b>2.</b> claim this week's bundle <b>{medium_pk, index, path, onetime_pk?}</b>           │
+    │     <u>CHECK path leads to prekey_root</u> and the week is live on your clock       │
     │                                                                              │
     │  <b>3.</b> encapsulate to ALL of them                                               │
     │       (ct_id, ss_id) = <b>Encap(identity_pk)</b>   <s># only bob can decapsulate</s>       │
-    │       (ct_mt, ss_mt) = <b>Encap(medium_pk)</b>     <s># forward secrecy, 7-day window</s>  │
+    │       (ct_mt, ss_mt) = <b>Encap(medium_pk)</b>     <s># forward secrecy, wiped weekly</s>  │
     │       (ct_ot, ss_ot) = <b>Encap(onetime_pk)</b>    <s># forward secrecy, single use</s>    │
     │                                                                              │
     │  <b>root₀ = HKDF(ss_id ‖ ss_mt ‖ ss_ot?, "hqchat/v2/init/root")</b>                 │
     │                                                                              │
-    │  ── <b>init</b> {ct_id, ct_mt, ct_ot?, rk, senderPk} + a sealed message ────────▶   │
+    │  ── <b>init</b> {record, ct_id, ct_mt, index, ct_ot?, rk} + a sealed message ──▶    │
     │       <s>to</s> <u>u/bob/inbox</u> <s>— queued by the broker until he connects</s>                │
-    │                                                     <u>CHECK sha256(senderPk)</u>   │
+    │                                             <u>CHECK sha256(record) == sender</u>   │
     │                                                     decapsulate all three    │
     │                                                     derive the same root₀    │
     │                                                     <b>and then HOLD it</b>         │
@@ -689,7 +690,7 @@ const HANDSHAKE = `<pre>  alice                        <s># bob can be offline u
     │  ◀────────── <b>challenge</b> {nonce} <s>on</s> <u>h/{hash}</u> <s>— 60s to answer</s> ───────────────   │
     │       <s># ct_c = Encap(alice's identity_pk): only alice can decapsulate</s>        │
     │                                                                              │
-    │  <b>proof = HKDF(ss_c, "hqchat/handshake/v2" ‖ nonce ‖ bob_id ‖ alice_id ‖ T)</b>   │
+    │  <b>proof = HKDF(ss_c, "hqchat/handshake/v3" ‖ nonce ‖ bob_id ‖ alice_id ‖ T)</b>   │
     │       <s># T = SHA-256 of the init: binds the proof to that one init</s>            │
     │                                                                              │
     │  ────────────────────────── <b>proof</b> ───────────────────────────────────────▶   │
@@ -700,7 +701,9 @@ const HANDSHAKE = `<pre>  alice                        <s># bob can be offline u
 
   three secrets, not one. the server can withhold a one-time key and force the
   medium-term fallback — that shortens a forward-secrecy window. it cannot
-  substitute the identity key, because your <b>id is a hash of it</b>.
+  substitute the identity key or a medium-term prekey, because your <b>id is a
+  hash of both</b>: of the key, and of the root of a tree over 512 weekly prekeys
+  made with it. a prekey with no path to that root is refused before use.
 
   HQC is a KEM, not a signature scheme, so prekeys cannot be signed. following
   PQXDH they do not need to be: a substituted prekey yields nothing without
@@ -825,7 +828,7 @@ const PRIMITIVES_TABLE = scroll(`<table>
         <code>hqchat/v2/init/root</code>, <code>hqchat/v2/init/chain</code>,
         <code>hqchat/v2/root</code>, <code>hqchat/v2/chain</code>, <code>hqchat/v2/msg</code>,
         <code>hqchat/v2/ck</code> for the ratchet; <code>auth</code> for the server
-        challenge and <code>hqchat/handshake/v2</code> for the peer one, so the two proofs
+        challenge and <code>hqchat/handshake/v3</code> for the peer one, so the two proofs
         can never be confused.</td></tr>
 <tr><td>hashing</td><td><b>SHA-256</b></td>
     <td>topic derivation, safety numbers, and the hashes that stand in for tokens and
@@ -1070,11 +1073,14 @@ ${sec(
   "cat crypto/handshake.txt <em># how two devices agree on a key</em>",
   `
   <p>The initiator encapsulates to three of the responder's keys at once — the pinned
-  identity key, a medium-term prekey, and a single-use one-time prekey when one is left —
+  identity key, this week's medium-term prekey, and a single-use one-time prekey when one is left —
   and mixes all three secrets into the first root. The identity encapsulation is what proves
   the <em>responder</em>, because only the holder of that key can decapsulate; the prekeys are
   what buy forward secrecy. Following PQXDH, that combination is why the prekeys need no
-  signature, which matters because HQC is a KEM and cannot produce one.</p>
+  signature, which matters because HQC is a KEM and cannot produce one. Since protocol v3
+  they need none for a second reason: the id commits to every medium-term prekey up front,
+  through the root of a hash tree over 512 weekly keys, so the server can only serve the
+  one the id names. What it can still do is withhold the one-time prekey.</p>
   <p>It also means the first flight proves nothing about who <em>sent</em> it — every value in
   it is public. So the responder does not accept an <code>init</code> on its word: it holds the
   frame and encapsulates a challenge back to the identity key the frame claims, and the
@@ -1293,16 +1299,16 @@ ${sec(
   key, and PQXDH keeps those DHs for exactly this reason. This project is HQC research, so it
   pays a round trip rather than adding a second primitive. The responder holds the
   <code>init</code>, encapsulates a challenge to the identity key the frame names — safe
-  because the decoder has already refused any <code>init</code> whose <code>senderPk</code>
-  does not hash to its <code>sender</code>, so it <em>is</em> that peer's real key — and waits
+  because the decoder has already refused any <code>init</code> whose sender record (key,
+  prekey root, epoch) does not hash to its <code>sender</code>, so it <em>is</em> that peer's real key — and waits
   up to 60 seconds for:</p>
-  ${scroll(`<pre>  <b>info</b>  = "hqchat/handshake/v2" ‖ nonce(32) ‖ challenger(32) ‖ prover(32) ‖ transcript(32)
+  ${scroll(`<pre>  <b>info</b>  = "hqchat/handshake/v3" ‖ nonce(32) ‖ challenger(32) ‖ prover(32) ‖ transcript(32)
   <b>proof</b> = HKDF-SHA256(ikm = ss, salt = "salt", info, 32)</pre>`)}
   <p>Every component is fixed-width, so there is nothing to delimit and no encoding for a
   Swift client and a TypeScript bot to disagree about. The nonce is freshness; binding both
   ids in a fixed order means a proof made for one pair cannot be presented to another, or
   replayed back at its own author. The <code>transcript</code> is a SHA-256 over the init
-  itself — both ids and every ciphertext in it — which each side computes on its own and
+  itself — both ids, every ciphertext in it and the prekey week it used — which each side computes on its own and
   never sends. It binds the proof to <em>one</em> init: in v1 it was missing, so a forged init
   naming the initiator was released by the proof the initiator made for its real one. The prover answers only for a handshake it started, so
   this is not a standing decryption oracle for anyone who can reach the topic.</p>

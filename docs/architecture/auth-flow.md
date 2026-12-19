@@ -13,10 +13,15 @@ public key.
   hardware key and state secret ([at rest](e2ee-protocol.md#at-rest-on-the-device)),
   so opening them needs the profile's protection tier: inbound frames wait, as
   ciphertext, for the unlock.
-- **Client id:** `id = sha256(lowercase hex of the public key)`, 64 hex
-  characters. Every topic, route and graph row names a client by its id. An id
-  commits to its key (anyone can check a key against it) and proves nothing on
-  its own (anyone holding the key can compute it).
+- **Prekey schedule:** 512 weekly medium-term prekeys, committed to by the
+  root of a hash tree, created with the key pair
+  ([prekeys](e2ee-protocol.md#identity-record-and-prekeys-protocol-v3)).
+- **Client id (protocol v3):** `id = SHA-256("hqchat/v3/id" ‖ pk ‖ prekeyRoot
+  ‖ u64 epoch)`, as 64 hex characters; the three fields are the identity
+  record. Every topic, route and graph row names a client by its id. An id
+  commits to its key and its whole prekey schedule (anyone can check a record
+  against it) and proves nothing on its own (anyone holding the record can
+  compute it).
 - **Handle:** an optional username, 3–32 characters of `[A-Za-z0-9_]`, unique
   case-insensitively, with reserved names refused. Claimed after the first
   sign-in with `POST /username`.
@@ -28,16 +33,16 @@ sequenceDiagram
     participant C as Client
     participant S as hqcat-server
     participant DB as Postgres
-    C->>S: POST /auth/init { pk, origin, kem }
+    C->>S: POST /auth/init { pk, prekeyRoot, epoch, origin, kem, proto }
     S->>S: origin allowed? rate limits (20/min per IP, 6/min per key and IP)
     S->>S: (ct, ss) = HQC.Encaps(pk); proof = signInProof(ss, origin, pk, ct)
     S->>DB: keep proof (never ss), 60 s, 4 open per key and source
     S-->>C: { ct, challenge }
     C->>C: ss = HQC.Decaps(sk, ct)  (needs the key's tier)
     C->>C: new Ed25519 key pair for MQTT
-    C->>S: POST /auth/verify { pk, solution: signInProof(ss, origin, pk, ct), mqttSigningKey, challenge }
+    C->>S: POST /auth/verify { pk, prekeyRoot, epoch, solution: signInProof(ss, origin, pk, ct), mqttSigningKey, challenge }
     S->>DB: match the challenge in constant time, spend only it
-    S->>DB: ensure user, befriend the bot, mint bearer, register signing key
+    S->>DB: id = digest of the record; ensure user, befriend the bot, mint bearer, register signing key
     S-->>C: { id, pk, username, sessionToken, serverTime, mqttKeyId, mqttKeyExpiresAt }
 ```
 
@@ -60,13 +65,43 @@ sequenceDiagram
   `"hqc-5.1"`). Revisions do not interoperate, so any other value, or none
   (every build before v5.1), gets `426 UPGRADE_REQUIRED` before any counter
   or challenge is touched, and the app asks for an update.
+- `proto` names the protocol revision (`PROTOCOL_REVISION`, `"hqchat-3"`)
+  and is checked the same way: a v2 build, which sends none, gets `426`.
+- The server computes the id from the record and refuses a record that is
+  not one (wrong sizes, an `epoch` off a week boundary). The proof binds the
+  key; a different root or epoch is simply a different id, which only the
+  key's holder can sign in as.
+
+### Accounts from protocol v2
+
+A v2 id is sha256 of the hex key; v3 names the same key by its record, so
+every account made before v3 has a new id. The account moves to it, with
+its handle and friendships:
+
+- On the device, the first unlock on a v3 build keeps the HQC key, builds a
+  prekey schedule (seconds, once) and takes the id its record names. What
+  only the v2 id could use goes: sessions, one-time prekeys, the outbox, and
+  verification marks.
+- On the server, the key's first v3 sign-in moves the account in one
+  transaction (`users.ensureUser`, `011_v3_moves.sql`): handle, creation
+  date, friendships, invites, blocks, reports and ended friendships go to the
+  new id, the rest of the v2 id's rows are deleted, and its friends are
+  nudged. A moved friendship gets new topic ids; the old conversation stays
+  reportable as an ended friendship, under either id.
+- The new row keeps the v2 id (`users.legacy_id`), and `/friends` lists it
+  as `was`. A friend's client keeps the old contact and its history
+  read-only beside the new one, as for a reset, with or without a handle.
+- A ban recorded against the v2 id follows the key: sign-in checks both.
+- `BOT_ID` may name the bot's v2 id until it is updated: the server follows
+  the move. The bot's v3 id is what `npm run bot -- --print-id` prints.
 
 ### Identities from before HQC v5.1
 
 HQC v5.1 changed every key, and with it every id: no pre-v5.1 identity can
 sign in again. The server's migration `007_hqc_5_1.sql` frees their handles
 and deletes their prekeys, sessions and push tokens. On the device, the core
-refuses such a profile at the unlock (`LegacyIdentity`); once the user agrees,
+refuses such a profile at the unlock (`LegacyIdentity`, for a secret key of
+the pre-v5.1 size); once the user agrees,
 `rekey_legacy` gives it a fresh identity under the same data key, so the
 history stays, read-only, with every friend shown as vanished. The app then
 claims the handle again. A profile still in the 3.1.1 store gets a new

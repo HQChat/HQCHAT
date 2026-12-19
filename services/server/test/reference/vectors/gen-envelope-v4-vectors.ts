@@ -1,19 +1,19 @@
-// Regenerates test/helpers/envelope-v3-vectors.json.
+// Regenerates test/helpers/envelope-v4-vectors.json.
 //
-//   npx tsx test/reference/vectors/gen-envelope-v3-vectors.ts > test/helpers/envelope-v3-vectors.json
+//   npx tsx test/reference/vectors/gen-envelope-v4-vectors.ts > test/helpers/envelope-v4-vectors.json
 //
 // Same job as gen-envelope-vectors.ts, and for the same reason: the AAD is the
 // one place where a single byte of difference between the Swift client and the
 // TS bot means nothing decrypts, and it fails as a tag mismatch — which looks
 // exactly like a wrong key.
 //
-// v3 makes that easier to get right, not harder: the header IS the frame prefix,
+// The header IS the frame prefix,
 // so `aadHex` below is always a prefix of `frameHex`, and the vector asserts
 // that too. There is no second construction to drift.
 
 import * as crypto from "node:crypto";
 import { encodeFrame, type Frame, frameHeader } from "../protocol/envelope";
-import { peerId } from "../protocol/identity";
+import { peerIdOfRecordFields } from "../protocol/identity";
 
 /** HQC-256 sizes (test/reference/protocol/hqc.ts). */
 const PUBLIC_KEY_BYTES = 7237;
@@ -32,13 +32,16 @@ function bytes(label: string, length: number): Buffer {
   return Buffer.concat(out).subarray(0, length);
 }
 
+/** 2026-05-07, the known-answer schedule's epoch (prekey-schedule-vectors.json). */
+const EPOCH = 1_778_112_000;
 const SENDER_PK = bytes("hqchat/v3-vector/sender", PUBLIC_KEY_BYTES);
-const SENDER = peerId(SENDER_PK.toString("hex"));
+const SENDER_ROOT = bytes("hqchat/v4-vector/sender-root", 32);
+const SENDER = peerIdOfRecordFields(SENDER_PK, SENDER_ROOT, EPOCH);
 const RECIPIENT_PK = bytes("hqchat/v3-vector/recipient", PUBLIC_KEY_BYTES);
-const RECIPIENT = peerId(RECIPIENT_PK.toString("hex"));
+const RECIPIENT = peerIdOfRecordFields(RECIPIENT_PK, bytes("hqchat/v4-vector/recipient-root", 32), EPOCH);
 
 const base = {
-  v: 3 as const,
+  v: 4 as const,
   t: "msg" as const,
   sender: SENDER,
   to: RECIPIENT,
@@ -60,8 +63,8 @@ const stepping: Frame = {
   kemCt: bytes("hqchat/v3-vector/kemCt", CIPHERTEXT_BYTES),
 };
 
-/** An init advertises `rk` and carries NO `kemCt` — v3 refuses one outright,
- *  where v2 could only tolerate a field it never read. */
+/** An init advertises `rk` and carries no `kemCt`, and carries the sender's
+ *  identity record and the responder's prekey period. */
 const init: Frame = {
   ...base,
   t: "init",
@@ -70,8 +73,11 @@ const init: Frame = {
   pn: 0,
   rk: bytes("hqchat/v3-vector/init-rk", PUBLIC_KEY_BYTES),
   senderPk: SENDER_PK,
+  senderPrekeyRoot: SENDER_ROOT,
+  senderEpoch: EPOCH,
   ctId: bytes("hqchat/v3-vector/ctId", CIPHERTEXT_BYTES),
   ctMt: bytes("hqchat/v3-vector/ctMt", CIPHERTEXT_BYTES),
+  mtIndex: 30,
   ctOt: bytes("hqchat/v3-vector/ctOt", CIPHERTEXT_BYTES),
   otId: 3,
 };
@@ -93,13 +99,12 @@ console.log(
   JSON.stringify(
     {
       _comment:
-        "The v3 wire format: length-prefixed binary, with the canonical header as " +
-        "the frame's own prefix. Asserted by BOTH services/server/test/envelope-v3.test.ts " +
-        "and apps/apple/tests/EnvelopeV3Tests.swift, which READ this file. `frameHex` " +
-        "is the complete frame; `aadHex` is the header, and it is ALWAYS a prefix of " +
-        "`frameHex` — that is the property that removes v2's parallel canonical " +
-        "encoding and the whole class of drift that came with it.",
-      version: 3,
+        "The v4 wire format: length-prefixed binary, with the canonical header as " +
+        "the frame's own prefix. Asserted by services/server/test/unit/envelope-v4.test.ts " +
+        "and core/hqchat-protocol/tests/envelope_vectors.rs, which read this file. `frameHex` " +
+        "is the complete frame; `aadHex` is the header, and it is always a prefix of " +
+        "`frameHex`, so there is no second canonical encoding to drift.",
+      version: 4,
       cases: Object.fromEntries(
         Object.entries(cases).map(([name, env]) => {
           const frame = encodeFrame(env);
@@ -128,6 +133,7 @@ console.log(
                 n: env.n,
                 pn: env.pn,
                 ...(env.otId !== undefined ? { otId: env.otId } : {}),
+                ...(env.mtIndex !== undefined ? { mtIndex: env.mtIndex, senderEpoch: env.senderEpoch } : {}),
                 payloadUtf8: env.payload.toString("utf8"),
               },
             },
