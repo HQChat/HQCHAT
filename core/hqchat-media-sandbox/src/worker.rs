@@ -5,12 +5,34 @@
 use std::io::{self, Read, Write};
 
 use crate::frame::{Confinement, Job, JobError, MAX_INPUT_BYTES, Output, Request, Response};
+use crate::{jpeg, text};
 
-/// Runs one job on its input.
-pub fn run(job: Job, input: Vec<u8>) -> Result<Output, JobError> {
-    match job {
-        Job::SelfTest => Ok(Output::Bytes(input)),
+/// Runs one job on its input, within the request's caps.
+pub fn run(request: Request) -> Result<Output, JobError> {
+    let Request {
+        job,
+        max_width,
+        max_height,
+        max_output_bytes,
+        input,
+    } = request;
+    let output = match job {
+        Job::SelfTest => Output::Bytes(input),
+        Job::DecodeJpeg => jpeg::decode(&input, max_width, max_height, max_output_bytes)?,
+        Job::CleanText => Output::Bytes(
+            text::clean(&input)
+                .map_err(|_| JobError::Corrupt)?
+                .into_bytes(),
+        ),
+    };
+    let len = match &output {
+        Output::Bytes(bytes) => bytes.len(),
+        Output::Image { pixels, .. } => pixels.len(),
+    };
+    if u32::try_from(len).map_or(true, |n| n > max_output_bytes) {
+        return Err(JobError::TooLarge);
     }
+    Ok(output)
 }
 
 /// Reads one request from `input` (to its end), answers it on `output` and
@@ -23,7 +45,7 @@ pub fn serve(input: impl Read, mut output: impl Write, confinement: Confinement)
     let cap = u64::from(MAX_INPUT_BYTES).saturating_add(11);
     input.take(cap).read_to_end(&mut bytes)?;
     let response = match Request::decode(&bytes) {
-        Ok(request) => match run(request.job, request.input) {
+        Ok(request) => match run(request) {
             Ok(out) => Response::Done {
                 confinement,
                 output: out,
@@ -53,6 +75,9 @@ mod tests {
     fn the_self_test_echoes() {
         let req = Request {
             job: Job::SelfTest,
+            max_width: 1,
+            max_height: 1,
+            max_output_bytes: 64,
             input: b"ping".to_vec(),
         };
         assert_eq!(
@@ -61,6 +86,21 @@ mod tests {
                 confinement: Confinement::Full,
                 output: Output::Bytes(b"ping".to_vec()),
             }
+        );
+    }
+
+    #[test]
+    fn output_over_the_cap_is_refused() {
+        let req = Request {
+            job: Job::SelfTest,
+            max_width: 1,
+            max_height: 1,
+            max_output_bytes: 3,
+            input: b"ping".to_vec(),
+        };
+        assert_eq!(
+            answer(&req.encode().unwrap()),
+            Response::Failed(JobError::TooLarge)
         );
     }
 
