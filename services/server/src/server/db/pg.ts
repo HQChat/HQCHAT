@@ -92,6 +92,7 @@ const EXPIRING: Array<[table: string, column: string]> = [
   ["rate_counters", "window_ends_at"],
   ["reports", "expires_at"],
   ["ended_friendships", "expires_at"],
+  ["media_uploads", "expires_at"],
 ];
 
 /**
