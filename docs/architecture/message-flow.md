@@ -34,12 +34,13 @@ sequenceDiagram
     S-->>A: nudge on u/alice/graph
     A->>S: GET /friends → { id, convo_id, handshake_id }
     A->>S: GET /peer/{bob}/key
-    A->>A: check sha256(hex(key)) == id, pin the key
+    A->>A: check the record hashes to id (V1), pin it
 ```
 
 Both clients re-read `/friends` on every nudge and every 60 seconds, subscribe
 to each friendship's `cv/` and `hs/` topics and to each friend's presence, and
-fetch any identity key they lack (once per contact, verified against its id).
+fetch any identity record they lack (once per contact, verified against its
+id, and never replaced once pinned).
 Limits: 150 friends (held under concurrent accepts), 20 invites a day.
 Cancelling, declining, removing and blocking all nudge both sides; removing or
 blocking also retires the topic ids and drops both members' live
@@ -55,7 +56,8 @@ sequenceDiagram
     participant E as EMQX
     participant B as Bob
     A->>S: POST /prekeys/claim { peer: bob }
-    S-->>A: identity, medium-term and one-time prekey
+    S-->>A: medium-term prekey of the current week with its index and path, one-time prekey
+    A->>A: check the path to the pinned prekeyRoot (V2) and the week on its own clock (V3)
     A->>A: startAsInitiator, seal "hi"
     A->>E: publish init on u/bob/inbox
     E-->>B: init

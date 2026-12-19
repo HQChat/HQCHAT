@@ -5,8 +5,9 @@ app host unless they say otherwise.
 
 ## 0. Get the two client ids
 
-Everything is keyed on client ids: `sha256(lowercase hex public key)`, 64 hex
-characters. From a username:
+Everything is keyed on client ids: the SHA-256 of the identity record
+(public key, prekey root, epoch; [protocol v3](../architecture/e2ee-protocol.md#identity-record-and-prekeys-protocol-v3)),
+64 hex characters. From a username:
 
 ```bash
 curl -s "https://<domain>/users?username=<handle>" | jq -r .id
