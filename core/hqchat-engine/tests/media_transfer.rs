@@ -4,12 +4,22 @@
 mod support;
 
 use hqchat_engine::Store as _;
-use hqchat_engine::{Attachment, Delivery, Effect, MediaFailure, Message, Method};
+use hqchat_engine::{Attachment, Delivery, Effect, MediaFailure, MediaKind, Message, Method};
 use support::{Client, FakeServer, NOW, photo, settle};
 
 type Server = std::rc::Rc<std::cell::RefCell<FakeServer>>;
 
-/// Two friends whose session is answered, so media can ride it.
+/// Lets `c` take photos from `from`.
+fn allow_photos(c: &mut Client, from: &Client) {
+    let e = c
+        .engine
+        .set_media_allowed(from.id(), MediaKind::Image, true, c.now)
+        .unwrap();
+    c.pump(e);
+}
+
+/// Two friends whose session is answered, so media can ride it; `b` takes
+/// photos from `a`.
 fn pair() -> (Server, Client, Client) {
     let server = FakeServer::shared();
     let mut a = Client::signed_in(&server, "a");
@@ -21,6 +31,7 @@ fn pair() -> (Server, Client, Client) {
     let e = b.engine.send_text(a.id(), "hey".into(), b.now).unwrap();
     b.pump(e);
     settle(&mut [&mut a, &mut b]);
+    allow_photos(&mut b, &a);
     (server, a, b)
 }
 
@@ -131,12 +142,8 @@ fn a_photo_is_uploaded_sent_fetched_checked_and_deleted() {
     };
     assert_eq!(summary.preview, vec![0xd8; 200]);
     assert_eq!(summary.blob_len, uploaded.len() as u64);
-    assert!(
-        b.engine.media_content(a.id(), got.msg_id.clone()).is_err(),
-        "not fetched yet"
-    );
 
-    fetch(&mut b, &a, &got.msg_id);
+    // Photos are allowed: it was fetched as it arrived.
     let url = b
         .seen
         .iter()
@@ -237,7 +244,6 @@ fn an_upload_cut_by_a_restart_goes_on_after_the_unlock() {
 fn a_blob_that_does_not_match_its_pointer_is_refused_and_kept_on_the_server() {
     let (server, mut a, mut b) = pair();
     let mine = send_photo(&mut a, &b);
-    settle(&mut [&mut a, &mut b]);
     let blob_id = server.borrow().media.keys().next().unwrap().clone();
     if let Some(bytes) = server
         .borrow_mut()
@@ -251,6 +257,8 @@ fn a_blob_that_does_not_match_its_pointer_is_refused_and_kept_on_the_server() {
         bytes[last] ^= 1;
     }
 
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(failure(&b, &mine.msg_id), Some(MediaFailure::Corrupt));
     fetch(&mut b, &a, &mine.msg_id);
     assert_eq!(failure(&b, &mine.msg_id), Some(MediaFailure::Corrupt));
     assert_eq!(ready(&b, &mine.msg_id), 0);
@@ -266,11 +274,10 @@ fn a_blob_that_does_not_match_its_pointer_is_refused_and_kept_on_the_server() {
 fn a_blob_already_gone_says_so() {
     let (server, mut a, mut b) = pair();
     let mine = send_photo(&mut a, &b);
-    settle(&mut [&mut a, &mut b]);
     for blob in server.borrow_mut().media.values_mut() {
         blob.bytes = None;
     }
-    fetch(&mut b, &a, &mine.msg_id);
+    settle(&mut [&mut a, &mut b]);
     assert_eq!(failure(&b, &mine.msg_id), Some(MediaFailure::Gone));
 }
 
@@ -284,6 +291,7 @@ fn fetching_needs_a_media_domain_and_a_file() {
     let mut a = Client::signed_in(&server, "a");
     let mut b = Client::signed_in_with(&server, "b", config);
     Client::befriend(&mut a, &mut b);
+    allow_photos(&mut b, &a);
     let e = b.engine.send_text(a.id(), "hey".into(), b.now).unwrap();
     b.pump(e);
     settle(&mut [&mut a, &mut b]);

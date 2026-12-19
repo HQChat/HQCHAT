@@ -531,6 +531,9 @@ pub struct FriendView {
     pub has_key: bool,
     /// The safety number was compared.
     pub verified: bool,
+    /// The media types this user accepts from them; none until allowed.
+    #[uniffi(default)]
+    pub media_allowed: Vec<MediaKind>,
 }
 
 /// A friend request sent and not answered yet.
@@ -829,6 +832,7 @@ impl From<core::FriendView> for FriendView {
             vanished_at: f.vanished_at,
             has_key: f.has_key,
             verified: f.verified,
+            media_allowed: f.media_allowed.into_iter().map(MediaKind::from).collect(),
         }
     }
 }

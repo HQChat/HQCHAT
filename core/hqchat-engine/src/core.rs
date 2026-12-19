@@ -746,7 +746,7 @@ impl Core {
                 Err(_) => None,
             };
             if let Some(m) = m {
-                out.push(m.view(peer));
+                out.push(self.view_of(peer, &m));
             }
         }
         Ok(out)
@@ -770,6 +770,7 @@ impl Core {
                 vanished_at: p.vanished_at,
                 has_key: p.pinned.is_some(),
                 verified: p.verified,
+                media_allowed: self.allowed_kinds(&p.id),
             })
             .collect();
         out.sort_by(|a, b| {

@@ -101,6 +101,7 @@ impl Engine {
     pub fn unlock(&self, now: i64) -> Result<Vec<Effect>, CoreError> {
         self.run(|c| {
             c.open_state(now)?;
+            c.load_media_or_warn();
             c.emit(Effect::FriendsChanged);
             c.drain_pending(now);
             if c.started {
@@ -118,6 +119,7 @@ impl Engine {
     pub fn rekey_legacy(&self, now: i64) -> Result<Vec<Effect>, CoreError> {
         self.run(|c| {
             c.rekey_legacy(now)?;
+            c.load_media_or_warn();
             c.emit(Effect::FriendsChanged);
             c.drain_pending(now);
             if c.started {
@@ -214,6 +216,20 @@ impl Engine {
     pub fn media_content(&self, peer: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
         let peer = hqchat_protocol::PeerId::parse(&peer)?;
         self.read(|c| c.media_content(&peer, &msg_id).map(|b| b.to_vec()))?
+    }
+
+    /// Allows or revokes one type of media from a friend. Nothing of theirs
+    /// is fetched, opened or shown with a preview before; allowing fetches
+    /// what recently arrived of that type, video excepted.
+    pub fn set_media_allowed(
+        &self,
+        peer: String,
+        kind: hqchat_protocol::media::MediaKind,
+        allowed: bool,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.run(|c| c.set_media_allowed(&peer, kind, allowed, now))
     }
 
     /// The answer to an `Effect::Upload`: its HTTP status, 0 when it failed.

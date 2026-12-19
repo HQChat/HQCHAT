@@ -12,6 +12,13 @@
 //!   length and hash the pointer states and open under its secret before it
 //!   is kept; then the receiver deletes it from the server with the token,
 //!   and wipes the token.
+//! - **Opt-in.** Media from a friend is off until this user allows its type
+//!   for that friend's id; a new id starts with nothing allowed. Before it,
+//!   the message shows without its preview, and nothing is fetched, opened
+//!   or decoded. After it, photos, pages, text and voice notes are fetched
+//!   as they arrive, within a daily budget per friend; video waits for a tap.
+//!   Each type has a size ceiling, tap or not. A vanished or blocked friend
+//!   gets nothing fetched, kept or uploaded.
 //! - **At rest.** A file is kept as its sealed blob, whose secret lives only
 //!   in the message record (itself sealed with `data_key`), and opened again
 //!   on every read. Forgetting a friend deletes their files with their
@@ -21,7 +28,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use hqchat_protocol::OsEntropy;
 use hqchat_protocol::PeerId;
-use hqchat_protocol::media::{self, MediaPointer};
+use hqchat_protocol::media::{self, MediaKind, MediaPointer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -30,7 +37,49 @@ use crate::core::Core;
 use crate::effect::{Effect, Method};
 use crate::http::{Answer, Pending};
 use crate::persist::{self, StoredAttachment, StoredMessage};
-use crate::types::{CoreError, Delivery, MediaFailure, OutgoingFile};
+use crate::types::{CoreError, Delivery, MediaFailure, Message, OutgoingFile};
+
+/// Bytes fetched on their own from one friend per day; past it a file waits
+/// for a tap. A friend cannot make this device download gigabytes.
+const AUTO_BUDGET_BYTES: u64 = 100 * 1024 * 1024;
+const DAY_MS: i64 = 86_400_000;
+/// Received messages looked at for files to fetch when a type is allowed.
+const BACKLOG_ON_ALLOW: usize = 50;
+
+/// The largest blob fetched for each kind, tap or not: well above what the
+/// sender's conversion makes, far below what a hostile pointer could ask.
+fn ceiling(kind: MediaKind) -> u64 {
+    const MIB: u64 = 1024 * 1024;
+    match kind {
+        MediaKind::Image => 16 * MIB,
+        MediaKind::Text => 4 * MIB,
+        MediaKind::Audio => 16 * MIB,
+        MediaKind::Document | MediaKind::Video => 64 * MIB,
+    }
+}
+
+/// The kinds fetched as they arrive once allowed; video waits for a tap.
+fn fetched_on_arrival(kind: MediaKind) -> bool {
+    !matches!(kind, MediaKind::Video)
+}
+
+fn bit(kind: MediaKind) -> u8 {
+    match kind {
+        MediaKind::Image => 1,
+        MediaKind::Video => 2,
+        MediaKind::Audio => 4,
+        MediaKind::Document => 8,
+        MediaKind::Text => 16,
+    }
+}
+
+const KINDS: [MediaKind; 5] = [
+    MediaKind::Image,
+    MediaKind::Video,
+    MediaKind::Audio,
+    MediaKind::Document,
+    MediaKind::Text,
+];
 
 /// The headers an upload slot may ask for: what R2 checks and what the media
 /// domain serves back. Anything else in a slot is refused.
@@ -42,6 +91,13 @@ const UPLOAD_HEADERS: [&str; 6] = [
     "if-none-match",
     "x-amz-content-sha256",
 ];
+
+/// The types allowed from one friend, as `optin` keeps them.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+struct StoredOptIn {
+    peer: String,
+    kinds: u8,
+}
 
 /// A file still to upload, as `uploads` keeps it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -79,6 +135,10 @@ pub(crate) struct Media {
     /// Upload jobs: job → message id.
     puts: HashMap<u64, String>,
     next_job: u64,
+    /// Types allowed per friend, as bits; read at the unlock.
+    allowed: HashMap<PeerId, u8>,
+    /// Bytes fetched on arrival per friend today: (day, bytes).
+    spent: HashMap<PeerId, (i64, u64)>,
 }
 
 fn protocol(e: hqchat_protocol::Error) -> CoreError {
@@ -198,6 +258,155 @@ impl Core {
         }
     }
 
+    // ── Opt-in ─────────────────────────────────────────────────────────────
+
+    /// Reads the opt-ins and the uploads at the unlock; a failure is told,
+    /// and media stays off rather than the unlock failing.
+    pub fn load_media_or_warn(&mut self) {
+        if let Err(e) = self.load_media() {
+            self.storage_failed("media state", &e);
+        }
+    }
+
+    /// Reads what the store keeps about files: the opt-ins and the uploads.
+    pub fn load_media(&mut self) -> Result<(), CoreError> {
+        let u = self.unlocked()?;
+        let stored: Vec<StoredOptIn> =
+            persist::get_data(self.store.as_ref(), &u.data_key, persist::OPT_IN)?
+                .unwrap_or_default();
+        self.media.allowed = stored
+            .into_iter()
+            .filter_map(|s| Some((PeerId::parse(&s.peer).ok()?, s.kinds)))
+            .filter(|(_, k)| *k != 0)
+            .collect();
+        self.media.loaded = false;
+        self.load_uploads()
+    }
+
+    fn save_opt_in(&self) -> Result<(), CoreError> {
+        let u = self.unlocked()?;
+        let mut stored: Vec<StoredOptIn> = self
+            .media
+            .allowed
+            .iter()
+            .filter(|(_, k)| **k != 0)
+            .map(|(p, k)| StoredOptIn {
+                peer: p.to_string(),
+                kinds: *k,
+            })
+            .collect();
+        stored.sort_by(|a, b| a.peer.cmp(&b.peer));
+        persist::put_data(self.store.as_ref(), &u.data_key, persist::OPT_IN, &stored)
+    }
+
+    fn allows(&self, peer: &PeerId, kind: MediaKind) -> bool {
+        self.media
+            .allowed
+            .get(peer)
+            .is_some_and(|k| k & bit(kind) != 0)
+    }
+
+    /// The types allowed from `peer`.
+    pub fn allowed_kinds(&self, peer: &PeerId) -> Vec<MediaKind> {
+        KINDS
+            .into_iter()
+            .filter(|k| self.allows(peer, *k))
+            .collect()
+    }
+
+    /// Whether a file in `m` may be opened and decoded: always this user's
+    /// own, a friend's only once its type is allowed from them.
+    fn may_open(&self, peer: &PeerId, m: &StoredMessage, kind: MediaKind) -> bool {
+        m.outgoing || self.allows(peer, kind)
+    }
+
+    /// Whether it may also be fetched: not from a vanished or blocked friend,
+    /// whose pending pointers are dropped.
+    fn may_take(&self, peer: &PeerId, m: &StoredMessage, kind: MediaKind) -> bool {
+        self.may_open(peer, m, kind) && self.peers.get(peer).is_some_and(|p| !p.is_read_only())
+    }
+
+    /// A message as the UI shows it: a friend's file whose type is not
+    /// allowed shows without its preview, which is untrusted until decoded.
+    pub fn view_of(&self, peer: &PeerId, m: &StoredMessage) -> Message {
+        let mut view = m.view(peer);
+        if let (Some(crate::types::Attachment::Media(summary)), Some(pointer)) =
+            (view.attachment.as_mut(), m.pointer())
+            && !self.may_open(peer, m, pointer.kind)
+        {
+            summary.preview.clear();
+        }
+        view
+    }
+
+    /// Allows or revokes one type of media from `peer`. Allowing fetches what
+    /// recently arrived of that type, within the budget.
+    pub fn set_media_allowed(
+        &mut self,
+        peer: &PeerId,
+        kind: MediaKind,
+        allowed: bool,
+        now: i64,
+    ) -> Result<(), CoreError> {
+        self.unlocked()?;
+        if !self.peers.contains_key(peer) {
+            return Err(CoreError::NotAFriend);
+        }
+        let kinds = self.media.allowed.entry(peer.clone()).or_insert(0);
+        if allowed {
+            *kinds |= bit(kind);
+        } else {
+            *kinds &= !bit(kind);
+        }
+        self.save_opt_in()?;
+        self.emit(Effect::FriendsChanged);
+        if allowed {
+            let slots = self.message_slots(peer);
+            for slot in slots.iter().rev().take(BACKLOG_ON_ALLOW) {
+                if let Ok(Some(m)) = self.get_message(slot)
+                    && !m.outgoing
+                    && m.pointer().is_some_and(|p| p.kind == kind)
+                {
+                    self.auto_fetch(peer, &m, now);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Fetches a file that just arrived, if its type is allowed, it is not a
+    /// video, it is under its ceiling and the friend's budget for today holds.
+    pub fn auto_fetch(&mut self, peer: &PeerId, m: &StoredMessage, now: i64) {
+        let Some(pointer) = m.pointer() else {
+            return;
+        };
+        let size = pointer.blob.blob_len;
+        if m.outgoing
+            || !fetched_on_arrival(pointer.kind)
+            || !self.may_take(peer, m, pointer.kind)
+            || size > ceiling(pointer.kind)
+            || self.has_media(peer, &m.msg_id)
+        {
+            return;
+        }
+        let day = now.div_euclid(DAY_MS);
+        let spent = match self.media.spent.get(peer) {
+            Some((d, bytes)) if *d == day => *bytes,
+            _ => 0,
+        };
+        let Some(total) = spent.checked_add(size).filter(|t| *t <= AUTO_BUDGET_BYTES) else {
+            return;
+        };
+        if self.fetch_media(peer, &m.msg_id).is_ok() {
+            self.media.spent.insert(peer.clone(), (day, total));
+        }
+    }
+
+    fn has_media(&self, peer: &PeerId, msg_id: &str) -> bool {
+        self.media_slot(peer, msg_id)
+            .is_ok_and(|slot| self.store.get(slot).is_some())
+    }
+
     /// Forgets every file with `peer`: the blobs kept here and the uploads.
     pub fn forget_media(&mut self, peer: &PeerId) {
         if let Some(prefix) = self.names.as_ref().map(|n| n.media_prefix(peer)) {
@@ -219,6 +428,12 @@ impl Core {
         self.media
             .puts
             .retain(|_, m| self.media.active.contains_key(m));
+        self.media.spent.remove(peer);
+        if self.media.allowed.remove(peer).is_some()
+            && let Err(e) = self.save_opt_in()
+        {
+            self.storage_failed("opt-in", &e);
+        }
     }
 
     // ── Sending ────────────────────────────────────────────────────────────
@@ -318,6 +533,11 @@ impl Core {
     fn start_upload(&mut self, peer: &PeerId, msg_id: &str) {
         if self.auth.token.is_none() || self.media.active.contains_key(msg_id) {
             return;
+        }
+        // Nothing goes to a vanished or blocked friend.
+        if self.peers.get(peer).is_none_or(|p| p.is_read_only()) {
+            self.drop_upload(msg_id);
+            return self.set_status(peer, msg_id, Delivery::Failed);
         }
         let Some(blob) = self
             .media_message(peer, msg_id)
@@ -472,6 +692,16 @@ impl Core {
         let pointer = m
             .pointer()
             .ok_or_else(|| CoreError::State("not a file".into()))?;
+        if !self.may_take(peer, &m, pointer.kind) {
+            return Err(CoreError::State(
+                "this type of media is not allowed from them".into(),
+            ));
+        }
+        if pointer.blob.blob_len > ceiling(pointer.kind) {
+            return Err(CoreError::State(
+                "the file is larger than this type allows".into(),
+            ));
+        }
         let slot = self.media_slot(peer, msg_id)?;
         if self.store.get(slot).is_some() {
             self.emit(Effect::MediaReady {
@@ -534,6 +764,10 @@ impl Core {
         let Some(pointer) = m.pointer() else {
             return;
         };
+        // Revoked, blocked or vanished while it downloaded: not kept.
+        if !self.may_take(&peer, &m, pointer.kind) {
+            return;
+        }
         // Length, hash, commitment and every tag, before anything is kept.
         if media::open(body, &pointer.secret, &pointer.blob).is_err() {
             return failed(self, MediaFailure::Corrupt);
@@ -594,6 +828,11 @@ impl Core {
         let pointer = m
             .pointer()
             .ok_or_else(|| CoreError::State("not a file".into()))?;
+        if !self.may_open(peer, &m, pointer.kind) {
+            return Err(CoreError::State(
+                "this type of media is not allowed from them".into(),
+            ));
+        }
         let blob = self
             .store
             .get(self.media_slot(peer, msg_id)?)

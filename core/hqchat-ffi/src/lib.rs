@@ -194,6 +194,23 @@ impl Engine {
     pub fn media_content(&self, peer: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
         Ok(self.inner.media_content(peer, msg_id)?)
     }
+    /// Allows or revokes one type of media from a friend. Before, nothing of
+    /// theirs is fetched, opened or previewed; allowing fetches what recently
+    /// arrived of that type, video excepted.
+    pub fn set_media_allowed(
+        &self,
+        peer: String,
+        kind: MediaKind,
+        allowed: bool,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.set_media_allowed(
+            peer,
+            kind.into(),
+            allowed,
+            now,
+        )?))
+    }
     /// The answer to `Effect::Upload`: its status, 0 when it failed.
     pub fn on_uploaded(&self, job: u64, status: u16, now: i64) -> Vec<Effect> {
         effects(self.inner.on_uploaded(job, status, now))
