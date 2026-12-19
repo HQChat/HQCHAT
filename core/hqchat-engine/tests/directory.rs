@@ -2,6 +2,8 @@
 
 mod support;
 
+use hqchat_engine::Store as _;
+
 use hqchat_engine::{Action, Effect, ReportInput, safety_number};
 use support::{Client, FakeServer};
 
@@ -212,6 +214,9 @@ fn a_username_under_a_new_id_leaves_the_old_identity_vanished() {
     Client::befriend(&mut a, &mut b);
     let e = a.engine.send_text(b.id(), "hello".into(), a.now).unwrap();
     a.pump(e);
+    let e = a.engine.send_file(b.id(), support::photo(), a.now).unwrap();
+    a.pump(e);
+    assert_eq!(a.store.list("media/".into()).len(), 1);
 
     // Bob resets: the old identity is gone, a new one holds the name.
     {
@@ -244,7 +249,7 @@ fn a_username_under_a_new_id_leaves_the_old_identity_vanished() {
     assert!(old.vanished_at.is_some() && !old.has_session);
     assert!(new.vanished_at.is_none());
     assert!(a.engine.send_text(b.id(), "again".into(), a.now).is_err());
-    assert_eq!(a.engine.history(b.id(), None, 10).unwrap().len(), 1);
+    assert_eq!(a.engine.history(b.id(), None, 10).unwrap().len(), 2);
 
     assert!(
         a.engine.forget(c.id()).is_err(),
@@ -254,6 +259,10 @@ fn a_username_under_a_new_id_leaves_the_old_identity_vanished() {
     a.pump(e);
     assert_eq!(a.engine.friends().len(), 1);
     assert!(a.engine.history(b.id(), None, 10).unwrap().is_empty());
+    assert!(
+        a.store.list("media/".into()).is_empty(),
+        "their files went with them"
+    );
 }
 
 #[test]
