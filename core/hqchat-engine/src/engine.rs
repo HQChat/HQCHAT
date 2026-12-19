@@ -159,6 +159,19 @@ impl Engine {
 
     // ── User actions ─────────────────────────────────────────────────────
 
+    /// Sends a media pointer to a friend: the file is already converted,
+    /// sealed and uploaded. It waits for the friend's answer, never riding a
+    /// first message; an empty opener starts the session when it is first.
+    pub fn send_media(
+        &self,
+        peer: String,
+        pointer: hqchat_protocol::media::MediaPointer,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.run(|c| c.send_media(&peer, pointer, now))
+    }
+
     /// Sends `text` to a friend, opening a session first if needed. The
     /// message is stored before anything leaves, so a failure stays visible.
     pub fn send_text(

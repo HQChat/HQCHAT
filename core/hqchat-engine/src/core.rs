@@ -715,7 +715,7 @@ impl Core {
 
     pub fn get_message(&self, slot: &str) -> Result<Option<StoredMessage>, CoreError> {
         let u = self.unlocked()?;
-        persist::get_data(self.store.as_ref(), &u.data_key, slot)
+        persist::get_message(self.store.as_ref(), &u.data_key, slot)
     }
 
     pub fn history(
@@ -743,14 +743,7 @@ impl Core {
                 Err(_) => None,
             };
             if let Some(m) = m {
-                out.push(Message {
-                    msg_id: m.msg_id,
-                    peer: peer.to_string(),
-                    outgoing: m.outgoing,
-                    text: m.text,
-                    at: m.at,
-                    delivery: m.delivery.map(persist::delivery_of),
-                });
+                out.push(m.view(peer));
             }
         }
         Ok(out)

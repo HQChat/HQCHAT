@@ -245,12 +245,13 @@ fn message_of(m: ImportMessage) -> Result<(PeerId, StoredMessage, bool), CoreErr
     Ok((
         peer,
         StoredMessage {
-            format: persist::FORMAT,
+            format: persist::MESSAGE_FORMAT,
             msg_id: m.msg_id,
             outgoing: m.outgoing,
             text: m.text,
             at: m.at,
             delivery: m.delivery.map(persist::delivery_byte),
+            attachment: None,
         },
         m.read,
     ))

@@ -73,12 +73,43 @@ pub struct Message {
     pub peer: String,
     /// Sent by this user.
     pub outgoing: bool,
-    /// The text.
+    /// The text; empty for media.
     pub text: String,
     /// Unix milliseconds.
     pub at: i64,
     /// For outgoing messages.
     pub delivery: Option<Delivery>,
+    /// What the message carries besides text, if anything.
+    pub attachment: Option<Attachment>,
+}
+
+/// What a message carries besides text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attachment {
+    /// A file, shown by its summary until it is fetched.
+    Media(MediaSummary),
+    /// Content of a kind this version cannot show; a later one may.
+    Unsupported,
+}
+
+/// What a media message shows before its file is fetched. Never the secret
+/// or the delete token: those stay in the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaSummary {
+    /// What the file holds.
+    pub kind: hqchat_protocol::media::MediaKind,
+    /// Width in pixels, as the sender states it (0 if none).
+    pub width: u32,
+    /// Height in pixels, as the sender states it (0 if none).
+    pub height: u32,
+    /// Length of a video or voice note in milliseconds (0 if none).
+    pub duration_ms: u32,
+    /// The sealed blob's size, for a download estimate.
+    pub blob_len: u64,
+    /// A small, blurred JPEG; untrusted until the decoder has read it.
+    pub preview: Vec<u8>,
+    /// A file name to show, if any.
+    pub name: String,
 }
 
 /// A friend as the UI shows it.

@@ -117,6 +117,7 @@ fn delivery(d: Delivery) -> String {
     format!("{d:?}").to_lowercase()
 }
 
+// The reference client is text only: an attachment shows as an empty message.
 fn message(m: Message) -> JsMessage {
     JsMessage {
         msg_id: m.msg_id,

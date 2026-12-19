@@ -482,9 +482,9 @@ impl Core {
                     .map(|s| self.get_message(&s))
                     .transpose()?
                     .flatten()
-                    .filter(|m| !m.outgoing)
+                    .filter(|m| !m.outgoing && m.attachment.is_none())
                     .ok_or_else(|| {
-                        CoreError::State("a report quotes one message the friend sent".into())
+                        CoreError::State("a report quotes one text message the friend sent".into())
                     })?;
                 Some((m.msg_id, m.text))
             }

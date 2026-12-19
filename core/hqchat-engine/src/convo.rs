@@ -22,9 +22,11 @@
 use std::collections::{HashMap, HashSet};
 
 use hqc::{Ciphertext, PublicKey, SecretKey};
+use hqchat_protocol::body::Body;
 use hqchat_protocol::envelope::{self, Frame, Header, InitFields, Kind, OneTime};
 use hqchat_protocol::handshake::{self, HandshakeFrame};
 use hqchat_protocol::identity::IdentityRecord;
+use hqchat_protocol::media::MediaPointer;
 use hqchat_protocol::prekey_schedule;
 use hqchat_protocol::ratchet::{self, InitHeader, MessageHeader, PrekeyBundle, SessionState};
 use hqchat_protocol::topics;
@@ -39,7 +41,7 @@ use crate::http::{Answer, Pending};
 use crate::net::InFlight;
 use crate::persist::{self, StoredMessage, StoredPending};
 use crate::schedule::Schedule;
-use crate::types::{CoreError, Delivery, Message};
+use crate::types::{CoreError, Delivery};
 
 /// How long an issued challenge stands.
 const CHALLENGE_TTL_MS: i64 = 60_000;
@@ -280,6 +282,22 @@ impl Core {
     }
 
     pub fn send_text(&mut self, peer: &PeerId, text: &str, now: i64) -> Result<(), CoreError> {
+        self.send_body(peer, Body::Text(text.to_owned()), now)
+    }
+
+    /// Sends a media pointer. It never rides an unanswered init (protocol v3:
+    /// a first message without a one-time prekey stays open to whoever later
+    /// copies the friend's device state), so it waits for the friend's answer.
+    pub fn send_media(
+        &mut self,
+        peer: &PeerId,
+        pointer: MediaPointer,
+        now: i64,
+    ) -> Result<(), CoreError> {
+        self.send_body(peer, Body::Media(pointer), now)
+    }
+
+    fn send_body(&mut self, peer: &PeerId, body: Body, now: i64) -> Result<(), CoreError> {
         self.unlocked()?;
         if !self
             .peers
@@ -290,29 +308,21 @@ impl Core {
         }
         let msg_id = new_msg_id()?;
         let at = self.stamp(now);
-        let record = StoredMessage {
-            format: persist::FORMAT,
-            msg_id: msg_id.clone(),
-            outgoing: true,
-            text: text.to_owned(),
+        let record = StoredMessage::of_body(
+            msg_id.clone(),
+            true,
+            body,
             at,
-            delivery: Some(persist::delivery_byte(Delivery::Sending)),
-        };
+            Some(persist::delivery_byte(Delivery::Sending)),
+        )?;
         self.put_message(peer, &record)?;
         self.convo.outbox.push(Outgoing {
             peer: peer.clone(),
-            msg_id: msg_id.clone(),
+            msg_id,
             in_flight: false,
         });
         self.save_state()?;
-        self.emit(Effect::MessageAdded(Message {
-            msg_id,
-            peer: peer.to_string(),
-            outgoing: true,
-            text: text.to_owned(),
-            at,
-            delivery: Some(Delivery::Sending),
-        }));
+        self.emit(Effect::MessageAdded(record.view(peer)));
         self.flush(peer, now);
         Ok(())
     }
@@ -361,6 +371,7 @@ impl Core {
             Ok(None) => return self.start_session(peer),
             Err(_) => return,
         };
+        let initiating = stale.is_some();
         // An init the friend has not answered by the end of its period's
         // grace can no longer be opened: it is rebuilt on a current prekey.
         if let Some(index) = stale
@@ -377,32 +388,65 @@ impl Core {
             .filter(|o| o.peer == *peer && !o.in_flight)
             .map(|o| o.msg_id.clone())
             .collect();
+        let mut held_media = false;
+        let mut sent = false;
         for msg_id in waiting {
-            let Some(text) = self
+            let Some(record) = self
                 .message_slot_of(peer, &msg_id)
                 .and_then(|s| self.get_message(&s).ok().flatten())
-                .map(|m| m.text)
             else {
                 self.convo.outbox.retain(|o| o.msg_id != msg_id);
                 continue;
             };
-            match self.seal_frame(peer, Kind::Msg, &msg_id, &text, now) {
+            // Media waits for the friend's answer: never in an init.
+            if initiating && record.attachment.is_some() {
+                held_media = true;
+                continue;
+            }
+            let Ok(plain) = record.wire_body() else {
+                self.convo.outbox.retain(|o| o.msg_id != msg_id);
+                continue;
+            };
+            match self.seal_frame(peer, Kind::Msg, &msg_id, &plain, now) {
                 Ok((topic, bytes)) => {
                     let what = InFlight::Message {
                         peer: peer.clone(),
                         msg_id: msg_id.clone(),
                     };
                     if !self.publish(topic, bytes, false, what, now) {
-                        break;
+                        return;
                     }
+                    sent = true;
                     if let Some(o) = self.convo.outbox.iter_mut().find(|o| o.msg_id == msg_id) {
                         o.in_flight = true;
                     }
                 }
                 Err(e) => {
                     self.drop_frame(format!("could not seal for {}: {e:?}", topics::short(peer)));
-                    break;
+                    return;
                 }
+            }
+        }
+        // Only media waits, so nothing carried the init: an empty opener
+        // does, and the friend's answer lets the media go.
+        if held_media && !sent {
+            self.send_opener(peer, now);
+        }
+    }
+
+    /// Sends an [`Body::Open`]: an init that says nothing, so the friend
+    /// answers and the session can carry media.
+    fn send_opener(&mut self, peer: &PeerId, now: i64) {
+        let sealed = new_msg_id().and_then(|msg_id| {
+            let plain = Body::Open.encode().map_err(CoreError::from)?;
+            self.seal_frame(peer, Kind::Msg, &msg_id, &plain, now)
+        });
+        match sealed {
+            Ok((topic, bytes)) => {
+                self.publish(topic, bytes, false, InFlight::Other, now);
+            }
+            Err(e) => {
+                self.drop_frame(format!("could not seal for {}: {e:?}", topics::short(peer)));
             }
         }
     }
@@ -420,7 +464,7 @@ impl Core {
         peer: &PeerId,
         kind: Kind,
         msg_id: &str,
-        text: &str,
+        plain: &[u8],
         now: i64,
     ) -> Result<(String, Vec<u8>), CoreError> {
         let me = self.me_or_err()?;
@@ -475,7 +519,7 @@ impl Core {
         };
         let aad = envelope::header_bytes(&header)?;
         // Padded, so what the server sees is a size class, not a length.
-        let plain = Zeroizing::new(padding::pad(text.as_bytes()));
+        let plain = Zeroizing::new(padding::pad(plain));
         let payload = aead::seal_payload(&plain, &sealed.key.0, &aad, &mut OsEntropy)?;
         let bytes = envelope::encode(&Frame { header, payload })?;
         self.save_session(peer)?;
@@ -1306,20 +1350,14 @@ impl Core {
         &mut self,
         sender: &PeerId,
         msg_id: &str,
-        text: String,
+        body: Body,
         now: i64,
     ) -> Result<Option<StoredMessage>, CoreError> {
-        if self.message_slot_of(sender, msg_id).is_some() {
+        // An opener says nothing: it is answered, never kept or shown.
+        if matches!(body, Body::Open) || self.message_slot_of(sender, msg_id).is_some() {
             return Ok(None);
         }
-        let record = StoredMessage {
-            format: persist::FORMAT,
-            msg_id: msg_id.to_owned(),
-            outgoing: false,
-            text,
-            at: self.stamp(now),
-            delivery: None,
-        };
+        let record = StoredMessage::of_body(msg_id.to_owned(), false, body, self.stamp(now), None)?;
         self.put_message(sender, &record)?;
         Ok(Some(record))
     }
@@ -1330,14 +1368,7 @@ impl Core {
             p.unread = p.unread.saturating_add(1);
         }
         self.persist_state();
-        self.emit(Effect::MessageAdded(Message {
-            msg_id: record.msg_id.clone(),
-            peer: sender.to_string(),
-            outgoing: false,
-            text: record.text.clone(),
-            at: record.at,
-            delivery: None,
-        }));
+        self.emit(Effect::MessageAdded(record.view(sender)));
         self.emit(Effect::Notify {
             peer: Some(sender.to_string()),
         });
@@ -1386,7 +1417,7 @@ impl Core {
         if !answered {
             return;
         }
-        if let Ok((topic, bytes)) = self.seal_frame(peer, Kind::Receipt, msg_id, "", now) {
+        if let Ok((topic, bytes)) = self.seal_frame(peer, Kind::Receipt, msg_id, b"", now) {
             self.publish(topic, bytes, false, InFlight::Other, now);
         }
     }
@@ -1450,12 +1481,7 @@ impl Core {
 
 /// Opens a frame's payload on `session`; the AEAD tag decides whether the
 /// ratchet commits.
-fn open_with(
-    kem: &dyn Kem,
-    session: &mut SessionState,
-    frame: &Frame,
-    aad: &[u8],
-) -> Option<String> {
+fn open_with(kem: &dyn Kem, session: &mut SessionState, frame: &Frame, aad: &[u8]) -> Option<Body> {
     let header = message_header(&frame.header)?;
     let mut text = None;
     ratchet::open(kem, session, &header, &mut |key| match aead::open_payload(
@@ -1470,7 +1496,7 @@ fn open_with(
             } else {
                 Some(plain.as_slice())
             };
-            text = body.and_then(|b| String::from_utf8(b.to_vec()).ok());
+            text = body.and_then(|b| Body::decode(b).ok());
             text.is_some()
         }
         Err(_) => false,

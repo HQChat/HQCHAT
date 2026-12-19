@@ -35,8 +35,8 @@ pub use net::hqn_key_fingerprint;
 pub use ports::{KeyVault, Store, StoreError, Tier, VaultError};
 pub use schedule::{build_tree, seeded_record};
 pub use types::{
-    Config, CoreError, Delivery, Device, FriendView, InviteView, Message, NetworkInfo, PushToken,
-    ReportInput, SentInviteView,
+    Attachment, Config, CoreError, Delivery, Device, FriendView, InviteView, MediaSummary, Message,
+    NetworkInfo, PushToken, ReportInput, SentInviteView,
 };
 
 /// The version of this API; shells check it at startup against the bindings

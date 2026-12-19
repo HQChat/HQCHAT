@@ -602,6 +602,9 @@ fn delivery(d: core::Delivery) -> Delivery {
     }
 }
 
+// The attachment reaches the apps with the media UI; until then a media
+// message shows as an empty one. `feature/media` merges whole, so no release
+// ships in between.
 impl From<core::Message> for Message {
     fn from(m: core::Message) -> Self {
         Message {
