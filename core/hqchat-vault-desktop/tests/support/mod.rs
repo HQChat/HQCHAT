@@ -247,5 +247,6 @@ pub fn engine_config() -> hqchat_engine::Config {
         allow_hqn: true,
         hqn_pins: vec![],
         media_url: None,
+        moderation_key: None,
     }
 }

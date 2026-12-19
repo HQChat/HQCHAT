@@ -28,6 +28,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use hqchat_protocol::OsEntropy;
 use hqchat_protocol::PeerId;
+use hqchat_protocol::evidence;
 use hqchat_protocol::media::{self, MediaKind, MediaPointer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -839,6 +840,60 @@ impl Core {
             .ok_or_else(|| CoreError::State("the file is not on this device".into()))?;
         media::open(&blob, &pointer.secret, &pointer.blob).map_err(protocol)
     }
+
+    /// The message a report hands in, which the friend sent: its text, or
+    /// its file and pointer sealed to the operator's moderation key. A file
+    /// must be on this device and its type allowed; the server only stores
+    /// the sealed bytes.
+    pub(crate) fn handed_in(&self, peer: &PeerId, msg_id: &str) -> Result<HandedIn, CoreError> {
+        // Its text and file are only readable unlocked.
+        self.unlocked()?;
+        let m = self
+            .message_slot_of(peer, msg_id)
+            .map(|s| self.get_message(&s))
+            .transpose()?
+            .flatten()
+            .filter(|m| !m.outgoing)
+            .ok_or_else(|| {
+                CoreError::State("a report hands in one message the friend sent".into())
+            })?;
+        if m.attachment.is_none() {
+            return Ok(HandedIn::Text {
+                msg_id: m.msg_id,
+                text: m.text,
+            });
+        }
+        let pointer = m
+            .pointer()
+            .ok_or_else(|| CoreError::State("this file cannot be reported".into()))?;
+        let key = self
+            .config
+            .moderation_key
+            .as_ref()
+            .ok_or_else(|| CoreError::State("this build cannot report files".into()))?;
+        let key = evidence::ModerationKey {
+            id: key.id,
+            public: hqc::PublicKey::from_bytes(&key.public)
+                .map_err(|_| CoreError::State("the moderation key is malformed".into()))?,
+        };
+        let file = self.media_content(peer, msg_id)?;
+        if file.len() > evidence::MAX_FILE_BYTES {
+            return Err(CoreError::State("this file is too large to report".into()));
+        }
+        let sealed = evidence::seal(&key, &pointer, &file, &mut OsEntropy).map_err(protocol)?;
+        Ok(HandedIn::File {
+            msg_id: m.msg_id,
+            sealed,
+        })
+    }
+}
+
+/// What a report hands in.
+pub(crate) enum HandedIn {
+    /// A text message, quoted.
+    Text { msg_id: String, text: String },
+    /// A file and its pointer, sealed to the operator.
+    File { msg_id: String, sealed: Vec<u8> },
 }
 
 #[cfg(test)]

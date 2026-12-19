@@ -2330,6 +2330,11 @@ public struct Config: Equatable, Hashable {
      * turns fetching off.
      */
     public var mediaUrl: String?
+    /**
+     * The operator's moderation key, which a reported file is sealed to;
+     * none lets this build report text only.
+     */
+    public var moderationKey: ModerationKey?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2350,12 +2355,17 @@ public struct Config: Equatable, Hashable {
         /**
          * Where media blobs are read, `https://privatemedia.hqchat.app`; none
          * turns fetching off.
-         */mediaUrl: String? = nil) {
+         */mediaUrl: String? = nil, 
+        /**
+         * The operator's moderation key, which a reported file is sealed to;
+         * none lets this build report text only.
+         */moderationKey: ModerationKey? = nil) {
         self.serverUrl = serverUrl
         self.profileId = profileId
         self.device = device
         self.hqnPins = hqnPins
         self.mediaUrl = mediaUrl
+        self.moderationKey = moderationKey
     }
 
     
@@ -2378,7 +2388,8 @@ public struct FfiConverterTypeConfig: FfiConverterRustBuffer {
                 profileId: FfiConverterString.read(from: &buf), 
                 device: FfiConverterTypeDevice.read(from: &buf), 
                 hqnPins: FfiConverterSequenceString.read(from: &buf), 
-                mediaUrl: FfiConverterOptionString.read(from: &buf)
+                mediaUrl: FfiConverterOptionString.read(from: &buf), 
+                moderationKey: FfiConverterOptionTypeModerationKey.read(from: &buf)
         )
     }
 
@@ -2388,6 +2399,7 @@ public struct FfiConverterTypeConfig: FfiConverterRustBuffer {
         FfiConverterTypeDevice.write(value.device, into: &buf)
         FfiConverterSequenceString.write(value.hqnPins, into: &buf)
         FfiConverterOptionString.write(value.mediaUrl, into: &buf)
+        FfiConverterOptionTypeModerationKey.write(value.moderationKey, into: &buf)
     }
 }
 
@@ -4279,6 +4291,75 @@ public func FfiConverterTypeMessage_lift(_ buf: RustBuffer) throws -> Message {
 #endif
 public func FfiConverterTypeMessage_lower(_ value: Message) -> RustBuffer {
     return FfiConverterTypeMessage.lower(value)
+}
+
+
+/**
+ * The operator's public moderation key, as the app ships it.
+ */
+public struct ModerationKey: Equatable, Hashable {
+    /**
+     * Names the key, so a rotated one can be told apart.
+     */
+    public var id: UInt32
+    /**
+     * Its HQC public key.
+     */
+    public var `public`: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Names the key, so a rotated one can be told apart.
+         */id: UInt32, 
+        /**
+         * Its HQC public key.
+         */`public`: Data) {
+        self.id = id
+        self.`public` = `public`
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ModerationKey: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeModerationKey: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ModerationKey {
+        return
+            try ModerationKey(
+                id: FfiConverterUInt32.read(from: &buf), 
+                public: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ModerationKey, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.id, into: &buf)
+        FfiConverterData.write(value.`public`, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModerationKey_lift(_ buf: RustBuffer) throws -> ModerationKey {
+    return try FfiConverterTypeModerationKey.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModerationKey_lower(_ value: ModerationKey) -> RustBuffer {
+    return FfiConverterTypeModerationKey.lower(value)
 }
 
 
@@ -7336,6 +7417,30 @@ fileprivate struct FfiConverterOptionTypeImportSessionData: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeImportSessionData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeModerationKey: FfiConverterRustBuffer {
+    typealias SwiftType = ModerationKey?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeModerationKey.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeModerationKey.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

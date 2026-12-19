@@ -286,6 +286,7 @@ fn fetching_needs_a_media_domain_and_a_file() {
     let server = FakeServer::shared();
     let config = hqchat_engine::Config {
         media_url: None,
+        moderation_key: None,
         ..support::config("b")
     };
     let mut a = Client::signed_in(&server, "a");

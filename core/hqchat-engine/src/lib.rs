@@ -38,7 +38,8 @@ pub use ports::{KeyVault, Store, StoreError, Tier, VaultError};
 pub use schedule::{build_tree, seeded_record};
 pub use types::{
     Attachment, Config, CoreError, Delivery, Device, FriendView, InviteView, MediaFailure,
-    MediaSummary, Message, NetworkInfo, OutgoingFile, PushToken, ReportInput, SentInviteView,
+    MediaSummary, Message, ModerationKey, NetworkInfo, OutgoingFile, PushToken, ReportInput,
+    SentInviteView,
 };
 
 /// The version of this API; shells check it at startup against the bindings

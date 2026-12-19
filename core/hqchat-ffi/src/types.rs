@@ -179,6 +179,19 @@ pub struct Config {
     /// turns fetching off.
     #[uniffi(default)]
     pub media_url: Option<String>,
+    /// The operator's moderation key, which a reported file is sealed to;
+    /// none lets this build report text only.
+    #[uniffi(default)]
+    pub moderation_key: Option<ModerationKey>,
+}
+
+/// The operator's public moderation key, as the app ships it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ModerationKey {
+    /// Names the key, so a rotated one can be told apart.
+    pub id: u32,
+    /// Its HQC public key.
+    pub public: Vec<u8>,
 }
 
 impl From<Config> for core::Config {
@@ -190,6 +203,10 @@ impl From<Config> for core::Config {
             allow_hqn: true,
             hqn_pins: c.hqn_pins,
             media_url: c.media_url,
+            moderation_key: c.moderation_key.map(|k| core::ModerationKey {
+                id: k.id,
+                public: k.public,
+            }),
             device: match c.device {
                 Device::Ios => core::Device::Ios,
                 Device::Macos => core::Device::Macos,

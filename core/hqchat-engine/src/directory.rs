@@ -6,6 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use hqc::KeyPair;
 use hqchat_protocol::PeerId;
 use hqchat_protocol::identity::IdentityRecord;
@@ -17,6 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::core::{Core, Peer, Prekeys, secs};
 use crate::effect::{Action, Effect, Method};
 use crate::http::{Answer, Pending};
+use crate::media::HandedIn;
 use crate::types::{CoreError, InviteView, ReportInput, SentInviteView};
 
 /// One-time prekeys kept published.
@@ -475,29 +478,23 @@ impl Core {
             .and_then(|p| p.convo.clone())
             .ok_or(CoreError::NotAFriend)?;
         let quoted = match &r.msg_id {
-            Some(id) => {
-                // Its text is only readable unlocked.
-                self.unlocked()?;
-                let m = self
-                    .message_slot_of(&peer_id, id)
-                    .map(|s| self.get_message(&s))
-                    .transpose()?
-                    .flatten()
-                    .filter(|m| !m.outgoing && m.attachment.is_none())
-                    .ok_or_else(|| {
-                        CoreError::State("a report quotes one text message the friend sent".into())
-                    })?;
-                Some((m.msg_id, m.text))
-            }
+            Some(id) => Some(self.handed_in(&peer_id, id)?),
             None => None,
         };
         let mut body = serde_json::Map::new();
         body.insert("conversation".into(), json!(convo.as_str()));
         body.insert("peer".into(), json!(peer_id.as_str()));
         body.insert("category".into(), json!(r.reason));
-        if let Some((msg_id, text)) = quoted {
-            body.insert("excerpt".into(), json!(text));
-            body.insert("messageId".into(), json!(msg_id));
+        match quoted {
+            Some(HandedIn::Text { msg_id, text }) => {
+                body.insert("excerpt".into(), json!(text));
+                body.insert("messageId".into(), json!(msg_id));
+            }
+            Some(HandedIn::File { msg_id, sealed }) => {
+                body.insert("evidence".into(), json!(STANDARD.encode(sealed)));
+                body.insert("messageId".into(), json!(msg_id));
+            }
+            None => {}
         }
         if let Some(note) = r.note.as_deref().filter(|n| !n.is_empty()) {
             body.insert("note".into(), json!(note));

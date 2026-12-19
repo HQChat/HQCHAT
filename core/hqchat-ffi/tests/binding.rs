@@ -64,6 +64,7 @@ fn config() -> Config {
         device: Device::Ios,
         hqn_pins: vec![],
         media_url: Some("https://media.test".into()),
+        moderation_key: None,
     }
 }
 

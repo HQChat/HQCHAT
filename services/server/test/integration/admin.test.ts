@@ -61,7 +61,11 @@ async function account(name?: string): Promise<{ id: string; username: string | 
   return { id, username };
 }
 
-async function report(reporterId: string, reportedId: string, extra: { note?: string; excerpt?: string } = {}) {
+async function report(
+  reporterId: string,
+  reportedId: string,
+  extra: { note?: string; excerpt?: string; evidence?: Buffer } = {},
+) {
   return DB.createReport({
     reporterId,
     reportedId,
@@ -69,6 +73,7 @@ async function report(reporterId: string, reportedId: string, extra: { note?: st
     category: "harassment",
     note: extra.note ?? null,
     excerpt: extra.excerpt ?? null,
+    evidence: extra.evidence ?? null,
   });
 }
 
@@ -276,6 +281,27 @@ test("an open report names both sides and marks the excerpt unverified, escaped"
   assert.match(r.body, /UNVERIFIED/);
   assert.match(r.body, /&lt;b&gt;rude&lt;\/b&gt;/);
   assert.match(r.body, /hi \\u202eevil/);
+});
+
+test("a reported file is only ever a download of its sealed bytes", async () => {
+  const reporter = await account("filer");
+  const reported = await account("sender");
+  const sealed = Buffer.from("HQCR\x01 sealed bytes", "latin1");
+  const id = await report(reporter.id, reported.id, { evidence: sealed });
+
+  const r = await get("/reports");
+  assert.match(r.body, /sealed to the moderation key/);
+  assert.match(r.body, new RegExp(`href="/reports/${id}/evidence"`));
+  assert.doesNotMatch(r.body, /<img|data:/, "never rendered");
+
+  const file = await get(`/reports/${id}/evidence`);
+  assert.equal(file.status, 200);
+  assert.equal(file.headers["content-type"], "application/octet-stream");
+  assert.match(String(file.headers["content-disposition"]), /^attachment;/);
+  assert.equal(file.body, sealed.toString("latin1"));
+
+  const none = await get(`/reports/${await report(reporter.id, reported.id)}/evidence`);
+  assert.equal(none.status, 404);
 });
 
 test("a decision closes the report once; a second decision is refused", async () => {
