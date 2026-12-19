@@ -906,7 +906,6 @@ test("a conversation from before the friend moved to v3 may be reported under th
   assert.equal(wrong.status, 400, "any other id is still a mismatch");
 });
 
-
 test("a report names a conversation the reporter is in, and the server derives the subject", async () => {
   const [a, b] = await friends();
   const hash = await convoId(a.id, b.id);
