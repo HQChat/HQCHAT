@@ -1,0 +1,11 @@
+RESULT not event(OpenedFrom(full,b,a,p,m0_7,m1_7)) is false.
+RESULT not event(OpenedFrom(nohash,b,a,p,m0_7,m1_7)) is false.
+RESULT not event(OpenedFrom(nocommit,b,a,p,m0_7,m1_7)) is false.
+RESULT event(Sealed(a,b,p,m0_7,m1_7)) && attacker(m0_7) ==> event(LeakPointer(p)) is true.
+RESULT event(Sealed(a,b,p,m0_7,m1_7)) && attacker(m1_7) ==> event(LeakPointer(p)) is true.
+RESULT event(Sealed(a,b,(id,s,hb),m0_7,m1_7)) && attacker(s) ==> event(LeakPointer((id,s,hb))) is true.
+RESULT event(OpenedFrom(full,b,a,p,m0_7,m1_7)) ==> event(Sealed(a,b,p,m0_7,m1_7)) is true.
+RESULT event(OpenedFrom(nohash,b,a,p,m0_7,m1_7)) ==> event(Sealed(a,b,p,m0_7,m1_7)) is false.
+RESULT event(OpenedFrom(nohash,b,a,p,m0_7,m1_7)) ==> event(Sealed(a,b,p,m0_7,m1_7)) || event(LeakPointer(p)) is true.
+RESULT event(Opened(full,h,x0,x1)) && event(Opened(full,h,y0,y1)) ==> x0 = y0 && x1 = y1 is true.
+RESULT event(Opened(nocommit,h,x0,x1)) && event(Opened(nocommit,h,y0,y1)) ==> x0 = y0 && x1 = y1 is false.
