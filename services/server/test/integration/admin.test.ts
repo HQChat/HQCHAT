@@ -304,6 +304,27 @@ test("a reported file is only ever a download of its sealed bytes", async () => 
   assert.equal(none.status, 404);
 });
 
+test("the upload log shows who uploaded a blob and the hash the review tool checks", async () => {
+  const uploader = await account("uploader");
+  const blobId = crypto.randomBytes(32).toString("hex");
+  const sha256 = crypto.randomBytes(32).toString("hex");
+  await DB.recordMediaUpload({ blobId, uploaderId: uploader.id, sha256, size: 1234, deleteHash: crypto.randomBytes(32) });
+  try {
+    const r = await get(`/uploads?blob=${blobId}`);
+    assert.equal(r.status, 200);
+    assert.match(r.body, new RegExp(`@${uploader.username}`));
+    assert.match(r.body, new RegExp(`<code>${sha256}</code>`));
+
+    const unknown = await get(`/uploads?blob=${"ab".repeat(32)}`);
+    assert.match(unknown.body, /No upload logged/);
+    const junk = await get(`/uploads?blob=${encodeURIComponent("<script>")}`);
+    assert.equal(junk.status, 200);
+    assert.doesNotMatch(junk.body, /<script>/);
+  } finally {
+    await q(`DELETE FROM media_uploads WHERE blob_id = $1`, [blobId]);
+  }
+});
+
 test("a decision closes the report once; a second decision is refused", async () => {
   const reporter = await account("r1");
   const reported = await account("r2");

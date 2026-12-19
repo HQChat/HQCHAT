@@ -1,0 +1,21 @@
+[package]
+name = "hqchat-review"
+description = "The operator's offline review of a media report: opens it with the moderation key, checks who uploaded the file, and decodes it only through the media firewall"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+hex = "0.4"
+hqc = { path = "../hqc" }
+hqchat-media-sandbox = { path = "../hqchat-media-sandbox" }
+hqchat-protocol = { path = "../hqchat-protocol" }
+sha2 = "0.10"
+zeroize = "1"
+
+[lints]
+workspace = true
