@@ -11,8 +11,14 @@ mock_provider "cloudflare" {
   }
   mock_data "cloudflare_ip_ranges" {
     defaults = {
-      ipv4_cidr_blocks = ["173.245.48.0/20"]
-      ipv6_cidr_blocks = ["2400:cb00::/32"]
+      ipv4_cidrs = ["173.245.48.0/20"]
+      ipv6_cidrs = ["2400:cb00::/32"]
+    }
+  }
+  mock_resource "cloudflare_account_token" {
+    defaults = {
+      id    = "0123456789abcdef0123456789abcdef"
+      value = "mock-token-value"
     }
   }
 }
@@ -138,24 +144,32 @@ run "production" {
     error_message = "The sim node connects as hqcat_sim, through its own pool, with the server's certificate verified."
   }
   assert {
-    condition     = alltrue([for r in cloudflare_record.origin : r.proxied])
+    condition     = alltrue([for r in cloudflare_dns_record.origin : r.proxied])
     error_message = "Origin records must be proxied; the origin's address is never published."
   }
   assert {
-    condition     = !cloudflare_record.hqn.proxied && cloudflare_record.hqn.content != digitalocean_droplet.host["app"].ipv4_address
+    condition     = !cloudflare_dns_record.hqn.proxied && cloudflare_dns_record.hqn.content != digitalocean_droplet.host["app"].ipv4_address
     error_message = "The hqn/1 record is DNS-only and must not name the origin."
   }
   assert {
-    condition     = cloudflare_zone_settings_override.this[0].settings[0].ssl == "strict" && cloudflare_zone_settings_override.this[0].settings[0].zero_rtt == "off"
+    condition     = cloudflare_zone_setting.this["ssl"].value == "strict" && cloudflare_zone_setting.this["0rtt"].value == "off"
     error_message = "TLS to the origin must be verified (strict), and 0-RTT stays off."
   }
   assert {
-    condition     = cloudflare_zone_settings_override.this[0].settings[0].min_tls_version == "1.3"
+    condition     = cloudflare_zone_setting.this["min_tls_version"].value == "1.3"
     error_message = "The edge speaks TLS 1.3 only."
   }
   assert {
-    condition     = length(cloudflare_zone_dnssec.this) == 1 && length(cloudflare_record.caa) > 0
+    condition     = cloudflare_zone_dnssec.this[0].status == "active" && length(cloudflare_dns_record.caa) > 0
     error_message = "The zone owner signs the zone (DNSSEC) and limits issuance (CAA)."
+  }
+  assert {
+    condition     = cloudflare_zone_setting.security_header[0].value.strict_transport_security.enabled && cloudflare_zone_setting.security_header[0].value.strict_transport_security.nosniff
+    error_message = "The edge sends HSTS and nosniff."
+  }
+  assert {
+    condition     = length(cloudflare_r2_bucket.media) == 0 && !contains(keys(output.bundle.app), "media_r2_access_key_id")
+    error_message = "No media bucket, token or bundle entry until the environment has a media block."
   }
   assert {
     condition     = alltrue([for k, _ in cloudflare_workers_route.site : !strcontains(k, "*")])
@@ -166,7 +180,7 @@ run "production" {
     error_message = "The origin certificate must cover every proxied hostname, the apps' API host included."
   }
   assert {
-    condition     = cloudflare_record.origin["api.hqchat.app"].name == "api" && cloudflare_record.origin["api.hqchat.app"].proxied
+    condition     = cloudflare_dns_record.origin["api.hqchat.app"].name == "api.hqchat.app" && cloudflare_dns_record.origin["api.hqchat.app"].proxied
     error_message = "The API host the apps call (Deployment.swift serverHost) must resolve, proxied, to the origin."
   }
   assert {
@@ -195,11 +209,11 @@ run "rescue_leaves_the_zone_alone" {
   }
 
   assert {
-    condition     = length(cloudflare_zone_settings_override.this) == 0 && length(cloudflare_workers_script.site) == 0
+    condition     = length(cloudflare_zone_setting.this) + length(cloudflare_zone_setting.security_header) == 0 && length(cloudflare_workers_script.site) == 0
     error_message = "Only the environment that owns the zone sets its zone-wide settings and deploys the site."
   }
   assert {
-    condition     = keys(cloudflare_record.origin) == ["rescue.hqchat.app"]
+    condition     = keys(cloudflare_dns_record.origin) == ["rescue.hqchat.app"]
     error_message = "The rescue origin publishes its own hostname only."
   }
 }
@@ -241,5 +255,55 @@ run "admin_ssh_sources_from_the_secret" {
       ]
     ]))
     error_message = "With ADMIN_SSH_SOURCES set, SSH to the app and sim hosts admits those addresses only."
+  }
+}
+
+# The media resources, on a copy of production that names a media block
+# (tests/media.json, reached through the environment's relative path).
+run "media_bucket" {
+  command = apply
+
+  variables {
+    environment = "../terraform/tests/media"
+  }
+
+  assert {
+    condition     = cloudflare_r2_bucket.media[0].name == "hqchat-media-test" && cloudflare_r2_bucket.media[0].jurisdiction == "default"
+    error_message = "The media bucket is created with no jurisdiction."
+  }
+  assert {
+    condition = (
+      cloudflare_r2_bucket_lifecycle.media[0].rules[0].enabled &&
+      cloudflare_r2_bucket_lifecycle.media[0].rules[0].conditions.prefix == "" &&
+      cloudflare_r2_bucket_lifecycle.media[0].rules[0].delete_objects_transition.condition.max_age == 1209600
+    )
+    error_message = "Every blob is deleted 14 days after upload."
+  }
+  assert {
+    condition     = !cloudflare_r2_managed_domain.media[0].enabled
+    error_message = "The bucket has no r2.dev address."
+  }
+  assert {
+    condition     = cloudflare_r2_custom_domain.media[0].domain == "m.media.example" && cloudflare_r2_custom_domain.media[0].min_tls == "1.3"
+    error_message = "Blobs are served from the media domain only, over TLS 1.3."
+  }
+  assert {
+    condition     = cloudflare_ruleset.media_headers[0].rules[0].action_parameters.headers["X-Content-Type-Options"].value == "nosniff"
+    error_message = "Blobs are served with nosniff."
+  }
+  assert {
+    condition = (
+      length(cloudflare_account_token.media[0].policies) == 1 &&
+      jsondecode(cloudflare_account_token.media[0].policies[0].resources) == { "com.cloudflare.edge.r2.bucket.3af5c2d5a6075c173c3df5d9f59a2e48_default_hqchat-media-test" = "*" }
+    )
+    error_message = "The server's token reaches the media bucket and nothing else."
+  }
+  assert {
+    condition = (
+      output.bundle.app.media_r2_access_key_id == "0123456789abcdef0123456789abcdef" &&
+      output.bundle.app.media_r2_secret_access_key == sha256("mock-token-value") &&
+      contains(keys(output.bundle.app), "database_url")
+    )
+    error_message = "The app bundle carries the token's S3 key pair beside its other entries."
   }
 }

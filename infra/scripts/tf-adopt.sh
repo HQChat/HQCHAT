@@ -5,7 +5,7 @@
 #
 #   cloudflare_workers_route   a route with the same pattern (any Worker's; the
 #                              apply then points it at this environment's)
-#   cloudflare_record          a record with the same name and type
+#   cloudflare_dns_record      a record with the same name and type
 #
 # Only objects with a unique name are adopted. A reserved IP has none: an
 # unassigned one may belong to a stack being torn down.
@@ -18,7 +18,7 @@ set -euo pipefail
 
 plan="${1:?usage: tf-adopt.sh <plan.json>}"
 creates="$(jq -c '[.resource_changes[]? | select(.change.actions == ["create"])
-  | select(.type | IN("cloudflare_workers_route", "cloudflare_record"))
+  | select(.type | IN("cloudflare_workers_route", "cloudflare_dns_record"))
   | {address, type, after: .change.after}]' "$plan")"
 [[ "$(jq length <<<"$creates")" != 0 ]] || {
   echo 0
@@ -47,7 +47,7 @@ while read -r c; do
       id="$(cf "/zones/$zone/workers/routes" | jq -r --arg p "$pattern" '[.result[] | select(.pattern == $p)][0].id // empty')"
       [[ -z "$id" ]] || adopt "$address" "$zone/$id" "route $pattern"
       ;;
-    cloudflare_record)
+    cloudflare_dns_record)
       zone="$(jq -r .after.zone_id <<<"$c")"
       name="$(jq -r .after.name <<<"$c")"
       type="$(jq -r .after.type <<<"$c")"

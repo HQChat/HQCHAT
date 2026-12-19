@@ -34,7 +34,7 @@ output "bundle" {
   sensitive   = true
   value = merge(
     {
-      app = {
+      app = merge({
         database_url        = local.database_url
         database_url_direct = local.database_url_direct
         pg_ca_cert          = data.digitalocean_database_ca.pg.certificate
@@ -47,7 +47,12 @@ output "bundle" {
           peerEndpoint  = digitalocean_droplet.host["mqtt"].ipv4_address_private
           presharedKey  = random_bytes.wireguard_psk.base64
         })
-      }
+        },
+        # The media bucket's S3 key pair (media.tf), once the environment has media.
+        local.media == null ? {} : {
+          media_r2_access_key_id     = cloudflare_account_token.media[0].id
+          media_r2_secret_access_key = sha256(cloudflare_account_token.media[0].value)
+      })
       mqtt = {
         emqx_api_secret = random_password.emqx_api_secret.result
         wireguard = jsonencode({
