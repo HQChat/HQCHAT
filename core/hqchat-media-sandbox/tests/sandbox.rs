@@ -25,6 +25,7 @@ mod linux {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::ExitStatusExt;
     use std::process::Command;
+    use std::sync::{Mutex, MutexGuard};
 
     use hqchat_media_sandbox::Job;
     use hqchat_media_sandbox::frame::{Confinement, FrameError, Output, Response};
@@ -34,6 +35,7 @@ mod linux {
 
     #[test]
     fn the_real_worker_passes_the_self_test() {
+        let _serial = serial();
         let sandbox = Sandbox::new(worker(), Limits::default());
         sandbox.self_test().unwrap();
         let out = sandbox.run(Job::SelfTest, &[7; 100_000]).unwrap();
@@ -42,6 +44,7 @@ mod linux {
 
     #[test]
     fn a_confined_worker_is_killed_when_it_opens_a_file() {
+        let _serial = serial();
         let status = Command::new(worker())
             .args([
                 "--memory-mib",
@@ -58,6 +61,7 @@ mod linux {
 
     #[test]
     fn the_worker_refuses_bad_arguments() {
+        let _serial = serial();
         for args in [
             vec![],
             vec!["--memory-mib", "1", "--cpu-seconds", "5"],
@@ -73,6 +77,17 @@ mod linux {
     /// SIGSYS: what the kernel sends for a syscall outside the filter.
     fn libc_sigsys() -> i32 {
         31
+    }
+
+    /// Holds the Linux tests to one at a time. A test still writing its fake
+    /// worker would otherwise leak the open file into a process another
+    /// test is starting, and running that script fails with ETXTBSY.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> MutexGuard<'static, ()> {
+        SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// A stand-in worker: a shell script, since the real one never misbehaves.
@@ -121,6 +136,7 @@ mod linux {
 
     #[test]
     fn a_hanging_worker_is_killed_at_the_deadline() {
+        let _serial = serial();
         let fake = Fake::new("hang", "exec /bin/sleep 30\n", None);
         let limits = Limits {
             wall_seconds: 1,
@@ -134,6 +150,7 @@ mod linux {
 
     #[test]
     fn a_failing_worker_is_a_crash() {
+        let _serial = serial();
         let fake = Fake::new("crash", "exit 1\n", None);
         let err = fake.sandbox(Limits::default()).self_test().unwrap_err();
         assert!(matches!(err, SandboxError::Crashed), "{err:?}");
@@ -141,6 +158,7 @@ mod linux {
 
     #[test]
     fn garbage_is_a_protocol_error() {
+        let _serial = serial();
         let fake = Fake::new("garbage", "", Some(b"this is not a frame"));
         let err = fake.sandbox(Limits::default()).self_test().unwrap_err();
         assert!(
@@ -151,6 +169,7 @@ mod linux {
 
     #[test]
     fn a_worker_reporting_less_confinement_is_refused() {
+        let _serial = serial();
         let probe = b"hqchat media sandbox self-test";
         let fake = Fake::new(
             "unconfined",
@@ -163,6 +182,7 @@ mod linux {
 
     #[test]
     fn a_wrong_answer_is_invalid() {
+        let _serial = serial();
         let fake = Fake::new(
             "wrong",
             "",
@@ -180,6 +200,7 @@ mod linux {
 
     #[test]
     fn a_flood_is_cut_off() {
+        let _serial = serial();
         let fake = Fake::new("flood", "exec /bin/cat /dev/zero\n", None);
         let limits = Limits {
             max_output_bytes: 1024,
