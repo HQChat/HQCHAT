@@ -30,6 +30,13 @@ variable "announce_password_hash" {
   default     = ""
 }
 
+variable "admin_ssh_sources" {
+  description = "CIDRs the firewall admits to SSH (app and sim), from the ADMIN_SSH_SOURCES secret. It wins over the environment's adminSshSources; both empty, SSH is open to any address. Sensitive so plans in public CI logs don't print the admin's address."
+  type        = list(string)
+  sensitive   = true
+  default     = []
+}
+
 variable "age_identities" {
   description = "role → the host's age post-quantum identity (AGE-SECRET-KEY-PQ-1…), which opens its secret bundle; handed to a new droplet in user data."
   type        = map(string)

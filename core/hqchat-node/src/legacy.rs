@@ -196,6 +196,7 @@ fn session(s: &Value) -> Result<SessionState, String> {
         chain_started_at: i64_of(s, "chainStartedAt")?,
         // Engine::import decides it, the same way on both sides.
         peer_key_fresh: false,
+        pending_step: None,
     })
 }
 

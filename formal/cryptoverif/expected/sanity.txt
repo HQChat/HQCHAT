@@ -1,0 +1,1 @@
+RESULT Proved event(Bad) ==> false

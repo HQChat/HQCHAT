@@ -2,10 +2,11 @@ import * as crypto from "node:crypto";
 import * as http2 from "node:http2";
 import { logger } from "@hqchat/common/logger";
 import { apnsGaps, normalizeP8 } from "./apns-config";
-import { DB } from "./db/api";
+import type { PushEnvironment } from "./db/api";
 
 /** Why a push was or was not delivered. `no-config`, `no-topic-*` and `bad-key`
- *  are deployment errors; `no-token` is ordinary; `rejected`/`error` come from Apple. */
+ *  are deployment errors; `no-token` is ordinary (push-send.ts finds no device);
+ *  `rejected`/`error` come from Apple. */
 export type SendOutcome =
   | "sent"
   | "no-config"
@@ -15,6 +16,13 @@ export type SendOutcome =
   | "no-topic-macos"
   | "rejected"
   | "error";
+
+/** A registered Apple device, as the push-token table holds it. */
+export interface ApnsDevice {
+  platform: "ios" | "macos";
+  environment: PushEnvironment;
+  token: string;
+}
 
 let cachedJwt: { token: string; iat: number } | null = null;
 let cachedKey: crypto.KeyObject | null | undefined;
@@ -86,14 +94,12 @@ export const ApnsService = {
     return !!(process.env.APNS_KEY_ID && process.env.APNS_TEAM_ID && process.env.APNS_KEY_P8);
   },
 
-  /** Sends an alert push to the client's registered device and reports the outcome. */
-  async send(id: string, title: string, body: string): Promise<SendOutcome> {
+  /** Sends an alert push to one registered device (looked up by push-send.ts) and reports the outcome. */
+  async sendTo(info: ApnsDevice, title: string, body: string): Promise<SendOutcome> {
     try {
       if (!this.enabled()) return "no-config";
       const jwt = getJwt();
       if (!jwt) return "bad-key";
-      const info = await DB.getPushToken(id);
-      if (!info) return "no-token";
 
       const topic = info.platform === "macos" ? process.env.APNS_TOPIC_MACOS : process.env.APNS_TOPIC_IOS;
       if (!topic) return info.platform === "macos" ? "no-topic-macos" : "no-topic-ios";

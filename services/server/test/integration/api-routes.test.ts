@@ -191,7 +191,7 @@ test.after(async () => {
   await closePg();
 });
 
-test("a push token must be an APNs device token", async () => {
+test("an Apple push token must be an APNs device token", async () => {
   // It is interpolated into the :path of the request sent to Apple.
   const me = await user();
   for (const token of [
@@ -208,7 +208,7 @@ test("a push token must be an APNs device token", async () => {
     assert.equal(r.status, 400, `${token.slice(0, 20)}: ${r.text}`);
   }
   for (const [platform, environment] of [
-    ["android", "production"],
+    ["windows", "production"],
     ["ios", "development"],
   ]) {
     const r = await call("POST", "/push/token", {
@@ -223,5 +223,41 @@ test("a push token must be an APNs device token", async () => {
   });
   assert.equal(ok.status, 200, ok.text);
   assert.equal((await DB.getPushToken(me.id))?.token, "ab".repeat(32), "stored lowercase");
+  await q(`DELETE FROM push_tokens WHERE id = $1`, [me.id]);
+});
+
+test("an Android push token must be an FCM registration token, kept as registered", async () => {
+  // It goes into the JSON body sent to Google, and it is case-sensitive:
+  // lowercasing it, as an APNs token is, would address nobody.
+  const me = await user();
+  const fcm = `fXk3_Q-9aZ:APA91bH${"Zq8-Tm_Lw".repeat(16)}`;
+  for (const token of ["short:token", `${fcm}/../x`, `${fcm} space`, `${fcm}"quote`, "a".repeat(4097)]) {
+    const r = await call("POST", "/push/token", {
+      body: { platform: "android", environment: "production", token },
+      token: me.token,
+    });
+    assert.equal(r.status, 400, `${token.slice(0, 24)}: ${r.text}`);
+  }
+  // FCM has one environment; a sandbox Android token is a client bug.
+  const sandbox = await call("POST", "/push/token", {
+    body: { platform: "android", environment: "sandbox", token: fcm },
+    token: me.token,
+  });
+  assert.equal(sandbox.status, 400, sandbox.text);
+
+  const ok = await call("POST", "/push/token", {
+    body: { platform: "android", environment: "production", token: fcm },
+    token: me.token,
+  });
+  assert.equal(ok.status, 200, ok.text);
+  assert.deepEqual(await DB.getPushToken(me.id), { platform: "android", environment: "production", token: fcm });
+
+  // Re-registering from an iPhone replaces it: one device per account.
+  const apple = await call("POST", "/push/token", {
+    body: { platform: "ios", environment: "production", token: "cd".repeat(32) },
+    token: me.token,
+  });
+  assert.equal(apple.status, 200, apple.text);
+  assert.equal((await DB.getPushToken(me.id))?.platform, "ios");
   await q(`DELETE FROM push_tokens WHERE id = $1`, [me.id]);
 });

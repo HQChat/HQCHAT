@@ -224,3 +224,22 @@ run "no_sim_without_its_size" {
     error_message = "Without the sim node only the app host may reach the database."
   }
 }
+
+run "admin_ssh_sources_from_the_secret" {
+  command = plan
+
+  variables {
+    environment       = "production"
+    admin_ssh_sources = ["203.0.113.7/32", "2001:db8:1:2::/64"]
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for fw in concat([digitalocean_firewall.app], digitalocean_firewall.sim) : [
+        for r in fw.inbound_rule : toset(r.source_addresses) == toset(["203.0.113.7/32", "2001:db8:1:2::/64"])
+        if r.port_range == "22"
+      ]
+    ]))
+    error_message = "With ADMIN_SSH_SOURCES set, SSH to the app and sim hosts admits those addresses only."
+  }
+}

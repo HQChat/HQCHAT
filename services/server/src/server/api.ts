@@ -283,10 +283,20 @@ const authenticated: Record<string, Route> = {
     const body = await readJson(req);
     const platform = requireString(body, "platform", { max: 16 });
     const environment = requireString(body, "environment", { max: 16 });
-    if (platform !== "ios" && platform !== "macos")
-      throw new HttpError(400, "INVALID_FIELD", "platform is ios or macos");
+    if (platform !== "ios" && platform !== "macos" && platform !== "android")
+      throw new HttpError(400, "INVALID_FIELD", "platform is ios, macos or android");
     if (environment !== "production" && environment !== "sandbox") {
       throw new HttpError(400, "INVALID_FIELD", "environment is production or sandbox");
+    }
+    if (platform === "android") {
+      // FCM has one environment. Its registration token goes into the JSON body
+      // sent to Google and is case-sensitive, so it is kept as registered.
+      if (environment !== "production") throw new HttpError(400, "INVALID_FIELD", "android registers in production");
+      const token = requireString(body, "token", { min: 100, max: 4096 });
+      if (!/^[A-Za-z0-9_:-]+$/.test(token))
+        throw new HttpError(400, "INVALID_FIELD", "token must be an FCM registration token");
+      await DB.setPushToken(id, "android", "production", token);
+      return ok(res);
     }
     // An APNs device token is hex; it is put into the request path sent to Apple.
     const token = requireString(body, "token", { min: 64, max: 200 });

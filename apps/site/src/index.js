@@ -34,6 +34,7 @@
  *   /terms        terms of service
  *   /eula         the custom EULA given to App Store Connect
  *   /support      support + contact (App Store requires a support URL)
+ *   /android      the Android preview for friends (noindex, unlisted)
  *   /robots.txt   crawl policy for the WHOLE host, API paths included
  *   /sitemap.xml  the HTML routes above, and nothing the origin serves
  *
@@ -124,6 +125,18 @@ const ONE_TIME = { label: "€10 once" };
 const CONTACT_EMAIL = "support@martinrougeron.me";
 
 /**
+ * ── The Android preview ───────────────────────────────────────────────────
+ * Before Google Play's testing, friends install the app from an APK that
+ * .github/workflows/android-preview.yml builds from main and publishes as the
+ * GitHub release `android-preview`, replaced on every run, so this link never
+ * changes. android.test.mjs checks that the workflow names the same tag and
+ * file. The page is unlisted: noindex, out of the sitemap and the nav.
+ */
+const ANDROID_PREVIEW_TAG = "android-preview";
+const ANDROID_PREVIEW_APK = "hqchat-android-preview.apk";
+const ANDROID_MIN = "12";
+
+/**
  * ── Where the code is ─────────────────────────────────────────────────────
  * Both halves are public, in one repository: two builds, two toolchains, only
  * the wire format in common. Every link on the site is built from these three
@@ -136,9 +149,11 @@ const CONTACT_EMAIL = "support@martinrougeron.me";
  * together.
  */
 const ORG_URL = "https://github.com/HQChat/HQCHAT";
+const ANDROID_APK_URL = `${ORG_URL}/releases/download/${ANDROID_PREVIEW_TAG}/${ANDROID_PREVIEW_APK}`;
+const ANDROID_RELEASE_URL = `${ORG_URL}/releases/tag/${ANDROID_PREVIEW_TAG}`;
 const CLIENT_REPO = `${ORG_URL}/tree/main/apps/apple`;
 const SERVER_REPO = `${ORG_URL}/tree/main/services/server`;
-const LAST_UPDATED = "December 9, 2026";
+const LAST_UPDATED = "December 19, 2026";
 
 /* ── What it costs to run ──────────────────────────────────────────────────
  * Published because the whole argument of this site is that it takes the
@@ -918,8 +933,9 @@ const LIMITS = `
 /**
  * The front page's "people online" line, read from the server's
  * GET /usage/online (services/server/src/server/online.ts) at ONLINE_URL, a
- * plain binding Terraform sets. The server publishes a range, never a number,
- * changed once per quarter hour; this only prints it. Without the binding, or
+ * plain binding Terraform sets. The server publishes the most people online at
+ * once in the last quarter hour, changed once per quarter hour; this only
+ * prints it. Without the binding, or
  * when the server is slow, down or says something odd, the page goes out
  * without the line rather than late or wrong.
  */
@@ -929,17 +945,17 @@ const ONLINE_CACHE_S = 60;
 
 const isCount = (n) => Number.isSafeInteger(n) && n >= 0;
 
-/** The range in a /usage/online answer, or null when it has none or is malformed. */
-function onlineRange(feed) {
-  const o = feed?.version === 1 ? feed.online : null;
-  return o && isCount(o.min) && isCount(o.max) && o.min <= o.max ? { min: o.min, max: o.max } : null;
+/** The count in a /usage/online answer, or null when it has none or is malformed. */
+function onlineCount(feed) {
+  const o = feed?.version === 2 ? feed.online : null;
+  return o && isCount(o.count) ? o.count : null;
 }
 
-/** The line for a range; empty for none. Rendered from integers only. */
-function onlineLine(range) {
-  if (!range) return "";
-  const who = range.min === 0 ? `fewer than ${range.max + 1} people` : `${range.min}–${range.max} people`;
-  return `<p class="note online"><i aria-hidden="true"></i>${who} online now · rounded, updated every 15 minutes</p>`;
+/** The line for a count; empty for none. Rendered from an integer only. */
+function onlineLine(count) {
+  if (count === null) return "";
+  const who = count === 1 ? "1 person" : `${count} people`;
+  return `<p class="note online"><i aria-hidden="true"></i>${who} online now · updated every 15 minutes</p>`;
 }
 
 async function onlineNow(env) {
@@ -949,7 +965,7 @@ async function onlineNow(env) {
       cf: { cacheTtl: ONLINE_CACHE_S, cacheEverything: true },
       signal: AbortSignal.timeout(ONLINE_TIMEOUT_MS),
     });
-    return res.ok ? onlineRange(await res.json()) : null;
+    return res.ok ? onlineCount(await res.json()) : null;
   } catch {
     return null;
   }
@@ -1511,16 +1527,20 @@ const privacyPage = shell(
         from. It is <a href="/eula">deleted after 90 days</a>. We cannot verify an excerpt —
         it is the reporter's own copy and anyone could type anything — so it is read as what
         somebody handed in, not as proof of what was said.</li>
+    <li><strong>If your account is banned</strong> — an operator, usually acting on a report, can end an
+        account and refuse its key from then on. We keep that account's id and the username
+        it had, so the key cannot sign back in and the ban can be found and lifted. The
+        username itself is released: anyone may take it.</li>
     <li><strong>Who you have blocked</strong> — a row naming the two accounts, so a block
         holds across your devices and cannot be walked around by adding you again. Deleted
         with your account.</li>
     <li><strong>A daily count of active accounts</strong> — how many accounts signed in each
         day and how many were connected at once. We keep the numbers, not who: the list
         today's count is made from is deleted when the day ends.</li>
-    <li><strong>The "people online" line on the front page</strong> — a range (fewer than
-        10, 10–19, …), never an exact number, taken from the highest count of connected
-        accounts in the previous quarter hour and changed only every 15 minutes, so it
-        cannot show the moment one person comes online. It is kept in memory, not stored.</li>
+    <li><strong>The "people online" line on the front page</strong> — a number and nothing
+        else: the highest count of connected accounts in the previous quarter hour, changed
+        only every 15 minutes, so it does not move at the moment one person comes online.
+        It is kept in memory, not stored.</li>
     <li><strong>A supporter name, if you type one</strong> — donations are optional and
         processed by Stripe. If you choose to put a name on the
         <a href="/supporters">supporters</a> page, that name is stored on its own: no email,
@@ -1948,6 +1968,37 @@ ${sec(
  */
 const SITEMAP_PATHS = ["/", "/crypto", "/donate", "/privacy", "/terms", "/eula", "/support"];
 
+const androidPage = shell(
+  {
+    title: "android preview",
+    path: "android",
+    desc: "An early build of hqchat for Android, for friends trying it before it reaches Google Play.",
+    indexable: false,
+  },
+  `<div class="doc">
+  <h1>android preview</h1>
+  <p class="updated">an early build, for friends, before the app reaches Google Play.</p>
+
+  <div class="card acc"><span class="lbl">get the apk</span>
+    <p><a class="btn" href="${ANDROID_APK_URL}">download hqchat for android</a></p>
+    <p class="note">Android ${ANDROID_MIN} or later. The <a href="${ANDROID_RELEASE_URL}">release page</a>
+    lists the file's SHA-256 and the commit it was built from.</p></div>
+
+  <h2>install it</h2>
+  <p>Open this page on the phone and tap the download. When Android asks, let your browser
+  install unknown apps (Settings → Apps → your browser → Install unknown apps), then open the
+  downloaded file. Each new preview installs over the last one and keeps your profile.</p>
+
+  <h2>before you start</h2>
+  <p><strong>This is a preview.</strong> It talks to the same server and the same people as the
+  iPhone app, and things may still break: tell us at
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
+  <p><strong>Moving to Google Play later.</strong> The Play version is signed differently, so
+  it cannot install over this one: you will uninstall the preview first. Your identity key lives
+  only on the phone, so uninstalling removes your profile and you start a new one.</p>
+</div>`,
+);
+
 const ROBOTS_TXT = `User-agent: *
 Allow: /
 
@@ -2293,6 +2344,8 @@ export default {
         return respond(eulaPage);
       case "/support":
         return respond(supportPage);
+      case "/android":
+        return respond(androidPage);
       case "/robots.txt":
         return respondText(ROBOTS_TXT, "text/plain");
       case "/sitemap.xml":

@@ -28,7 +28,9 @@
 
 use hqc::{Ciphertext, KeyPair, PublicKey, SecretKey};
 use hqchat_protocol::kdf::hkdf_sha256;
-use hqchat_protocol::ratchet::{Chain, InitHeader, SessionState, SkippedKey, SymmetricKey};
+use hqchat_protocol::ratchet::{
+    Chain, InitHeader, PendingStep, SessionState, SkippedKey, SymmetricKey,
+};
 use hqchat_protocol::wire::Reader;
 use hqchat_protocol::{OsEntropy, PeerId, aead};
 use p256::elliptic_curve::sec1::ToSec1Point;
@@ -38,8 +40,11 @@ use zeroize::Zeroizing;
 use crate::ports::{KeyVault, Store};
 use crate::types::{CoreError, Delivery};
 
-/// The version of every record this module writes.
+/// The version of every record this module writes, but sessions.
 pub(crate) const FORMAT: u16 = 1;
+/// The version of a session record. 2 added `pending_step` at the end; a
+/// format-1 record reads as format 2 with no pending step.
+pub(crate) const SESSION_FORMAT: u16 = 2;
 const SEAL_VERSION: u8 = 1;
 const STATE_SEAL_VERSION: u8 = 2;
 const P256_POINT: usize = 65;
@@ -293,6 +298,19 @@ pub(crate) fn put_data<T: Serialize>(
     Ok(())
 }
 
+/// Reads the session record at `slot` under the data key; `None` when absent.
+pub(crate) fn get_session(
+    store: &dyn Store,
+    data_key: &[u8; 32],
+    slot: &str,
+) -> Result<Option<StoredSession>, CoreError> {
+    let Some(blob) = store.get(slot.to_owned()) else {
+        return Ok(None);
+    };
+    let plain = open_data(data_key, slot, &blob)?;
+    StoredSession::decode(slot, &plain).map(Some)
+}
+
 /// Reads `slot` under the data key; `None` when absent.
 pub(crate) fn get_data<T: for<'a> Deserialize<'a>>(
     store: &dyn Store,
@@ -417,6 +435,8 @@ pub(crate) struct StoredSession {
     sent_on_chain: u32,
     chain_started_at: i64,
     peer_key_fresh: bool,
+    /// The unconfirmed step: (rk, kem_ct). Format 2 on.
+    pending_step: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 fn state_err(e: hqc::Error) -> CoreError {
@@ -427,7 +447,7 @@ impl StoredSession {
     pub(crate) fn from_session(s: &SessionState) -> Self {
         let chain = |c: &Option<Chain>| c.as_ref().map(|c| StoredChain { ck: c.ck.0, n: c.n });
         Self {
-            format: FORMAT,
+            format: SESSION_FORMAT,
             root: s.root.0,
             rk_pk: s.rk.public.as_bytes().to_vec(),
             rk_sk: s.rk.secret.as_bytes().to_vec(),
@@ -450,11 +470,34 @@ impl StoredSession {
             sent_on_chain: s.sent_on_chain,
             chain_started_at: s.chain_started_at,
             peer_key_fresh: s.peer_key_fresh,
+            pending_step: s
+                .pending_step
+                .as_ref()
+                .map(|p| (p.rk.as_bytes().to_vec(), p.kem_ct.as_bytes().to_vec())),
+        }
+    }
+
+    /// Reads a session record of format 1 or 2. Postcard writes fields in
+    /// order with no framing, and `None` is the single byte 0, so a format-1
+    /// record followed by that byte is the same session in format 2 with no
+    /// pending step.
+    pub(crate) fn decode(slot: &str, plain: &[u8]) -> Result<Self, CoreError> {
+        let (format, _) = postcard::take_from_bytes::<u16>(plain)
+            .map_err(|e| CoreError::State(format!("{slot}: {e}")))?;
+        match format {
+            SESSION_FORMAT => decode(slot, plain),
+            1 => {
+                let mut padded = Zeroizing::new(Vec::with_capacity(plain.len().saturating_add(1)));
+                padded.extend_from_slice(plain);
+                padded.push(0);
+                decode(slot, &padded)
+            }
+            other => Err(CoreError::State(format!("{slot}: session format {other}"))),
         }
     }
 
     pub(crate) fn to_session(&self) -> Result<SessionState, CoreError> {
-        if self.format != FORMAT {
+        if self.format != SESSION_FORMAT && self.format != 1 {
             return Err(CoreError::State(format!("session format {}", self.format)));
         }
         let chain = |c: &Option<StoredChain>| {
@@ -505,6 +548,13 @@ impl StoredSession {
             sent_on_chain: self.sent_on_chain,
             chain_started_at: self.chain_started_at,
             peer_key_fresh: self.peer_key_fresh,
+            pending_step: match &self.pending_step {
+                Some((rk, ct)) => Some(PendingStep {
+                    rk: PublicKey::from_bytes(rk).map_err(state_err)?,
+                    kem_ct: Ciphertext::from_bytes(ct).map_err(state_err)?,
+                }),
+                None => None,
+            },
         })
     }
 }
@@ -664,6 +714,105 @@ mod tests {
         assert_eq!(back.send.as_ref().unwrap().n, 1);
         assert_eq!(back.pending_init, s.pending_init);
         assert_eq!(back.rk.public, s.rk.public);
+    }
+
+    /// A session as format 1 wrote it: the format-2 fields minus the last.
+    #[derive(Serialize)]
+    struct SessionV1<'a> {
+        format: u16,
+        root: [u8; 32],
+        rk_pk: &'a [u8],
+        rk_sk: &'a [u8],
+        peer_rk: Option<&'a [u8]>,
+        send: Option<(&'a [u8; 32], u32)>,
+        recv: Option<(&'a [u8; 32], u32)>,
+        prev_send_n: u32,
+        skipped: Vec<([u8; 16], u32, [u8; 32])>,
+        pending_init: Option<()>,
+        seen_chains: &'a [[u8; 16]],
+        sent_on_chain: u32,
+        chain_started_at: i64,
+        peer_key_fresh: bool,
+    }
+
+    fn stepped_session() -> SessionState {
+        let kem = hqchat_protocol::HqcKem;
+        let bob = hqc::generate_keypair().unwrap();
+        let medium = hqc::generate_keypair().unwrap();
+        let init = hqchat_protocol::ratchet::start_as_initiator(
+            &kem,
+            &hqchat_protocol::ratchet::PrekeyBundle {
+                identity_pk: bob.public.clone(),
+                medium_pk: medium.public.clone(),
+                one_time: None,
+            },
+        )
+        .unwrap()
+        .1;
+        struct Secrets(KeyPair, KeyPair);
+        impl hqchat_protocol::ratchet::PrekeySecrets for Secrets {
+            fn identity_sk(&self) -> &SecretKey {
+                &self.0.secret
+            }
+            fn medium_sk(&self) -> &SecretKey {
+                &self.1.secret
+            }
+            fn one_time_sk(&self, _: u32) -> Option<&SecretKey> {
+                None
+            }
+        }
+        let mut s =
+            hqchat_protocol::ratchet::start_as_responder(&kem, &Secrets(bob, medium), &init, 1)
+                .unwrap();
+        // The responder's first send steps: a pending step to store.
+        hqchat_protocol::ratchet::seal(&kem, &mut s, 2).unwrap();
+        s
+    }
+
+    #[test]
+    fn a_pending_step_survives_storage() {
+        let s = stepped_session();
+        assert!(s.pending_step.is_some());
+        let bytes = encode(&StoredSession::from_session(&s)).unwrap();
+        let back = StoredSession::decode("session/x", &bytes)
+            .unwrap()
+            .to_session()
+            .unwrap();
+        assert_eq!(back.pending_step, s.pending_step);
+    }
+
+    #[test]
+    fn a_format_1_session_reads_with_no_pending_step() {
+        let s = stepped_session();
+        let v1 = SessionV1 {
+            format: 1,
+            root: s.root.0,
+            rk_pk: s.rk.public.as_bytes(),
+            rk_sk: s.rk.secret.as_bytes(),
+            peer_rk: s.peer_rk.as_ref().map(|k| k.as_bytes().as_slice()),
+            send: s.send.as_ref().map(|c| (&c.ck.0, c.n)),
+            recv: s.recv.as_ref().map(|c| (&c.ck.0, c.n)),
+            prev_send_n: s.prev_send_n,
+            skipped: Vec::new(),
+            pending_init: None,
+            seen_chains: s.seen_chains.as_slice(),
+            sent_on_chain: s.sent_on_chain,
+            chain_started_at: s.chain_started_at,
+            peer_key_fresh: s.peer_key_fresh,
+        };
+        let bytes = postcard::to_allocvec(&v1).unwrap();
+        let back = StoredSession::decode("session/x", &bytes)
+            .unwrap()
+            .to_session()
+            .unwrap();
+        assert_eq!(back.root, s.root);
+        assert_eq!(back.send.as_ref().unwrap().n, s.send.as_ref().unwrap().n);
+        assert_eq!(back.seen_chains, s.seen_chains);
+        assert!(back.pending_step.is_none());
+        assert!(
+            StoredSession::decode("session/x", &[9]).is_err(),
+            "unknown format"
+        );
     }
 
     #[test]

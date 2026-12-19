@@ -2,7 +2,8 @@
 # Starts a complete local stack (Postgres, EMQX with the deployment's config and
 # ACL, the server, noise-gw, the helper bot with its AI replies on a stub of the
 # Anthropic API) and runs the functional scenarios against it, then, on macOS,
-# the Swift client (APPLE=0 skips it).
+# the Swift client (APPLE=0 skips it), then the Android app's store on the JVM
+# (ANDROID=0 skips it).
 #
 #   bash services/server/test/scenarios/run-local.sh        # LOAD=1 adds the load test, SIM=1 the sim node
 #
@@ -177,6 +178,11 @@ npm run --silent test:scenarios || {
 if [ "${APPLE:-1}" != 0 ] && [ "$(uname)" = "Darwin" ] && command -v xcrun >/dev/null; then
   step "The app's store over hqn/1 and WSS"
   bash "$ROOT/apps/apple/e2e/hqn-live/run.sh"
+fi
+
+if [ "${ANDROID:-1}" != 0 ] && command -v nix >/dev/null; then
+  step "The Android app's store over hqn/1 and WSS, and with the helper bot"
+  bash "$ROOT/apps/kotlin/e2e/run-live.sh"
 fi
 
 if [ -n "${LOAD:-}" ]; then

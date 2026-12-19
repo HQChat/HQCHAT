@@ -1,0 +1,42 @@
+(* NEGATIVE CONTROL for G1: no one-time prekey, and the adversary holds the
+   responder's identity and medium-term secrets.
+
+   This is the documented weakness (formal/proverif/first_contact.pv Q3: no
+   one-time prekey and the keys leak later; Q4: TOFU, the server substitutes
+   the identity key). Forward secrecy of such a first message rests on the
+   medium-term key's deletion alone (docs/architecture/e2ee-protocol.md,
+   "Prekeys").
+
+   It is init_fs.cv with the one-time prekey taken out: the initiator derives
+   its chain from the two secrets the adversary handed it (ikm2), exactly as
+   ratchet.rs:206-221 does without a one-time prekey.
+
+   CryptoVerif does not search for attacks: the expected result is "Could not
+   prove", and it shows only that the secrecy query of the G1 games is not
+   provable for free. The attack itself is ProVerif's (Q3, Q4), and it is
+   immediate: the adversary computes the message key.
+
+   Expected: expected/init_control.txt. *)
+
+param NI.
+
+channel c_start, c_pub, cI1, cI2.
+
+(* EXPECTED UNPROVED. *)
+query secret b [cv_bit].
+
+let Initiator(b0: bool) =
+  ! iI <= NI
+  in(cI1, (idA: id, idB: id, pkA: pkey, rk: pkey, ct_id: kemct, ss_id: sec, ct_mt: kemct, ss_mt: sec,
+           m0: bitstring, m1: bitstring));
+  if Z(m0) = Z(m1) then
+  let ck0 = kdf(ss_id, ikm2(ss_mt, L_init_chain)) in                   (* ratchet.rs:219 *)
+  let mk = kdf(ck0, lbl(L_msg)) in                                     (* ratchet.rs:421 *)
+  let hdr = init_hdr(idA, idB, rk, pkA, ct_id, ct_mt, ot_none) in
+  out(cI2, (hdr, enc(if_fun(b0, m1, m0), hdr, mk))).
+
+process
+  in(c_start, ());
+  new b: bool;
+  out(c_pub, ());
+  Initiator(b)

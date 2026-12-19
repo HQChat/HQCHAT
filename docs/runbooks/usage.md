@@ -21,23 +21,24 @@ the next day, so the latest download figure is for yesterday at best.
 
 ## The front page's "people online" line
 
-The site's front page shows how many people are online as a range, never a
-number: fewer than 10, then tens up to 99, fifties up to 999, hundreds beyond.
-The server takes the same minute samples as "peak online today" and, at each
-quarter hour, publishes the range of the highest sample of the quarter hour
-before (`services/server/src/server/online.ts`). An exact live count would show
-the moment one particular person comes online while there are few users.
+The site's front page shows how many people are online as an exact number,
+not rounded. The server takes the same minute samples as "peak online today"
+and, at each quarter hour, publishes the highest sample of the quarter hour
+before (`services/server/src/server/online.ts`). The figure is a quarter-hour
+peak and not a live count, so it does not move at the moment one particular
+person comes online.
 
 ```
 GET https://api.hqchat.app/usage/online
-{ "version": 1, "online": { "min": 10, "max": 19, "from": "…", "to": "…" } }
+{ "version": 2, "online": { "count": 14, "from": "…", "to": "…" } }
 ```
 
 `online` is null for the first quarter hour after the server starts, after a
 quarter hour with no sample (EMQX unreachable), and once the figure is a
 quarter hour old. The site Worker reads it at `ONLINE_URL` (a Terraform binding)
 with a 60-second edge cache, and leaves the line out when the answer is
-missing, slow (over 1.5 s) or malformed. The figure is in memory only. Sims and
+missing, slow (over 1.5 s), malformed or of another version (version 1 was a
+rounded range). The figure is in memory only. Sims and
 the helper bot are not counted, as above.
 
 ## What is stored

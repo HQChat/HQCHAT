@@ -27,9 +27,11 @@
 # R2_SECRET_ACCESS_KEY, NIX_CACHE_SIGNING_KEY, BOT_SEED, NOISE_KEYS,
 # AGE_IDENTITY_APP, AGE_IDENTITY_MQTT (the hosts' age post-quantum identities),
 # with a sim node SIM_SEEDS and AGE_IDENTITY_SIM, and, optionally,
-# STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, APNS_KEY_P8, ASC_SALES_KEY_P8,
+# STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, APNS_KEY_P8, FCM_SERVICE_ACCOUNT
+# (Android push; apps/kotlin/release-secrets.sh sets it), ASC_SALES_KEY_P8,
 # ANTHROPIC_API_KEY (the helper's AI replies; docs/runbooks/anthropic-key.md),
-# LOG_INGEST_TOKEN (log shipping; docs/runbooks/logs.md)
+# LOG_INGEST_TOKEN (log shipping; docs/runbooks/logs.md), ADMIN_SSH_SOURCES
+# (comma-separated CIDRs that may reach SSH; unset, any address may)
 # (infra/scripts/init-environment.sh sets the generated ones); for the apple job,
 # ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 (an App Store Connect API key).
 name: Deploy
@@ -220,6 +222,7 @@ jobs:
       AGE_IDENTITY_APP: ${{ secrets.AGE_IDENTITY_APP }}
       AGE_IDENTITY_MQTT: ${{ secrets.AGE_IDENTITY_MQTT }}
       AGE_IDENTITY_SIM: ${{ secrets.AGE_IDENTITY_SIM }}
+      ADMIN_SSH_SOURCES: ${{ secrets.ADMIN_SSH_SOURCES }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -241,6 +244,9 @@ jobs:
           # Handed to a new droplet in its user data; the bundles are sealed to them.
           TF_VAR_age_identities="$(jq -cn '{app: env.AGE_IDENTITY_APP, mqtt: env.AGE_IDENTITY_MQTT, sim: env.AGE_IDENTITY_SIM} | with_entries(select(.value != ""))')"
           export TF_VAR_age_identities
+          # The admin's addresses stay out of the public repo: a secret, comma-separated.
+          TF_VAR_admin_ssh_sources="$(jq -cn 'env.ADMIN_SSH_SOURCES // "" | split(",") | map(gsub("\\s"; "")) | map(select(. != ""))')"
+          export TF_VAR_admin_ssh_sources
           # The Terraform pinned by hash in the flake, not a download trusted on TLS alone.
           nix shell .#terraform --command infra/scripts/terraform.sh "$ENVIRONMENT" apply
           {
@@ -256,6 +262,7 @@ jobs:
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
           APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
+          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
           ASC_SALES_KEY_P8: ${{ secrets.ASC_SALES_KEY_P8 }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           LOG_INGEST_TOKEN: ${{ secrets.LOG_INGEST_TOKEN }}

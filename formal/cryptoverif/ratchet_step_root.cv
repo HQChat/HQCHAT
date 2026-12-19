@@ -1,0 +1,86 @@
+(* G4a: one ratchet step, resting on the old root alone.
+
+   Sources:
+     core/hqchat-protocol/src/ratchet.rs:225-233  root_step
+     core/hqchat-protocol/src/ratchet.rs:391-439  seal: the sender's step (398-411), then n = 0
+     core/hqchat-protocol/src/ratchet.rs:454-479  compute_step: the receiver's side
+     core/hqchat-protocol/src/ratchet.rs:236-243  message_key, chain_next
+   The symbolic twin: formal/proverif/ratchet.pv, R4, R6 (the "no leak" case).
+
+   N sessions. In each, the two sides share a root that is uniform and unknown
+   to the adversary: that is the hypothesis. The sender steps once and seals
+   one of two messages of the adversary's choice, picked by the secret bit b.
+
+   The KEM gives nothing here: the adversary owns the peer's ratchet key. It
+   hands the sender the pair (ciphertext, secret) and hands the receiver the
+   secret the receiver would decapsulate. The header's other fields (ids, cid,
+   the new ratchet key, n, pn) are its choice too. The receiver tries any
+   number of candidate steps against the same root, as compute_step does before
+   it commits one (commit-after-authentication).
+
+   HKDF is keyed here by the root, the FIRST component of the ikm: the
+   constructor is st, not st_r (lib/hqchat.cvl).
+
+   Proved by CryptoVerif with no guidance. Expected: expected/ratchet_step_root.txt. *)
+
+param N, NR.
+
+channel c1, c2, c_start, c_pub, cS1, cS2, cR1, cR2.
+
+(* G4a-1. The step's message is secret, even from an adversary that is later
+   given the new root and the next chain key (forward secrecy of the step).
+   Attackers: S, F, SV, N; D on the peer's ratchet key (PCS has not healed) and
+   on the state AFTER the step. Q: HKDF and AES-GCM only. *)
+query secret b public_vars root1S, cknS [cv_bit].
+
+(* G4a-2, G4a-3. The new root and the next chain key are each indistinguishable
+   from fresh uniform keys, each even when the other is given away. Together:
+   the state after the step is a fresh uniform pair, which is the hypothesis of
+   this game (the root) and of chain.cv (the chain key) again. README.md,
+   "Any number of steps". *)
+query secret root1S public_vars cknS.
+query secret cknS public_vars root1S.
+
+(* G4a-4. The receiver opens a step's message only as the sender of that
+   session sealed it, header included (the new ratchet key and the KEM
+   ciphertext are in the header). sid is a label of the model, public: it
+   names the session in the events and is not on the wire.
+   Attackers: as G4a-1. An adversary that owns the peer's ratchet key cannot
+   forge a step without the root: key-compromise impersonation ends at the
+   first step (ratchet.pv R11). *)
+event SentStep(nonce, bitstring, bitstring).      (* session, header, message *)
+event RecvStep(nonce, bitstring, bitstring).
+query s: nonce, h: bitstring, m: bitstring;
+  event(RecvStep(s, h, m)) ==> event(SentStep(s, h, m)).
+
+let Sender(sid: nonce, root: sec, b0: bool) =
+  in(cS1, (hx: bitstring, rk_new: pkey, ct: kemct, ss: sec, m0: bitstring, m1: bitstring));
+  if Z(m0) = Z(m1) then
+  let root1S: sec = kdf(root, st(ss, L_root)) in                       (* ratchet.rs:230 *)
+  let ck = kdf(root, st(ss, L_chain)) in                               (* ratchet.rs:231 *)
+  let mk = kdf(ck, lbl(L_msg)) in                                      (* ratchet.rs:421 *)
+  let cknS: sec = kdf(ck, lbl(L_ck)) in                                (* ratchet.rs:422 *)
+  let hdr = step_hdr(hx, rk_new, ct) in
+  let mb = if_fun(b0, m1, m0) in
+  event SentStep(sid, hdr, mb);
+  out(cS2, (hdr, enc(mb, hdr, mk))).
+
+let Receiver(sid: nonce, root: sec) =
+  ! iR <= NR
+  in(cR1, (hdr: bitstring, payload: bitstring, ss: sec));
+  let step_hdr(hx: bitstring, rk_new: pkey, ct: kemct) = hdr in
+  let ck = kdf(root, st(ss, L_chain)) in                               (* ratchet.rs:469 *)
+  let mk = kdf(ck, lbl(L_msg)) in
+  let injbot(m) = dec(payload, hdr, mk) in (event RecvStep(sid, hdr, m); out(cR2, true))
+  else out(cR2, false).
+
+process
+  in(c_start, ());
+  new b: bool;
+  out(c_pub, ());
+  ! i <= N
+  in(c1, ());
+  new root: sec;
+  new sid: nonce;
+  out(c2, sid);
+  (Sender(sid, root, b) | Receiver(sid, root))

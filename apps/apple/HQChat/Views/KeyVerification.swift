@@ -59,7 +59,9 @@ struct KeyVerificationView: View {
     let onMarkVerified: () -> Void
     let onClearVerification: () -> Void
     var onRotateKeys: () -> Void = {}
+    var onResetSession: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmingReset = false
 
     private var safety: String? {
         friend.hasPinnedKey ? safetyNumber : nil
@@ -82,6 +84,7 @@ struct KeyVerificationView: View {
                     fingerprint
                     verificationControls
                     rotation
+                    reset
                 }
                 .padding(.vertical)
             }
@@ -182,6 +185,40 @@ struct KeyVerificationView: View {
             .controlSize(.large)
             .padding(.horizontal)
             Text("New keys with your next message, or with the one after their reply.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+        }
+    }
+
+    /// For a conversation that stopped delivering: a new session, which the
+    /// friend must accept on their side.
+    @ViewBuilder
+    private var reset: some View {
+        if friend.hasSession, !friend.isVanished {
+            Button(role: .destructive) {
+                confirmingReset = true
+            } label: {
+                Label("Reset secure session", systemImage: "arrow.counterclockwise")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .padding(.horizontal)
+            .confirmationDialog(
+                "Reset the secure session with @\(friend.username)?",
+                isPresented: $confirmingReset,
+                titleVisibility: .visible
+            ) {
+                Button("Reset", role: .destructive) {
+                    onResetSession(); dismiss()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Only if messages stopped arriving. @\(friend.username) is asked to accept, and your messages they never received go again on the new session.")
+            }
+            Text("If messages stopped arriving between you.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)

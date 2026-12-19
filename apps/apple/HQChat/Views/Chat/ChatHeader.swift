@@ -5,8 +5,18 @@ struct ChatBanners: View {
     let friend: Contact
     let isEmpty: Bool
     let onVerify: () -> Void
+    var resetRequested = false
+    var onReviewReset: () -> Void = {}
 
     var body: some View {
+        if resetRequested {
+            HQBanner(
+                kind: .warning,
+                text: "@\(friend.username) asks to reset your secure session",
+                actionTitle: "review",
+                action: onReviewReset
+            )
+        }
         // An empty conversation is the moment to compare safety numbers.
         if friend.hasSession, !friend.isKeyVerified, !friend.isVanished, isEmpty {
             HQBanner(

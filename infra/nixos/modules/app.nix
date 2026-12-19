@@ -4,6 +4,7 @@
 #   nginx ─► 127.0.0.1:8090 hqcat-server ◄── wg: the broker's authn hooks
 #            hqcat-server ──► wg: EMQX admin API (18083), internal listener (1884)
 #            hqcat-bot ──► hqcat-server (loopback), EMQX WebSocket (wg)
+#   root's SSH tunnel ─► /run/hqcat-admin/admin.sock hqcat-admin ──► wg: EMQX admin API
 #
 # hqcat-db-migrate runs before the server, the server before the bot.
 # Configuration comes from the environment file; secrets from hqcat.secretsDir
@@ -62,6 +63,7 @@ let
     "stripe_secret_key"
     "stripe_webhook_secret"
     "apns_key_p8"
+    "fcm_service_account"
     "emqx_api_secret"
     "bot_seed"
     "bot_id"
@@ -99,6 +101,7 @@ let
     "stripe_secret_key"
     "stripe_webhook_secret"
     "apns_key_p8"
+    "fcm_service_account"
     "emqx_api_secret"
     "bot_id"
   ];
@@ -128,6 +131,7 @@ let
       APNS_TOPIC_IOS = env.apns.topicIos;
       APNS_TOPIC_MACOS = env.apns.topicMacos;
       APNS_KEY_P8_FILE = "%d/apns_key_p8";
+      FCM_SERVICE_ACCOUNT_FILE = "%d/fcm_service_account";
     };
 
   # App Store Connect sales reports, read by `hqcat-ops usage` only: the key
@@ -203,6 +207,7 @@ lib.mkIf (cfg.role == "app") {
     "hqcat-db-migrate.service"
     "hqcat-server.service"
     "hqcat-bot.service"
+    "hqcat-admin.service"
   ];
 
   systemd.services.hqcat-db-migrate = {
@@ -275,6 +280,36 @@ lib.mkIf (cfg.role == "app") {
     extra = {
       StateDirectory = "hqcat-bot";
       StateDirectoryMode = "0700";
+    };
+  };
+
+  # The admin dashboard (services/server/src/admin): reports, accounts, bans.
+  # It listens on a unix socket in its 0700 RuntimeDirectory and nowhere else,
+  # so only root opens it, through the operator's SSH tunnel
+  # (`ssh -L 8082:/run/hqcat-admin/admin.sock root@<app host>`, which
+  # scripts/dashboards.sh does); no other service on the host can reach it.
+  systemd.services.hqcat-admin = unit {
+    description = "HQChat admin dashboard, on a root-only unix socket";
+    program = "hqcat-admin";
+    mem = "256M";
+    warn = 190;
+    crit = 230;
+    creds = [
+      "database_url"
+      "pg_ca_cert"
+      "emqx_api_secret"
+    ];
+    env = database // {
+      ADMIN_SOCKET = "/run/hqcat-admin/admin.sock";
+      PG_POOL_MAX = "2";
+      inherit (serverEnv) EMQX_API_URL EMQX_API_KEY;
+      EMQX_API_SECRET_FILE = "%d/emqx_api_secret";
+      SERVER_VERSION = server.version;
+    };
+    afterUnits = [ "hqcat-db-migrate.service" ];
+    extra = {
+      RuntimeDirectory = "hqcat-admin";
+      RuntimeDirectoryMode = "0700";
     };
   };
 }

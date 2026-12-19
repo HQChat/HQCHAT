@@ -2,8 +2,8 @@
 # the inner one and says the same. Rules name droplets by tag, so they hold for
 # whatever droplets the environment has.
 #
-#   app   80/443 from Cloudflare only; 22 from the environment's adminSshSources,
-#         or from anywhere when it names none (rate-limited per source and
+#   app   80/443 from Cloudflare only; 22 from the ADMIN_SSH_SOURCES secret or the
+#         environment's adminSshSources, or from anywhere when neither names any (rate-limited per source and
 #         key-only on the host)
 #   mqtt  443 (hqn/1) from anywhere; 22 from the app host only
 #   both  WireGuard from each other
@@ -15,7 +15,8 @@ data "cloudflare_ip_ranges" "edge" {}
 locals {
   cloudflare_ranges = concat(data.cloudflare_ip_ranges.edge.ipv4_cidr_blocks, data.cloudflare_ip_ranges.edge.ipv6_cidr_blocks)
   anywhere          = ["0.0.0.0/0", "::/0"]
-  ssh_sources       = try(local.env.adminSshSources, local.anywhere)
+  # The secret's list, else the environment file's, else anywhere.
+  ssh_sources = length(var.admin_ssh_sources) > 0 ? var.admin_ssh_sources : try(local.env.adminSshSources, local.anywhere)
 }
 
 resource "digitalocean_firewall" "app" {

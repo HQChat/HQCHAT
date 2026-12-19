@@ -224,6 +224,10 @@ fn js(effect: Effect) -> JsEffect {
             peer,
             ..k("notify")
         },
+        Effect::ResetRequested { peer } => JsEffect {
+            peer: Some(peer),
+            ..k("resetRequested")
+        },
         Effect::ActionFailed {
             action,
             status,
@@ -483,6 +487,21 @@ impl JsEngine {
     #[napi(catch_unwind)]
     pub fn rotate_keys(&self, peer: String) -> napi::Result<Vec<JsEffect>> {
         self.engine.rotate_keys(peer).map(all).map_err(err)
+    }
+
+    #[napi(catch_unwind)]
+    pub fn reset_session(&self, peer: String, now: i64) -> napi::Result<Vec<JsEffect>> {
+        self.engine.reset_session(peer, now).map(all).map_err(err)
+    }
+
+    #[napi(catch_unwind)]
+    pub fn accept_reset(&self, peer: String, now: i64) -> napi::Result<Vec<JsEffect>> {
+        self.engine.accept_reset(peer, now).map(all).map_err(err)
+    }
+
+    #[napi(catch_unwind)]
+    pub fn decline_reset(&self, peer: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine.decline_reset(peer).map(all).map_err(err)
     }
 
     #[napi(catch_unwind)]

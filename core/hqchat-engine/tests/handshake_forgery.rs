@@ -114,3 +114,30 @@ fn a_real_simultaneous_start_still_resolves_after_the_proof() {
     assert_eq!(texts(&lo, &hi), ["from hi", "after"]);
     assert_eq!(texts(&hi, &lo), ["from lo", "after too"]);
 }
+
+#[test]
+fn an_unproven_init_against_a_standing_session_asks_no_reset() {
+    let (server, mut hi, mut lo) = friends_hi_lo();
+    send(&mut hi, &lo, "hello");
+    settle(&mut [&mut hi, &mut lo]);
+    send(&mut lo, &hi, "hi back");
+    settle(&mut [&mut hi, &mut lo]);
+
+    // A stranger publishes an init "from lo" into hi's inbox.
+    let forged = forged_init(&server, &lo, &hi);
+    let hi_id = PeerId::parse(&hi.id()).unwrap();
+    server
+        .borrow_mut()
+        .route(&topics::inbox_topic(&hi_id), forged, false);
+    settle(&mut [&mut hi, &mut lo]);
+
+    assert!(
+        !hi.seen
+            .iter()
+            .any(|e| matches!(e, Effect::ResetRequested { .. })),
+        "lo never proved it: hi is not asked"
+    );
+    send(&mut lo, &hi, "still the same session");
+    settle(&mut [&mut hi, &mut lo]);
+    assert_eq!(texts(&hi, &lo), ["hi back", "still the same session"]);
+}

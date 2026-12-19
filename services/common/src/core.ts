@@ -125,6 +125,7 @@ export interface CoreEffect {
     | "connection"
     | "tierChanged"
     | "notify"
+    | "resetRequested"
     | "actionFailed"
     | "accountDeleted"
     | "dropped"
@@ -200,6 +201,12 @@ export interface Engine {
   forget(peer: string): CoreEffect[];
   markRead(peer: string): CoreEffect[];
   rotateKeys(peer: string): CoreEffect[];
+  /** Starts the session with `peer` again; the friend is asked to accept. */
+  resetSession(peer: string, now: number): CoreEffect[];
+  /** Accepts the reset `peer` asked for (a `resetRequested` effect). */
+  acceptReset(peer: string, now: number): CoreEffect[];
+  /** Declines the reset `peer` asked for; the session stands. */
+  declineReset(peer: string): CoreEffect[];
   report(peer: string, reason: string, msgId: string | null, block: boolean, note?: string | null): CoreEffect[];
   setUsername(username: string): CoreEffect[];
   deleteAccount(): CoreEffect[];

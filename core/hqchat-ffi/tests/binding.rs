@@ -41,7 +41,7 @@ impl Store for Blobs {
     }
     fn put(&self, key: String, value: Vec<u8>) -> Result<(), StoreError> {
         self.0.put(key, value).map_err(|_| StoreError::Write {
-            message: "full".into(),
+            reason: "full".into(),
         })
     }
     fn delete(&self, key: String) {

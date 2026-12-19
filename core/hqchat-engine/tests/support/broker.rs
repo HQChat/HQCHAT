@@ -178,6 +178,20 @@ impl FakeServer {
         }
     }
 
+    /// The broker forgets an offline client's session and its queue, as
+    /// EMQX does past `session_expiry_interval` or on a restart.
+    #[allow(dead_code, reason = "used by some test binaries only")]
+    pub fn expire_session(&mut self, client_id: &str) {
+        if self
+            .broker
+            .sessions
+            .get(client_id)
+            .is_some_and(|s| s.conn.is_none())
+        {
+            self.broker.sessions.remove(client_id);
+        }
+    }
+
     /// The client closed its connection (or its shell did).
     pub fn mqtt_closed(&mut self, profile: &str, conn: u64) {
         self.mqtt_kill(&(profile.to_owned(), conn), false);

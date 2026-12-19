@@ -73,9 +73,22 @@ export const users = {
    */
   async banUser(id: string): Promise<void> {
     await tx(async (c) => {
-      await c.query(`INSERT INTO banned_ids (id) VALUES ($1) ON CONFLICT DO NOTHING`, [id]);
+      // The username goes with the ban, for the admin dashboard's list: the
+      // account row that holds it is deleted next.
+      await c.query(
+        `INSERT INTO banned_ids (id, username)
+         VALUES ($1, (SELECT username FROM users WHERE id = $1))
+         ON CONFLICT DO NOTHING`,
+        [id],
+      );
       await deleteAccountRows(c, id);
     });
+  },
+
+  /** Lifts a ban, so the key may sign in again, as a new account. Returns whether there was one. */
+  async unbanUser(id: string): Promise<boolean> {
+    const res = await q(`DELETE FROM banned_ids WHERE id = $1`, [id]);
+    return (res.rowCount ?? 0) > 0;
   },
 
   async getUsername(id: string): Promise<string | null> {
