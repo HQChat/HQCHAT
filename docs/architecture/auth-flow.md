@@ -72,12 +72,36 @@ sequenceDiagram
   key; a different root or epoch is simply a different id, which only the
   key's holder can sign in as.
 
+### Accounts from protocol v2
+
+A v2 id is sha256 of the hex key; v3 names the same key by its record, so
+every account made before v3 has a new id. The account moves to it, with
+its handle and friendships:
+
+- On the device, the first unlock on a v3 build keeps the HQC key, builds a
+  prekey schedule (seconds, once) and takes the id its record names. What
+  only the v2 id could use goes: sessions, one-time prekeys, the outbox, and
+  verification marks.
+- On the server, the key's first v3 sign-in moves the account in one
+  transaction (`users.ensureUser`, `011_v3_moves.sql`): handle, creation
+  date, friendships, invites, blocks, reports and ended friendships go to the
+  new id, the rest of the v2 id's rows are deleted, and its friends are
+  nudged. A moved friendship gets new topic ids; the old conversation stays
+  reportable as an ended friendship, under either id.
+- The new row keeps the v2 id (`users.legacy_id`), and `/friends` lists it
+  as `was`. A friend's client keeps the old contact and its history
+  read-only beside the new one, as for a reset, with or without a handle.
+- A ban recorded against the v2 id follows the key: sign-in checks both.
+- `BOT_ID` may name the bot's v2 id until it is updated: the server follows
+  the move. The bot's v3 id is what `npm run bot -- --print-id` prints.
+
 ### Identities from before HQC v5.1
 
 HQC v5.1 changed every key, and with it every id: no pre-v5.1 identity can
 sign in again. The server's migration `007_hqc_5_1.sql` frees their handles
 and deletes their prekeys, sessions and push tokens. On the device, the core
-refuses such a profile at the unlock (`LegacyIdentity`); once the user agrees,
+refuses such a profile at the unlock (`LegacyIdentity`, for a secret key of
+the pre-v5.1 size); once the user agrees,
 `rekey_legacy` gives it a fresh identity under the same data key, so the
 history stays, read-only, with every friend shown as vanished. The app then
 claims the handle again. A profile still in the 3.1.1 store gets a new

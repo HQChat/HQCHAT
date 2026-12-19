@@ -32,7 +32,7 @@ sequenceDiagram
     B->>S: POST /friends/accept { from: alice }
     S->>S: friendship row with fresh convo_id, handshake_id
     S-->>A: nudge on u/alice/graph
-    A->>S: GET /friends → { id, convo_id, handshake_id }
+    A->>S: GET /friends → { id, convo_id, handshake_id, was }
     A->>S: GET /peer/{bob}/key
     A->>A: check the record hashes to id (V1), pin it
 ```
@@ -40,7 +40,9 @@ sequenceDiagram
 Both clients re-read `/friends` on every nudge and every 60 seconds, subscribe
 to each friendship's `cv/` and `hs/` topics and to each friend's presence, and
 fetch any identity record they lack (once per contact, verified against its
-id, and never replaced once pinned).
+id, and never replaced once pinned). `was` names the v2 id a friend's account
+had before it moved to protocol v3 (see auth-flow.md); the contact under that
+id is kept read-only.
 Limits: 150 friends (held under concurrent accepts), 20 invites a day.
 Cancelling, declining, removing and blocking all nudge both sides; removing or
 blocking also retires the topic ids and drops both members' live

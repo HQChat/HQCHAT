@@ -98,7 +98,7 @@ impl Engine {
     /// arrived while locked, finish any send that waited.
     pub fn unlock(&self, now: i64) -> Result<Vec<Effect>, CoreError> {
         self.run(|c| {
-            c.open_state()?;
+            c.open_state(now)?;
             c.emit(Effect::FriendsChanged);
             c.drain_pending(now);
             if c.started {
@@ -476,8 +476,11 @@ mod tests {
     }
 
     /// A profile as a protocol v2 build left it: a format-1 state with one
-    /// friend, an outbox entry and a sent request.
-    fn legacy_profile() -> (
+    /// friend, an outbox entry and a sent request. `pre_v5_1` gives it a
+    /// secret key of the size HQC had before v5.1.
+    fn legacy_profile(
+        pre_v5_1: bool,
+    ) -> (
         Engine,
         Arc<SoftwareVault>,
         Arc<MemoryStore>,
@@ -500,7 +503,11 @@ mod tests {
         let state = StateV1 {
             format: 1,
             identity_pk: identity.public.as_bytes().to_vec(),
-            identity_sk: identity.secret.as_bytes().to_vec(),
+            identity_sk: if pre_v5_1 {
+                vec![9; 7333]
+            } else {
+                identity.secret.as_bytes().to_vec()
+            },
             data_key,
             prekeys: None,
             peers: vec![PeerV1 {
@@ -527,8 +534,51 @@ mod tests {
     }
 
     #[test]
-    fn a_protocol_v2_identity_is_refused_and_rekeyed_with_its_history_kept() {
-        let (engine, vault, store, friend, data_key) = legacy_profile();
+    fn a_protocol_v2_identity_keeps_its_key_and_moves_to_v3_at_unlock() {
+        let (engine, vault, store, friend, data_key) = legacy_profile(false);
+        let now = 1_778_112_000_000 + 3 * 86_400_000;
+        engine.unlock(now).unwrap();
+
+        let state = stored(vault.as_ref(), store.as_ref());
+        let key = hqc::keypair_from_seed(&hqc::Seed::from_bytes([4; 32])).unwrap();
+        assert_eq!(state.format, persist::FORMAT);
+        assert_eq!(
+            state.identity_pk,
+            key.public.as_bytes().to_vec(),
+            "the same key"
+        );
+        assert_eq!(state.data_key, data_key, "the history stays readable");
+        assert_eq!(state.schedule.epoch, 1_778_112_000, "the week of the move");
+        assert!(state.prekeys.is_none() && state.outbox.is_empty());
+        assert_eq!(
+            state.sent,
+            vec![("carol".to_string(), 3)],
+            "requests wait on"
+        );
+        let me = engine.my_id().unwrap();
+        let record =
+            IdentityRecord::new(key.public, state.schedule.root, state.schedule.epoch).unwrap();
+        assert_eq!(
+            me,
+            PeerId::of_record(&record).to_string(),
+            "the id its record names"
+        );
+
+        let friends = engine.friends();
+        let bob = friends.iter().find(|f| f.id == friend).unwrap();
+        assert_eq!(bob.vanished_at, None, "a friend stays until they move too");
+        assert!(!bob.verified && !bob.has_key && !bob.has_session);
+        assert_eq!(bob.unread, 2);
+
+        let _ = engine.lock();
+        engine.unlock(now + 1).unwrap();
+        assert_eq!(engine.my_id().unwrap(), me, "moved once");
+        assert!(matches!(engine.rekey_legacy(now), Err(CoreError::State(_))));
+    }
+
+    #[test]
+    fn a_pre_hqc_5_1_identity_is_refused_and_rekeyed_with_its_history_kept() {
+        let (engine, vault, store, friend, data_key) = legacy_profile(true);
         assert_eq!(engine.unlock(10), Err(CoreError::LegacyIdentity));
 
         let now = 1_778_112_000_000 + 3 * 86_400_000;

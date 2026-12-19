@@ -1,15 +1,21 @@
 import { one, q, tx } from "./pg";
 
-import { users } from "./users";
+import { ENDED_REPORTABLE_SECONDS, users } from "./users";
+
+/** A row of /friends. */
+export interface FriendRow {
+  id: string;
+  username: string | null;
+  convo_id: string;
+  handshake_id: string;
+  was: string | null;
+}
 
 /** The random MQTT topic ids of one friendship. */
 export interface FriendshipTopics {
   convoId: string;
   handshakeId: string;
 }
-
-/** How long an ended friendship's conversation can still be reported. */
-const ENDED_REPORTABLE_SECONDS = 30 * 24 * 60 * 60;
 
 function pair(a: string, b: string): [string, string] {
   return a < b ? [a, b] : [b, a];
@@ -91,12 +97,13 @@ export const friends = {
     await q(`INSERT INTO friendships (id_lo, id_hi) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [lo, hi]);
   },
 
-  /** Every friend of `myId` with the friendship's topic ids. */
-  async getFriendsList(
-    myId: string,
-  ): Promise<Array<{ id: string; username: string | null; convo_id: string; handshake_id: string }>> {
-    const res = await q<{ id: string; username: string | null; convo_id: string; handshake_id: string }>(
-      `SELECT peer.id, u.username::text AS username, f.convo_id, f.handshake_id
+  /**
+   * Every friend of `myId` with the friendship's topic ids, and the id a
+   * friend's account had before it moved to protocol v3 (`was`, else null).
+   */
+  async getFriendsList(myId: string): Promise<FriendRow[]> {
+    const res = await q<FriendRow>(
+      `SELECT peer.id, u.username::text AS username, f.convo_id, f.handshake_id, u.legacy_id AS was
          FROM friendships f
          CROSS JOIN LATERAL (SELECT CASE WHEN f.id_lo = $1 THEN f.id_hi ELSE f.id_lo END AS id) peer
          LEFT JOIN users u ON u.id = peer.id

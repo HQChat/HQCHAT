@@ -104,11 +104,14 @@ function matchChallenge(
 }
 
 async function befriendBot(id: string): Promise<void> {
-  if (!BOT_ID || BOT_ID === id) return;
+  if (!BOT_ID) return;
   try {
-    await DB.createFriendship(id, BOT_ID);
+    // BOT_ID may still name the bot's v2 id after the bot moved to v3.
+    const bot = await DB.currentId(BOT_ID);
+    if (!bot || bot === id) return;
+    await DB.createFriendship(id, bot);
     // As for an accepted invite: the bot greets now, not at its next poll.
-    await EMQX.notifyGraphChanged([BOT_ID, id]);
+    await EMQX.notifyGraphChanged([bot, id]);
   } catch (e) {
     logger.warn(`[auth] befriending the bot failed for ${id.slice(0, 12)}…: ${(e as Error).message}`);
   }
@@ -215,8 +218,13 @@ async function handleVerify(req: http.IncomingMessage, res: http.ServerResponse)
   await DB.clearCounter(`verify:fail:${id}`);
 
   // Checked only after the proof, so only the key's holder learns of a ban.
-  if (await DB.isBanned(id)) return send(res, 403, { error: "BANNED" });
-  await DB.ensureUser(id, record);
+  if (await DB.isBanned(id, record.publicKey)) return send(res, 403, { error: "BANNED" });
+  const moved = await DB.ensureUser(id, record);
+  if (moved) {
+    logger.info(`[auth] an account moved to protocol v3, with ${moved.friends.length} friends`);
+    // Their clients read /friends again: the old id is gone, the new one listed.
+    await EMQX.notifyGraphChanged([id, ...moved.friends]);
+  }
   await befriendBot(id);
 
   return send(res, 200, {

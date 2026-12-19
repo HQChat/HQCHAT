@@ -57,6 +57,8 @@ pub struct User {
     pub medium: std::collections::BTreeMap<u32, (String, Value)>,
     pub one_time: Vec<(u64, String)>,
     pub blocked: Vec<String>,
+    /// The id this account had before it moved to protocol v3.
+    pub was: Option<String>,
 }
 
 /// A user's identity record as the server holds it, in hex.
@@ -140,7 +142,7 @@ impl FakeServer {
         format!("{:032x}", self.next)
     }
 
-    fn topic_id(&mut self) -> String {
+    pub fn topic_id(&mut self) -> String {
         self.next += 1;
         hex::encode(sha2::Sha256::digest(self.next.to_be_bytes()))
     }
@@ -340,8 +342,10 @@ impl FakeServer {
                     .friends_of(&id)
                     .into_iter()
                     .map(|(peer, f)| {
-                        let username = self.users.get(&peer).and_then(|u| u.username.clone()).unwrap_or_default();
-                        json!({ "id": peer, "username": username, "convo_id": f.convo, "handshake_id": f.handshake })
+                        let user = self.users.get(&peer);
+                        let username = user.and_then(|u| u.username.clone()).unwrap_or_default();
+                        let was = user.and_then(|u| u.was.clone());
+                        json!({ "id": peer, "username": username, "convo_id": f.convo, "handshake_id": f.handshake, "was": was })
                     })
                     .collect();
                 (200, json!({ "friends": friends }))
