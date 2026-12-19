@@ -763,6 +763,18 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_hqchat_ffi_checksum_func_core_api_version(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_accept_isolated(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_answer_cap(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_default_limits(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_request(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_request_cap(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_worker_respond(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_accept(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_accept_reset(
@@ -995,6 +1007,18 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_core_api_version(uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_hqchat_ffi_fn_func_media_accept_isolated(`job`: RustBuffer.ByValue,`input`: RustBuffer.ByValue,`answer`: RustBuffer.ByValue,`limits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_answer_cap(`limits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_hqchat_ffi_fn_func_media_default_limits(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_request(`job`: RustBuffer.ByValue,`input`: RustBuffer.ByValue,`limits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_request_cap(uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_hqchat_ffi_fn_func_media_worker_respond(`request`: RustBuffer.ByValue,`isolated`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun ffi_hqchat_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_hqchat_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1115,6 +1139,24 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_func_core_api_version() and 0xFFFF) != 53909) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_accept_isolated() and 0xFFFF) != 16294) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_answer_cap() and 0xFFFF) != 42897) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_default_limits() and 0xFFFF) != 48587) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_request() and 0xFFFF) != 30092) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_request_cap() and 0xFFFF) != 50519) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_worker_respond() and 0xFFFF) != 15849) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_accept() and 0xFFFF) != 6408) {
@@ -4762,6 +4804,69 @@ public object FfiConverterTypeInviteView: FfiConverterRustBuffer<InviteView> {
 
 
 /**
+ * The caps on one job. The app enforces the wall-clock limit itself.
+ */
+data class MediaLimits (
+    /**
+     * Widest image accepted, in pixels.
+     */
+    var `maxWidth`: kotlin.UInt
+    , 
+    /**
+     * Tallest image accepted, in pixels.
+     */
+    var `maxHeight`: kotlin.UInt
+    , 
+    /**
+     * Largest output accepted, in bytes.
+     */
+    var `maxOutputBytes`: kotlin.UInt
+    , 
+    /**
+     * Seconds a job may take before the app gives up on its worker.
+     */
+    var `wallSeconds`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaLimits: FfiConverterRustBuffer<MediaLimits> {
+    override fun read(buf: ByteBuffer): MediaLimits {
+        return MediaLimits(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaLimits) = (
+            FfiConverterUInt.allocationSize(value.`maxWidth`) +
+            FfiConverterUInt.allocationSize(value.`maxHeight`) +
+            FfiConverterUInt.allocationSize(value.`maxOutputBytes`) +
+            FfiConverterUInt.allocationSize(value.`wallSeconds`)
+    )
+
+    override fun write(value: MediaLimits, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`maxWidth`, buf)
+            FfiConverterUInt.write(value.`maxHeight`, buf)
+            FfiConverterUInt.write(value.`maxOutputBytes`, buf)
+            FfiConverterUInt.write(value.`wallSeconds`, buf)
+    }
+}
+
+
+
+/**
  * A message as the UI shows it.
  */
 data class Message (
@@ -6404,6 +6509,320 @@ public object FfiConverterTypeEndpoint : FfiConverterRustBuffer<Endpoint>{
 
 
 
+
+
+/**
+ * Why a media job produced nothing usable. Names no input or output.
+ */
+sealed class MediaException: kotlin.Exception() {
+    
+    /**
+     * The input is over the largest a worker takes.
+     */
+    class InputTooLarge(
+        ) : MediaException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * The file is damaged or not what it claims to be.
+     */
+    class Corrupt(
+        ) : MediaException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * The file uses a feature the decoder does not take.
+     */
+    class Unsupported(
+        ) : MediaException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * The decoded file would be over the caps.
+     */
+    class TooLarge(
+        ) : MediaException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * The worker's answer is malformed, invalid, or from a worker that was
+     * not isolated; or the worker could not be started or died: treat the
+     * worker as broken or compromised.
+     */
+    class Worker(
+        ) : MediaException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * The worker missed its deadline. Raised by the app, which carries the
+     * bytes and keeps the clock.
+     */
+    class Timeout(
+        ) : MediaException() {
+        override val message
+            get() = ""
+    }
+    
+
+    
+
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<MediaException> {
+        override fun lift(error_buf: RustBuffer.ByValue): MediaException = FfiConverterTypeMediaError.lift(error_buf)
+    }
+
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaError : FfiConverterRustBuffer<MediaException> {
+    override fun read(buf: ByteBuffer): MediaException {
+        
+
+        return when(buf.getInt()) {
+            1 -> MediaException.InputTooLarge()
+            2 -> MediaException.Corrupt()
+            3 -> MediaException.Unsupported()
+            4 -> MediaException.TooLarge()
+            5 -> MediaException.Worker()
+            6 -> MediaException.Timeout()
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: MediaException): ULong {
+        return when(value) {
+            is MediaException.InputTooLarge -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is MediaException.Corrupt -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is MediaException.Unsupported -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is MediaException.TooLarge -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is MediaException.Worker -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is MediaException.Timeout -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: MediaException, buf: ByteBuffer) {
+        when(value) {
+            is MediaException.InputTooLarge -> {
+                buf.putInt(1)
+                Unit
+            }
+            is MediaException.Corrupt -> {
+                buf.putInt(2)
+                Unit
+            }
+            is MediaException.Unsupported -> {
+                buf.putInt(3)
+                Unit
+            }
+            is MediaException.TooLarge -> {
+                buf.putInt(4)
+                Unit
+            }
+            is MediaException.Worker -> {
+                buf.putInt(5)
+                Unit
+            }
+            is MediaException.Timeout -> {
+                buf.putInt(6)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
+/**
+ * A job for the worker.
+ */
+
+enum class MediaJob {
+    
+    /**
+     * Echo: proves a worker starts isolated and answers.
+     */
+    SELF_TEST,
+    /**
+     * JPEG to RGBA8 pixels.
+     */
+    DECODE_JPEG,
+    /**
+     * UTF-8 text, cleaned for display.
+     */
+    CLEAN_TEXT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaJob: FfiConverterRustBuffer<MediaJob> {
+    override fun read(buf: ByteBuffer) = try {
+        MediaJob.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: MediaJob) = 4UL
+
+    override fun write(value: MediaJob, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * A job's checked output.
+ */
+sealed class MediaOutput {
+    
+    /**
+     * RGBA8 pixels, row by row, `width × height × 4` bytes.
+     */
+    data class Image(
+        /**
+         * Pixels across.
+         */
+        val `width`: kotlin.UInt, 
+        /**
+         * Pixels down.
+         */
+        val `height`: kotlin.UInt, 
+        /**
+         * The pixels.
+         */
+        val `pixels`: kotlin.ByteArray) : MediaOutput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Bytes: the cleaned text (UTF-8), or the self-test's echo.
+     */
+    data class Bytes(
+        /**
+         * The bytes.
+         */
+        val `bytes`: kotlin.ByteArray) : MediaOutput()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaOutput : FfiConverterRustBuffer<MediaOutput>{
+    override fun read(buf: ByteBuffer): MediaOutput {
+        return when(buf.getInt()) {
+            1 -> MediaOutput.Image(
+                FfiConverterUInt.read(buf),
+                FfiConverterUInt.read(buf),
+                FfiConverterByteArray.read(buf),
+                )
+            2 -> MediaOutput.Bytes(
+                FfiConverterByteArray.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: MediaOutput): ULong = when(value) {
+        is MediaOutput.Image -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`width`)
+                + FfiConverterUInt.allocationSize(value.`height`)
+                + FfiConverterByteArray.allocationSize(value.`pixels`)
+            )
+        }
+        is MediaOutput.Bytes -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterByteArray.allocationSize(value.`bytes`)
+            )
+        }
+    }
+
+    override fun write(value: MediaOutput, buf: ByteBuffer) {
+        when(value) {
+            is MediaOutput.Image -> {
+                buf.putInt(1)
+                FfiConverterUInt.write(value.`width`, buf)
+                FfiConverterUInt.write(value.`height`, buf)
+                FfiConverterByteArray.write(value.`pixels`, buf)
+                Unit
+            }
+            is MediaOutput.Bytes -> {
+                buf.putInt(2)
+                FfiConverterByteArray.write(value.`bytes`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 /**
  * An HTTP method.
  */
@@ -7543,6 +7962,100 @@ public object FfiConverterSequenceTypeEffect: FfiConverterRustBuffer<List<Effect
     UniffiLib.uniffi_hqchat_ffi_fn_func_core_api_version(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * Checks a worker's `answer` to `job` on `input`: well formed, from an
+         * isolated process, and fitting the job and `limits`.
+         */
+    @Throws(MediaException::class) fun `mediaAcceptIsolated`(`job`: MediaJob, `input`: kotlin.ByteArray, `answer`: kotlin.ByteArray, `limits`: MediaLimits): MediaOutput {
+            return FfiConverterTypeMediaOutput.lift(
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_accept_isolated(
+    
+        
+        FfiConverterTypeMediaJob.lower(`job`),
+        FfiConverterByteArray.lower(`input`),
+        FfiConverterByteArray.lower(`answer`),
+        FfiConverterTypeMediaLimits.lower(`limits`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The most bytes to read back from a worker. An answer this long or longer
+         * is refused.
+         */ fun `mediaAnswerCap`(`limits`: MediaLimits): kotlin.ULong {
+            return FfiConverterULong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_answer_cap(
+    
+        
+        FfiConverterTypeMediaLimits.lower(`limits`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The default caps: 8192 × 8192 pixels, 256 MiB of output, 15 seconds.
+         */ fun `mediaDefaultLimits`(): MediaLimits {
+            return FfiConverterTypeMediaLimits.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_default_limits(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * The encoded request for `job` on `input`.
+         */
+    @Throws(MediaException::class) fun `mediaRequest`(`job`: MediaJob, `input`: kotlin.ByteArray, `limits`: MediaLimits): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_request(
+    
+        
+        FfiConverterTypeMediaJob.lower(`job`),
+        FfiConverterByteArray.lower(`input`),
+        FfiConverterTypeMediaLimits.lower(`limits`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The most bytes a worker reads; the service stops reading there.
+         */ fun `mediaRequestCap`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_request_cap(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Runs in the worker: answers one encoded request. `isolated` is whether
+         * this process is an isolated one (Android's `Process.isIsolated()`); the
+         * app refuses answers from any other.
+         */ fun `mediaWorkerRespond`(`request`: kotlin.ByteArray, `isolated`: kotlin.Boolean): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_worker_respond(
+    
+        
+        FfiConverterByteArray.lower(`request`),
+        FfiConverterBoolean.lower(`isolated`),_status)
 }
     )
     }

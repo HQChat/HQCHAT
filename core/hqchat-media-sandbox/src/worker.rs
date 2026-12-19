@@ -4,7 +4,7 @@
 
 use std::io::{self, Read, Write};
 
-use crate::frame::{Confinement, Job, JobError, MAX_INPUT_BYTES, Output, Request, Response};
+use crate::frame::{Confinement, Job, JobError, Output, Request, Response, request_cap};
 use crate::{jpeg, text};
 
 /// Runs one job on its input, within the request's caps.
@@ -35,16 +35,12 @@ pub fn run(request: Request) -> Result<Output, JobError> {
     Ok(output)
 }
 
-/// Reads one request from `input` (to its end), answers it on `output` and
-/// flushes. A request that does not parse is answered with
-/// [`JobError::BadRequest`].
-pub fn serve(input: impl Read, mut output: impl Write, confinement: Confinement) -> io::Result<()> {
-    let mut bytes = Vec::new();
-    // The header (10 bytes) and the largest input, plus one byte so that an
-    // oversized request reads as too long rather than as cut short.
-    let cap = u64::from(MAX_INPUT_BYTES).saturating_add(11);
-    input.take(cap).read_to_end(&mut bytes)?;
-    let response = match Request::decode(&bytes) {
+/// Answers one encoded request. A request that does not parse is answered
+/// with [`JobError::BadRequest`]. Never fails: an answer that cannot be
+/// encoded is replaced by a refusal, and as a last resort by nothing, which
+/// the app reads as a truncated frame.
+pub fn respond(request: &[u8], confinement: Confinement) -> Vec<u8> {
+    let response = match Request::decode(request) {
         Ok(request) => match run(request) {
             Ok(out) => Response::Done {
                 confinement,
@@ -54,10 +50,18 @@ pub fn serve(input: impl Read, mut output: impl Write, confinement: Confinement)
         },
         Err(_) => Response::Failed(JobError::BadRequest),
     };
-    let encoded = response
+    response
         .encode()
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    output.write_all(&encoded)?;
+        .or_else(|_| Response::Failed(JobError::TooLarge).encode())
+        .unwrap_or_default()
+}
+
+/// Reads one request from `input` (to its end, at most [`request_cap`]
+/// bytes), answers it on `output` and flushes.
+pub fn serve(input: impl Read, mut output: impl Write, confinement: Confinement) -> io::Result<()> {
+    let mut bytes = Vec::new();
+    input.take(request_cap()).read_to_end(&mut bytes)?;
+    output.write_all(&respond(&bytes, confinement))?;
     output.flush()
 }
 
@@ -68,7 +72,7 @@ mod tests {
     fn answer(request: &[u8]) -> Response {
         let mut out = Vec::new();
         serve(request, &mut out, Confinement::Full).unwrap();
-        Response::decode(&out, MAX_INPUT_BYTES).unwrap()
+        Response::decode(&out, crate::frame::MAX_INPUT_BYTES).unwrap()
     }
 
     #[test]
@@ -97,6 +101,23 @@ mod tests {
             max_height: 1,
             max_output_bytes: 3,
             input: b"ping".to_vec(),
+        };
+        assert_eq!(
+            answer(&req.encode().unwrap()),
+            Response::Failed(JobError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn an_input_of_the_largest_size_is_read_whole() {
+        // Refused for its output, not cut short: the read cap counts the
+        // whole header.
+        let req = Request {
+            job: Job::SelfTest,
+            max_width: 1,
+            max_height: 1,
+            max_output_bytes: 1,
+            input: vec![0; crate::frame::MAX_INPUT_BYTES as usize],
         };
         assert_eq!(
             answer(&req.encode().unwrap()),

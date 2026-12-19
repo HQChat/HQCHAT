@@ -19,7 +19,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    buildFeatures { aidl = true }
     sourceSets["androidTest"].kotlin.srcDir("../hqchatcore/src/test/kotlin")
+    // The media sandbox's device tests decode the core's JPEG fixtures.
+    sourceSets["androidTest"].assets.srcDir("../../hqchat-media-sandbox/tests/fixtures")
 }
 
 kotlin {

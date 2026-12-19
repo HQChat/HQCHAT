@@ -1,2 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Decodes media from other people, one isolated process per job
+             (MediaSandbox): its own throwaway uid, no permissions, no
+             network, no app or user files. -->
+        <service
+            android:name="hqchat.core.android.media.MediaWorkerService"
+            android:exported="false"
+            android:isolatedProcess="true" />
+    </application>
+</manifest>

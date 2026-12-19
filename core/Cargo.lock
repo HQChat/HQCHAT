@@ -952,6 +952,7 @@ version = "0.1.0"
 dependencies = [
  "hqc",
  "hqchat-engine",
+ "hqchat-media-sandbox",
  "hqchat-protocol",
  "thiserror",
  "uniffi",

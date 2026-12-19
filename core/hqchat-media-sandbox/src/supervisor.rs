@@ -9,41 +9,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use thiserror::Error;
-
-use crate::frame::{Confinement, FrameError, Job, JobError, Output, Request, Response};
-use crate::validate::{Limits, ValidationError, check};
-
-/// Why a job produced nothing usable. The messages name no input or output.
-#[derive(Debug, Error)]
-#[non_exhaustive]
-pub enum SandboxError {
-    /// This platform cannot confine a worker.
-    #[error("this platform has no media sandbox")]
-    Unsupported,
-    /// The worker could not be started or talked to.
-    #[error("the worker could not be run")]
-    Io(#[source] std::io::Error),
-    /// The worker ran past its wall-clock limit and was killed.
-    #[error("the worker ran out of time")]
-    Timeout,
-    /// The worker exited without success, or was killed by the system (for
-    /// a syscall outside its allow-list, or past its CPU or memory limit).
-    #[error("the worker stopped abnormally")]
-    Crashed,
-    /// The worker's answer is not a valid frame.
-    #[error("the worker's answer is malformed")]
-    Protocol(#[source] FrameError),
-    /// The worker refused the job.
-    #[error("the worker refused the job")]
-    Refused(#[source] JobError),
-    /// The worker ran less confined than this platform requires.
-    #[error("the worker was not confined enough")]
-    Unconfined,
-    /// The answer breaks the limits or does not fit the job.
-    #[error("the worker's answer is invalid")]
-    Invalid(#[source] ValidationError),
-}
+use crate::frame::{Confinement, FrameError, Job, Output};
+pub use crate::host::SandboxError;
+use crate::host::{accept, answer_cap, request};
+use crate::validate::{Limits, ValidationError};
 
 /// Runs jobs, each in a fresh worker process.
 #[derive(Clone, Debug)]
@@ -82,31 +51,8 @@ impl Sandbox {
     /// Runs `job` on `input` in a new worker and returns its checked output.
     pub fn run(&self, job: Job, input: &[u8]) -> Result<Output, SandboxError> {
         let required = Self::required_confinement().ok_or(SandboxError::Unsupported)?;
-        let request = Request {
-            job,
-            max_width: self.limits.max_width,
-            max_height: self.limits.max_height,
-            max_output_bytes: self.limits.max_output_bytes,
-            input: input.to_vec(),
-        }
-        .encode()
-        .map_err(SandboxError::Protocol)?;
-        let answer = self.exchange(request)?;
-        match Response::decode(&answer, self.limits.max_output_bytes)
-            .map_err(SandboxError::Protocol)?
-        {
-            Response::Failed(error) => Err(SandboxError::Refused(error)),
-            Response::Done {
-                confinement,
-                output,
-            } => {
-                if confinement != required {
-                    return Err(SandboxError::Unconfined);
-                }
-                check(job, input, &output, &self.limits).map_err(SandboxError::Invalid)?;
-                Ok(output)
-            }
-        }
+        let answer = self.exchange(request(job, input, &self.limits)?)?;
+        accept(job, input, &answer, &self.limits, required)
     }
 
     /// Writes `request` to a new worker and reads its whole answer, within
@@ -138,9 +84,7 @@ impl Sandbox {
             // A worker that exits early closes the pipe; its answer says why.
             let _ = stdin.write_all(&request);
         });
-        // Header, the largest output, and one more byte to tell "too long"
-        // from "exactly at the cap".
-        let cap = u64::from(self.limits.max_output_bytes).saturating_add(32);
+        let cap = answer_cap(&self.limits);
         let (tx, rx) = mpsc::channel();
         let reader = thread::spawn(move || {
             let mut answer = Vec::new();
