@@ -50,6 +50,7 @@ waits on it.
 | `access.pv` (+ `lib/sig.pvl`) | Session credentials, MQTT CONNECT, topic capabilities | `auth.rs`, `mqtt_proof.rs`, `topics.rs`, `auth-flow.md` |
 | `hqn.pv`, `hqn_weak.pv` (+ `lib/noise.pvl`, `lib/hqn.pvl`) | The hqn/1 transport, Noise pqNK hybrid: H1–H13, and the controls without a pinned key. Results and write-up: [hqn.md](hqn.md) | `noise.rs`, `services/server/src/gateway/` |
 | `at_rest.pv`, `at_rest_tags.pv` (+ `lib/device.pvl`) | Storage at rest against the device attackers D1–D5: S1–S11, and the slot tags T1. Results and write-up: [README-at-rest.md](README-at-rest.md) | `persist.rs`, `core.rs`, `convo.rs` |
+| `media.pv` | **M** media blobs and pointers: secrecy, integrity after a pointer leak, one content per blob (key commitment), with controls | `media.rs`, `body.rs`, `services/server/src/server/media.ts` |
 
 P1, P2 and P4 share one model because they share one key: the HQC identity key
 is the target of the init (`ss_id`), of a peer's handshake challenge, and of
@@ -125,6 +126,29 @@ secret. Replay of a CONNECT (the spent-nonce memory) is state, proved in
 Tamarin (F2). Receipts are messages on the ratchet's chains, with their
 `msgId` in the AAD: R10–R12 authenticate them.
 
+### Media (`media.pv`)
+
+The ratchet is a private table here: a pointer from an honest sender reaches
+its receiver secret and unaltered, as R1–R14 prove. Its compromise is one
+leak per pointer, the ratchet message that carried it. The attacker is the
+server, the broker and R2: it chooses blob ids and serves any bytes for any
+id. It also owns accounts, so receivers take pointers it wrote. The segment
+AEAD is modelled as **not** key-committing, like XChaCha20-Poly1305: the
+attacker can build one ciphertext that opens under two keys to two contents.
+
+| # | Property | Result |
+|---|---|---|
+| M1 | A file stays secret unless its pointer leaks: the blob, its id and its hash (what the server and R2 hold) do not open it | true |
+| M2 | So does the file secret: the key commitment in the header gives nothing away | true |
+| M3 | What B shows as A's file is what A sealed for B, **even after the pointer leaks**: the hash in the pointer pins the blob | true |
+| M3c | **Control: without the hash check, R2 holding a leaked pointer swaps in a file of its own** | **false** |
+| M3d | ... and only with a leaked pointer | true |
+| M4 | One blob opens to one content, whatever pointers name it, also when a dishonest sender built both: a report that quotes a blob by hash names what its receiver saw | true |
+| M4c | **Control: without the commitment check, one blob and two pointers open to two contents** (invisible salamanders) | **false** |
+
+The controls run as receiver kinds beside the real one, on the same pointers
+and blobs, so each attack is the one the dropped check closes.
+
 ## Assumptions
 
 - **The KEM is ideal.** The shared secret binds both the public key and the
@@ -158,6 +182,13 @@ Tamarin (F2). Receipts are messages on the ratchet's chains, with their
 - **The session kind is part of the model's init header.** It is not on the wire.
   A table lookup with an `else` branch would not work, because ProVerif assumes
   the `else` can always run.
+- **A media sender draws its secret and content after the server's blob id.**
+  Drawn before it, two sessions that differ only by id share them, and a
+  leaked pointer in one would count against the other: a false attack on M1
+  and M2.
+- **The salamander destructor uses `otherwise`.** When both keys are equal it
+  opens to the first content only, as a real AEAD would, so M4 is not lost to
+  a destructor with two results for one input.
 
 ## Not modelled
 
@@ -173,6 +204,10 @@ differential fuzzers:
 - receipts (a receipt is a message on the same chains), padding, and lengths;
 - the byte encodings (`lp`, frame and handshake codecs), which the vectors and
   hostile-input tests cover;
+- media lengths, Padmé padding and segment counts beyond two (truncation,
+  reordering and relabelling are refused in `hqchat-protocol/tests/media.rs`),
+  and the delete token: the server issues it, so against this attacker it
+  guards nothing;
 - hqn/1 (the Noise transport) and storage at rest, which are separate models
   (`formal/README.md`).
 

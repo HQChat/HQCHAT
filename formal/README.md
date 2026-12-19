@@ -44,6 +44,7 @@ product does not claim it; stated in the docs) · — not applicable.
 | Receipts | ✅ | ✅ | ✅ | ✅ | — | messages on the ratchet's chains: `proverif/ratchet.pv` R10–R12 |
 | hqn/1 transport (Noise pqNK, hybrid) | ✅ | — | ✅ pinned key | ✅ · ⬜ msg1 forward secrecy and replay (attacks found, documented in `noise.rs`) | ✅ holds if X25519 **or** HQC holds | `proverif/hqn.pv` H1–H13, `hqn_weak.pv` |
 | Storage at rest (sealed state, sessions, messages, pending frames, tags) | — | — | — | ✅ D1–D5 with the Keychain intact · ⬜ rollback (EN-7) | ✅ P-256 alone opens no message · ⬜ a pending frame's envelope (documented) | `proverif/at_rest.pv` S1–S11, `at_rest_tags.pv` |
+| Media blobs and pointers (key commitment, STREAM segments, pointer hash) | ✅ | ✅ a dishonest sender's blob opens to one content (M4) | ✅ R2 serves any bytes | ✅ a leaked pointer reveals its file but cannot change it (M3) | — (symmetric only; the pointer rides the ratchet) | `proverif/media.pv` M1–M4, with controls |
 | Byte codecs (frame, handshake, `lp`, padding, MQTT): no panic, canonical, round trip | 🔶 | 🔶 | 🔶 | — | — | Kani, brief F6 |
 | Model ↔ code correspondence, every model | 🔶 | 🔶 | 🔶 | 🔶 | 🔶 | review, brief F7 |
 | Metadata: who talks to whom, sizes, timing | ⬜ | ⬜ | ⬜ (the server holds the friend graph: `apps/site` "what the server holds") | ⬜ | ⬜ | not claimed |
