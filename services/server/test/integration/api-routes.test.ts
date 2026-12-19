@@ -85,6 +85,7 @@ const AUTHENTICATED: Array<[string, string, unknown?]> = [
   ["GET", "/prekeys/count"],
   ["POST", "/push/token", { token: "abc", platform: "ios" }],
   ["POST", "/account/delete", {}],
+  ["POST", "/media/upload", { size: 100, sha256: "ab".repeat(32) }],
 ];
 
 test("every mutating route refuses a caller with no session", async () => {

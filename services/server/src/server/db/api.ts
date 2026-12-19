@@ -3,6 +3,7 @@
 import { logger } from "@hqchat/common/logger";
 import { admin } from "./admin";
 import { friends } from "./friends";
+import { media } from "./media";
 import { disconnect } from "./pg";
 import { prekeys } from "./prekeys";
 import { push } from "./push";
@@ -26,6 +27,7 @@ export const DB = {
   ...supporters,
   ...friends,
   ...reports,
+  ...media,
   ...prekeys,
   ...push,
   ...sessions,

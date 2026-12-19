@@ -16,6 +16,7 @@ import {
   requireString,
   send,
 } from "./http";
+import { mediaDelete, mediaUpload } from "./media";
 import { StripeService, type SupporterEvent, supporterFromEvent } from "./stripe";
 
 const HQC_PUBLIC_KEY_BYTES = 7237;
@@ -131,6 +132,8 @@ const authenticated: Record<string, Route> = {
   },
 
   "GET /friends": async ({ res, id }) => send(res, 200, { friends: await DB.getFriendsList(id) }),
+
+  "POST /media/upload": ({ req, res, id }) => mediaUpload(req, res, id),
 
   "GET /friends/invites": async ({ res, id }) => send(res, 200, { invites: await DB.getMyInvites(id) }),
 
@@ -424,6 +427,8 @@ export function createApiHandler(): http.RequestListener {
         });
       }
       if (await publicRoute(res, method, url)) return;
+      // The delete token is the capability: a session would tie the receiver to the blob.
+      if (method === "POST" && url === "/media/delete") return await mediaDelete(req, res);
 
       const route = authenticated[`${method} ${url}`];
       if (!route) return send(res, 404, { error: "not found" });
