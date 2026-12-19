@@ -252,6 +252,31 @@ fn js(effect: Effect) -> JsEffect {
             reason: Some(reason),
             ..k("storageFailed")
         },
+        // Files: this binding neither sends nor fetches them, so these never
+        // come; named for completeness.
+        Effect::Upload { url, .. } => JsEffect {
+            url: Some(url),
+            ..k("upload")
+        },
+        Effect::Download { url, .. } => JsEffect {
+            url: Some(url),
+            ..k("download")
+        },
+        Effect::MediaReady { peer, msg_id } => JsEffect {
+            peer: Some(peer),
+            msg_id: Some(msg_id),
+            ..k("mediaReady")
+        },
+        Effect::MediaFailed {
+            peer,
+            msg_id,
+            reason,
+        } => JsEffect {
+            peer: Some(peer),
+            msg_id: Some(msg_id),
+            reason: Some(format!("{reason:?}").to_lowercase()),
+            ..k("mediaFailed")
+        },
     }
 }
 
@@ -356,6 +381,7 @@ impl JsEngine {
             device: Device::Headless,
             allow_hqn: o.hqn.unwrap_or(true),
             hqn_pins: vec![],
+            media_url: None,
         };
         Ok(Self {
             engine: Engine::new(config, vault.clone(), store).map_err(err)?,

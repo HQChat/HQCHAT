@@ -246,5 +246,6 @@ pub fn engine_config() -> hqchat_engine::Config {
         device: hqchat_engine::Device::Headless,
         allow_hqn: true,
         hqn_pins: vec![],
+        media_url: None,
     }
 }

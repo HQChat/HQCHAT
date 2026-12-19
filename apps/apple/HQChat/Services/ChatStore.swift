@@ -556,6 +556,10 @@ final class ChatStore: ObservableObject {
             Log.storage.error("[ChatStore] \(reason)")
         case .tierChanged, .http, .`open`, .write, .close, .timer, .needUnlock:
             break
+        case .upload, .download, .mediaReady, .mediaFailed:
+            // Files reach the UI in the media iteration; nothing sends or
+            // fetches one before.
+            break
         }
         onEffect?(effect)
     }

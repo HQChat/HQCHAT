@@ -164,6 +164,8 @@ pub(crate) struct Core {
     pub write_failed: bool,
     /// How slots are named, known from the first unlock on.
     pub names: Option<persist::SlotNames>,
+    /// Files on the move.
+    pub media: crate::media::Media,
 }
 
 impl Core {
@@ -194,6 +196,7 @@ impl Core {
             out: Vec::new(),
             write_failed: false,
             names: None,
+            media: Default::default(),
         }
     }
 

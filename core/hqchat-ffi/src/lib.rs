@@ -174,6 +174,35 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         Ok(effects(self.inner.send_text(peer, text, now)?))
     }
+    /// Sends a file, already converted in the sandbox: sealed, kept here,
+    /// uploaded, then its pointer sent. `retry` takes a failed upload up again.
+    pub fn send_file(
+        &self,
+        peer: String,
+        file: OutgoingFile,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.send_file(peer, file.into(), now)?))
+    }
+    /// Brings a message's file to this device: `MediaReady` or `MediaFailed`
+    /// follows.
+    pub fn fetch_media(&self, peer: String, msg_id: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.fetch_media(peer, msg_id)?))
+    }
+    /// A message's file, opened from the sealed copy on this device. Decode
+    /// it in the media sandbox, never with a platform decoder.
+    pub fn media_content(&self, peer: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
+        Ok(self.inner.media_content(peer, msg_id)?)
+    }
+    /// The answer to `Effect::Upload`: its status, 0 when it failed.
+    pub fn on_uploaded(&self, job: u64, status: u16, now: i64) -> Vec<Effect> {
+        effects(self.inner.on_uploaded(job, status, now))
+    }
+    /// The answer to `Effect::Download`: its status (0 when it failed or ran
+    /// past `max_bytes`) and the body.
+    pub fn on_downloaded(&self, job: u64, status: u16, body: Vec<u8>) -> Vec<Effect> {
+        effects(self.inner.on_downloaded(job, status, body))
+    }
     /// Resends a failed message under its id.
     pub fn retry(&self, msg_id: String, now: i64) -> Vec<Effect> {
         effects(self.inner.retry(msg_id, now))

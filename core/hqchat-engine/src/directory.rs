@@ -308,6 +308,7 @@ impl Core {
         for slot in self.message_slots(id) {
             self.store.delete(slot);
         }
+        self.forget_media(id);
     }
 
     /// Forgets a vanished identity and its history, which only the user

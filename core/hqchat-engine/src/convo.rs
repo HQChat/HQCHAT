@@ -189,7 +189,7 @@ fn init_of_session(session: &SessionState, init: &InitHeader) -> bool {
 
 /// A random UUID v4, as the other clients make message ids. Fails rather
 /// than hand out a predictable id when the OS generator does.
-fn new_msg_id() -> Result<String, CoreError> {
+pub(crate) fn new_msg_id() -> Result<String, CoreError> {
     let mut b = [0u8; 16];
     getrandom::fill(&mut b)
         .map_err(|_| CoreError::Protocol("the OS random generator failed".into()))?;
@@ -340,6 +340,9 @@ impl Core {
                     .is_some_and(|m| m.outgoing)
             })
             .ok_or(CoreError::State("no such message".into()))?;
+        if self.retry_upload(&peer, msg_id) {
+            return Ok(());
+        }
         if !self.convo.outbox.iter().any(|o| o.msg_id == msg_id) {
             self.convo.outbox.push(Outgoing {
                 peer: peer.clone(),
@@ -680,7 +683,7 @@ impl Core {
         }
     }
 
-    fn set_status(&mut self, peer: &PeerId, msg_id: &str, status: Delivery) {
+    pub(crate) fn set_status(&mut self, peer: &PeerId, msg_id: &str, status: Delivery) {
         let Some(slot) = self.message_slot_of(peer, msg_id) else {
             return;
         };
@@ -732,6 +735,7 @@ impl Core {
 
     pub fn on_link_up(&mut self, now: i64) {
         self.flush_all(now);
+        self.retry_uploads();
     }
 
     pub fn on_link_down(&mut self, _unacked: HashMap<u16, InFlight>, _now: i64) {

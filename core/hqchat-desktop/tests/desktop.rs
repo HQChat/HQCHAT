@@ -32,6 +32,7 @@ fn config() -> Config {
         profile_id: "p".into(),
         device: Device::Linux,
         hqn_pins: vec![],
+        media_url: None,
     }
 }
 

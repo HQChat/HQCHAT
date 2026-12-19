@@ -175,6 +175,10 @@ pub struct Config {
     /// Fingerprints of the gateway keys this build trusts (`hqnKeyFingerprint`
     /// in the core's docs); empty takes the served key on TLS alone.
     pub hqn_pins: Vec<String>,
+    /// Where media blobs are read, `https://privatemedia.hqchat.app`; none
+    /// turns fetching off.
+    #[uniffi(default)]
+    pub media_url: Option<String>,
 }
 
 impl From<Config> for core::Config {
@@ -185,6 +189,7 @@ impl From<Config> for core::Config {
             // The apps take hqn/1 whenever the server offers it.
             allow_hqn: true,
             hqn_pins: c.hqn_pins,
+            media_url: c.media_url,
             device: match c.device {
                 Device::Ios => core::Device::Ios,
                 Device::Macos => core::Device::Macos,
@@ -348,6 +353,161 @@ pub struct Message {
     pub at: i64,
     /// For outgoing messages.
     pub delivery: Option<Delivery>,
+    /// A file, or content this version cannot show.
+    #[uniffi(default)]
+    pub attachment: Option<Attachment>,
+}
+
+/// What a media file holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MediaKind {
+    /// A JPEG picture.
+    Image,
+    /// AV1 and AAC in fragmented MP4.
+    Video,
+    /// An AAC-LC voice note.
+    Audio,
+    /// A document's pages, as JPEG pictures.
+    Document,
+    /// Cleaned UTF-8 text.
+    Text,
+}
+
+impl From<core::MediaKind> for MediaKind {
+    fn from(k: core::MediaKind) -> Self {
+        match k {
+            core::MediaKind::Image => MediaKind::Image,
+            core::MediaKind::Video => MediaKind::Video,
+            core::MediaKind::Audio => MediaKind::Audio,
+            core::MediaKind::Document => MediaKind::Document,
+            core::MediaKind::Text => MediaKind::Text,
+        }
+    }
+}
+
+impl From<MediaKind> for core::MediaKind {
+    fn from(k: MediaKind) -> Self {
+        match k {
+            MediaKind::Image => core::MediaKind::Image,
+            MediaKind::Video => core::MediaKind::Video,
+            MediaKind::Audio => core::MediaKind::Audio,
+            MediaKind::Document => core::MediaKind::Document,
+            MediaKind::Text => core::MediaKind::Text,
+        }
+    }
+}
+
+/// What a media message shows before its file is fetched. Never the secret
+/// or the delete token.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MediaSummary {
+    /// What the file holds.
+    pub kind: MediaKind,
+    /// Width in pixels, as the sender states it (0 if none).
+    pub width: u32,
+    /// Height in pixels, as the sender states it (0 if none).
+    pub height: u32,
+    /// Length of a video or voice note in milliseconds (0 if none).
+    pub duration_ms: u32,
+    /// The sealed blob's size, for a download estimate.
+    pub blob_len: u64,
+    /// A small, blurred JPEG: decode it in the sandbox like the file.
+    pub preview: Vec<u8>,
+    /// A file name to show, if any.
+    pub name: String,
+}
+
+/// What a message carries besides text.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Attachment {
+    /// A file, shown by its summary until it is fetched.
+    Media {
+        /// What it shows meanwhile.
+        summary: MediaSummary,
+    },
+    /// Content of a kind this version cannot show.
+    Unsupported,
+}
+
+impl From<core::Attachment> for Attachment {
+    fn from(a: core::Attachment) -> Self {
+        match a {
+            core::Attachment::Media(s) => Attachment::Media {
+                summary: MediaSummary {
+                    kind: s.kind.into(),
+                    width: s.width,
+                    height: s.height,
+                    duration_ms: s.duration_ms,
+                    blob_len: s.blob_len,
+                    preview: s.preview,
+                    name: s.name,
+                },
+            },
+            core::Attachment::Unsupported => Attachment::Unsupported,
+        }
+    }
+}
+
+/// A file to send, already converted in the sandbox.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OutgoingFile {
+    /// What it holds.
+    pub kind: MediaKind,
+    /// The converted file.
+    pub content: Vec<u8>,
+    /// A small, blurred JPEG shown before the download.
+    pub preview: Vec<u8>,
+    /// Width in pixels (0 if none).
+    pub width: u32,
+    /// Height in pixels (0 if none).
+    pub height: u32,
+    /// Length in milliseconds (0 if none).
+    pub duration_ms: u32,
+    /// A file name to show, if any.
+    pub name: String,
+}
+
+impl std::fmt::Debug for OutgoingFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutgoingFile")
+            .field("kind", &self.kind)
+            .field("content_len", &self.content.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<OutgoingFile> for core::OutgoingFile {
+    fn from(f: OutgoingFile) -> Self {
+        core::OutgoingFile {
+            kind: f.kind.into(),
+            content: f.content,
+            preview: f.preview,
+            width: f.width,
+            height: f.height,
+            duration_ms: f.duration_ms,
+            name: f.name,
+        }
+    }
+}
+
+/// Why a file could not be fetched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MediaFailure {
+    /// Already fetched and deleted, or past 14 days.
+    Gone,
+    /// The media domain could not be reached, or answered an error.
+    Network,
+    /// The bytes do not match the pointer: refused before decryption.
+    Corrupt,
+}
+
+/// One HTTP header, sent as given.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Header {
+    /// Its name, in lower case.
+    pub name: String,
+    /// Its value.
+    pub value: String,
 }
 
 /// A friend as the UI shows it.
@@ -578,6 +738,44 @@ pub enum Effect {
         /// What, and why.
         reason: String,
     },
+    /// PUT `body` to `url` with exactly these headers, no cookie and no
+    /// authorization; answer with `on_uploaded`.
+    Upload {
+        /// Correlates the answer.
+        job: u64,
+        /// A presigned `https://` URL.
+        url: String,
+        /// The headers to send, and no others.
+        headers: Vec<Header>,
+        /// The sealed blob.
+        body: Vec<u8>,
+    },
+    /// GET `url` with no cookie and no authorization, reading at most
+    /// `max_bytes` (status 0 past it); answer with `on_downloaded`.
+    Download {
+        /// Correlates the answer.
+        job: u64,
+        /// An `https://` URL on the media domain.
+        url: String,
+        /// The most to read.
+        max_bytes: u64,
+    },
+    /// A file is on this device and checked: read it with `media_content`.
+    MediaReady {
+        /// The friend.
+        peer: String,
+        /// The message.
+        msg_id: String,
+    },
+    /// A file could not be fetched.
+    MediaFailed {
+        /// The friend.
+        peer: String,
+        /// The message.
+        msg_id: String,
+        /// Why.
+        reason: MediaFailure,
+    },
 }
 
 impl From<Delivery> for core::Delivery {
@@ -614,6 +812,7 @@ impl From<core::Message> for Message {
             text: m.text,
             at: m.at,
             delivery: m.delivery.map(delivery),
+            attachment: m.attachment.map(Attachment::from),
         }
     }
 }
@@ -716,6 +915,43 @@ impl From<core::Effect> for Effect {
             core::Effect::AccountDeleted => Effect::AccountDeleted,
             core::Effect::Dropped { reason } => Effect::Dropped { reason },
             core::Effect::StorageFailed { reason } => Effect::StorageFailed { reason },
+            core::Effect::Upload {
+                job,
+                url,
+                headers,
+                body,
+            } => Effect::Upload {
+                job,
+                url,
+                headers: headers
+                    .into_iter()
+                    .map(|(name, value)| Header { name, value })
+                    .collect(),
+                body,
+            },
+            core::Effect::Download {
+                job,
+                url,
+                max_bytes,
+            } => Effect::Download {
+                job,
+                url,
+                max_bytes,
+            },
+            core::Effect::MediaReady { peer, msg_id } => Effect::MediaReady { peer, msg_id },
+            core::Effect::MediaFailed {
+                peer,
+                msg_id,
+                reason,
+            } => Effect::MediaFailed {
+                peer,
+                msg_id,
+                reason: match reason {
+                    core::MediaFailure::Gone => MediaFailure::Gone,
+                    core::MediaFailure::Network => MediaFailure::Network,
+                    core::MediaFailure::Corrupt => MediaFailure::Corrupt,
+                },
+            },
         }
     }
 }

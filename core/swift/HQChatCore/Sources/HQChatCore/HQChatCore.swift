@@ -666,6 +666,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func deleteAccount()  -> [Effect]
     
     /**
+     * Brings a message's file to this device: `MediaReady` or `MediaFailed`
+     * follows.
+     */
+    func fetchMedia(peer: String, msgId: String) throws  -> [Effect]
+    
+    /**
      * The safety number for a friend.
      */
     func fingerprint(peer: String)  -> String?
@@ -713,6 +719,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func markRead(peer: String) throws  -> [Effect]
     
     /**
+     * A message's file, opened from the sealed copy on this device. Decode
+     * it in the media sandbox, never with a platform decoder.
+     */
+    func mediaContent(peer: String, msgId: String) throws  -> Data
+    
+    /**
      * This profile's client id, once unlocked.
      */
     func myId()  -> String?
@@ -728,6 +740,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func onClosed(conn: UInt64, reason: CloseReason, now: Int64)  -> [Effect]
     
     /**
+     * The answer to `Effect::Download`: its status (0 when it failed or ran
+     * past `max_bytes`) and the body.
+     */
+    func onDownloaded(job: UInt64, status: UInt16, body: Data)  -> [Effect]
+    
+    /**
      * The answer to an `Effect::Http`.
      */
     func onHttp(req: UInt64, status: UInt16, body: Data, now: Int64)  -> [Effect]
@@ -741,6 +759,11 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * A connection from `Effect::Open` is up.
      */
     func onOpened(conn: UInt64, now: Int64)  -> [Effect]
+    
+    /**
+     * The answer to `Effect::Upload`: its status, 0 when it failed.
+     */
+    func onUploaded(job: UInt64, status: UInt16, now: Int64)  -> [Effect]
     
     /**
      * Registers for push wake-ups.
@@ -777,6 +800,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * Steps the ratchet with `peer` on the next message sent.
      */
     func rotateKeys(peer: String) throws  -> [Effect]
+    
+    /**
+     * Sends a file, already converted in the sandbox: sealed, kept here,
+     * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     */
+    func sendFile(peer: String, file: OutgoingFile, now: Int64) throws  -> [Effect]
     
     /**
      * Sends `text` to a friend.
@@ -988,6 +1017,21 @@ open func deleteAccount() -> [Effect]  {
 }
     
     /**
+     * Brings a message's file to this device: `MediaReady` or `MediaFailed`
+     * follows.
+     */
+open func fetchMedia(peer: String, msgId: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_fetch_media(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(peer),
+        FfiConverterString.lower(msgId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * The safety number for a friend.
      */
 open func fingerprint(peer: String) -> String?  {
@@ -1107,6 +1151,21 @@ open func markRead(peer: String)throws  -> [Effect]  {
 }
     
     /**
+     * A message's file, opened from the sealed copy on this device. Decode
+     * it in the media sandbox, never with a platform decoder.
+     */
+open func mediaContent(peer: String, msgId: String)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_media_content(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(peer),
+        FfiConverterString.lower(msgId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * This profile's client id, once unlocked.
      */
 open func myId() -> String?  {
@@ -1144,6 +1203,22 @@ open func onClosed(conn: UInt64, reason: CloseReason, now: Int64) -> [Effect]  {
         FfiConverterUInt64.lower(conn),
         FfiConverterTypeCloseReason_lower(reason),
         FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The answer to `Effect::Download`: its status (0 when it failed or ran
+     * past `max_bytes`) and the body.
+     */
+open func onDownloaded(job: UInt64, status: UInt16, body: Data) -> [Effect]  {
+    return try!  FfiConverterSequenceTypeEffect.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_on_downloaded(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(job),
+        FfiConverterUInt16.lower(status),
+        FfiConverterData.lower(body),uniffiCallStatus
     )
 })
 }
@@ -1187,6 +1262,21 @@ open func onOpened(conn: UInt64, now: Int64) -> [Effect]  {
     uniffi_hqchat_ffi_fn_method_engine_on_opened(
             self.uniffiCloneHandle(),
         FfiConverterUInt64.lower(conn),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The answer to `Effect::Upload`: its status, 0 when it failed.
+     */
+open func onUploaded(job: UInt64, status: UInt16, now: Int64) -> [Effect]  {
+    return try!  FfiConverterSequenceTypeEffect.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_on_uploaded(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(job),
+        FfiConverterUInt16.lower(status),
         FfiConverterInt64.lower(now),uniffiCallStatus
     )
 })
@@ -1282,6 +1372,22 @@ open func rotateKeys(peer: String)throws  -> [Effect]  {
     uniffi_hqchat_ffi_fn_method_engine_rotate_keys(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(peer),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Sends a file, already converted in the sandbox: sealed, kept here,
+     * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     */
+open func sendFile(peer: String, file: OutgoingFile, now: Int64)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_send_file(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(peer),
+        FfiConverterTypeOutgoingFile_lower(file),
+        FfiConverterInt64.lower(now),uniffiCallStatus
     )
 })
 }
@@ -2194,6 +2300,11 @@ public struct Config: Equatable, Hashable {
      * in the core's docs); empty takes the served key on TLS alone.
      */
     public var hqnPins: [String]
+    /**
+     * Where media blobs are read, `https://privatemedia.hqchat.app`; none
+     * turns fetching off.
+     */
+    public var mediaUrl: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2210,11 +2321,16 @@ public struct Config: Equatable, Hashable {
         /**
          * Fingerprints of the gateway keys this build trusts (`hqnKeyFingerprint`
          * in the core's docs); empty takes the served key on TLS alone.
-         */hqnPins: [String]) {
+         */hqnPins: [String], 
+        /**
+         * Where media blobs are read, `https://privatemedia.hqchat.app`; none
+         * turns fetching off.
+         */mediaUrl: String? = nil) {
         self.serverUrl = serverUrl
         self.profileId = profileId
         self.device = device
         self.hqnPins = hqnPins
+        self.mediaUrl = mediaUrl
     }
 
     
@@ -2236,7 +2352,8 @@ public struct FfiConverterTypeConfig: FfiConverterRustBuffer {
                 serverUrl: FfiConverterString.read(from: &buf), 
                 profileId: FfiConverterString.read(from: &buf), 
                 device: FfiConverterTypeDevice.read(from: &buf), 
-                hqnPins: FfiConverterSequenceString.read(from: &buf)
+                hqnPins: FfiConverterSequenceString.read(from: &buf), 
+                mediaUrl: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -2245,6 +2362,7 @@ public struct FfiConverterTypeConfig: FfiConverterRustBuffer {
         FfiConverterString.write(value.profileId, into: &buf)
         FfiConverterTypeDevice.write(value.device, into: &buf)
         FfiConverterSequenceString.write(value.hqnPins, into: &buf)
+        FfiConverterOptionString.write(value.mediaUrl, into: &buf)
     }
 }
 
@@ -2400,6 +2518,75 @@ public func FfiConverterTypeFriendView_lift(_ buf: RustBuffer) throws -> FriendV
 #endif
 public func FfiConverterTypeFriendView_lower(_ value: FriendView) -> RustBuffer {
     return FfiConverterTypeFriendView.lower(value)
+}
+
+
+/**
+ * One HTTP header, sent as given.
+ */
+public struct Header: Equatable, Hashable {
+    /**
+     * Its name, in lower case.
+     */
+    public var name: String
+    /**
+     * Its value.
+     */
+    public var value: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Its name, in lower case.
+         */name: String, 
+        /**
+         * Its value.
+         */value: String) {
+        self.name = name
+        self.value = value
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension Header: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHeader: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Header {
+        return
+            try Header(
+                name: FfiConverterString.read(from: &buf), 
+                value: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Header, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.value, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHeader_lift(_ buf: RustBuffer) throws -> Header {
+    return try FfiConverterTypeHeader.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHeader_lower(_ value: Header) -> RustBuffer {
+    return FfiConverterTypeHeader.lower(value)
 }
 
 
@@ -3822,6 +4009,126 @@ public func FfiConverterTypeMediaSendLimits_lower(_ value: MediaSendLimits) -> R
 
 
 /**
+ * What a media message shows before its file is fetched. Never the secret
+ * or the delete token.
+ */
+public struct MediaSummary: Equatable, Hashable {
+    /**
+     * What the file holds.
+     */
+    public var kind: MediaKind
+    /**
+     * Width in pixels, as the sender states it (0 if none).
+     */
+    public var width: UInt32
+    /**
+     * Height in pixels, as the sender states it (0 if none).
+     */
+    public var height: UInt32
+    /**
+     * Length of a video or voice note in milliseconds (0 if none).
+     */
+    public var durationMs: UInt32
+    /**
+     * The sealed blob's size, for a download estimate.
+     */
+    public var blobLen: UInt64
+    /**
+     * A small, blurred JPEG: decode it in the sandbox like the file.
+     */
+    public var preview: Data
+    /**
+     * A file name to show, if any.
+     */
+    public var name: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What the file holds.
+         */kind: MediaKind, 
+        /**
+         * Width in pixels, as the sender states it (0 if none).
+         */width: UInt32, 
+        /**
+         * Height in pixels, as the sender states it (0 if none).
+         */height: UInt32, 
+        /**
+         * Length of a video or voice note in milliseconds (0 if none).
+         */durationMs: UInt32, 
+        /**
+         * The sealed blob's size, for a download estimate.
+         */blobLen: UInt64, 
+        /**
+         * A small, blurred JPEG: decode it in the sandbox like the file.
+         */preview: Data, 
+        /**
+         * A file name to show, if any.
+         */name: String) {
+        self.kind = kind
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+        self.blobLen = blobLen
+        self.preview = preview
+        self.name = name
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MediaSummary: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaSummary: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaSummary {
+        return
+            try MediaSummary(
+                kind: FfiConverterTypeMediaKind.read(from: &buf), 
+                width: FfiConverterUInt32.read(from: &buf), 
+                height: FfiConverterUInt32.read(from: &buf), 
+                durationMs: FfiConverterUInt32.read(from: &buf), 
+                blobLen: FfiConverterUInt64.read(from: &buf), 
+                preview: FfiConverterData.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MediaSummary, into buf: inout [UInt8]) {
+        FfiConverterTypeMediaKind.write(value.kind, into: &buf)
+        FfiConverterUInt32.write(value.width, into: &buf)
+        FfiConverterUInt32.write(value.height, into: &buf)
+        FfiConverterUInt32.write(value.durationMs, into: &buf)
+        FfiConverterUInt64.write(value.blobLen, into: &buf)
+        FfiConverterData.write(value.preview, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaSummary_lift(_ buf: RustBuffer) throws -> MediaSummary {
+    return try FfiConverterTypeMediaSummary.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaSummary_lower(_ value: MediaSummary) -> RustBuffer {
+    return FfiConverterTypeMediaSummary.lower(value)
+}
+
+
+/**
  * A message as the UI shows it.
  */
 public struct Message: Equatable, Hashable {
@@ -3849,6 +4156,10 @@ public struct Message: Equatable, Hashable {
      * For outgoing messages.
      */
     public var delivery: Delivery?
+    /**
+     * A file, or content this version cannot show.
+     */
+    public var attachment: Attachment?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3870,13 +4181,17 @@ public struct Message: Equatable, Hashable {
          */at: Int64, 
         /**
          * For outgoing messages.
-         */delivery: Delivery?) {
+         */delivery: Delivery?, 
+        /**
+         * A file, or content this version cannot show.
+         */attachment: Attachment? = nil) {
         self.msgId = msgId
         self.peer = peer
         self.outgoing = outgoing
         self.text = text
         self.at = at
         self.delivery = delivery
+        self.attachment = attachment
     }
 
     
@@ -3900,7 +4215,8 @@ public struct FfiConverterTypeMessage: FfiConverterRustBuffer {
                 outgoing: FfiConverterBool.read(from: &buf), 
                 text: FfiConverterString.read(from: &buf), 
                 at: FfiConverterInt64.read(from: &buf), 
-                delivery: FfiConverterOptionTypeDelivery.read(from: &buf)
+                delivery: FfiConverterOptionTypeDelivery.read(from: &buf), 
+                attachment: FfiConverterOptionTypeAttachment.read(from: &buf)
         )
     }
 
@@ -3911,6 +4227,7 @@ public struct FfiConverterTypeMessage: FfiConverterRustBuffer {
         FfiConverterString.write(value.text, into: &buf)
         FfiConverterInt64.write(value.at, into: &buf)
         FfiConverterOptionTypeDelivery.write(value.delivery, into: &buf)
+        FfiConverterOptionTypeAttachment.write(value.attachment, into: &buf)
     }
 }
 
@@ -3996,6 +4313,125 @@ public func FfiConverterTypeNetworkInfo_lift(_ buf: RustBuffer) throws -> Networ
 #endif
 public func FfiConverterTypeNetworkInfo_lower(_ value: NetworkInfo) -> RustBuffer {
     return FfiConverterTypeNetworkInfo.lower(value)
+}
+
+
+/**
+ * A file to send, already converted in the sandbox.
+ */
+public struct OutgoingFile: Equatable, Hashable {
+    /**
+     * What it holds.
+     */
+    public var kind: MediaKind
+    /**
+     * The converted file.
+     */
+    public var content: Data
+    /**
+     * A small, blurred JPEG shown before the download.
+     */
+    public var preview: Data
+    /**
+     * Width in pixels (0 if none).
+     */
+    public var width: UInt32
+    /**
+     * Height in pixels (0 if none).
+     */
+    public var height: UInt32
+    /**
+     * Length in milliseconds (0 if none).
+     */
+    public var durationMs: UInt32
+    /**
+     * A file name to show, if any.
+     */
+    public var name: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What it holds.
+         */kind: MediaKind, 
+        /**
+         * The converted file.
+         */content: Data, 
+        /**
+         * A small, blurred JPEG shown before the download.
+         */preview: Data, 
+        /**
+         * Width in pixels (0 if none).
+         */width: UInt32, 
+        /**
+         * Height in pixels (0 if none).
+         */height: UInt32, 
+        /**
+         * Length in milliseconds (0 if none).
+         */durationMs: UInt32, 
+        /**
+         * A file name to show, if any.
+         */name: String) {
+        self.kind = kind
+        self.content = content
+        self.preview = preview
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+        self.name = name
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OutgoingFile: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOutgoingFile: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OutgoingFile {
+        return
+            try OutgoingFile(
+                kind: FfiConverterTypeMediaKind.read(from: &buf), 
+                content: FfiConverterData.read(from: &buf), 
+                preview: FfiConverterData.read(from: &buf), 
+                width: FfiConverterUInt32.read(from: &buf), 
+                height: FfiConverterUInt32.read(from: &buf), 
+                durationMs: FfiConverterUInt32.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OutgoingFile, into buf: inout [UInt8]) {
+        FfiConverterTypeMediaKind.write(value.kind, into: &buf)
+        FfiConverterData.write(value.content, into: &buf)
+        FfiConverterData.write(value.preview, into: &buf)
+        FfiConverterUInt32.write(value.width, into: &buf)
+        FfiConverterUInt32.write(value.height, into: &buf)
+        FfiConverterUInt32.write(value.durationMs, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOutgoingFile_lift(_ buf: RustBuffer) throws -> OutgoingFile {
+    return try FfiConverterTypeOutgoingFile.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOutgoingFile_lower(_ value: OutgoingFile) -> RustBuffer {
+    return FfiConverterTypeOutgoingFile.lower(value)
 }
 
 
@@ -4338,6 +4774,87 @@ public func FfiConverterTypeAction_lift(_ buf: RustBuffer) throws -> Action {
 #endif
 public func FfiConverterTypeAction_lower(_ value: Action) -> RustBuffer {
     return FfiConverterTypeAction.lower(value)
+}
+
+
+
+/**
+ * What a message carries besides text.
+ */
+
+public enum Attachment: Equatable, Hashable {
+    
+    /**
+     * A file, shown by its summary until it is fetched.
+     */
+    case media(
+        /**
+         * What it shows meanwhile.
+         */summary: MediaSummary
+    )
+    /**
+     * Content of a kind this version cannot show.
+     */
+    case unsupported
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension Attachment: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAttachment: FfiConverterRustBuffer {
+    typealias SwiftType = Attachment
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Attachment {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .media(summary: try FfiConverterTypeMediaSummary.read(from: &buf)
+        )
+        
+        case 2: return .unsupported
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: Attachment, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .media(summary):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeMediaSummary.write(summary, into: &buf)
+            
+        
+        case .unsupported:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAttachment_lift(_ buf: RustBuffer) throws -> Attachment {
+    return try FfiConverterTypeAttachment.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAttachment_lower(_ value: Attachment) -> RustBuffer {
+    return FfiConverterTypeAttachment.lower(value)
 }
 
 
@@ -5120,6 +5637,64 @@ public enum Effect: Equatable, Hashable {
          * What, and why.
          */reason: String
     )
+    /**
+     * PUT `body` to `url` with exactly these headers, no cookie and no
+     * authorization; answer with `on_uploaded`.
+     */
+    case upload(
+        /**
+         * Correlates the answer.
+         */job: UInt64, 
+        /**
+         * A presigned `https://` URL.
+         */url: String, 
+        /**
+         * The headers to send, and no others.
+         */headers: [Header], 
+        /**
+         * The sealed blob.
+         */body: Data
+    )
+    /**
+     * GET `url` with no cookie and no authorization, reading at most
+     * `max_bytes` (status 0 past it); answer with `on_downloaded`.
+     */
+    case download(
+        /**
+         * Correlates the answer.
+         */job: UInt64, 
+        /**
+         * An `https://` URL on the media domain.
+         */url: String, 
+        /**
+         * The most to read.
+         */maxBytes: UInt64
+    )
+    /**
+     * A file is on this device and checked: read it with `media_content`.
+     */
+    case mediaReady(
+        /**
+         * The friend.
+         */peer: String, 
+        /**
+         * The message.
+         */msgId: String
+    )
+    /**
+     * A file could not be fetched.
+     */
+    case mediaFailed(
+        /**
+         * The friend.
+         */peer: String, 
+        /**
+         * The message.
+         */msgId: String, 
+        /**
+         * Why.
+         */reason: MediaFailure
+    )
 
 
 
@@ -5199,6 +5774,18 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         )
         
         case 21: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 22: return .upload(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeHeader.read(from: &buf), body: try FfiConverterData.read(from: &buf)
+        )
+        
+        case 23: return .download(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
+        )
+        
+        case 24: return .mediaReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 25: return .mediaFailed(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), reason: try FfiConverterTypeMediaFailure.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -5319,6 +5906,34 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         case let .storageFailed(reason):
             writeInt(&buf, Int32(21))
             FfiConverterString.write(reason, into: &buf)
+            
+        
+        case let .upload(job,url,headers,body):
+            writeInt(&buf, Int32(22))
+            FfiConverterUInt64.write(job, into: &buf)
+            FfiConverterString.write(url, into: &buf)
+            FfiConverterSequenceTypeHeader.write(headers, into: &buf)
+            FfiConverterData.write(body, into: &buf)
+            
+        
+        case let .download(job,url,maxBytes):
+            writeInt(&buf, Int32(23))
+            FfiConverterUInt64.write(job, into: &buf)
+            FfiConverterString.write(url, into: &buf)
+            FfiConverterUInt64.write(maxBytes, into: &buf)
+            
+        
+        case let .mediaReady(peer,msgId):
+            writeInt(&buf, Int32(24))
+            FfiConverterString.write(peer, into: &buf)
+            FfiConverterString.write(msgId, into: &buf)
+            
+        
+        case let .mediaFailed(peer,msgId,reason):
+            writeInt(&buf, Int32(25))
+            FfiConverterString.write(peer, into: &buf)
+            FfiConverterString.write(msgId, into: &buf)
+            FfiConverterTypeMediaFailure.write(reason, into: &buf)
             
         }
     }
@@ -5558,6 +6173,91 @@ public func FfiConverterTypeMediaError_lower(_ value: MediaError) -> RustBuffer 
 
 
 /**
+ * Why a file could not be fetched.
+ */
+
+public enum MediaFailure: Equatable, Hashable {
+    
+    /**
+     * Already fetched and deleted, or past 14 days.
+     */
+    case gone
+    /**
+     * The media domain could not be reached, or answered an error.
+     */
+    case network
+    /**
+     * The bytes do not match the pointer: refused before decryption.
+     */
+    case corrupt
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MediaFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaFailure: FfiConverterRustBuffer {
+    typealias SwiftType = MediaFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .gone
+        
+        case 2: return .network
+        
+        case 3: return .corrupt
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MediaFailure, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .gone:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .network:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .corrupt:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaFailure_lift(_ buf: RustBuffer) throws -> MediaFailure {
+    return try FfiConverterTypeMediaFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaFailure_lower(_ value: MediaFailure) -> RustBuffer {
+    return FfiConverterTypeMediaFailure.lower(value)
+}
+
+
+
+/**
  * A job for the worker.
  */
 
@@ -5649,6 +6349,111 @@ public func FfiConverterTypeMediaJob_lift(_ buf: RustBuffer) throws -> MediaJob 
 #endif
 public func FfiConverterTypeMediaJob_lower(_ value: MediaJob) -> RustBuffer {
     return FfiConverterTypeMediaJob.lower(value)
+}
+
+
+
+/**
+ * What a media file holds.
+ */
+
+public enum MediaKind: Equatable, Hashable {
+    
+    /**
+     * A JPEG picture.
+     */
+    case image
+    /**
+     * AV1 and AAC in fragmented MP4.
+     */
+    case video
+    /**
+     * An AAC-LC voice note.
+     */
+    case audio
+    /**
+     * A document's pages, as JPEG pictures.
+     */
+    case document
+    /**
+     * Cleaned UTF-8 text.
+     */
+    case text
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MediaKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaKind: FfiConverterRustBuffer {
+    typealias SwiftType = MediaKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .image
+        
+        case 2: return .video
+        
+        case 3: return .audio
+        
+        case 4: return .document
+        
+        case 5: return .text
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MediaKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .image:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .video:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .audio:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .document:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .text:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaKind_lift(_ buf: RustBuffer) throws -> MediaKind {
+    return try FfiConverterTypeMediaKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaKind_lower(_ value: MediaKind) -> RustBuffer {
+    return FfiConverterTypeMediaKind.lower(value)
 }
 
 
@@ -6504,6 +7309,30 @@ fileprivate struct FfiConverterOptionTypeImportSessionData: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeAttachment: FfiConverterRustBuffer {
+    typealias SwiftType = Attachment?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeAttachment.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeAttachment.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeDelivery: FfiConverterRustBuffer {
     typealias SwiftType = Delivery?
 
@@ -6595,6 +7424,31 @@ fileprivate struct FfiConverterSequenceTypeFriendView: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeFriendView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeHeader: FfiConverterRustBuffer {
+    typealias SwiftType = [Header]
+
+    public static func write(_ value: [Header], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeHeader.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Header] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Header]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeHeader.read(from: &buf))
         }
         return seq
     }
@@ -7023,6 +7877,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_delete_account() != 46733) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_fetch_media() != 59939) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_fingerprint() != 14575) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7050,6 +7907,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_mark_read() != 4996) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_media_content() != 3585) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_my_id() != 20658) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7059,6 +7919,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_on_closed() != 22469) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_on_downloaded() != 37285) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_on_http() != 28092) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7066,6 +7929,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_on_opened() != 24649) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_on_uploaded() != 6661) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_register_push() != 60922) {
@@ -7087,6 +7953,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_rotate_keys() != 57255) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_send_file() != 50832) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_send_text() != 52652) {
