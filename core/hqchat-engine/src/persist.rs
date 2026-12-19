@@ -66,6 +66,10 @@ pub(crate) const SCHEDULE: &str = "schedule";
 
 pub(crate) const SESSION_PREFIX: &str = "session/";
 pub(crate) const MESSAGE_PREFIX: &str = "msg/";
+/// Sealed blobs kept on the device, by friend and message.
+pub(crate) const MEDIA_PREFIX: &str = "media/";
+/// The files still to upload, sealed with `data_key`.
+pub(crate) const UPLOADS: &str = "uploads";
 
 /// Names slots by keyed tags of a friend's id and of message ids. Derived
 /// from `data_key`, and kept after a lock: a friend can be forgotten, and
@@ -115,6 +119,18 @@ impl SlotNames {
 
     pub(crate) fn message_tag(&self, msg_id: &str) -> String {
         self.tag("hqchat/v1/slot/message", msg_id)
+    }
+
+    pub(crate) fn media_prefix(&self, peer: &PeerId) -> String {
+        format!(
+            "{MEDIA_PREFIX}{}/",
+            self.tag("hqchat/v1/slot/peer", peer.as_str())
+        )
+    }
+
+    /// The blob a message carries, kept sealed under its file secret.
+    pub(crate) fn media(&self, peer: &PeerId, msg_id: &str) -> String {
+        format!("{}{}", self.media_prefix(peer), self.message_tag(msg_id))
     }
 }
 
@@ -463,6 +479,9 @@ pub(crate) enum StoredAttachment {
     Media(Vec<u8>),
     /// A typed body this version cannot read, kept for a later one.
     Unsupported { kind: u8, bytes: Vec<u8> },
+    /// A file of this user's that is not uploaded yet: a pointer's bytes
+    /// whose blob id and delete token are still zero.
+    Unsent(Vec<u8>),
 }
 
 /// A format-2 message: text only. Postcard reads fields by position, so the
@@ -523,25 +542,40 @@ impl StoredMessage {
                     "a message this version cannot read".into(),
                 ));
             }
+            Some(StoredAttachment::Unsent(_)) => {
+                return Err(CoreError::State("a file not uploaded yet".into()));
+            }
         };
         body.encode().map(Zeroizing::new).map_err(protocol)
+    }
+
+    /// The pointer this message carries, uploaded or not.
+    pub fn pointer(&self) -> Option<MediaPointer> {
+        match self.attachment.as_ref()? {
+            StoredAttachment::Media(b) | StoredAttachment::Unsent(b) => {
+                MediaPointer::decode(b).ok()
+            }
+            StoredAttachment::Unsupported { .. } => None,
+        }
     }
 
     /// What the UI shows besides the text.
     pub fn attachment_view(&self) -> Option<Attachment> {
         match self.attachment.as_ref()? {
-            StoredAttachment::Media(bytes) => Some(match MediaPointer::decode(bytes) {
-                Ok(p) => Attachment::Media(MediaSummary {
-                    kind: p.kind,
-                    width: p.width,
-                    height: p.height,
-                    duration_ms: p.duration_ms,
-                    blob_len: p.blob.blob_len,
-                    preview: p.preview.clone(),
-                    name: p.name.clone(),
-                }),
-                Err(_) => Attachment::Unsupported,
-            }),
+            StoredAttachment::Media(bytes) | StoredAttachment::Unsent(bytes) => {
+                Some(match MediaPointer::decode(bytes) {
+                    Ok(p) => Attachment::Media(MediaSummary {
+                        kind: p.kind,
+                        width: p.width,
+                        height: p.height,
+                        duration_ms: p.duration_ms,
+                        blob_len: p.blob.blob_len,
+                        preview: p.preview.clone(),
+                        name: p.name.clone(),
+                    }),
+                    Err(_) => Attachment::Unsupported,
+                })
+            }
             StoredAttachment::Unsupported { .. } => Some(Attachment::Unsupported),
         }
     }

@@ -49,6 +49,16 @@ pub(crate) enum Pending {
     PeerKey(hqchat_protocol::PeerId),
     Claim(hqchat_protocol::PeerId),
     DeleteAccount,
+    /// An upload slot for the file of `msg_id`.
+    MediaSlot {
+        peer: hqchat_protocol::PeerId,
+        msg_id: String,
+    },
+    /// Deleting a fetched file's blob from the server.
+    MediaDelete {
+        peer: hqchat_protocol::PeerId,
+        msg_id: String,
+    },
 }
 
 /// An answer: the status and the body parsed as JSON (`Null` when not JSON).
@@ -148,6 +158,8 @@ impl Core {
             Pending::Transport => self.on_transport(answer, now),
             Pending::PeerKey(peer) => self.on_peer_key(peer, answer),
             Pending::Claim(peer) => self.on_claim(peer, answer, now),
+            Pending::MediaSlot { peer, msg_id } => self.on_media_slot(peer, msg_id, answer),
+            Pending::MediaDelete { peer, msg_id } => self.on_media_deleted(peer, msg_id, answer),
         }
     }
 

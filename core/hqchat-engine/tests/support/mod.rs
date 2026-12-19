@@ -42,6 +42,7 @@ pub fn config(profile: &str) -> Config {
         device: Device::Headless,
         allow_hqn: true,
         hqn_pins: vec![],
+        media_url: Some("https://media.test".into()),
     }
 }
 
@@ -114,6 +115,25 @@ pub struct FakeServer {
     /// Answer `/friends/blocked` with an error.
     pub fail_blocked: bool,
     pub broker: broker::Broker,
+    /// Media blobs by id, as R2 and the media domain hold them.
+    pub media: HashMap<String, Blob>,
+    /// Answer every PUT with this status instead.
+    pub fail_put: Option<u16>,
+}
+
+/// One upload slot and what was PUT to it.
+pub struct Blob {
+    pub sha256: String,
+    pub size: u64,
+    pub delete_token: String,
+    pub bytes: Option<Vec<u8>>,
+    pub deleted: bool,
+}
+
+/// The blob id a presigned or public URL names.
+fn blob_id_of(url: &str, base: &str) -> Option<String> {
+    let rest = url.strip_prefix(base)?;
+    Some(rest.split('?').next()?.to_owned())
 }
 
 type Reply = (u16, Value);
@@ -522,6 +542,58 @@ impl FakeServer {
                 };
                 (200, json!({ "medium": medium, "oneTime": one_time }))
             }
+            (Method::Post, "/media/upload") => {
+                if self.session(authorization).is_none() {
+                    return err(401, "UNAUTHORIZED");
+                }
+                let (Some(size), Some(sha256)) = (body["size"].as_u64(), body["sha256"].as_str())
+                else {
+                    return err(400, "INVALID_FIELD");
+                };
+                let blob_id = self.topic_id();
+                let delete_token = self.topic_id();
+                self.media.insert(
+                    blob_id.clone(),
+                    Blob {
+                        sha256: sha256.into(),
+                        size,
+                        delete_token: delete_token.clone(),
+                        bytes: None,
+                        deleted: false,
+                    },
+                );
+                (
+                    200,
+                    json!({
+                        "blobId": blob_id,
+                        "deleteToken": delete_token,
+                        "upload": {
+                            "method": "PUT",
+                            "url": format!("https://r2.test/media/{blob_id}?X-Amz-Signature=1"),
+                            "headers": {
+                                "content-length": size.to_string(),
+                                "content-type": "application/octet-stream",
+                                "if-none-match": "*",
+                                "x-amz-content-sha256": sha256,
+                            },
+                        },
+                        "download": format!("https://media.test/{blob_id}"),
+                    }),
+                )
+            }
+            (Method::Post, "/media/delete") => {
+                // No session, as the server takes it: the token is enough.
+                let id = body["blobId"].as_str().unwrap_or_default();
+                let token = body["deleteToken"].as_str().unwrap_or_default();
+                match self.media.get_mut(id) {
+                    Some(b) if b.delete_token == token => {
+                        b.deleted = true;
+                        b.bytes = None;
+                        (200, json!({ "ok": true }))
+                    }
+                    _ => err(404, "NOT_FOUND"),
+                }
+            }
             (Method::Get, p) if p.starts_with("/peer/") && p.ends_with("/key") => {
                 let id = &p["/peer/".len()..p.len() - "/key".len()];
                 match self.users.get(id) {
@@ -534,6 +606,58 @@ impl FakeServer {
             }
             _ => err(404, "NOT_FOUND"),
         }
+    }
+}
+
+impl FakeServer {
+    /// A PUT to a presigned URL, checked as R2 checks it.
+    pub fn media_put(&mut self, url: &str, headers: &[(String, String)], body: &[u8]) -> u16 {
+        if let Some(status) = self.fail_put {
+            return status;
+        }
+        let Some(blob) =
+            blob_id_of(url, "https://r2.test/media/").and_then(|id| self.media.get_mut(&id))
+        else {
+            return 403;
+        };
+        let header = |n: &str| headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
+        let hash = hex::encode(sha2::Sha256::digest(body));
+        if header("content-length") != Some(body.len().to_string())
+            || body.len() as u64 != blob.size
+            || header("x-amz-content-sha256").as_deref() != Some(hash.as_str())
+            || hash != blob.sha256
+        {
+            return 400;
+        }
+        if blob.bytes.is_some() || blob.deleted {
+            return 412;
+        }
+        blob.bytes = Some(body.to_vec());
+        200
+    }
+
+    /// A GET on the media domain.
+    pub fn media_get(&self, url: &str) -> (u16, Vec<u8>) {
+        match blob_id_of(url, "https://media.test/")
+            .and_then(|id| self.media.get(&id))
+            .and_then(|b| b.bytes.clone())
+        {
+            Some(bytes) => (200, bytes),
+            None => (404, Vec::new()),
+        }
+    }
+}
+
+/// A converted photo, as the sandbox hands it over.
+pub fn photo() -> hqchat_engine::OutgoingFile {
+    hqchat_engine::OutgoingFile {
+        kind: hqchat_protocol::media::MediaKind::Image,
+        content: (0..150_000u32).map(|i| (i % 251) as u8).collect(),
+        preview: vec![0xd8; 200],
+        width: 2048,
+        height: 1536,
+        duration_ms: 0,
+        name: String::new(),
     }
 }
 
@@ -683,6 +807,39 @@ impl Client {
                     }
                     Effect::Close { conn } => {
                         self.server.borrow_mut().mqtt_closed(&self.profile, conn);
+                    }
+                    Effect::Upload {
+                        job,
+                        url,
+                        headers,
+                        body,
+                    } => {
+                        let status = self.server.borrow_mut().media_put(&url, &headers, &body);
+                        self.seen.push(Effect::Upload {
+                            job,
+                            url,
+                            headers,
+                            body: Vec::new(),
+                        });
+                        queue.extend(self.engine.on_uploaded(job, status, now));
+                    }
+                    Effect::Download {
+                        job,
+                        url,
+                        max_bytes,
+                    } => {
+                        let (status, body) = self.server.borrow().media_get(&url);
+                        let (status, body) = if body.len() as u64 > max_bytes {
+                            (0, Vec::new())
+                        } else {
+                            (status, body)
+                        };
+                        self.seen.push(Effect::Download {
+                            job,
+                            url,
+                            max_bytes,
+                        });
+                        queue.extend(self.engine.on_downloaded(job, status, body));
                     }
                     other => self.seen.push(other),
                 }

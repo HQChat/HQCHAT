@@ -793,6 +793,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_delete_account(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_fetch_media(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_fingerprint(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_forget(
@@ -811,17 +813,23 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_mark_read(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_media_content(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_my_id(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_on_bytes(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_on_closed(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_on_downloaded(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_on_http(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_on_network_changed(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_on_opened(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_on_uploaded(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_register_push(
     ): Int
@@ -836,6 +844,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hqchat_ffi_checksum_method_engine_retry(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_rotate_keys(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_send_file(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_send_text(
     ): Int
@@ -917,6 +927,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_delete_account(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_fetch_media(`ptr`: Long,`peer`: RustBuffer.ByValue,`msgId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_fingerprint(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_forget(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -935,17 +947,23 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_mark_read(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_media_content(`ptr`: Long,`peer`: RustBuffer.ByValue,`msgId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_my_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_on_bytes(`ptr`: Long,`conn`: Long,`bytes`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_on_closed(`ptr`: Long,`conn`: Long,`reason`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_on_downloaded(`ptr`: Long,`job`: Long,`status`: Short,`body`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_on_http(`ptr`: Long,`req`: Long,`status`: Short,`body`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_on_network_changed(`ptr`: Long,`network`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_on_opened(`ptr`: Long,`conn`: Long,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_on_uploaded(`ptr`: Long,`job`: Long,`status`: Short,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_register_push(`ptr`: Long,`token`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -960,6 +978,8 @@ internal object UniffiLib {
     external fun uniffi_hqchat_ffi_fn_method_engine_retry(`ptr`: Long,`msgId`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_rotate_keys(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_send_file(`ptr`: Long,`peer`: RustBuffer.ByValue,`file`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_send_text(`ptr`: Long,`peer`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1194,6 +1214,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_delete_account() and 0xFFFF) != 46733) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_fetch_media() and 0xFFFF) != 59939) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_fingerprint() and 0xFFFF) != 14575) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1221,6 +1244,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_mark_read() and 0xFFFF) != 4996) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_media_content() and 0xFFFF) != 3585) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_my_id() and 0xFFFF) != 20658) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1230,6 +1256,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_on_closed() and 0xFFFF) != 22469) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_on_downloaded() and 0xFFFF) != 37285) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_on_http() and 0xFFFF) != 28092) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1237,6 +1266,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_on_opened() and 0xFFFF) != 24649) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_on_uploaded() and 0xFFFF) != 6661) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_register_push() and 0xFFFF) != 60922) {
@@ -1258,6 +1290,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_rotate_keys() and 0xFFFF) != 57255) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_send_file() and 0xFFFF) != 50832) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_send_text() and 0xFFFF) != 52652) {
@@ -1839,6 +1874,12 @@ public interface EngineInterface {
     fun `deleteAccount`(): List<Effect>
     
     /**
+     * Brings a message's file to this device: `MediaReady` or `MediaFailed`
+     * follows.
+     */
+    fun `fetchMedia`(`peer`: kotlin.String, `msgId`: kotlin.String): List<Effect>
+    
+    /**
      * The safety number for a friend.
      */
     fun `fingerprint`(`peer`: kotlin.String): kotlin.String?
@@ -1886,6 +1927,12 @@ public interface EngineInterface {
     fun `markRead`(`peer`: kotlin.String): List<Effect>
     
     /**
+     * A message's file, opened from the sealed copy on this device. Decode
+     * it in the media sandbox, never with a platform decoder.
+     */
+    fun `mediaContent`(`peer`: kotlin.String, `msgId`: kotlin.String): kotlin.ByteArray
+    
+    /**
      * This profile's client id, once unlocked.
      */
     fun `myId`(): kotlin.String?
@@ -1901,6 +1948,12 @@ public interface EngineInterface {
     fun `onClosed`(`conn`: kotlin.ULong, `reason`: CloseReason, `now`: kotlin.Long): List<Effect>
     
     /**
+     * The answer to `Effect::Download`: its status (0 when it failed or ran
+     * past `max_bytes`) and the body.
+     */
+    fun `onDownloaded`(`job`: kotlin.ULong, `status`: kotlin.UShort, `body`: kotlin.ByteArray): List<Effect>
+    
+    /**
      * The answer to an `Effect::Http`.
      */
     fun `onHttp`(`req`: kotlin.ULong, `status`: kotlin.UShort, `body`: kotlin.ByteArray, `now`: kotlin.Long): List<Effect>
@@ -1914,6 +1967,11 @@ public interface EngineInterface {
      * A connection from `Effect::Open` is up.
      */
     fun `onOpened`(`conn`: kotlin.ULong, `now`: kotlin.Long): List<Effect>
+    
+    /**
+     * The answer to `Effect::Upload`: its status, 0 when it failed.
+     */
+    fun `onUploaded`(`job`: kotlin.ULong, `status`: kotlin.UShort, `now`: kotlin.Long): List<Effect>
     
     /**
      * Registers for push wake-ups.
@@ -1950,6 +2008,12 @@ public interface EngineInterface {
      * Steps the ratchet with `peer` on the next message sent.
      */
     fun `rotateKeys`(`peer`: kotlin.String): List<Effect>
+    
+    /**
+     * Sends a file, already converted in the sandbox: sealed, kept here,
+     * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     */
+    fun `sendFile`(`peer`: kotlin.String, `file`: OutgoingFile, `now`: kotlin.Long): List<Effect>
     
     /**
      * Sends `text` to a friend.
@@ -2243,6 +2307,26 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Brings a message's file to this device: `MediaReady` or `MediaFailed`
+     * follows.
+     */
+    @Throws(CoreException::class)override fun `fetchMedia`(`peer`: kotlin.String, `msgId`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_fetch_media(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterString.lower(`msgId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The safety number for a friend.
      */override fun `fingerprint`(`peer`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
@@ -2402,6 +2486,26 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * A message's file, opened from the sealed copy on this device. Decode
+     * it in the media sandbox, never with a platform decoder.
+     */
+    @Throws(CoreException::class)override fun `mediaContent`(`peer`: kotlin.String, `msgId`: kotlin.String): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_media_content(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterString.lower(`msgId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * This profile's client id, once unlocked.
      */override fun `myId`(): kotlin.String? {
             return FfiConverterOptionalString.lift(
@@ -2448,6 +2552,26 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         FfiConverterULong.lower(`conn`),
         FfiConverterTypeCloseReason.lower(`reason`),
         FfiConverterLong.lower(`now`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The answer to `Effect::Download`: its status (0 when it failed or ran
+     * past `max_bytes`) and the body.
+     */override fun `onDownloaded`(`job`: kotlin.ULong, `status`: kotlin.UShort, `body`: kotlin.ByteArray): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_on_downloaded(
+        it,
+        
+        FfiConverterULong.lower(`job`),
+        FfiConverterUShort.lower(`status`),
+        FfiConverterByteArray.lower(`body`),_status)
 }
     }
     )
@@ -2503,6 +2627,25 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         it,
         
         FfiConverterULong.lower(`conn`),
+        FfiConverterLong.lower(`now`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The answer to `Effect::Upload`: its status, 0 when it failed.
+     */override fun `onUploaded`(`job`: kotlin.ULong, `status`: kotlin.UShort, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_on_uploaded(
+        it,
+        
+        FfiConverterULong.lower(`job`),
+        FfiConverterUShort.lower(`status`),
         FfiConverterLong.lower(`now`),_status)
 }
     }
@@ -2629,6 +2772,27 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         it,
         
         FfiConverterString.lower(`peer`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Sends a file, already converted in the sandbox: sealed, kept here,
+     * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     */
+    @Throws(CoreException::class)override fun `sendFile`(`peer`: kotlin.String, `file`: OutgoingFile, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_send_file(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterTypeOutgoingFile.lower(`file`),
+        FfiConverterLong.lower(`now`),_status)
 }
     }
     )
@@ -3782,6 +3946,12 @@ data class Config (
      * in the core's docs); empty takes the served key on TLS alone.
      */
     var `hqnPins`: List<kotlin.String>
+    , 
+    /**
+     * Where media blobs are read, `https://privatemedia.hqchat.app`; none
+     * turns fetching off.
+     */
+    var `mediaUrl`: kotlin.String? = null 
     
 ){
     
@@ -3802,6 +3972,7 @@ public object FfiConverterTypeConfig: FfiConverterRustBuffer<Config> {
             FfiConverterString.read(buf),
             FfiConverterTypeDevice.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -3809,7 +3980,8 @@ public object FfiConverterTypeConfig: FfiConverterRustBuffer<Config> {
             FfiConverterString.allocationSize(value.`serverUrl`) +
             FfiConverterString.allocationSize(value.`profileId`) +
             FfiConverterTypeDevice.allocationSize(value.`device`) +
-            FfiConverterSequenceString.allocationSize(value.`hqnPins`)
+            FfiConverterSequenceString.allocationSize(value.`hqnPins`) +
+            FfiConverterOptionalString.allocationSize(value.`mediaUrl`)
     )
 
     override fun write(value: Config, buf: ByteBuffer) {
@@ -3817,6 +3989,7 @@ public object FfiConverterTypeConfig: FfiConverterRustBuffer<Config> {
             FfiConverterString.write(value.`profileId`, buf)
             FfiConverterTypeDevice.write(value.`device`, buf)
             FfiConverterSequenceString.write(value.`hqnPins`, buf)
+            FfiConverterOptionalString.write(value.`mediaUrl`, buf)
     }
 }
 
@@ -3920,6 +4093,53 @@ public object FfiConverterTypeFriendView: FfiConverterRustBuffer<FriendView> {
             FfiConverterOptionalLong.write(value.`vanishedAt`, buf)
             FfiConverterBoolean.write(value.`hasKey`, buf)
             FfiConverterBoolean.write(value.`verified`, buf)
+    }
+}
+
+
+
+/**
+ * One HTTP header, sent as given.
+ */
+data class Header (
+    /**
+     * Its name, in lower case.
+     */
+    var `name`: kotlin.String
+    , 
+    /**
+     * Its value.
+     */
+    var `value`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeHeader: FfiConverterRustBuffer<Header> {
+    override fun read(buf: ByteBuffer): Header {
+        return Header(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Header) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`value`)
+    )
+
+    override fun write(value: Header, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`value`, buf)
     }
 }
 
@@ -4937,6 +5157,94 @@ public object FfiConverterTypeMediaSendLimits: FfiConverterRustBuffer<MediaSendL
 
 
 /**
+ * What a media message shows before its file is fetched. Never the secret
+ * or the delete token.
+ */
+data class MediaSummary (
+    /**
+     * What the file holds.
+     */
+    var `kind`: MediaKind
+    , 
+    /**
+     * Width in pixels, as the sender states it (0 if none).
+     */
+    var `width`: kotlin.UInt
+    , 
+    /**
+     * Height in pixels, as the sender states it (0 if none).
+     */
+    var `height`: kotlin.UInt
+    , 
+    /**
+     * Length of a video or voice note in milliseconds (0 if none).
+     */
+    var `durationMs`: kotlin.UInt
+    , 
+    /**
+     * The sealed blob's size, for a download estimate.
+     */
+    var `blobLen`: kotlin.ULong
+    , 
+    /**
+     * A small, blurred JPEG: decode it in the sandbox like the file.
+     */
+    var `preview`: kotlin.ByteArray
+    , 
+    /**
+     * A file name to show, if any.
+     */
+    var `name`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaSummary: FfiConverterRustBuffer<MediaSummary> {
+    override fun read(buf: ByteBuffer): MediaSummary {
+        return MediaSummary(
+            FfiConverterTypeMediaKind.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaSummary) = (
+            FfiConverterTypeMediaKind.allocationSize(value.`kind`) +
+            FfiConverterUInt.allocationSize(value.`width`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterUInt.allocationSize(value.`durationMs`) +
+            FfiConverterULong.allocationSize(value.`blobLen`) +
+            FfiConverterByteArray.allocationSize(value.`preview`) +
+            FfiConverterString.allocationSize(value.`name`)
+    )
+
+    override fun write(value: MediaSummary, buf: ByteBuffer) {
+            FfiConverterTypeMediaKind.write(value.`kind`, buf)
+            FfiConverterUInt.write(value.`width`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterUInt.write(value.`durationMs`, buf)
+            FfiConverterULong.write(value.`blobLen`, buf)
+            FfiConverterByteArray.write(value.`preview`, buf)
+            FfiConverterString.write(value.`name`, buf)
+    }
+}
+
+
+
+/**
  * A message as the UI shows it.
  */
 data class Message (
@@ -4969,6 +5277,11 @@ data class Message (
      * For outgoing messages.
      */
     var `delivery`: Delivery?
+    , 
+    /**
+     * A file, or content this version cannot show.
+     */
+    var `attachment`: Attachment? = null 
     
 ){
     
@@ -4991,6 +5304,7 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterOptionalTypeDelivery.read(buf),
+            FfiConverterOptionalTypeAttachment.read(buf),
         )
     }
 
@@ -5000,7 +5314,8 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterBoolean.allocationSize(value.`outgoing`) +
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterLong.allocationSize(value.`at`) +
-            FfiConverterOptionalTypeDelivery.allocationSize(value.`delivery`)
+            FfiConverterOptionalTypeDelivery.allocationSize(value.`delivery`) +
+            FfiConverterOptionalTypeAttachment.allocationSize(value.`attachment`)
     )
 
     override fun write(value: Message, buf: ByteBuffer) {
@@ -5010,6 +5325,7 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterString.write(value.`text`, buf)
             FfiConverterLong.write(value.`at`, buf)
             FfiConverterOptionalTypeDelivery.write(value.`delivery`, buf)
+            FfiConverterOptionalTypeAttachment.write(value.`attachment`, buf)
     }
 }
 
@@ -5057,6 +5373,93 @@ public object FfiConverterTypeNetworkInfo: FfiConverterRustBuffer<NetworkInfo> {
     override fun write(value: NetworkInfo, buf: ByteBuffer) {
             FfiConverterString.write(value.`key`, buf)
             FfiConverterBoolean.write(value.`expensive`, buf)
+    }
+}
+
+
+
+/**
+ * A file to send, already converted in the sandbox.
+ */
+data class OutgoingFile (
+    /**
+     * What it holds.
+     */
+    var `kind`: MediaKind
+    , 
+    /**
+     * The converted file.
+     */
+    var `content`: kotlin.ByteArray
+    , 
+    /**
+     * A small, blurred JPEG shown before the download.
+     */
+    var `preview`: kotlin.ByteArray
+    , 
+    /**
+     * Width in pixels (0 if none).
+     */
+    var `width`: kotlin.UInt
+    , 
+    /**
+     * Height in pixels (0 if none).
+     */
+    var `height`: kotlin.UInt
+    , 
+    /**
+     * Length in milliseconds (0 if none).
+     */
+    var `durationMs`: kotlin.UInt
+    , 
+    /**
+     * A file name to show, if any.
+     */
+    var `name`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOutgoingFile: FfiConverterRustBuffer<OutgoingFile> {
+    override fun read(buf: ByteBuffer): OutgoingFile {
+        return OutgoingFile(
+            FfiConverterTypeMediaKind.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: OutgoingFile) = (
+            FfiConverterTypeMediaKind.allocationSize(value.`kind`) +
+            FfiConverterByteArray.allocationSize(value.`content`) +
+            FfiConverterByteArray.allocationSize(value.`preview`) +
+            FfiConverterUInt.allocationSize(value.`width`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterUInt.allocationSize(value.`durationMs`) +
+            FfiConverterString.allocationSize(value.`name`)
+    )
+
+    override fun write(value: OutgoingFile, buf: ByteBuffer) {
+            FfiConverterTypeMediaKind.write(value.`kind`, buf)
+            FfiConverterByteArray.write(value.`content`, buf)
+            FfiConverterByteArray.write(value.`preview`, buf)
+            FfiConverterUInt.write(value.`width`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterUInt.write(value.`durationMs`, buf)
+            FfiConverterString.write(value.`name`, buf)
     }
 }
 
@@ -5256,6 +5659,91 @@ public object FfiConverterTypeAction: FfiConverterRustBuffer<Action> {
 
     override fun write(value: Action, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a message carries besides text.
+ */
+sealed class Attachment {
+    
+    /**
+     * A file, shown by its summary until it is fetched.
+     */
+    data class Media(
+        /**
+         * What it shows meanwhile.
+         */
+        val `summary`: hqchat.core.MediaSummary) : Attachment()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Content of a kind this version cannot show.
+     */
+    object Unsupported : Attachment()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAttachment : FfiConverterRustBuffer<Attachment>{
+    override fun read(buf: ByteBuffer): Attachment {
+        return when(buf.getInt()) {
+            1 -> Attachment.Media(
+                FfiConverterTypeMediaSummary.read(buf),
+                )
+            2 -> Attachment.Unsupported
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: Attachment): ULong = when(value) {
+        is Attachment.Media -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeMediaSummary.allocationSize(value.`summary`)
+            )
+        }
+        is Attachment.Unsupported -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: Attachment, buf: ByteBuffer) {
+        when(value) {
+            is Attachment.Media -> {
+                buf.putInt(1)
+                FfiConverterTypeMediaSummary.write(value.`summary`, buf)
+                Unit
+            }
+            is Attachment.Unsupported -> {
+                buf.putInt(2)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 }
 
@@ -6108,6 +6596,100 @@ sealed class Effect {
         companion object
     }
     
+    /**
+     * PUT `body` to `url` with exactly these headers, no cookie and no
+     * authorization; answer with `on_uploaded`.
+     */
+    data class Upload(
+        /**
+         * Correlates the answer.
+         */
+        val `job`: kotlin.ULong, 
+        /**
+         * A presigned `https://` URL.
+         */
+        val `url`: kotlin.String, 
+        /**
+         * The headers to send, and no others.
+         */
+        val `headers`: List<hqchat.core.Header>, 
+        /**
+         * The sealed blob.
+         */
+        val `body`: kotlin.ByteArray) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * GET `url` with no cookie and no authorization, reading at most
+     * `max_bytes` (status 0 past it); answer with `on_downloaded`.
+     */
+    data class Download(
+        /**
+         * Correlates the answer.
+         */
+        val `job`: kotlin.ULong, 
+        /**
+         * An `https://` URL on the media domain.
+         */
+        val `url`: kotlin.String, 
+        /**
+         * The most to read.
+         */
+        val `maxBytes`: kotlin.ULong) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A file is on this device and checked: read it with `media_content`.
+     */
+    data class MediaReady(
+        /**
+         * The friend.
+         */
+        val `peer`: kotlin.String, 
+        /**
+         * The message.
+         */
+        val `msgId`: kotlin.String) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A file could not be fetched.
+     */
+    data class MediaFailed(
+        /**
+         * The friend.
+         */
+        val `peer`: kotlin.String, 
+        /**
+         * The message.
+         */
+        val `msgId`: kotlin.String, 
+        /**
+         * Why.
+         */
+        val `reason`: hqchat.core.MediaFailure) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -6190,6 +6772,26 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 )
             21 -> Effect.StorageFailed(
                 FfiConverterString.read(buf),
+                )
+            22 -> Effect.Upload(
+                FfiConverterULong.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterSequenceTypeHeader.read(buf),
+                FfiConverterByteArray.read(buf),
+                )
+            23 -> Effect.Download(
+                FfiConverterULong.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterULong.read(buf),
+                )
+            24 -> Effect.MediaReady(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                )
+            25 -> Effect.MediaFailed(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterTypeMediaFailure.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -6350,6 +6952,42 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 + FfiConverterString.allocationSize(value.`reason`)
             )
         }
+        is Effect.Upload -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`job`)
+                + FfiConverterString.allocationSize(value.`url`)
+                + FfiConverterSequenceTypeHeader.allocationSize(value.`headers`)
+                + FfiConverterByteArray.allocationSize(value.`body`)
+            )
+        }
+        is Effect.Download -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`job`)
+                + FfiConverterString.allocationSize(value.`url`)
+                + FfiConverterULong.allocationSize(value.`maxBytes`)
+            )
+        }
+        is Effect.MediaReady -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+                + FfiConverterString.allocationSize(value.`msgId`)
+            )
+        }
+        is Effect.MediaFailed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+                + FfiConverterString.allocationSize(value.`msgId`)
+                + FfiConverterTypeMediaFailure.allocationSize(value.`reason`)
+            )
+        }
     }
 
     override fun write(value: Effect, buf: ByteBuffer) {
@@ -6464,6 +7102,34 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
             is Effect.StorageFailed -> {
                 buf.putInt(21)
                 FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+            is Effect.Upload -> {
+                buf.putInt(22)
+                FfiConverterULong.write(value.`job`, buf)
+                FfiConverterString.write(value.`url`, buf)
+                FfiConverterSequenceTypeHeader.write(value.`headers`, buf)
+                FfiConverterByteArray.write(value.`body`, buf)
+                Unit
+            }
+            is Effect.Download -> {
+                buf.putInt(23)
+                FfiConverterULong.write(value.`job`, buf)
+                FfiConverterString.write(value.`url`, buf)
+                FfiConverterULong.write(value.`maxBytes`, buf)
+                Unit
+            }
+            is Effect.MediaReady -> {
+                buf.putInt(24)
+                FfiConverterString.write(value.`peer`, buf)
+                FfiConverterString.write(value.`msgId`, buf)
+                Unit
+            }
+            is Effect.MediaFailed -> {
+                buf.putInt(25)
+                FfiConverterString.write(value.`peer`, buf)
+                FfiConverterString.write(value.`msgId`, buf)
+                FfiConverterTypeMediaFailure.write(value.`reason`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -6735,6 +7401,53 @@ public object FfiConverterTypeMediaError : FfiConverterRustBuffer<MediaException
 
 
 /**
+ * Why a file could not be fetched.
+ */
+
+enum class MediaFailure {
+    
+    /**
+     * Already fetched and deleted, or past 14 days.
+     */
+    GONE,
+    /**
+     * The media domain could not be reached, or answered an error.
+     */
+    NETWORK,
+    /**
+     * The bytes do not match the pointer: refused before decryption.
+     */
+    CORRUPT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaFailure: FfiConverterRustBuffer<MediaFailure> {
+    override fun read(buf: ByteBuffer) = try {
+        MediaFailure.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: MediaFailure) = 4UL
+
+    override fun write(value: MediaFailure, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * A job for the worker.
  */
 
@@ -6778,6 +7491,61 @@ public object FfiConverterTypeMediaJob: FfiConverterRustBuffer<MediaJob> {
     override fun allocationSize(value: MediaJob) = 4UL
 
     override fun write(value: MediaJob, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a media file holds.
+ */
+
+enum class MediaKind {
+    
+    /**
+     * A JPEG picture.
+     */
+    IMAGE,
+    /**
+     * AV1 and AAC in fragmented MP4.
+     */
+    VIDEO,
+    /**
+     * An AAC-LC voice note.
+     */
+    AUDIO,
+    /**
+     * A document's pages, as JPEG pictures.
+     */
+    DOCUMENT,
+    /**
+     * Cleaned UTF-8 text.
+     */
+    TEXT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaKind: FfiConverterRustBuffer<MediaKind> {
+    override fun read(buf: ByteBuffer) = try {
+        MediaKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: MediaKind) = 4UL
+
+    override fun write(value: MediaKind, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -7640,6 +8408,38 @@ public object FfiConverterOptionalTypeImportSessionData: FfiConverterRustBuffer<
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeAttachment: FfiConverterRustBuffer<Attachment?> {
+    override fun read(buf: ByteBuffer): Attachment? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeAttachment.read(buf)
+    }
+
+    override fun allocationSize(value: Attachment?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeAttachment.allocationSize(value)
+        }
+    }
+
+    override fun write(value: Attachment?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeAttachment.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeDelivery: FfiConverterRustBuffer<Delivery?> {
     override fun read(buf: ByteBuffer): Delivery? {
         if (buf.get().toInt() == 0) {
@@ -7746,6 +8546,34 @@ public object FfiConverterSequenceTypeFriendView: FfiConverterRustBuffer<List<Fr
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFriendView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeHeader: FfiConverterRustBuffer<List<Header>> {
+    override fun read(buf: ByteBuffer): List<Header> {
+        val len = buf.getInt()
+        return List<Header>(len) {
+            FfiConverterTypeHeader.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<Header>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeHeader.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<Header>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeHeader.write(it, buf)
         }
     }
 }

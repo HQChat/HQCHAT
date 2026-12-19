@@ -20,6 +20,10 @@ pub struct Config {
     /// serves is taken on TLS alone; otherwise a key not listed is refused,
     /// and the engine keeps to WSS.
     pub hqn_pins: Vec<String>,
+    /// Where media blobs are read, `https://privatemedia.hqchat.app`: a
+    /// registrable domain of its own. `None` turns fetching off; a file is
+    /// fetched from here by its id, never from a URL a friend sent.
+    pub media_url: Option<String>,
 }
 
 /// The kind of device, as the server's push registration names it.
@@ -110,6 +114,46 @@ pub struct MediaSummary {
     pub preview: Vec<u8>,
     /// A file name to show, if any.
     pub name: String,
+}
+
+/// A file to send, already converted in the sandbox: the engine seals it,
+/// uploads it and sends the pointer.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OutgoingFile {
+    /// What it holds.
+    pub kind: hqchat_protocol::media::MediaKind,
+    /// The converted file.
+    pub content: Vec<u8>,
+    /// A small, blurred JPEG shown before the download.
+    pub preview: Vec<u8>,
+    /// Width in pixels (0 if none).
+    pub width: u32,
+    /// Height in pixels (0 if none).
+    pub height: u32,
+    /// Length of a video or voice note in milliseconds (0 if none).
+    pub duration_ms: u32,
+    /// A file name to show, if any.
+    pub name: String,
+}
+
+impl std::fmt::Debug for OutgoingFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutgoingFile")
+            .field("kind", &self.kind)
+            .field("content_len", &self.content.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a file could not be fetched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaFailure {
+    /// The blob is gone: already fetched and deleted, or past 14 days.
+    Gone,
+    /// The media domain could not be reached, or answered an error.
+    Network,
+    /// The bytes do not match the pointer: refused before decryption.
+    Corrupt,
 }
 
 /// A friend as the UI shows it.

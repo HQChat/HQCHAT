@@ -18,6 +18,7 @@ mod effect;
 mod engine;
 mod http;
 mod import;
+mod media;
 mod net;
 mod persist;
 mod ports;
@@ -28,6 +29,7 @@ mod types;
 pub use directory::safety_number;
 pub use effect::{Action, CloseReason, ConnState, Effect, Endpoint, Method, UnlockReason};
 pub use engine::Engine;
+pub use hqchat_protocol::media::MediaKind;
 pub use import::{
     Import, ImportIdentity, ImportMessage, ImportPeer, ImportPending, ImportPrekeys, ImportSchedule,
 };
@@ -35,8 +37,8 @@ pub use net::hqn_key_fingerprint;
 pub use ports::{KeyVault, Store, StoreError, Tier, VaultError};
 pub use schedule::{build_tree, seeded_record};
 pub use types::{
-    Attachment, Config, CoreError, Delivery, Device, FriendView, InviteView, MediaSummary, Message,
-    NetworkInfo, PushToken, ReportInput, SentInviteView,
+    Attachment, Config, CoreError, Delivery, Device, FriendView, InviteView, MediaFailure,
+    MediaSummary, Message, NetworkInfo, OutgoingFile, PushToken, ReportInput, SentInviteView,
 };
 
 /// The version of this API; shells check it at startup against the bindings

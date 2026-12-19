@@ -63,7 +63,34 @@ fn config() -> Config {
         profile_id: "p".into(),
         device: Device::Ios,
         hqn_pins: vec![],
+        media_url: Some("https://media.test".into()),
     }
+}
+
+#[test]
+fn files_go_only_to_friends_and_come_only_from_messages() {
+    let vault: Arc<dyn KeyVault> = Arc::new(Vault(SoftwareVault::default()));
+    let store: Arc<dyn Store> = Arc::new(Blobs(MemoryStore::default()));
+    let engine = Engine::new(config(), vault, store).unwrap();
+    engine.create_identity(NOW).unwrap();
+    let stranger = "a".repeat(64);
+    let file = OutgoingFile {
+        kind: MediaKind::Image,
+        content: vec![1; 1000],
+        preview: vec![],
+        width: 10,
+        height: 10,
+        duration_ms: 0,
+        name: String::new(),
+    };
+    assert!(engine.send_file(stranger.clone(), file, 0).is_err());
+    assert!(engine.fetch_media(stranger.clone(), "m".into()).is_err());
+    assert!(engine.media_content(stranger, "m".into()).is_err());
+    assert!(
+        engine.on_uploaded(7, 200, 0).is_empty(),
+        "an unknown job is ignored"
+    );
+    assert!(engine.on_downloaded(7, 200, vec![1, 2]).is_empty());
 }
 
 #[test]

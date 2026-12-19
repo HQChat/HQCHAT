@@ -7,7 +7,9 @@ use crate::core::Core;
 use crate::effect::{Action, CloseReason, Effect};
 use crate::import::Import;
 use crate::ports::{KeyVault, Store, VaultError};
-use crate::types::{Config, CoreError, FriendView, Message, NetworkInfo, PushToken, ReportInput};
+use crate::types::{
+    Config, CoreError, FriendView, Message, NetworkInfo, OutgoingFile, PushToken, ReportInput,
+};
 
 /// The client. `Send + Sync`: every call takes an internal lock and returns
 /// without blocking on I/O, so a shell may call from any thread (Swift wraps
@@ -105,6 +107,7 @@ impl Engine {
                 c.ensure_signed_in(now);
             }
             c.flush_all(now);
+            c.retry_uploads();
             Ok(())
         })
     }
@@ -121,6 +124,7 @@ impl Engine {
                 c.ensure_signed_in(now);
             }
             c.flush_all(now);
+            c.retry_uploads();
             Ok(())
         })
     }
@@ -182,6 +186,53 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         let peer = hqchat_protocol::PeerId::parse(&peer)?;
         self.run(|c| c.send_text(&peer, &text, now))
+    }
+
+    /// Sends a file to a friend: it is sealed, kept on this device, uploaded,
+    /// and its pointer sent once the upload is through. The message shows at
+    /// once; a failed upload shows as failed, and `retry` takes it up again.
+    pub fn send_file(
+        &self,
+        peer: String,
+        file: OutgoingFile,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.run(|c| c.send_file(&peer, file, now))
+    }
+
+    /// Brings the file of a message to this device. `MediaReady` follows
+    /// once it is here and checked, at once when it already was;
+    /// `MediaFailed` when it cannot be had.
+    pub fn fetch_media(&self, peer: String, msg_id: String) -> Result<Vec<Effect>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.run(|c| c.fetch_media(&peer, &msg_id))
+    }
+
+    /// The file of a message, opened from the sealed copy on this device:
+    /// hand it to the sandbox to decode, never to a platform decoder.
+    pub fn media_content(&self, peer: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.read(|c| c.media_content(&peer, &msg_id).map(|b| b.to_vec()))?
+    }
+
+    /// The answer to an `Effect::Upload`: its HTTP status, 0 when it failed.
+    pub fn on_uploaded(&self, job: u64, status: u16, now: i64) -> Vec<Effect> {
+        self.run(|c| {
+            c.on_uploaded(job, status, now);
+            Ok(())
+        })
+        .unwrap_or_default()
+    }
+
+    /// The answer to an `Effect::Download`: its status, 0 when it failed or
+    /// ran past `max_bytes`, and the body.
+    pub fn on_downloaded(&self, job: u64, status: u16, body: Vec<u8>) -> Vec<Effect> {
+        self.run(|c| {
+            c.on_downloaded(job, status, &body);
+            Ok(())
+        })
+        .unwrap_or_default()
     }
 
     /// Resends a failed message under its id.
@@ -508,6 +559,7 @@ mod tests {
             device: Device::Headless,
             allow_hqn: true,
             hqn_pins: vec![],
+            media_url: None,
         };
         vault.create().unwrap();
         let identity = hqc::keypair_from_seed(&hqc::Seed::from_bytes([4; 32])).unwrap();

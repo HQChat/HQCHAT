@@ -1,7 +1,7 @@
 //! What a command asks the shell to do.
 
 use crate::ports::Tier;
-use crate::types::{Delivery, Message};
+use crate::types::{Delivery, MediaFailure, Message};
 
 /// An HTTP method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,5 +214,46 @@ pub enum Effect {
     StorageFailed {
         /// What could not be saved, and why.
         reason: String,
+    },
+    /// PUT `body` to `url` with exactly these headers and no others (no
+    /// cookie, no authorization: the URL is presigned). Answer with
+    /// `Engine::on_uploaded`.
+    Upload {
+        /// Correlates the answer.
+        job: u64,
+        /// A presigned `https://` URL on the storage endpoint.
+        url: String,
+        /// Header names and values, sent as given.
+        headers: Vec<(String, String)>,
+        /// The sealed blob.
+        body: Vec<u8>,
+    },
+    /// GET `url`, with no cookie and no authorization, reading at most
+    /// `max_bytes`: stop and answer status 0 past it. Answer with
+    /// `Engine::on_downloaded`.
+    Download {
+        /// Correlates the answer.
+        job: u64,
+        /// An `https://` URL on the media domain.
+        url: String,
+        /// The blob's length as the pointer states it.
+        max_bytes: u64,
+    },
+    /// A file is on this device and checked: read it with
+    /// `Engine::media_content`.
+    MediaReady {
+        /// The friend.
+        peer: String,
+        /// The message carrying it.
+        msg_id: String,
+    },
+    /// A file could not be fetched.
+    MediaFailed {
+        /// The friend.
+        peer: String,
+        /// The message carrying it.
+        msg_id: String,
+        /// Why.
+        reason: MediaFailure,
     },
 }
