@@ -20,6 +20,8 @@ import hqchat.core.SafetyTier
 class FakeMedia(
     private val tier: SafetyTier = SafetyTier.CLEAR,
     override val neverShowSensitive: Boolean = false,
+    /** What the picker "picks": it then stays preparing it. */
+    private val picks: MediaKind? = null,
 ) : MediaSupport {
     /** Every message opened, and whether clear. */
     val opened = mutableListOf<Pair<String, Boolean>>()
@@ -59,8 +61,9 @@ class FakeMedia(
     }
 
     @Composable
-    override fun rememberPhotoPicker(
+    override fun rememberPicker(
+        preparing: (MediaKind) -> Unit,
         send: suspend (OutgoingFile) -> Unit,
         failed: (String) -> Unit,
-    ): () -> Unit = {}
+    ): () -> Unit = { picks?.let(preparing) }
 }

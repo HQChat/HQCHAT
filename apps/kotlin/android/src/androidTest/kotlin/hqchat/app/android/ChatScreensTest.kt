@@ -272,6 +272,14 @@ class ChatScreensTest {
     }
 
     @Test
+    fun aPickedVideoSaysItIsBeingPrepared() {
+        launch(media = FakeMedia(picks = MediaKind.VIDEO))
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithContentDescription("send a photo or video").performClick()
+        rule.onNodeWithText("preparing the video… this can take a minute").assertIsDisplayed()
+    }
+
+    @Test
     fun aLoadedVideoPlaysInRunsWhenTapped() {
         val media = FakeMedia()
         launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
