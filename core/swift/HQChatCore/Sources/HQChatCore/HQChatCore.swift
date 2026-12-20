@@ -535,6 +535,22 @@ fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
+    typealias FfiType = Float
+    typealias SwiftType = Float
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Float {
+        return try lift(readFloat(&buf))
+    }
+
+    public static func write(_ value: Float, into buf: inout [UInt8]) {
+        writeFloat(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterBool : FfiConverter {
     typealias FfiType = Int8
     typealias SwiftType = Bool
@@ -1960,6 +1976,150 @@ public func FfiConverterTypeKeyVault_lift(_ handle: UInt64) throws -> KeyVault {
 #endif
 public func FfiConverterTypeKeyVault_lower(_ value: KeyVault) -> UInt64 {
     return FfiConverterTypeKeyVault.lower(value)
+}
+
+
+
+
+
+
+/**
+ * The classifier, loaded once from the model file the app ships.
+ */
+public protocol SafetyEngineProtocol: AnyObject, Sendable {
+    
+    /**
+     * Classifies decoded RGBA8 pixels, whole and in tiles.
+     */
+    func review(width: UInt32, height: UInt32, rgba: Data) throws  -> SafetyVerdict
+    
+}
+/**
+ * The classifier, loaded once from the model file the app ships.
+ */
+open class SafetyEngine: SafetyEngineProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_hqchat_ffi_fn_clone_safetyengine(self.handle, $0) }
+    }
+    /**
+     * Loads the model file; refuses any but the one this build pins.
+     */
+public convenience init(model: Data)throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeSafetyError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_constructor_safetyengine_new(
+        FfiConverterData.lower(model),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_hqchat_ffi_fn_free_safetyengine(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Classifies decoded RGBA8 pixels, whole and in tiles.
+     */
+open func review(width: UInt32, height: UInt32, rgba: Data)throws  -> SafetyVerdict  {
+    return try  FfiConverterTypeSafetyVerdict_lift(try rustCallWithError(FfiConverterTypeSafetyError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_safetyengine_review(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(width),
+        FfiConverterUInt32.lower(height),
+        FfiConverterData.lower(rgba),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSafetyEngine: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SafetyEngine
+
+    public static func lift(_ handle: UInt64) throws -> SafetyEngine {
+        return SafetyEngine(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SafetyEngine) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SafetyEngine {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SafetyEngine, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSafetyEngine_lift(_ handle: UInt64) throws -> SafetyEngine {
+    return try FfiConverterTypeSafetyEngine.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSafetyEngine_lower(_ value: SafetyEngine) -> UInt64 {
+    return FfiConverterTypeSafetyEngine.lower(value)
 }
 
 
@@ -4651,6 +4811,95 @@ public func FfiConverterTypeReportInput_lower(_ value: ReportInput) -> RustBuffe
 
 
 /**
+ * The engine's verdict, for this device only.
+ */
+public struct SafetyVerdict: Equatable, Hashable {
+    /**
+     * How it is shown.
+     */
+    public var tier: SafetyTier
+    /**
+     * The highest explicit score of any view, 0 to 1.
+     */
+    public var explicit: Float
+    /**
+     * The highest suggestive score of any view, 0 to 1.
+     */
+    public var suggestive: Float
+    /**
+     * Views classified, the whole picture included.
+     */
+    public var views: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * How it is shown.
+         */tier: SafetyTier, 
+        /**
+         * The highest explicit score of any view, 0 to 1.
+         */explicit: Float, 
+        /**
+         * The highest suggestive score of any view, 0 to 1.
+         */suggestive: Float, 
+        /**
+         * Views classified, the whole picture included.
+         */views: UInt32) {
+        self.tier = tier
+        self.explicit = explicit
+        self.suggestive = suggestive
+        self.views = views
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension SafetyVerdict: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSafetyVerdict: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SafetyVerdict {
+        return
+            try SafetyVerdict(
+                tier: FfiConverterTypeSafetyTier.read(from: &buf), 
+                explicit: FfiConverterFloat.read(from: &buf), 
+                suggestive: FfiConverterFloat.read(from: &buf), 
+                views: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SafetyVerdict, into buf: inout [UInt8]) {
+        FfiConverterTypeSafetyTier.write(value.tier, into: &buf)
+        FfiConverterFloat.write(value.explicit, into: &buf)
+        FfiConverterFloat.write(value.suggestive, into: &buf)
+        FfiConverterUInt32.write(value.views, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSafetyVerdict_lift(_ buf: RustBuffer) throws -> SafetyVerdict {
+    return try FfiConverterTypeSafetyVerdict.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSafetyVerdict_lower(_ value: SafetyVerdict) -> RustBuffer {
+    return FfiConverterTypeSafetyVerdict.lower(value)
+}
+
+
+/**
  * A friend request sent and not answered yet.
  */
 public struct SentInviteView: Equatable, Hashable {
@@ -6852,6 +7101,200 @@ public func FfiConverterTypePushToken_lower(_ value: PushToken) -> RustBuffer {
 
 
 /**
+ * Why the safety engine refused.
+ */
+public 
+enum SafetyError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    /**
+     * The model file is not the one this build accepts.
+     */
+    case WrongModel
+    /**
+     * The classifier failed.
+     */
+    case Classifier(
+        /**
+         * Why.
+         */reason: String
+    )
+    /**
+     * The pixels are not `width × height` RGBA8 within the limits.
+     */
+    case Picture(
+        /**
+         * Why.
+         */reason: String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension SafetyError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSafetyError: FfiConverterRustBuffer {
+    typealias SwiftType = SafetyError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SafetyError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .WrongModel
+        case 2: return .Classifier(
+            reason: try FfiConverterString.read(from: &buf)
+            )
+        case 3: return .Picture(
+            reason: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SafetyError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case .WrongModel:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .Classifier(reason):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(reason, into: &buf)
+            
+        
+        case let .Picture(reason):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(reason, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSafetyError_lift(_ buf: RustBuffer) throws -> SafetyError {
+    return try FfiConverterTypeSafetyError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSafetyError_lower(_ value: SafetyError) -> RustBuffer {
+    return FfiConverterTypeSafetyError.lower(value)
+}
+
+
+/**
+ * How a picture is shown.
+ */
+
+public enum SafetyTier: Equatable, Hashable {
+    
+    /**
+     * As it is.
+     */
+    case clear
+    /**
+     * Blurred, with "show anyway".
+     */
+    case sensitive
+    /**
+     * Blurred, with a strong warning.
+     */
+    case explicit
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SafetyTier: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSafetyTier: FfiConverterRustBuffer {
+    typealias SwiftType = SafetyTier
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SafetyTier {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .clear
+        
+        case 2: return .sensitive
+        
+        case 3: return .explicit
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SafetyTier, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .clear:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .sensitive:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .explicit:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSafetyTier_lift(_ buf: RustBuffer) throws -> SafetyTier {
+    return try FfiConverterTypeSafetyTier.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSafetyTier_lower(_ value: SafetyTier) -> RustBuffer {
+    return FfiConverterTypeSafetyTier.lower(value)
+}
+
+
+
+/**
  * Why a store call failed (thrown by the shell's `Store`).
  */
 public 
@@ -7978,6 +8421,19 @@ public func mediaWorkerRespond(request: Data, isolated: Bool) -> Data  {
     )
 })
 }
+/**
+ * The picture blurred past recognition, same size, RGBA8.
+ */
+public func safetyBlur(width: UInt32, height: UInt32, rgba: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeSafetyError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_safety_blur(
+        FfiConverterUInt32.lower(width),
+        FfiConverterUInt32.lower(height),
+        FfiConverterData.lower(rgba),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -8019,6 +8475,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_func_media_worker_respond() != 15849) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_safety_blur() != 1418) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_accept() != 6408) {
@@ -8180,7 +8639,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_store_list() != 29488) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_safetyengine_review() != 58104) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_constructor_engine_new() != 60145) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_constructor_safetyengine_new() != 2123) {
         return InitializationResult.apiChecksumMismatch
     }
 

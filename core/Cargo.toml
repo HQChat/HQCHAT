@@ -2,7 +2,7 @@
 # See docs/architecture/multiplatform.md and docs/architecture/core-wiring.md.
 [workspace]
 resolver = "3"
-members = ["hqc-sys", "hqc", "hqchat-protocol", "hqchat-engine", "hqchat-node", "hqchat-ffi", "hqchat-verdict", "hqchat-vault-desktop", "hqchat-desktop", "hqchat-media-sandbox", "hqchat-review"]
+members = ["hqc-sys", "hqc", "hqchat-protocol", "hqchat-engine", "hqchat-node", "hqchat-ffi", "hqchat-verdict", "hqchat-vault-desktop", "hqchat-desktop", "hqchat-media-sandbox", "hqchat-review", "hqchat-safety"]
 
 [workspace.package]
 version = "0.1.0"
