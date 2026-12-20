@@ -175,7 +175,9 @@ jobs:
   heavy:
     if: (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'functional')) && github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'functional')
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 40 }}
+    # A PR run takes about 15 minutes since the Android store scenario
+    # (7 to 9 of them); 25 leaves room without letting a hang run long.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 40 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
