@@ -70,7 +70,7 @@ mkdir -p "$CORE_MOD"
 xcrun swiftc -O -target arm64-apple-macos15.5 -swift-version 5 -parse-as-library \
   -module-name HQChatCore -emit-module -emit-module-path "$CORE_MOD/HQChatCore.swiftmodule" \
   -emit-library -static -o "$CORE_MOD/libHQChatCore.a" \
-  -I "$CORE_FFI/Headers" "$CORE_PKG/Sources/HQChatCore/HQChatCore.swift"
+  -I "$CORE_FFI/Headers" "$CORE_PKG"/Sources/HQChatCore/*.swift
 xcrun swiftc -O -target arm64-apple-macos15.5 -swift-version 5 -parse-as-library \
   -module-name CoreShell -emit-module -emit-module-path "$CORE_MOD/CoreShell.swiftmodule" \
   -emit-library -static -o "$CORE_MOD/libCoreShell.a" \
@@ -227,10 +227,10 @@ xcrun swiftc -O $COV_FLAGS \
 # forgotten here; the skipped ones import UI or Sentry.
 APP_SOURCES=()
 for f in "$APP"/*.swift "$APP"/Models/*.swift "$APP"/Services/*.swift \
-  "$APP"/Helpers/*.swift "$APP"/Migration/*.swift; do
+  "$APP"/Services/Media/*.swift "$APP"/Helpers/*.swift "$APP"/Migration/*.swift; do
   case "${f##*/}" in
     ContentView.swift | HQChatApp.swift | PlatformColors.swift | \
-      StatusPresentation.swift | Observability.swift) continue ;;
+      StatusPresentation.swift | Observability.swift | MediaPicker.swift) continue ;;
   esac
   APP_SOURCES+=("$f")
 done

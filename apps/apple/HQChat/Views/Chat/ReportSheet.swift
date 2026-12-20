@@ -9,6 +9,14 @@ struct ReportDraft: Identifiable {
     let excerpt: String?
     /// The frame's id, when the report is about a specific message.
     let messageId: String?
+    /// What the reported message's file is ("photo"), when it carries one.
+    var file: String? = nil
+    /// Whether this build can hand that file in: only sealed to the
+    /// operator's moderation key, so a build without one reports the person.
+    var canHandInFile: Bool { Deployment.moderationKey != nil }
+    /// The message id that goes with the report: none for a file this build
+    /// cannot hand in, so the core reports the person without it.
+    var reportedMessageId: String? { file != nil && !canHandInFile ? nil : messageId }
 }
 
 /// Reports a message or conversation to the server operator (App Store
@@ -81,7 +89,7 @@ struct ReportSheet: View {
             .font(HQFont.ui(15))
             .foregroundColor(HQColor.textSecond)
         Spacer()
-        Text("report message")
+        Text(draft.file.map { draft.canHandInFile ? "report \($0)" : "report @\(friend.username)" } ?? "report message")
             .font(HQFont.ui(16, weight: .bold))
             .foregroundColor(.white)
         Spacer()
@@ -99,7 +107,22 @@ struct ReportSheet: View {
     /// The quoted message, or what a conversation report covers.
     @ViewBuilder
     private var subject: some View {
-        if let excerpt = draft.excerpt {
+        if let file = draft.file, draft.messageId != nil {
+            HQFieldLabel(text: "the \(file)").padding(.bottom, 9)
+            Text(draft.canHandInFile
+                 ? "this \(file) is sent to hqchat's moderators with your report, sealed so only "
+                   + "they can open it, and can't be taken back. your other messages stay encrypted."
+                 : "this version can't hand in the \(file) itself: the report goes to hqchat's "
+                   + "moderators with @\(friend.username)'s username. your messages stay encrypted.")
+                .font(HQFont.ui(13.5))
+                .foregroundColor(HQColor.textOnCard)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(13)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(Color.white.opacity(0.03))
+                .overlay(Rectangle().stroke(Color.white.opacity(0.08), lineWidth: 1))
+                .accessibilityIdentifier(draft.canHandInFile ? "report-uploads-file" : "report-file-withheld")
+        } else if let excerpt = draft.excerpt {
             HQFieldLabel(text: "the message").padding(.bottom, 9)
             Text(excerpt)
                 .font(HQFont.ui(13.5))
@@ -217,7 +240,7 @@ struct ReportSheet: View {
                 // The core files the report first and blocks only once it is
                 // in: the block ends the membership the server checks.
                 try await chat.report(friend, category: category, note: note.isEmpty ? nil : note,
-                                      messageID: draft.messageId, block: alsoBlock)
+                                      messageID: draft.reportedMessageId, block: alsoBlock)
                 sending = false
                 onFinished(alsoBlock)
                 dismiss()

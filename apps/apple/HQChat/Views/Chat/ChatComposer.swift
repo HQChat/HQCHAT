@@ -8,6 +8,8 @@ struct ChatComposer: View {
     let isSending: Bool
     var focused: FocusState<Bool>.Binding
     let onSend: () -> Void
+    /// Opens the photo and video picker; nil while a pick is being prepared.
+    var onAttach: (() -> Void)?
 
     var body: some View {
         // A vanished identity has no key and no topic; a blocked one's topic is refused.
@@ -23,6 +25,7 @@ struct ChatComposer: View {
             )
         } else {
             HStack(alignment: .bottom, spacing: 8) {
+                attachButton
                 field
                 sendButton
             }
@@ -62,6 +65,19 @@ struct ChatComposer: View {
         }
         .animation(.easeOut(duration: 0.16), value: isFocused)
         .disabled(isSending)
+    }
+
+    private var attachButton: some View {
+        Button { onAttach?() } label: {
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.system(size: 17))
+                .foregroundColor(onAttach == nil ? HQColor.textDim : HQColor.textSecond)
+                .frame(width: 36, height: 44)
+        }
+        .buttonStyle(.plain)
+        .disabled(onAttach == nil || isSending)
+        .accessibilityLabel("send a photo or video")
+        .accessibilityIdentifier("attach")
     }
 
     private var sendButton: some View {

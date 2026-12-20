@@ -34,6 +34,8 @@ struct Contact: Identifiable, Hashable {
     var unread = 0
     /// The newest message either way, for the conversation list.
     var lastMessage: ChatMessage?
+    /// The media types this user accepts from them; none until allowed.
+    var mediaAllowed: Set<MediaKind> = []
 
     var id: String { peerID.isEmpty ? "to:\(username)" : peerID }
 
@@ -61,7 +63,8 @@ extension Contact {
             blockedAt: f.blockedAt.map(Date.init(milliseconds:)),
             vanishedAt: f.vanishedAt.map(Date.init(milliseconds:)),
             unread: Int(f.unread),
-            lastMessage: lastMessage
+            lastMessage: lastMessage,
+            mediaAllowed: Set(f.mediaAllowed)
         )
     }
 

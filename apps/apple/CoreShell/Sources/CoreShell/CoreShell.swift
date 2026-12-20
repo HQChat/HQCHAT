@@ -40,8 +40,9 @@ public protocol ConnectionFactory: Sendable {
 ///
 /// The engine decides everything (sign-in, the friend graph, the broker
 /// session, the ratchet); the shell only does what it is told: HTTP requests,
-/// opening, writing and closing the broker connection, waking the engine at
-/// its timer, and asking for the unlock when it needs the device key. Engine
+/// opening, writing and closing the broker connection, moving sealed files
+/// to and from the media domain, waking the engine at its timer, and asking
+/// for the unlock when it needs the device key. Engine
 /// calls are synchronous and thread-safe; the actor keeps the shell's own
 /// state (open connections, the timer) consistent.
 public actor CoreShell {
@@ -49,6 +50,7 @@ public actor CoreShell {
     private let baseURL: URL
     private let http: any HTTPPerformer
     private let connections: any ConnectionFactory
+    private let media: (any MediaTransfer)?
     private let clock: @Sendable () -> Int64
     private let onEffect: @Sendable (Effect) -> Void
     private let askToUnlock: @Sendable (UnlockReason) async -> Bool
@@ -56,6 +58,8 @@ public actor CoreShell {
     private var timer: Task<Void, Never>?
 
     /// - Parameters:
+    ///   - media: moves sealed files to and from the media domain; without
+    ///     it every transfer fails, as on a build with media off.
     ///   - askToUnlock: prompts the user (Face ID, Touch ID, the passcode) so
     ///     the vault can use the device key; true to go ahead with the unlock.
     ///   - onEffect: every effect, after the shell carried out its part; the
@@ -65,6 +69,7 @@ public actor CoreShell {
         baseURL: URL,
         http: any HTTPPerformer,
         connections: any ConnectionFactory,
+        media: (any MediaTransfer)? = nil,
         clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
         askToUnlock: @escaping @Sendable (UnlockReason) async -> Bool,
         onEffect: @escaping @Sendable (Effect) -> Void
@@ -73,6 +78,7 @@ public actor CoreShell {
         self.baseURL = baseURL
         self.http = http
         self.connections = connections
+        self.media = media
         self.clock = clock
         self.askToUnlock = askToUnlock
         self.onEffect = onEffect
@@ -131,6 +137,14 @@ public actor CoreShell {
             schedule(at)
         case let .needUnlock(reason):
             Task { await self.unlock(reason) }
+        case let .upload(job, url, headers, body):
+            transfer(job) { await $0.upload(url: url, headers: headers, body: body) } done: { engine, status, now in
+                engine.onUploaded(job: job, status: status, now: now)
+            }
+        case let .download(job, url, maxBytes):
+            fetch(job) { await $0.download(url: url, maxBytes: maxBytes) }
+        case let .downloadRange(job, url, start, len, maxBytes):
+            fetch(job) { await $0.downloadRange(url: url, start: start, len: len, maxBytes: maxBytes) }
         default:
             break
         }
@@ -144,6 +158,26 @@ public actor CoreShell {
         Task {
             let (status, answer) = await http.perform(method: method, url: url, bearer: bearer, body: body)
             self.deliver { $0.onHttp(req: req, status: status, body: answer, now: $1) }
+        }
+    }
+
+    private func transfer(
+        _ job: UInt64,
+        _ run: @escaping @Sendable (any MediaTransfer) async -> UInt16,
+        done: @escaping @Sendable (Engine, UInt16, Int64) -> [Effect]
+    ) {
+        guard let media else { return deliver { done($0, 0, $1) } }
+        Task {
+            let status = await run(media)
+            self.deliver { done($0, status, $1) }
+        }
+    }
+
+    private func fetch(_ job: UInt64, _ run: @escaping @Sendable (any MediaTransfer) async -> MediaAnswer) {
+        guard let media else { return deliver { engine, _ in engine.onDownloaded(job: job, status: 0, body: Data()) } }
+        Task {
+            let answer = await run(media)
+            self.deliver { engine, _ in engine.onDownloaded(job: job, status: answer.status, body: answer.body) }
         }
     }
 

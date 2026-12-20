@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import SQLite3
@@ -201,6 +202,35 @@ struct PersistenceController {
             friend("tom_dev", online: false, secure: false),
             Contact(peerID: id("jordan"), username: "jordan", inviteStatus: .inviteReceived),
         ]
-        return ChatStore(demo: contacts, conversations: [sarah: messages], myID: id("alexrivera"))
+        let store = ChatStore(demo: contacts, conversations: [sarah: messages], myID: id("alexrivera"))
+        // A photo from sarah, made here and re-encoded in the media sandbox as
+        // a sent one is: it shows behind the opt-in, then opens through the
+        // sandbox and the safety engine like any received file.
+        Task {
+            guard let photo = demoPhoto(), let file = try? await store.mediaService.preparePhoto(photo) else { return }
+            store.demoReceive(file, from: sarah, at: now.addingTimeInterval(-60))
+        }
+        return store
+    }
+
+    /// A 960 × 640 lake under a blue sky, in gradients, for demo mode's photo.
+    private static func demoPhoto() -> CGImage? {
+        let w = 960, h = 640
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let sky = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                   colors: [CGColor(red: 0.55, green: 0.78, blue: 0.95, alpha: 1),
+                                            CGColor(red: 0.12, green: 0.32, blue: 0.62, alpha: 1)] as CFArray,
+                                   locations: [0, 1])
+        else { return nil }
+        ctx.drawLinearGradient(sky, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: h), options: [])
+        ctx.setFillColor(CGColor(red: 0.95, green: 0.97, blue: 1, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: 640, y: 470, width: 150, height: 60))
+        ctx.setFillColor(CGColor(red: 0.16, green: 0.42, blue: 0.24, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 170, width: w, height: 90))
+        ctx.setFillColor(CGColor(red: 0.08, green: 0.22, blue: 0.4, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: 170))
+        return ctx.makeImage()
     }
 }

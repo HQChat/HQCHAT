@@ -53,6 +53,15 @@ enum Deployment {
     /// so list the next key here before the gateway rotates to it.
     static let hqnKeyPins: [String] = []
 
+    /// Where sealed media blobs are read: a domain of its own, never the API's.
+    static let mediaURL = "https://privatemedia.hqchat.app"
+
+    /// The operator's moderation key, which a reported file is sealed to: its
+    /// id and its public key, base64. None until the operator makes the key
+    /// pair on an offline machine: this build then reports text only, and a
+    /// file is reported as the person, without the file.
+    static let moderationKey: (id: UInt32, publicKey: String)? = nil
+
     /// The helper bot's peer ids: the contact the app marks "AI", since its
     /// replies come from Claude once the user sends it `/ai on`. Pinned in the
     /// app rather than told by the server, so a server can neither put the

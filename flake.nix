@@ -312,6 +312,11 @@
               in
               p.mkShellNoCC {
                 HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
+                # The safety engine's classifier, which build-apple.sh installs
+                # beside the bindings for the app to ship.
+                HQCHAT_SAFETY_MODEL = "${
+                  p.callPackage ./native/safety-model/package.nix { }
+                }/nsfw-mobilenet-v2-224.tflite";
                 packages = [
                   (p.rust-bin.stable."1.95.0".minimal.override {
                     extensions = [ "clippy" ];
