@@ -13,9 +13,14 @@ import hqchat.app.Chat
 import hqchat.app.ChatState
 import hqchat.app.ui.Shown
 import hqchat.core.MediaKind
+import hqchat.core.MediaPart
+import hqchat.core.MediaRange
 import hqchat.core.Message
 import hqchat.core.SafetyTier
 import hqchat.core.UnlockReason
+import hqchat.core.mediaVideoFile
+import hqchat.core.mediaVideoHeadBytes
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -65,6 +70,26 @@ class AndroidMediaTest {
         override suspend fun setVerified(peer: String, verified: Boolean) = Unit
 
         override fun mediaContent(peer: String, msgId: String): ByteArray? = content
+
+        /** A video the "core" streams, and every set of ranges asked for. */
+        var streamed: ByteArray? = null
+        val asked = mutableListOf<List<MediaRange>>()
+
+        override suspend fun streamMedia(peer: String, msgId: String, ranges: List<MediaRange>): Boolean {
+            synchronized(asked) { asked += ranges }
+            return streamed != null
+        }
+
+        override fun mediaParts(peer: String, msgId: String, ranges: List<MediaRange>): ByteArray? {
+            val bytes = streamed ?: return null
+            val merged = mutableListOf<Pair<Long, Long>>()
+            for (r in ranges.map { it.start.toLong() to minOf(bytes.size.toLong(), (it.start + it.len).toLong()) }.sortedBy { it.first }) {
+                val last = merged.lastOrNull()
+                if (last != null && r.first <= last.second) merged[merged.size - 1] = last.first to maxOf(last.second, r.second) else merged += r
+            }
+            val parts = merged.filter { it.second > it.first }.map { (a, b) -> MediaPart(a.toULong(), bytes.copyOfRange(a.toInt(), b.toInt())) }
+            return mediaVideoFile(bytes.size.toULong(), parts)
+        }
     }
 
     /** A 3000 × 2000 photo, larger than what is sent, as a file the picker could hand over. */
@@ -148,6 +173,45 @@ class AndroidMediaTest {
             val run = video.play(2, 3)
             assertEquals(listOf(200_000L, 300_000L, 400_000L), run.map { it.atUs })
             assertTrue(run.all { it.bitmap.width == 96 && it.bitmap.height == 64 })
+        }
+
+    @Test
+    fun aPickedVideosSoundIsSentAndPlaysAsItsClock() =
+        runBlocking<Unit> {
+            // ffmpeg's test pattern, 160×120 H.264 at 30 fps for 2 s, with a
+            // 440 Hz tone in stereo AAC at 44.1 kHz.
+            val source = File(context.cacheDir, "talking-h264.mp4")
+            InstrumentationRegistry.getInstrumentation().context.assets.open("talking-h264.mp4").use { input ->
+                source.outputStream().use { input.copyTo(it) }
+            }
+            val sent = AndroidMedia(context, OneFile()) { false }.prepareVideo(Uri.fromFile(source))
+            val received = AndroidMedia(context, OneFile(content = sent.content)) { false }
+            val clip = assertIs<Shown.Video>(received.show(incoming("v3"), MediaKind.VIDEO, clear = false)).clip
+            val sound = assertNotNull(clip.sound, "the sound went with it")()
+            try {
+                sound.start(500_000)
+                delay(600)
+                val at = assertNotNull(sound.positionUs(), "playing")
+                assertTrue(at in 700_000..1_500_000, "$at µs: the clock starts where play does")
+            } finally {
+                sound.stop()
+            }
+        }
+
+    @Test
+    fun aReceivedVideoStreamsItsHeadFirstAndPlaysFromTheParts() =
+        runBlocking<Unit> {
+            val bytes = InstrumentationRegistry.getInstrumentation().context.assets.open("clip.mp4").use { it.readBytes() }
+            val chat = OneFile().apply { streamed = bytes }
+            val media = AndroidMedia(context, chat) { false }
+            val video = assertIs<Shown.Video>(media.show(incoming("v4"), MediaKind.VIDEO, clear = false)).clip
+            assertEquals(listOf(MediaRange(0u, mediaVideoHeadBytes())), synchronized(chat.asked) { chat.asked.first() }, "the head first")
+            assertEquals(10, video.frames)
+            assertEquals(listOf(200_000L, 300_000L), video.play(2, 2).map { it.atUs })
+            assertEquals(null, video.sound, "a silent video")
+            // Nothing streams when the core can't bring the parts.
+            chat.streamed = null
+            assertEquals(null, media.show(incoming("v5"), MediaKind.VIDEO, clear = false))
         }
 
     @Test

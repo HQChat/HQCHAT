@@ -52,7 +52,7 @@ pub enum Job {
     /// Encode the app's own image (or PDF page) to the JPEG it sends (see
     /// [`crate::encode`]).
     EncodeJpeg,
-    /// Read an AV1 video's size, frame count and duration (see
+    /// Read an AV1 video's size, frame count, duration and sound (see
     /// [`crate::video::probe`]).
     ProbeVideo,
     /// Decode a run of an AV1 video's frames to RGBA8 (see
@@ -61,6 +61,12 @@ pub enum Job {
     /// Decode an AV1 video's keyframes, scaled down, for the safety engine
     /// (see [`crate::video::keyframes`]).
     VideoKeyframes,
+    /// Name the byte ranges of a video a job needs, from its head (see
+    /// [`crate::video::ranges`]).
+    VideoRanges,
+    /// Decode a span of a video's sound to 16-bit PCM (see
+    /// [`crate::video::decode_audio`]).
+    DecodeAudio,
 }
 
 impl Job {
@@ -73,6 +79,8 @@ impl Job {
             Self::ProbeVideo => 5,
             Self::DecodeVideo => 6,
             Self::VideoKeyframes => 7,
+            Self::VideoRanges => 8,
+            Self::DecodeAudio => 9,
         }
     }
 
@@ -85,6 +93,8 @@ impl Job {
             5 => Ok(Self::ProbeVideo),
             6 => Ok(Self::DecodeVideo),
             7 => Ok(Self::VideoKeyframes),
+            8 => Ok(Self::VideoRanges),
+            9 => Ok(Self::DecodeAudio),
             other => Err(FrameError::UnknownTag(other)),
         }
     }
@@ -578,9 +588,9 @@ mod tests {
         );
         assert_eq!(
             Request::decode(
-                b"HQMQ\x01\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+                b"HQMQ\x01\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
             ),
-            Err(FrameError::UnknownTag(8))
+            Err(FrameError::UnknownTag(10))
         );
         assert_eq!(
             Response::decode(b"HQMR\x01\x01\x09", 10),

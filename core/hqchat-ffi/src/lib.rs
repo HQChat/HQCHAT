@@ -192,6 +192,41 @@ impl Engine {
     pub fn fetch_media(&self, peer: String, msg_id: String) -> Result<Vec<Effect>, CoreError> {
         Ok(effects(self.inner.fetch_media(peer, msg_id)?))
     }
+    /// Asks for content bytes of a video: the segments covering `ranges`
+    /// are fetched and checked, then `MediaRangesReady` with `ticket`
+    /// follows, or `MediaFailed`. The rest of the file follows in the
+    /// background, and is kept as a download is.
+    pub fn stream_media(
+        &self,
+        peer: String,
+        msg_id: String,
+        ticket: u64,
+        ranges: Vec<MediaRange>,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let ranges = ranges.into_iter().map(|r| (r.start, r.len)).collect();
+        Ok(effects(
+            self.inner.stream_media(peer, msg_id, ticket, ranges)?,
+        ))
+    }
+    /// A video's parts covering `ranges`, as a sandbox job takes its file
+    /// (see `media_video_file`): every byte from a segment that
+    /// authenticated. Fails if a range is not here yet.
+    pub fn media_parts(
+        &self,
+        peer: String,
+        msg_id: String,
+        ranges: Vec<MediaRange>,
+    ) -> Result<Vec<u8>, CoreError> {
+        let ranges = ranges.into_iter().map(|r| (r.start, r.len)).collect();
+        let (len, parts) = self.inner.media_parts(peer, msg_id, ranges)?;
+        let parts = parts
+            .into_iter()
+            .map(|(start, bytes)| MediaPart { start, bytes })
+            .collect();
+        media_video_file(len, parts).map_err(|_| CoreError::State {
+            reason: "the parts are too large for the sandbox".into(),
+        })
+    }
     /// A message's file, opened from the sealed copy on this device. Decode
     /// it in the media sandbox, never with a platform decoder.
     pub fn media_content(&self, peer: String, msg_id: String) -> Result<Vec<u8>, CoreError> {

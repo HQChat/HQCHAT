@@ -5,6 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.ImageFormat
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -19,8 +22,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import hqchat.app.AppError
 import hqchat.app.Chat
 import hqchat.app.ui.Clip
+import hqchat.app.ui.ClipSound
 import hqchat.app.ui.MediaSupport
 import hqchat.app.ui.Picture
 import hqchat.app.ui.Shown
@@ -28,6 +33,9 @@ import hqchat.app.ui.VideoFrame
 import hqchat.core.MediaJob
 import hqchat.core.MediaKind
 import hqchat.core.MediaOutput
+import hqchat.core.MediaPart
+import hqchat.core.MediaPcm
+import hqchat.core.MediaRange
 import hqchat.core.MediaSummary
 import hqchat.core.Message
 import hqchat.core.OutgoingFile
@@ -36,16 +44,28 @@ import hqchat.core.SafetyTier
 import hqchat.core.SourceFrame
 import hqchat.core.SourcePlane
 import hqchat.core.VideoEncoder
+import hqchat.core.VideoWant
 import hqchat.core.android.media.MediaSandbox
+import hqchat.core.mediaAudio
+import hqchat.core.mediaAudioInput
 import hqchat.core.mediaImageInput
 import hqchat.core.mediaSendLimits
 import hqchat.core.mediaVideoDecodeInput
+import hqchat.core.mediaVideoFile
+import hqchat.core.mediaVideoHeadBytes
 import hqchat.core.mediaVideoInfo
 import hqchat.core.mediaVideoLimits
+import hqchat.core.mediaVideoRanges
+import hqchat.core.mediaVideoRangesInput
 import hqchat.core.safetyBlur
 import hqchat.core.videoSendLimits
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -106,11 +126,11 @@ class AndroidMedia(
         clear: Boolean,
     ): Shown? =
         withContext(Dispatchers.IO) {
-            val content = chat.mediaContent(message.peer, message.msgId) ?: return@withContext null
             try {
+                if (kind == MediaKind.VIDEO) return@withContext Shown.Video(clip(message, clear))
+                val content = chat.mediaContent(message.peer, message.msgId) ?: return@withContext null
                 when (kind) {
                     MediaKind.IMAGE -> Shown.Image(picture(message, content, clear))
-                    MediaKind.VIDEO -> Shown.Video(clip(message, content, clear))
                     MediaKind.TEXT ->
                         when (val out = run(MediaJob.CLEAN_TEXT, content)) {
                             is MediaOutput.Bytes -> Shown.Text(out.bytes.decodeToString())
@@ -120,6 +140,11 @@ class AndroidMedia(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: StreamFailed) {
+                // Not fetched: the message's state says why, and a tap tries again.
+                null
+            } catch (_: AppError) {
+                null
             } catch (_: Exception) {
                 // A file the sandbox or the core refuses is never opened another way.
                 Shown.Refused
@@ -146,16 +171,21 @@ class AndroidMedia(
      * A video, checked before it plays: its size and length from the
      * sandbox, then every keyframe, scaled down, rated by the safety engine.
      * One flagged keyframe blurs the whole video, poster and every frame.
+     * Someone else's video streams: only its head and its keyframes are
+     * fetched before the poster shows, then each run and span of sound as it
+     * plays, every byte checked by the core before a job sees it.
      */
     private suspend fun clip(
         message: Message,
-        content: ByteArray,
         clear: Boolean,
     ): Clip {
         val wantClear = message.outgoing || (clear && !neverShow())
-        val probe = run(MediaJob.PROBE_VIDEO, content, videoSandbox) as? MediaOutput.Bytes ?: throw IllegalStateException("no probe")
+        val source = Source(message)
+        val head = source.file(listOf(source.head))
+        val probe = run(MediaJob.PROBE_VIDEO, head, videoSandbox) as? MediaOutput.Bytes ?: throw IllegalStateException("no probe")
         val info = mediaVideoInfo(probe.bytes) ?: throw IllegalStateException("not a video")
-        val keys = run(MediaJob.VIDEO_KEYFRAMES, content, videoSandbox) as? MediaOutput.Video ?: throw IllegalStateException("no keyframes")
+        val keyFile = source.file(source.ranges(VideoWant.Keyframes, head))
+        val keys = run(MediaJob.VIDEO_KEYFRAMES, keyFile, videoSandbox) as? MediaOutput.Video ?: throw IllegalStateException("no keyframes")
         val keyBytes = keys.width.toInt() * keys.height.toInt() * 4
         val frames = List(keys.timesUs.size) { i -> keys.pixels.copyOfRange(i * keyBytes, (i + 1) * keyBytes) }
         val tier =
@@ -171,7 +201,8 @@ class AndroidMedia(
         val perRun = (mediaVideoLimits().maxOutputBytes.toLong() / frameBytes).coerceIn(1, MAX_RUN.toLong()).toInt()
         val play: suspend (Int, Int) -> List<VideoFrame> = { first, count ->
             withContext(Dispatchers.IO) {
-                val input = mediaVideoDecodeInput(first.toUInt(), count.toUInt(), content)
+                val file = source.file(source.ranges(VideoWant.Run(first.toUInt(), count.toUInt()), head))
+                val input = mediaVideoDecodeInput(first.toUInt(), count.toUInt(), file)
                 val out = run(MediaJob.DECODE_VIDEO, input, videoSandbox) as? MediaOutput.Video ?: throw IllegalStateException("no frames")
                 val size = out.width.toInt() * out.height.toInt() * 4
                 out.timesUs.mapIndexed { i, at ->
@@ -179,7 +210,149 @@ class AndroidMedia(
                 }
             }
         }
-        return Clip(poster, info.frames.toInt(), info.durationUs.toLong(), perRun, play)
+        val span: suspend (Long, Long) -> MediaPcm = { from, until ->
+            val file = source.file(source.ranges(VideoWant.Audio(from.toULong(), until.toULong()), head))
+            val out = run(MediaJob.DECODE_AUDIO, mediaAudioInput(from.toULong(), until.toULong(), file), videoSandbox) as? MediaOutput.Bytes
+            out?.let { mediaAudio(it.bytes) } ?: throw IllegalStateException("no sound")
+        }
+        val duration = info.durationUs.toLong()
+        val sound =
+            if (info.audioRate > 0u) {
+                { AndroidSound(info.audioRate.toInt(), info.audioChannels.toInt(), duration, span) }
+            } else {
+                null
+            }
+        return Clip(poster, info.frames.toInt(), duration, perRun, play, sound)
+    }
+
+    /** The stream could not bring the parts: the message's state says why. */
+    private class StreamFailed : Exception()
+
+    /**
+     * Where a video's bytes come from, as a sandbox job takes its file: the
+     * sealed copy here when there is one (the user's own video, or one fetched
+     * in full), or the parts the core streamed and checked.
+     */
+    private inner class Source(private val message: Message) {
+        /** The head, where the video's index is. */
+        val head = MediaRange(0u, mediaVideoHeadBytes())
+
+        private val whole: ByteArray? =
+            chat.mediaContent(message.peer, message.msgId)?.let { mediaVideoFile(it.size.toULong(), listOf(MediaPart(0u, it))) }
+
+        suspend fun file(ranges: List<MediaRange>): ByteArray {
+            whole?.let { return it }
+            if (message.outgoing || !chat.streamMedia(message.peer, message.msgId, ranges)) throw StreamFailed()
+            return chat.mediaParts(message.peer, message.msgId, ranges) ?: throw StreamFailed()
+        }
+
+        /** The head and the ranges a job wants, as the sandbox reads the index; the whole file needs none. */
+        suspend fun ranges(
+            want: VideoWant,
+            headFile: ByteArray,
+        ): List<MediaRange> {
+            if (whole != null) return listOf(head)
+            val out = run(MediaJob.VIDEO_RANGES, mediaVideoRangesInput(want, headFile), videoSandbox) as? MediaOutput.Bytes
+            return listOf(head) + (out?.let { mediaVideoRanges(it.bytes) } ?: throw IllegalStateException("no ranges"))
+        }
+    }
+
+    /**
+     * A video's sound through an [AudioTrack], decoded in spans a few seconds
+     * long, the next one while the current one plays. Its playback position
+     * is the clip's clock.
+     */
+    private class AndroidSound(
+        private val rate: Int,
+        private val channels: Int,
+        private val durationUs: Long,
+        private val span: suspend (Long, Long) -> MediaPcm,
+    ) : ClipSound {
+        private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        private val frameBytes = 2 * channels
+
+        @Volatile private var track: AudioTrack? = null
+
+        @Volatile private var fromUs = 0L
+        private var feeding: Job? = null
+
+        override suspend fun start(fromUs: Long) {
+            this.fromUs = fromUs
+            val first = span(fromUs, minOf(fromUs + SPAN_US, durationUs))
+            val format =
+                AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
+                    .setChannelMask(if (channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO).build()
+            val min = AudioTrack.getMinBufferSize(rate, format.channelMask, AudioFormat.ENCODING_PCM_16BIT)
+            val t =
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build(),
+                    )
+                    .setAudioFormat(format)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    // Half a second queued covers the next span's decode starting late.
+                    .setBufferSizeInBytes(maxOf(min, rate / 2 * frameBytes))
+                    .build()
+            track = t
+            t.play()
+            feeding =
+                scope.launch {
+                    try {
+                        // Whole AAC frames come back: skip what plays before where each span picks up.
+                        var written = fromUs * rate / 1_000_000
+                        var at = minOf(fromUs + SPAN_US, durationUs)
+                        var next = if (at < durationUs) async { span(at, minOf(at + SPAN_US, durationUs)) } else null
+                        written = write(t, first, written)
+                        while (next != null) {
+                            val pcm = next.await()
+                            at += SPAN_US
+                            next = if (at < durationUs) async { span(at, minOf(at + SPAN_US, durationUs)) } else null
+                            written = write(t, pcm, written)
+                        }
+                    } finally {
+                        t.release()
+                    }
+                }
+        }
+
+        /** Writes the part of [pcm] from sample [from] on; returns where the sound now ends, in samples. */
+        private fun write(
+            t: AudioTrack,
+            pcm: MediaPcm,
+            from: Long,
+        ): Long {
+            val start = pcm.startUs.toLong() * rate / 1_000_000
+            val skip = ((from - start).coerceAtLeast(0) * frameBytes).coerceAtMost(pcm.samples.size.toLong()).toInt()
+            var offset = skip
+            while (offset < pcm.samples.size) {
+                val n = t.write(pcm.samples, offset, pcm.samples.size - offset, AudioTrack.WRITE_BLOCKING)
+                if (n <= 0) break
+                offset += n
+            }
+            return maxOf(from, start + pcm.samples.size / frameBytes)
+        }
+
+        override fun positionUs(): Long? {
+            val t = track ?: return null
+            if (t.playState != AudioTrack.PLAYSTATE_PLAYING) return null
+            return fromUs + (t.playbackHeadPosition.toLong() and 0xFFFF_FFFFL) * 1_000_000 / rate
+        }
+
+        override fun stop() {
+            track?.let {
+                runCatching {
+                    it.pause()
+                    it.flush()
+                }
+            }
+            if (feeding == null) track?.release()
+            scope.cancel()
+        }
+
+        private companion object {
+            /** How much sound one sandbox job decodes. */
+            const val SPAN_US = 5_000_000L
+        }
     }
 
     override suspend fun preview(summary: MediaSummary): ImageBitmap? =
@@ -252,7 +425,10 @@ class AndroidMedia(
      * The picked video, decoded by the platform's own decoder (the user's
      * pick, so no sandbox), its frames turned upright, scaled, encoded to AV1
      * and written to a metadata-free MP4 by the core, with a blurred preview of
-     * the first frame. No sound yet.
+     * the first frame. Its sound, when mono or stereo at a rate AAC takes, is
+     * decoded by the platform and encoded to AAC-LC by the platform's encoder;
+     * the core checks each frame and muxes it. Sound in any other layout is
+     * left out and the video goes silent.
      */
     internal suspend fun prepareVideo(uri: Uri): OutgoingFile =
         withContext(Dispatchers.IO) {
@@ -277,7 +453,9 @@ class AndroidMedia(
                 val codec = MediaCodec.createDecoderByType(mime).also { decoder = it }
                 codec.configure(format, null, null, 0)
                 codec.start()
-                val done = decodeInto(extractor, codec, rotation).finish()
+                val encoder = decodeInto(extractor, codec, rotation)
+                addSound(uri, encoder)
+                val done = encoder.finish()
                 val poster =
                     Bitmap.createBitmap(done.width.toInt(), done.height.toInt(), Bitmap.Config.ARGB_8888).apply {
                         copyPixelsFromBuffer(ByteBuffer.wrap(done.poster))
@@ -339,6 +517,133 @@ class AndroidMedia(
             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
         }
         return encoder ?: throw IllegalStateException("the video has no frames")
+    }
+
+    /**
+     * The pick's sound, decoded and encoded to AAC-LC by the platform, into
+     * [video]. A layout the encoder can't take (more than two channels, an odd
+     * rate) leaves the video silent rather than refusing it.
+     */
+    private suspend fun addSound(
+        uri: Uri,
+        video: VideoEncoder,
+    ) {
+        val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        var encoder: MediaCodec? = null
+        try {
+            extractor.setDataSource(app, uri, null)
+            val track =
+                (0 until extractor.trackCount).firstOrNull {
+                    extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                } ?: return
+            val format = extractor.getTrackFormat(track)
+            val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            if (channels !in 1..2 || rate !in SOUND_RATES) return
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return
+            extractor.selectTrack(track)
+            val dec = MediaCodec.createDecoderByType(mime).also { decoder = it }
+            dec.configure(format, null, null, 0)
+            dec.start()
+            val aacFormat =
+                MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, rate, channels).apply {
+                    setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+                    setInteger(MediaFormat.KEY_BIT_RATE, videoSendLimits().audioBitratePerChannel.toInt() * channels)
+                }
+            val aac = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).also { encoder = it }
+            aac.configure(aacFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            aac.start()
+            transcodeSound(extractor, dec, aac, video, rate, channels)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The video goes without its sound.
+        } finally {
+            for (codec in listOfNotNull(decoder, encoder)) {
+                runCatching { codec.stop() }
+                codec.release()
+            }
+            extractor.release()
+        }
+    }
+
+    /** Samples → [dec] → PCM → [aac] → frames into [video], up to the longest a video may be. */
+    private suspend fun transcodeSound(
+        extractor: MediaExtractor,
+        dec: MediaCodec,
+        aac: MediaCodec,
+        video: VideoEncoder,
+        rate: Int,
+        channels: Int,
+    ) {
+        val longest = videoSendLimits().maxDurationMs.toLong() * 1000
+        val frameBytes = 2 * channels
+        val info = MediaCodec.BufferInfo()
+        var samplesDone = false
+        var decoded = false
+        var done = false
+        // Decoded PCM not yet handed to the encoder, from [pcmAt], which plays at [pcmUs].
+        var pcm: ByteArray? = null
+        var pcmAt = 0
+        var pcmUs = 0L
+        while (!done) {
+            currentCoroutineContext().ensureActive()
+            if (!samplesDone) {
+                val i = dec.dequeueInputBuffer(TIMEOUT_US)
+                if (i >= 0) {
+                    val buffer = dec.getInputBuffer(i) ?: throw IllegalStateException("no input buffer")
+                    val n = extractor.readSampleData(buffer, 0)
+                    if (n < 0 || extractor.sampleTime > longest) {
+                        dec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        samplesDone = true
+                    } else {
+                        dec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+            if (pcm == null && !decoded) {
+                val o = dec.dequeueOutputBuffer(info, TIMEOUT_US)
+                if (o >= 0) {
+                    val buffer = dec.getOutputBuffer(o) ?: throw IllegalStateException("no output buffer")
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + info.size)
+                    pcm = ByteArray(info.size).also { buffer.get(it) }
+                    pcmAt = 0
+                    pcmUs = info.presentationTimeUs.coerceAtLeast(0)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) decoded = true
+                    dec.releaseOutputBuffer(o, false)
+                }
+            }
+            val waiting = pcm
+            if (waiting != null) {
+                val i = aac.dequeueInputBuffer(TIMEOUT_US)
+                if (i >= 0) {
+                    val buffer = aac.getInputBuffer(i) ?: throw IllegalStateException("no input buffer")
+                    val n = minOf(buffer.remaining(), waiting.size - pcmAt) / frameBytes * frameBytes
+                    val at = pcmUs + (pcmAt / frameBytes).toLong() * 1_000_000 / rate
+                    buffer.put(waiting, pcmAt, n)
+                    pcmAt += n
+                    val emptied = pcmAt + frameBytes > waiting.size
+                    aac.queueInputBuffer(i, 0, n, at, if (emptied && decoded) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
+                    if (emptied) pcm = null
+                }
+            }
+            val o = aac.dequeueOutputBuffer(info, TIMEOUT_US)
+            if (o >= 0) {
+                val buffer = aac.getOutputBuffer(o) ?: throw IllegalStateException("no output buffer")
+                buffer.position(info.offset)
+                buffer.limit(info.offset + info.size)
+                val bytes = ByteArray(info.size).also { buffer.get(it) }
+                when {
+                    info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0 -> video.setAudio(bytes)
+                    bytes.isNotEmpty() -> video.pushAudio(bytes, info.presentationTimeUs.coerceAtLeast(0).toULong())
+                }
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) done = true
+                aac.releaseOutputBuffer(o, false)
+            }
+        }
     }
 
     /** A decoded frame's planes as the platform lays them out; the core checks them before any read. */
@@ -429,6 +734,9 @@ class AndroidMedia(
 
         /** Frames per video run: about a second, so the first frame shows soon after a tap. */
         const val MAX_RUN = 30
+
+        /** The rates the core sends sound at (AAC's, 8 to 48 kHz). */
+        val SOUND_RATES = setOf(48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000)
 
         /** Safety tiers from least to most severe. */
         fun rank(tier: SafetyTier): Int =

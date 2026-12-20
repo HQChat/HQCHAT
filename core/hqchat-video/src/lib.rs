@@ -11,8 +11,11 @@ mod encode;
 pub mod frame;
 pub mod mux;
 
-pub use encode::{Encoded, Encoder, LEVEL, MAX_DURATION_US, MAX_FPS, MAX_FRAMES};
+pub use encode::{
+    AUDIO_BITRATE_PER_CHANNEL, Encoded, Encoder, LEVEL, MAX_DURATION_US, MAX_FPS, MAX_FRAMES,
+};
 pub use frame::{Plane, Rotation, Source, Yuv};
+pub use mux::HEAD_BYTES;
 
 /// Why a video could not be encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

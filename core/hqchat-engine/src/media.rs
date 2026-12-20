@@ -40,6 +40,8 @@ use crate::http::{Answer, Pending};
 use crate::persist::{self, StoredAttachment, StoredMessage};
 use crate::types::{CoreError, Delivery, MediaFailure, Message, OutgoingFile};
 
+mod stream;
+
 /// Bytes fetched on their own from one friend per day; past it a file waits
 /// for a tap. A friend cannot make this device download gigabytes.
 const AUTO_BUDGET_BYTES: u64 = 100 * 1024 * 1024;
@@ -133,6 +135,10 @@ pub(crate) struct Media {
     failed: BTreeSet<String>,
     /// Downloads in progress: job → (friend, message).
     downloads: HashMap<u64, (PeerId, String)>,
+    /// Videos streaming, oldest first (see [`stream`]).
+    streams: Vec<stream::Stream>,
+    /// Ranged downloads in progress: job → what it fetches.
+    ranged: HashMap<u64, stream::RangeJob>,
     /// Upload jobs: job → message id.
     puts: HashMap<u64, String>,
     next_job: u64,
@@ -714,14 +720,7 @@ impl Core {
         if pointer.blob_id == [0; 32] {
             return Err(CoreError::State("a file not uploaded yet".into()));
         }
-        let base = self
-            .config
-            .media_url
-            .as_deref()
-            .filter(|u| u.starts_with("https://"))
-            .ok_or_else(|| CoreError::State("no media domain configured".into()))?
-            .trim_end_matches('/')
-            .to_owned();
+        let base = self.media_base()?;
         if self
             .media
             .downloads
@@ -742,10 +741,40 @@ impl Core {
         Ok(())
     }
 
+    /// The media domain, from which blobs are fetched by id.
+    fn media_base(&self) -> Result<String, CoreError> {
+        Ok(self
+            .config
+            .media_url
+            .as_deref()
+            .filter(|u| u.starts_with("https://"))
+            .ok_or_else(|| CoreError::State("no media domain configured".into()))?
+            .trim_end_matches('/')
+            .to_owned())
+    }
+
     pub fn on_downloaded(&mut self, job: u64, status: u16, body: &[u8]) {
+        if self.media.ranged.contains_key(&job) {
+            return self.on_range(job, status, body);
+        }
         let Some((peer, msg_id)) = self.media.downloads.remove(&job) else {
             return;
         };
+        let reason = match status {
+            404 => MediaFailure::Gone,
+            200..=299 => return self.keep_download(peer, msg_id, body),
+            _ => MediaFailure::Network,
+        };
+        self.emit(Effect::MediaFailed {
+            peer: peer.to_string(),
+            msg_id,
+            reason,
+        });
+    }
+
+    /// Checks a whole downloaded blob and keeps it: `MediaReady`, or
+    /// `MediaFailed` when it does not open.
+    fn keep_download(&mut self, peer: PeerId, msg_id: String, body: &[u8]) {
         let failed = |c: &mut Core, reason| {
             c.emit(Effect::MediaFailed {
                 peer: peer.to_string(),
@@ -753,12 +782,6 @@ impl Core {
                 reason,
             });
         };
-        if status == 404 {
-            return failed(self, MediaFailure::Gone);
-        }
-        if !(200..300).contains(&status) {
-            return failed(self, MediaFailure::Network);
-        }
         let Ok((_, m)) = self.media_message(&peer, &msg_id) else {
             return;
         };

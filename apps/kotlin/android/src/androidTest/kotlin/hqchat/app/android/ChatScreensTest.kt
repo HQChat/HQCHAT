@@ -5,6 +5,7 @@
 
 package hqchat.app.android
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -259,16 +261,18 @@ class ChatScreensTest {
     }
 
     @Test
-    fun aVideoIsFetchedOnlyWhenTapped() {
+    fun aVideoStreamsOnlyWhenTapped() {
         val media = FakeMedia()
         val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO)), media = media)
         rule.onNodeWithText("milo").performClick()
         rule.onNodeWithTag("tap-to-load").assertIsDisplayed()
-        assertTrue(chat.fetched.isEmpty())
+        assertTrue(media.opened.none { it.first == DemoChat.VIDEO_ID }, "nothing of it before the tap")
         rule.onNodeWithTag("tap-to-load").performClick()
-        rule.waitUntil { chat.fetched.isNotEmpty() }
-        assertEquals(listOf(DemoChat.VIDEO_ID), chat.fetched)
-        assertTrue(media.opened.none { it.first == DemoChat.VIDEO_ID }, "fetched, not opened")
+        // Opened at once, streaming: no download of the whole file first.
+        rule.waitUntil { media.opened.any { it.first == DemoChat.VIDEO_ID } }
+        rule.onNodeWithTag("video").assertIsDisplayed()
+        assertTrue(chat.fetched.isEmpty())
+        assertTrue(media.played.isEmpty(), "nothing decoded before play")
     }
 
     @Test
@@ -292,6 +296,16 @@ class ChatScreensTest {
         assertEquals(listOf(0 to 4, 4 to 4, 8 to 2), synchronized(media.played) { media.played.toList() })
         // Played through: the poster and its play label are back.
         rule.waitUntil(5_000) { rule.onAllNodesWithText("▶  0:01").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun theSeekBarPlaysFromThePointPicked() {
+        val media = FakeMedia()
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("seek").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        rule.waitUntil(5_000) { synchronized(media.played) { media.played.size == 2 } }
+        assertEquals(listOf(5 to 4, 9 to 1), synchronized(media.played) { media.played.toList() })
     }
 
     @Test

@@ -1,4 +1,5 @@
-//! rav1e behind a small API: frames in with their times, the MP4 out.
+//! rav1e behind a small API: frames in with their times, and the platform's
+//! AAC-LC frames for the sound, the MP4 out.
 
 use rav1e::prelude::{
     ChromaSampling, ColorDescription, ColorPrimaries, Config, Context, EncoderConfig,
@@ -8,7 +9,7 @@ use rav1e::prelude::{
 
 use crate::VideoError;
 use crate::frame::{self, Rotation, Source, Yuv};
-use crate::mux::{self, Sample, TIMESCALE};
+use crate::mux::{self, AAC_FRAME, Sample, Sound, TIMESCALE, Video};
 
 /// Most frames a second kept; faster sources lose the frames in between.
 pub const MAX_FPS: u64 = 30;
@@ -35,6 +36,27 @@ const SPEED: u8 = 10;
 /// says it is done.
 const MAX_ROUNDS: usize = 4096;
 
+/// The bitrate the platform's AAC encoder is asked for, per channel: 96 kb/s
+/// in stereo.
+pub const AUDIO_BITRATE_PER_CHANNEL: u32 = 48_000;
+/// The largest AAC frame a channel may have: 6144 bits.
+const MAX_AAC_FRAME_PER_CHANNEL: usize = 768;
+/// AAC's sampling-frequency indices: the rate at each.
+const AAC_RATES: [u32; 13] = [
+    96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+    7_350,
+];
+/// The indices sent: 48 kHz down to 8 kHz, what the receiver plays.
+const SENT_RATES: core::ops::RangeInclusive<u8> = 3..=11;
+
+/// The sound so far.
+struct Audio {
+    rate: u32,
+    channels: u8,
+    config: [u8; 2],
+    frames: Vec<Vec<u8>>,
+}
+
 /// An encode in progress.
 pub struct Encoder {
     context: Context<u8>,
@@ -47,6 +69,7 @@ pub struct Encoder {
     first: Option<u64>,
     samples: Vec<(Vec<u8>, bool, u64)>,
     poster: Option<Yuv>,
+    audio: Option<Audio>,
 }
 
 /// A finished video.
@@ -62,6 +85,8 @@ pub struct Encoded {
     pub duration_us: u64,
     /// The first frame, for the preview.
     pub poster: Yuv,
+    /// AAC frames in the file: none for a silent video.
+    pub audio_frames: usize,
 }
 
 impl Encoder {
@@ -109,6 +134,7 @@ impl Encoder {
             first: None,
             samples: Vec::new(),
             poster: None,
+            audio: None,
         })
     }
 
@@ -175,6 +201,58 @@ impl Encoder {
         self.drain()
     }
 
+    /// Gives the video sound: `config` is the platform AAC encoder's
+    /// two-byte AudioSpecificConfig. Only AAC-LC, mono or stereo, at 8 to
+    /// 48 kHz; the file carries a config written afresh from those fields,
+    /// not the platform's bytes.
+    pub fn set_audio(&mut self, config: &[u8]) -> Result<(), VideoError> {
+        if self.audio.is_some() {
+            return Err(VideoError::Corrupt);
+        }
+        let &[a, b] = config else {
+            return Err(VideoError::Unsupported);
+        };
+        let object = a >> 3;
+        let index = ((a & 0x07) << 1) | (b >> 7);
+        let channels = (b >> 3) & 0x0F;
+        let lc = object == 2 && b & 0x07 == 0;
+        if !lc || !SENT_RATES.contains(&index) || !(1..=2).contains(&channels) {
+            return Err(VideoError::Unsupported);
+        }
+        let rate = *AAC_RATES
+            .get(usize::from(index))
+            .ok_or(VideoError::Unsupported)?;
+        self.audio = Some(Audio {
+            rate,
+            channels,
+            config: [
+                (2 << 3) | (index >> 1),
+                ((index & 1) << 7) | (channels << 3),
+            ],
+            frames: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Adds the next AAC frame, which the platform's encoder put at `at_us`.
+    /// Frames play one after the other from the video's start; those past
+    /// the longest video are dropped, and [`finish`](Self::finish) cuts the
+    /// sound where the video ends.
+    pub fn push_audio(&mut self, frame: &[u8], at_us: u64) -> Result<(), VideoError> {
+        let start = self.first.unwrap_or(0);
+        let audio = self.audio.as_mut().ok_or(VideoError::Corrupt)?;
+        let largest = MAX_AAC_FRAME_PER_CHANNEL.saturating_mul(usize::from(audio.channels));
+        if frame.is_empty() || frame.len() > largest {
+            return Err(VideoError::Corrupt);
+        }
+        let most = audio_frames_in(audio.rate, MAX_DURATION_US);
+        if at_us.saturating_sub(start) >= MAX_DURATION_US || audio.frames.len() >= most {
+            return Ok(());
+        }
+        audio.frames.push(frame.to_vec());
+        Ok(())
+    }
+
     /// The MP4 of every frame pushed.
     pub fn finish(mut self) -> Result<Encoded, VideoError> {
         let poster = self.poster.take().ok_or(VideoError::Empty)?;
@@ -219,18 +297,43 @@ impl Encoder {
             });
         }
         let config = self.context.container_sequence_header();
-        let mp4 = mux::write(self.width, self.height, LEVEL, &config, &samples)?;
         // The length as the receiver reads it, through the track's clock.
         let duration_us = ticks(end)
             .saturating_mul(1_000_000)
             .checked_div(u64::from(TIMESCALE))
             .unwrap_or(0);
+        // The sound ends with the video: every frame that starts before it.
+        if let Some(audio) = self.audio.as_mut() {
+            audio
+                .frames
+                .truncate(audio_frames_in(audio.rate, duration_us));
+        }
+        let video = Video {
+            width: self.width,
+            height: self.height,
+            level: LEVEL,
+            config: &config,
+            samples: &samples,
+        };
+        let sound = self
+            .audio
+            .as_ref()
+            .filter(|a| !a.frames.is_empty())
+            .map(|a| Sound {
+                rate: a.rate,
+                channels: a.channels,
+                config: a.config,
+                frames: &a.frames,
+            });
+        let audio_frames = sound.map_or(0, |s| s.frames.len());
+        let mp4 = mux::write(&video, sound.as_ref())?;
         Ok(Encoded {
             mp4,
             width: self.width,
             height: self.height,
             duration_us,
             poster,
+            audio_frames,
         })
     }
 
@@ -248,5 +351,24 @@ impl Encoder {
             }
         }
         Err(VideoError::Encoder)
+    }
+}
+
+/// How many AAC frames at `rate` start within `us` microseconds.
+fn audio_frames_in(rate: u32, us: u64) -> usize {
+    let pcm = us.saturating_mul(u64::from(rate)).div_ceil(1_000_000);
+    usize::try_from(pcm.div_ceil(u64::from(AAC_FRAME))).unwrap_or(usize::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_that_start_within_a_span_are_counted() {
+        assert_eq!(audio_frames_in(48_000, 1_000_000), 47);
+        assert_eq!(audio_frames_in(8_000, 1_024_000 / 8), 1);
+        assert_eq!(audio_frames_in(8_000, 1_024_000 / 8 + 1), 2);
+        assert_eq!(audio_frames_in(48_000, 0), 0);
     }
 }

@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,7 +75,21 @@ class Clip(
     val perRun: Int,
     /** Frames [first] to `first + count - 1`, decoded in the sandbox, blurred like the poster. */
     val play: suspend (first: Int, count: Int) -> List<VideoFrame>,
+    /** A new player of the video's sound, or null for a silent video. */
+    val sound: (() -> ClipSound)? = null,
 )
+
+/** A video's sound, decoded in the sandbox and played by the platform: its position is the video's clock. */
+interface ClipSound {
+    /** Plays from [fromUs] of the video; returns once the sound has started. */
+    suspend fun start(fromUs: Long)
+
+    /** Where the sound is in the video now, in microseconds; null if it is not playing. */
+    fun positionUs(): Long?
+
+    /** Stops and lets go of the player. */
+    fun stop()
+}
 
 /** What a message's file opens to. */
 sealed interface Shown {
@@ -147,10 +163,12 @@ fun MediaBlock(
 ) {
     val kind = summary.kind
     val name = contact?.username ?: m.peer.take(8)
+    var tapped by remember(m.msgId) { mutableStateOf(false) }
     when {
         media == null -> Note("${Presentation.kindLabel(kind)} · this version can't open files")
         !m.outgoing && contact != null && kind !in contact.mediaAllowed -> OptInCard(name, kind) { allow(kind) }
-        !m.outgoing && kind == MediaKind.VIDEO && state != MediaState.Ready -> TapToLoad(summary, state, fetch)
+        // A tap streams it: the player opens as soon as the head and keyframes are checked.
+        !m.outgoing && kind == MediaKind.VIDEO && state != MediaState.Ready && !tapped -> TapToLoad(summary, state) { tapped = true }
         else -> FileView(m, summary, state, media, fetch)
     }
 }
@@ -210,8 +228,12 @@ private fun FileView(
         media.showAnyway(m.msgId)
         clear = true
     }
-    // Ready again (a fetch landed) or "show anyway": opened again, through the sandbox.
-    LaunchedEffect(m.msgId, state, clear) { shown = media.show(m, summary.kind, clear) }
+    // Ready again (a fetch landed) or "show anyway": opened again, through the sandbox. A
+    // video streams, so its arrival in full changes nothing; it opens again only on a retry.
+    var retry by remember(m.msgId) { mutableStateOf(0) }
+    val video = summary.kind == MediaKind.VIDEO
+    LaunchedEffect(m.msgId, if (video) retry else state, clear) { shown = media.show(m, summary.kind, clear) }
+    val again: () -> Unit = if (video) ({ retry += 1 }) else fetch
     LaunchedEffect(m.msgId) { if (summary.preview.isNotEmpty()) preview = media.preview(summary) }
 
     when (val s = shown) {
@@ -228,7 +250,7 @@ private fun FileView(
                 }
             Box(
                 Modifier.width(240.dp).aspectRatio(ratio(summary)).background(Color.White.copy(alpha = 0.035f)).border(1.dp, HQColor.hairline)
-                    .then(if (state is MediaState.Failed && state.reason != MediaFailure.GONE) Modifier.clickable(role = Role.Button, onClick = fetch) else Modifier),
+                    .then(if (state is MediaState.Failed && state.reason != MediaFailure.GONE) Modifier.clickable(role = Role.Button, onClick = again) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
                 preview?.let { Image(it, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -284,8 +306,10 @@ private fun Flagged(
 
 /**
  * A video: its poster until tapped, then its frames at their times, decoded
- * a run ahead so the next run is ready when the current one ends. No sound
- * yet. A flagged video plays blurred, every frame, until "show anyway".
+ * a run ahead so the next run is ready when the current one ends. The sound,
+ * when there is one, is the clock the frames follow; the seek bar starts
+ * both again from any point. A flagged video plays blurred, every frame,
+ * until "show anyway".
  */
 @Composable
 private fun VideoView(
@@ -297,47 +321,78 @@ private fun VideoView(
     var playing by remember(clip) { mutableStateOf(false) }
     var frame by remember(clip) { mutableStateOf<ImageBitmap?>(null) }
     var failed by remember(clip) { mutableStateOf(false) }
-    LaunchedEffect(clip, playing) {
+    // Where play starts, and where it is, in microseconds.
+    var from by remember(clip) { mutableStateOf(0L) }
+    var at by remember(clip) { mutableStateOf(0L) }
+    var seeking by remember(clip) { mutableStateOf<Float?>(null) }
+    LaunchedEffect(clip, playing, from) {
         if (!playing) return@LaunchedEffect
         failed = false
+        val sound = clip.sound?.invoke()
         try {
             coroutineScope {
-                val start = System.nanoTime()
-                var first = 0
-                var next = async { clip.play(0, minOf(clip.perRun, clip.frames)) }
+                val total = clip.frames.coerceAtLeast(1)
+                var first = (from * total / clip.durationUs.coerceAtLeast(1)).toInt().coerceIn(0, total - 1)
+                var next = async { clip.play(first, minOf(clip.perRun, clip.frames - first)) }
+                sound?.start(from)
+                val started = System.nanoTime()
+                // The sound's position when it plays; the wall clock from where play started otherwise.
+                val now = { sound?.positionUs() ?: (from + (System.nanoTime() - started) / 1000) }
                 while (first < clip.frames) {
                     val run = next.await()
                     if (run.isEmpty()) break
                     first += run.size
                     if (first < clip.frames) next = async { clip.play(first, minOf(clip.perRun, clip.frames - first)) }
                     for (f in run) {
-                        val wait = f.atUs / 1000 - (System.nanoTime() - start) / 1_000_000
+                        val wait = (f.atUs - now()) / 1000
                         if (wait > 0) delay(wait)
                         frame = f.bitmap
+                        at = f.atUs
                     }
                 }
             }
+            from = 0
+            at = 0
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             failed = true
+        } finally {
+            sound?.stop()
         }
         frame = null
         playing = false
     }
     val drawn = poster.bitmap.width.toFloat() / poster.bitmap.height.coerceAtLeast(1)
-    Box(
-        Modifier.width(240.dp).aspectRatio(drawn.coerceIn(0.4f, 2.5f))
-            .clickable(role = Role.Button) { playing = !playing }
-            .testTag(if (poster.blurred) "video-blurred" else "video"),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(frame ?: poster.bitmap, contentDescription = if (poster.blurred) "blurred video" else "video", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (!playing) {
-            val line = if (failed) "couldn't play it safely" else "▶  ${seconds(clip.durationUs)}"
-            Text(line, Modifier.background(Color.Black.copy(alpha = 0.45f)).padding(6.dp).testTag("play"), style = mono(11.5.sp, FontWeight.Medium, HQColor.textSecond))
+    Column(Modifier.width(240.dp)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(drawn.coerceIn(0.4f, 2.5f))
+                .clickable(role = Role.Button) {
+                    if (playing) from = at
+                    playing = !playing
+                }
+                .testTag(if (poster.blurred) "video-blurred" else "video"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(frame ?: poster.bitmap, contentDescription = if (poster.blurred) "blurred video" else "video", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (!playing) {
+                val line = if (failed) "couldn't play it safely" else "▶  ${seconds(if (from > 0) from else clip.durationUs)}"
+                Text(line, Modifier.background(Color.Black.copy(alpha = 0.45f)).padding(6.dp).testTag("play"), style = mono(11.5.sp, FontWeight.Medium, HQColor.textSecond))
+            }
+            if (poster.blurred) Box(Modifier.align(Alignment.BottomCenter)) { Flagged(poster.tier, neverShow, showAnyway) }
         }
-        if (poster.blurred) Box(Modifier.align(Alignment.BottomCenter)) { Flagged(poster.tier, neverShow, showAnyway) }
+        if (clip.durationUs > 0) {
+            Slider(
+                value = seeking ?: ((if (playing) at else from).toFloat() / clip.durationUs).coerceIn(0f, 1f),
+                onValueChange = { seeking = it },
+                onValueChangeFinished = {
+                    seeking?.let { from = (it * clip.durationUs).toLong().coerceIn(0, clip.durationUs - 1) }
+                    seeking = null
+                    playing = true
+                },
+                modifier = Modifier.fillMaxWidth().height(24.dp).testTag("seek"),
+            )
+        }
     }
 }
 

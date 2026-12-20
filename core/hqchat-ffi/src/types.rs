@@ -780,6 +780,32 @@ pub enum Effect {
         /// The most to read.
         max_bytes: u64,
     },
+    /// GET bytes `start..start + len` of `url` with a `Range` header, no
+    /// cookie and no authorization; answer with `on_downloaded`: 206 and
+    /// exactly those bytes, or 200 and the whole blob from a server that
+    /// ignores ranges.
+    DownloadRange {
+        /// Correlates the answer.
+        job: u64,
+        /// An `https://` URL on the media domain.
+        url: String,
+        /// The first byte.
+        start: u64,
+        /// How many bytes.
+        len: u64,
+        /// The whole blob's length: status 0 for a 200 past it.
+        max_bytes: u64,
+    },
+    /// The ranges asked for with `stream_media` under `ticket` are here and
+    /// checked: read them with `media_parts`.
+    MediaRangesReady {
+        /// The friend.
+        peer: String,
+        /// The message carrying the video.
+        msg_id: String,
+        /// The app's ticket.
+        ticket: u64,
+    },
     /// A file is on this device and checked: read it with `media_content`.
     MediaReady {
         /// The friend.
@@ -958,6 +984,28 @@ impl From<core::Effect> for Effect {
                 job,
                 url,
                 max_bytes,
+            },
+            core::Effect::DownloadRange {
+                job,
+                url,
+                start,
+                len,
+                max_bytes,
+            } => Effect::DownloadRange {
+                job,
+                url,
+                start,
+                len,
+                max_bytes,
+            },
+            core::Effect::MediaRangesReady {
+                peer,
+                msg_id,
+                ticket,
+            } => Effect::MediaRangesReady {
+                peer,
+                msg_id,
+                ticket,
             },
             core::Effect::MediaReady { peer, msg_id } => Effect::MediaReady { peer, msg_id },
             core::Effect::MediaFailed {

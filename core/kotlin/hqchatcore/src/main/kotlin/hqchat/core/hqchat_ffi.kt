@@ -767,6 +767,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_answer_cap(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_audio(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_audio_input(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_default_limits(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_image_input(
@@ -779,9 +783,17 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_video_decode_input(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_video_file(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_video_head_bytes(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_video_info(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_video_limits(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_video_ranges(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_video_ranges_input(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_worker_respond(
     ): Int
@@ -824,6 +836,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hqchat_ffi_checksum_method_engine_mark_read(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_media_content(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_media_parts(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_my_id(
     ): Int
@@ -871,6 +885,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_start(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_stream_media(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_tick(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_unblock(
@@ -902,6 +918,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hqchat_ffi_checksum_method_videoencoder_full(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_videoencoder_push(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_videoencoder_push_audio(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_videoencoder_set_audio(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_videoencoder_wants(
     ): Int
@@ -975,6 +995,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_media_content(`ptr`: Long,`peer`: RustBuffer.ByValue,`msgId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_media_parts(`ptr`: Long,`peer`: RustBuffer.ByValue,`msgId`: RustBuffer.ByValue,`ranges`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_my_id(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_on_bytes(`ptr`: Long,`conn`: Long,`bytes`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1020,6 +1042,8 @@ internal object UniffiLib {
     external fun uniffi_hqchat_ffi_fn_method_engine_set_verified(`ptr`: Long,`peer`: RustBuffer.ByValue,`verified`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_start(`ptr`: Long,`now`: Long,`network`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_stream_media(`ptr`: Long,`peer`: RustBuffer.ByValue,`msgId`: RustBuffer.ByValue,`ticket`: Long,`ranges`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_tick(`ptr`: Long,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1077,6 +1101,10 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_hqchat_ffi_fn_method_videoencoder_push(`ptr`: Long,`frame`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_hqchat_ffi_fn_method_videoencoder_push_audio(`ptr`: Long,`frame`: RustBuffer.ByValue,`atUs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_hqchat_ffi_fn_method_videoencoder_set_audio(`ptr`: Long,`config`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_hqchat_ffi_fn_method_videoencoder_wants(`ptr`: Long,`atUs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
     external fun uniffi_hqchat_ffi_fn_func_core_api_version(uniffi_out_err: UniffiRustCallStatus, 
@@ -1085,6 +1113,10 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_answer_cap(`limits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_hqchat_ffi_fn_func_media_audio(`bytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_audio_input(`fromUs`: Long,`untilUs`: Long,`file`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_default_limits(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_image_input(`width`: Int,`height`: Int,`rgba`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1097,9 +1129,17 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_video_decode_input(`first`: Int,`count`: Int,`file`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_video_file(`len`: Long,`parts`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_video_head_bytes(uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
     external fun uniffi_hqchat_ffi_fn_func_media_video_info(`bytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_video_limits(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_video_ranges(`bytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_video_ranges_input(`want`: RustBuffer.ByValue,`file`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_worker_respond(`request`: RustBuffer.ByValue,`isolated`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1235,6 +1275,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_answer_cap() and 0xFFFF) != 42897) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_audio() and 0xFFFF) != 45991) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_audio_input() and 0xFFFF) != 12854) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_default_limits() and 0xFFFF) != 48587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1250,13 +1296,25 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_send_limits() and 0xFFFF) != 6983) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_decode_input() and 0xFFFF) != 27750) {
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_decode_input() and 0xFFFF) != 13754) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_file() and 0xFFFF) != 40666) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_head_bytes() and 0xFFFF) != 15179) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_info() and 0xFFFF) != 35721) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_limits() and 0xFFFF) != 29850) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_ranges() and 0xFFFF) != 15118) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_ranges_input() and 0xFFFF) != 619) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_worker_respond() and 0xFFFF) != 15849) {
@@ -1320,6 +1378,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_media_content() and 0xFFFF) != 3585) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_media_parts() and 0xFFFF) != 49045) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_my_id() and 0xFFFF) != 20658) {
@@ -1391,6 +1452,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_start() and 0xFFFF) != 40654) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_stream_media() and 0xFFFF) != 41113) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_tick() and 0xFFFF) != 31361) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1437,6 +1501,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_videoencoder_push() and 0xFFFF) != 16855) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_videoencoder_push_audio() and 0xFFFF) != 37329) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_videoencoder_set_audio() and 0xFFFF) != 22727) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_videoencoder_wants() and 0xFFFF) != 43961) {
@@ -1637,6 +1707,33 @@ private class JavaLangRefCleanable(
     val cleanable: java.lang.ref.Cleaner.Cleanable
 ) : UniffiCleaner.Cleanable {
     override fun clean() = cleanable.clean()
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    fun lift(value: Int): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
 }
 
 /**
@@ -2055,6 +2152,13 @@ public interface EngineInterface {
     fun `mediaContent`(`peer`: kotlin.String, `msgId`: kotlin.String): kotlin.ByteArray
     
     /**
+     * A video's parts covering `ranges`, as a sandbox job takes its file
+     * (see `media_video_file`): every byte from a segment that
+     * authenticated. Fails if a range is not here yet.
+     */
+    fun `mediaParts`(`peer`: kotlin.String, `msgId`: kotlin.String, `ranges`: List<MediaRange>): kotlin.ByteArray
+    
+    /**
      * This profile's client id, once unlocked.
      */
     fun `myId`(): kotlin.String?
@@ -2173,6 +2277,14 @@ public interface EngineInterface {
      * Starts (and resumes): signs in, connects, re-reads what changed.
      */
     fun `start`(`now`: kotlin.Long, `network`: NetworkInfo): List<Effect>
+    
+    /**
+     * Asks for content bytes of a video: the segments covering `ranges`
+     * are fetched and checked, then `MediaRangesReady` with `ticket`
+     * follows, or `MediaFailed`. The rest of the file follows in the
+     * background, and is kept as a download is.
+     */
+    fun `streamMedia`(`peer`: kotlin.String, `msgId`: kotlin.String, `ticket`: kotlin.ULong, `ranges`: List<MediaRange>): List<Effect>
     
     /**
      * A timer fired, or the app resumed.
@@ -2635,6 +2747,28 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * A video's parts covering `ranges`, as a sandbox job takes its file
+     * (see `media_video_file`): every byte from a segment that
+     * authenticated. Fails if a range is not here yet.
+     */
+    @Throws(CoreException::class)override fun `mediaParts`(`peer`: kotlin.String, `msgId`: kotlin.String, `ranges`: List<MediaRange>): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_media_parts(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterString.lower(`msgId`),
+        FfiConverterSequenceTypeMediaRange.lower(`ranges`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * This profile's client id, once unlocked.
      */override fun `myId`(): kotlin.String? {
             return FfiConverterOptionalString.lift(
@@ -3053,6 +3187,30 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         
         FfiConverterLong.lower(`now`),
         FfiConverterTypeNetworkInfo.lower(`network`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Asks for content bytes of a video: the segments covering `ranges`
+     * are fetched and checked, then `MediaRangesReady` with `ticket`
+     * follows, or `MediaFailed`. The rest of the file follows in the
+     * background, and is kept as a download is.
+     */
+    @Throws(CoreException::class)override fun `streamMedia`(`peer`: kotlin.String, `msgId`: kotlin.String, `ticket`: kotlin.ULong, `ranges`: List<MediaRange>): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_stream_media(
+        it,
+        
+        FfiConverterString.lower(`peer`),
+        FfiConverterString.lower(`msgId`),
+        FfiConverterULong.lower(`ticket`),
+        FfiConverterSequenceTypeMediaRange.lower(`ranges`),_status)
 }
     }
     )
@@ -4473,6 +4631,17 @@ public interface VideoEncoderInterface {
     fun `push`(`frame`: SourceFrame)
     
     /**
+     * Adds the next AAC frame, which the platform's encoder put at `at_us`.
+     */
+    fun `pushAudio`(`frame`: kotlin.ByteArray, `atUs`: kotlin.ULong)
+    
+    /**
+     * Gives the video sound: the platform AAC-LC encoder's two-byte
+     * AudioSpecificConfig (mono or stereo, 8 to 48 kHz).
+     */
+    fun `setAudio`(`config`: kotlin.ByteArray)
+    
+    /**
      * Whether a frame at `at_us` would be kept; skip copying it if not.
      */
     fun `wants`(`atUs`: kotlin.ULong): kotlin.Boolean
@@ -4645,6 +4814,42 @@ open class VideoEncoder: Disposable, AutoCloseable, VideoEncoderInterface
         it,
         
         FfiConverterTypeSourceFrame.lower(`frame`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Adds the next AAC frame, which the platform's encoder put at `at_us`.
+     */
+    @Throws(MediaException::class)override fun `pushAudio`(`frame`: kotlin.ByteArray, `atUs`: kotlin.ULong)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_videoencoder_push_audio(
+        it,
+        
+        FfiConverterByteArray.lower(`frame`),
+        FfiConverterULong.lower(`atUs`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Gives the video sound: the platform AAC-LC encoder's two-byte
+     * AudioSpecificConfig (mono or stereo, 8 to 48 kHz).
+     */
+    @Throws(MediaException::class)override fun `setAudio`(`config`: kotlin.ByteArray)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_videoencoder_set_audio(
+        it,
+        
+        FfiConverterByteArray.lower(`config`),_status)
 }
     }
     
@@ -5974,6 +6179,163 @@ public object FfiConverterTypeMediaLimits: FfiConverterRustBuffer<MediaLimits> {
 
 
 /**
+ * Bytes of a file at an offset.
+ */
+data class MediaPart (
+    /**
+     * Where they start.
+     */
+    var `start`: kotlin.ULong
+    , 
+    /**
+     * The bytes.
+     */
+    var `bytes`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaPart: FfiConverterRustBuffer<MediaPart> {
+    override fun read(buf: ByteBuffer): MediaPart {
+        return MediaPart(
+            FfiConverterULong.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaPart) = (
+            FfiConverterULong.allocationSize(value.`start`) +
+            FfiConverterByteArray.allocationSize(value.`bytes`)
+    )
+
+    override fun write(value: MediaPart, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`start`, buf)
+            FfiConverterByteArray.write(value.`bytes`, buf)
+    }
+}
+
+
+
+/**
+ * A span of sound, as [`MediaJob::DecodeAudio`] answers it.
+ */
+data class MediaPcm (
+    /**
+     * Sample rate.
+     */
+    var `rate`: kotlin.UInt
+    , 
+    /**
+     * Channels, 1 or 2.
+     */
+    var `channels`: kotlin.UByte
+    , 
+    /**
+     * When the first PCM frame plays, in microseconds.
+     */
+    var `startUs`: kotlin.ULong
+    , 
+    /**
+     * Interleaved signed 16-bit little-endian samples.
+     */
+    var `samples`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaPcm: FfiConverterRustBuffer<MediaPcm> {
+    override fun read(buf: ByteBuffer): MediaPcm {
+        return MediaPcm(
+            FfiConverterUInt.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaPcm) = (
+            FfiConverterUInt.allocationSize(value.`rate`) +
+            FfiConverterUByte.allocationSize(value.`channels`) +
+            FfiConverterULong.allocationSize(value.`startUs`) +
+            FfiConverterByteArray.allocationSize(value.`samples`)
+    )
+
+    override fun write(value: MediaPcm, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`rate`, buf)
+            FfiConverterUByte.write(value.`channels`, buf)
+            FfiConverterULong.write(value.`startUs`, buf)
+            FfiConverterByteArray.write(value.`samples`, buf)
+    }
+}
+
+
+
+/**
+ * Bytes of a file, from its offset.
+ */
+data class MediaRange (
+    /**
+     * The first byte.
+     */
+    var `start`: kotlin.ULong
+    , 
+    /**
+     * How many.
+     */
+    var `len`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaRange: FfiConverterRustBuffer<MediaRange> {
+    override fun read(buf: ByteBuffer): MediaRange {
+        return MediaRange(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaRange) = (
+            FfiConverterULong.allocationSize(value.`start`) +
+            FfiConverterULong.allocationSize(value.`len`)
+    )
+
+    override fun write(value: MediaRange, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`start`, buf)
+            FfiConverterULong.write(value.`len`, buf)
+    }
+}
+
+
+
+/**
  * What the app sends at most: the longest side of an image or PDF page in
  * pixels, the pages of a PDF, and the bytes of a text file.
  */
@@ -6140,6 +6502,16 @@ data class MediaVideoInfo (
      * Duration in microseconds.
      */
     var `durationUs`: kotlin.ULong
+    , 
+    /**
+     * The sound's sample rate, or 0 for a silent video.
+     */
+    var `audioRate`: kotlin.UInt
+    , 
+    /**
+     * The sound's channels, 1 or 2, or 0 for a silent video.
+     */
+    var `audioChannels`: kotlin.UByte
     
 ){
     
@@ -6160,6 +6532,8 @@ public object FfiConverterTypeMediaVideoInfo: FfiConverterRustBuffer<MediaVideoI
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUByte.read(buf),
         )
     }
 
@@ -6167,7 +6541,9 @@ public object FfiConverterTypeMediaVideoInfo: FfiConverterRustBuffer<MediaVideoI
             FfiConverterUInt.allocationSize(value.`width`) +
             FfiConverterUInt.allocationSize(value.`height`) +
             FfiConverterUInt.allocationSize(value.`frames`) +
-            FfiConverterULong.allocationSize(value.`durationUs`)
+            FfiConverterULong.allocationSize(value.`durationUs`) +
+            FfiConverterUInt.allocationSize(value.`audioRate`) +
+            FfiConverterUByte.allocationSize(value.`audioChannels`)
     )
 
     override fun write(value: MediaVideoInfo, buf: ByteBuffer) {
@@ -6175,6 +6551,8 @@ public object FfiConverterTypeMediaVideoInfo: FfiConverterRustBuffer<MediaVideoI
             FfiConverterUInt.write(value.`height`, buf)
             FfiConverterUInt.write(value.`frames`, buf)
             FfiConverterULong.write(value.`durationUs`, buf)
+            FfiConverterUInt.write(value.`audioRate`, buf)
+            FfiConverterUByte.write(value.`audioChannels`, buf)
     }
 }
 
@@ -6793,6 +7171,11 @@ data class VideoSendLimits (
      * Most frames a second.
      */
     var `maxFps`: kotlin.UInt
+    , 
+    /**
+     * The bitrate to ask the platform's AAC-LC encoder for, per channel.
+     */
+    var `audioBitratePerChannel`: kotlin.UInt
     
 ){
     
@@ -6811,17 +7194,20 @@ public object FfiConverterTypeVideoSendLimits: FfiConverterRustBuffer<VideoSendL
         return VideoSendLimits(
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
     override fun allocationSize(value: VideoSendLimits) = (
             FfiConverterUInt.allocationSize(value.`maxDurationMs`) +
-            FfiConverterUInt.allocationSize(value.`maxFps`)
+            FfiConverterUInt.allocationSize(value.`maxFps`) +
+            FfiConverterUInt.allocationSize(value.`audioBitratePerChannel`)
     )
 
     override fun write(value: VideoSendLimits, buf: ByteBuffer) {
             FfiConverterUInt.write(value.`maxDurationMs`, buf)
             FfiConverterUInt.write(value.`maxFps`, buf)
+            FfiConverterUInt.write(value.`audioBitratePerChannel`, buf)
     }
 }
 
@@ -7893,6 +8279,64 @@ sealed class Effect {
     }
     
     /**
+     * GET bytes `start..start + len` of `url` with a `Range` header, no
+     * cookie and no authorization; answer with `on_downloaded`: 206 and
+     * exactly those bytes, or 200 and the whole blob from a server that
+     * ignores ranges.
+     */
+    data class DownloadRange(
+        /**
+         * Correlates the answer.
+         */
+        val `job`: kotlin.ULong, 
+        /**
+         * An `https://` URL on the media domain.
+         */
+        val `url`: kotlin.String, 
+        /**
+         * The first byte.
+         */
+        val `start`: kotlin.ULong, 
+        /**
+         * How many bytes.
+         */
+        val `len`: kotlin.ULong, 
+        /**
+         * The whole blob's length: status 0 for a 200 past it.
+         */
+        val `maxBytes`: kotlin.ULong) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The ranges asked for with `stream_media` under `ticket` are here and
+     * checked: read them with `media_parts`.
+     */
+    data class MediaRangesReady(
+        /**
+         * The friend.
+         */
+        val `peer`: kotlin.String, 
+        /**
+         * The message carrying the video.
+         */
+        val `msgId`: kotlin.String, 
+        /**
+         * The app's ticket.
+         */
+        val `ticket`: kotlin.ULong) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * A file is on this device and checked: read it with `media_content`.
      */
     data class MediaReady(
@@ -8028,11 +8472,23 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterString.read(buf),
                 FfiConverterULong.read(buf),
                 )
-            24 -> Effect.MediaReady(
+            24 -> Effect.DownloadRange(
+                FfiConverterULong.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterULong.read(buf),
+                FfiConverterULong.read(buf),
+                FfiConverterULong.read(buf),
+                )
+            25 -> Effect.MediaRangesReady(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterULong.read(buf),
+                )
+            26 -> Effect.MediaReady(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
-            25 -> Effect.MediaFailed(
+            27 -> Effect.MediaFailed(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterTypeMediaFailure.read(buf),
@@ -8215,6 +8671,26 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 + FfiConverterULong.allocationSize(value.`maxBytes`)
             )
         }
+        is Effect.DownloadRange -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`job`)
+                + FfiConverterString.allocationSize(value.`url`)
+                + FfiConverterULong.allocationSize(value.`start`)
+                + FfiConverterULong.allocationSize(value.`len`)
+                + FfiConverterULong.allocationSize(value.`maxBytes`)
+            )
+        }
+        is Effect.MediaRangesReady -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`peer`)
+                + FfiConverterString.allocationSize(value.`msgId`)
+                + FfiConverterULong.allocationSize(value.`ticket`)
+            )
+        }
         is Effect.MediaReady -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
@@ -8363,14 +8839,30 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterULong.write(value.`maxBytes`, buf)
                 Unit
             }
-            is Effect.MediaReady -> {
+            is Effect.DownloadRange -> {
                 buf.putInt(24)
+                FfiConverterULong.write(value.`job`, buf)
+                FfiConverterString.write(value.`url`, buf)
+                FfiConverterULong.write(value.`start`, buf)
+                FfiConverterULong.write(value.`len`, buf)
+                FfiConverterULong.write(value.`maxBytes`, buf)
+                Unit
+            }
+            is Effect.MediaRangesReady -> {
+                buf.putInt(25)
+                FfiConverterString.write(value.`peer`, buf)
+                FfiConverterString.write(value.`msgId`, buf)
+                FfiConverterULong.write(value.`ticket`, buf)
+                Unit
+            }
+            is Effect.MediaReady -> {
+                buf.putInt(26)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`msgId`, buf)
                 Unit
             }
             is Effect.MediaFailed -> {
-                buf.putInt(25)
+                buf.putInt(27)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`msgId`, buf)
                 FfiConverterTypeMediaFailure.write(value.`reason`, buf)
@@ -8728,7 +9220,17 @@ enum class MediaJob {
      * An AV1 video's keyframes, scaled to fit 448 pixels, for the safety
      * engine to rate before the video plays.
      */
-    VIDEO_KEYFRAMES;
+    VIDEO_KEYFRAMES,
+    /**
+     * The byte ranges of a video a job needs, from [`media_video_ranges_input`]:
+     * read the answer with [`media_video_ranges`].
+     */
+    VIDEO_RANGES,
+    /**
+     * A span of a video's sound, from [`media_audio_input`], to 16-bit PCM:
+     * read the answer with [`media_audio`].
+     */
+    DECODE_AUDIO;
 
     
 
@@ -9590,6 +10092,135 @@ public object FfiConverterTypeVaultError : FfiConverterRustBuffer<VaultException
 
 
 
+/**
+ * What a [`MediaJob::VideoRanges`] job is asked for.
+ */
+sealed class VideoWant {
+    
+    /**
+     * Every keyframe, for the safety scan.
+     */
+    object Keyframes : VideoWant()
+    
+    
+    /**
+     * A run of frames, as [`MediaJob::DecodeVideo`] reads it.
+     */
+    data class Run(
+        /**
+         * The first frame.
+         */
+        val `first`: kotlin.UInt, 
+        /**
+         * How many.
+         */
+        val `count`: kotlin.UInt) : VideoWant()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The sound of a span, as [`MediaJob::DecodeAudio`] reads it.
+     */
+    data class Audio(
+        /**
+         * Start, in microseconds.
+         */
+        val `fromUs`: kotlin.ULong, 
+        /**
+         * End, in microseconds.
+         */
+        val `untilUs`: kotlin.ULong) : VideoWant()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeVideoWant : FfiConverterRustBuffer<VideoWant>{
+    override fun read(buf: ByteBuffer): VideoWant {
+        return when(buf.getInt()) {
+            1 -> VideoWant.Keyframes
+            2 -> VideoWant.Run(
+                FfiConverterUInt.read(buf),
+                FfiConverterUInt.read(buf),
+                )
+            3 -> VideoWant.Audio(
+                FfiConverterULong.read(buf),
+                FfiConverterULong.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: VideoWant): ULong = when(value) {
+        is VideoWant.Keyframes -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is VideoWant.Run -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`first`)
+                + FfiConverterUInt.allocationSize(value.`count`)
+            )
+        }
+        is VideoWant.Audio -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`fromUs`)
+                + FfiConverterULong.allocationSize(value.`untilUs`)
+            )
+        }
+    }
+
+    override fun write(value: VideoWant, buf: ByteBuffer) {
+        when(value) {
+            is VideoWant.Keyframes -> {
+                buf.putInt(1)
+                Unit
+            }
+            is VideoWant.Run -> {
+                buf.putInt(2)
+                FfiConverterUInt.write(value.`first`, buf)
+                FfiConverterUInt.write(value.`count`, buf)
+                Unit
+            }
+            is VideoWant.Audio -> {
+                buf.putInt(3)
+                FfiConverterULong.write(value.`fromUs`, buf)
+                FfiConverterULong.write(value.`untilUs`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 
 /**
  * @suppress
@@ -9882,6 +10513,38 @@ public object FfiConverterOptionalTypeImportSessionData: FfiConverterRustBuffer<
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeMediaPcm: FfiConverterRustBuffer<MediaPcm?> {
+    override fun read(buf: ByteBuffer): MediaPcm? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeMediaPcm.read(buf)
+    }
+
+    override fun allocationSize(value: MediaPcm?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeMediaPcm.allocationSize(value)
+        }
+    }
+
+    override fun write(value: MediaPcm?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeMediaPcm.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeMediaVideoInfo: FfiConverterRustBuffer<MediaVideoInfo?> {
     override fun read(buf: ByteBuffer): MediaVideoInfo? {
         if (buf.get().toInt() == 0) {
@@ -10000,6 +10663,38 @@ public object FfiConverterOptionalTypeDelivery: FfiConverterRustBuffer<Delivery?
         } else {
             buf.put(1)
             FfiConverterTypeDelivery.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalSequenceTypeMediaRange: FfiConverterRustBuffer<List<MediaRange>?> {
+    override fun read(buf: ByteBuffer): List<MediaRange>? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterSequenceTypeMediaRange.read(buf)
+    }
+
+    override fun allocationSize(value: List<MediaRange>?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterSequenceTypeMediaRange.allocationSize(value)
+        }
+    }
+
+    override fun write(value: List<MediaRange>?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterSequenceTypeMediaRange.write(value, buf)
         }
     }
 }
@@ -10346,6 +11041,62 @@ public object FfiConverterSequenceTypeInviteView: FfiConverterRustBuffer<List<In
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeMediaPart: FfiConverterRustBuffer<List<MediaPart>> {
+    override fun read(buf: ByteBuffer): List<MediaPart> {
+        val len = buf.getInt()
+        return List<MediaPart>(len) {
+            FfiConverterTypeMediaPart.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MediaPart>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMediaPart.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<MediaPart>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMediaPart.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMediaRange: FfiConverterRustBuffer<List<MediaRange>> {
+    override fun read(buf: ByteBuffer): List<MediaRange> {
+        val len = buf.getInt()
+        return List<MediaRange>(len) {
+            FfiConverterTypeMediaRange.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<MediaRange>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMediaRange.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<MediaRange>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMediaRange.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeMessage: FfiConverterRustBuffer<List<Message>> {
     override fun read(buf: ByteBuffer): List<Message> {
         val len = buf.getInt()
@@ -10499,6 +11250,38 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
     
 
         /**
+         * Reads the bytes of an accepted [`MediaJob::DecodeAudio`] answer.
+         */ fun `mediaAudio`(`bytes`: kotlin.ByteArray): MediaPcm? {
+            return FfiConverterOptionalTypeMediaPcm.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_audio(
+    
+        
+        FfiConverterByteArray.lower(`bytes`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A [`MediaJob::DecodeAudio`] input: the sound of `from_us..until_us` of a
+         * video, from the parts `Engine::media_parts` gave.
+         */
+    @Throws(MediaException::class) fun `mediaAudioInput`(`fromUs`: kotlin.ULong, `untilUs`: kotlin.ULong, `file`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_audio_input(
+    
+        
+        FfiConverterULong.lower(`fromUs`),
+        FfiConverterULong.lower(`untilUs`),
+        FfiConverterByteArray.lower(`file`),_status)
+}
+    )
+    }
+    
+
+        /**
          * The default caps: 8192 × 8192 pixels, 256 MiB of output, 15 seconds.
          */ fun `mediaDefaultLimits`(): MediaLimits {
             return FfiConverterTypeMediaLimits.lift(
@@ -10576,8 +11359,8 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
 
         /**
          * A [`MediaJob::DecodeVideo`] input: frames `first` to `first + count - 1`
-         * of the video `file`. Fails when it would be over the largest a worker
-         * takes.
+         * of the video `file`, as [`media_video_file`] gives it. Fails when it
+         * would be over the largest a worker takes.
          */
     @Throws(MediaException::class) fun `mediaVideoDecodeInput`(`first`: kotlin.UInt, `count`: kotlin.UInt, `file`: kotlin.ByteArray): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -10588,6 +11371,37 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
         FfiConverterUInt.lower(`first`),
         FfiConverterUInt.lower(`count`),
         FfiConverterByteArray.lower(`file`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A video's parts as a sandbox job takes its file: `len` bytes long, each
+         * part at its offset. The worker refuses parts out of order or touching.
+         */
+    @Throws(MediaException::class) fun `mediaVideoFile`(`len`: kotlin.ULong, `parts`: List<MediaPart>): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_video_file(
+    
+        
+        FfiConverterULong.lower(`len`),
+        FfiConverterSequenceTypeMediaPart.lower(`parts`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * How many bytes of a video to fetch before anything else: its index
+         * ends within them.
+         */ fun `mediaVideoHeadBytes`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_video_head_bytes(
+    
+        _status)
 }
     )
     }
@@ -10617,6 +11431,37 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
     UniffiLib.uniffi_hqchat_ffi_fn_func_media_video_limits(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * Reads the bytes of an accepted [`MediaJob::VideoRanges`] answer.
+         */ fun `mediaVideoRanges`(`bytes`: kotlin.ByteArray): List<MediaRange>? {
+            return FfiConverterOptionalSequenceTypeMediaRange.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_video_ranges(
+    
+        
+        FfiConverterByteArray.lower(`bytes`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A [`MediaJob::VideoRanges`] input: what is wanted, and the video's
+         * head as `Engine::media_parts` gave it.
+         */
+    @Throws(MediaException::class) fun `mediaVideoRangesInput`(`want`: VideoWant, `file`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_video_ranges_input(
+    
+        
+        FfiConverterTypeVideoWant.lower(`want`),
+        FfiConverterByteArray.lower(`file`),_status)
 }
     )
     }

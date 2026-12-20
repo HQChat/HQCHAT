@@ -1,15 +1,22 @@
-//! A metadata-free MP4 holding one AV1 track: the `moov` first, so the
-//! receiver reads the sample table before any media, then one `mdat`.
+//! A metadata-free MP4 holding one AV1 track and, when the video has sound,
+//! one AAC-LC track: the `ftyp` and `moov` first, within [`HEAD_BYTES`], so
+//! the receiver reads both sample tables before any media, then one `mdat`
+//! with the two tracks interleaved a second at a time, so a span of the
+//! video and its sound sit side by side for a ranged download.
 //!
 //! Every time is zero, there is no name, no `udta`, no edit list, nothing but
 //! what plays the video.
 
 use crate::VideoError;
 
-/// Ticks per second of the track's times.
+/// Ticks per second of the video's times, and of the movie's.
 pub const TIMESCALE: u32 = 90_000;
 /// The largest file written: the engine's ceiling for a video blob.
 pub const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
+/// The most bytes before the `moov` ends: the head a receiver fetches first.
+pub const HEAD_BYTES: usize = 256 * 1024;
+/// PCM frames in one AAC-LC frame.
+pub const AAC_FRAME: u32 = 1024;
 
 const OBU_SEQUENCE_HEADER: u8 = 1;
 const OBU_TEMPORAL_DELIMITER: u8 = 2;
@@ -25,18 +32,47 @@ pub struct Sample {
     pub duration: u32,
 }
 
-/// The MP4 for `samples` of a `width × height` video at AV1 `level`.
-/// `config` is the encoder's 4-byte `av1C` record; its level is replaced by
-/// `level` and the sequence header OBU from the first sample is appended.
-pub fn write(
-    width: u32,
-    height: u32,
-    level: u8,
-    config: &[u8],
-    samples: &[Sample],
-) -> Result<Vec<u8>, VideoError> {
+/// The video track.
+#[derive(Debug, Clone, Copy)]
+pub struct Video<'a> {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// The AV1 level written into `av1C`.
+    pub level: u8,
+    /// The encoder's 4-byte `av1C` record; its level is replaced by `level`
+    /// and the sequence header OBU from the first sample is appended.
+    pub config: &'a [u8],
+    /// The temporal units, the first a keyframe.
+    pub samples: &'a [Sample],
+}
+
+/// The sound track: AAC-LC frames of [`AAC_FRAME`] PCM frames each, one
+/// after the other from the video's start.
+#[derive(Debug, Clone, Copy)]
+pub struct Sound<'a> {
+    /// Sample rate.
+    pub rate: u32,
+    /// Channels, 1 or 2.
+    pub channels: u8,
+    /// The two-byte AudioSpecificConfig.
+    pub config: [u8; 2],
+    /// The raw AAC frames.
+    pub frames: &'a [Vec<u8>],
+}
+
+/// Where one track's chunks are: first sample, sample count, offset.
+type Chunks = Vec<(usize, u32, u32)>;
+
+/// The MP4 for `video` and its `sound`.
+pub fn write(video: &Video<'_>, sound: Option<&Sound<'_>>) -> Result<Vec<u8>, VideoError> {
+    let samples = video.samples;
     let first = samples.first().ok_or(VideoError::Empty)?;
     if !first.key || samples.iter().any(|s| s.duration == 0) {
+        return Err(VideoError::Encoder);
+    }
+    if sound.is_some_and(|s| s.rate == 0 || s.frames.iter().any(Vec::is_empty)) {
         return Err(VideoError::Encoder);
     }
     let sequence = obus(&first.data)?
@@ -44,28 +80,46 @@ pub fn write(
         .find(|(kind, _)| *kind == OBU_SEQUENCE_HEADER)
         .map(|(_, obu)| obu)
         .ok_or(VideoError::Encoder)?;
-    let mut av1c = config.get(..4).ok_or(VideoError::Encoder)?.to_vec();
+    let mut av1c = video.config.get(..4).ok_or(VideoError::Encoder)?.to_vec();
     if let Some(byte) = av1c.get_mut(1) {
-        *byte = (*byte & 0xE0) | (level & 0x1F);
+        *byte = (*byte & 0xE0) | (video.level & 0x1F);
     }
     av1c.extend_from_slice(sequence);
 
-    let mut data = Vec::new();
-    let mut sizes = Vec::with_capacity(samples.len());
+    // Each temporal unit without its temporal delimiters.
+    let mut units = Vec::with_capacity(samples.len());
+    let mut total = 0usize;
     for sample in samples {
-        let before = data.len();
+        let mut unit = Vec::with_capacity(sample.data.len());
         for (kind, obu) in obus(&sample.data)? {
             if kind != OBU_TEMPORAL_DELIMITER {
-                data.extend_from_slice(obu);
+                unit.extend_from_slice(obu);
             }
         }
-        sizes.push(
-            u32::try_from(data.len().saturating_sub(before)).map_err(|_| VideoError::TooLarge)?,
-        );
-        if data.len() > MAX_FILE_BYTES {
+        total = total.saturating_add(unit.len());
+        if total > MAX_FILE_BYTES {
             return Err(VideoError::TooLarge);
         }
+        units.push(unit);
     }
+    let frames: &[Vec<u8>] = sound.map_or(&[], |s| s.frames);
+
+    // The second each sample starts in, for interleaving.
+    let mut video_seconds = Vec::with_capacity(units.len());
+    let mut at = 0u64;
+    for sample in samples {
+        video_seconds.push(at.checked_div(u64::from(TIMESCALE)).unwrap_or(0));
+        at = at.saturating_add(u64::from(sample.duration));
+    }
+    let sound_seconds: Vec<u64> = (0u64..)
+        .take(frames.len())
+        .map(|i| {
+            let rate = u64::from(sound.map_or(1, |s| s.rate)).max(1);
+            i.saturating_mul(u64::from(AAC_FRAME))
+                .checked_div(rate)
+                .unwrap_or(0)
+        })
+        .collect();
 
     let ftyp = boxed(
         b"ftyp",
@@ -78,18 +132,22 @@ pub fn write(
             b"mp41",
         ],
     )?;
-    // The chunk offset only fills a fixed-size field, so the moov's length is
-    // known before the offset is.
-    let probe = moov(width, height, &av1c, samples, &sizes, 0)?;
-    let offset = ftyp.len().saturating_add(probe.len()).saturating_add(8);
-    let moov = moov(
-        width,
-        height,
-        &av1c,
-        samples,
-        &sizes,
-        u32::try_from(offset).map_err(|_| VideoError::TooLarge)?,
-    )?;
+    // Chunk offsets fill fixed-size fields, so the moov's length is known
+    // before the offsets are.
+    let (video_chunks, sound_chunks, data) =
+        interleave(&units, &video_seconds, frames, &sound_seconds, 0)?;
+    let probe = moov(video, &av1c, &units, &video_chunks, sound, &sound_chunks)?;
+    let base = ftyp.len().saturating_add(probe.len()).saturating_add(8);
+    if ftyp.len().saturating_add(probe.len()) > HEAD_BYTES {
+        return Err(VideoError::TooLarge);
+    }
+    let base = u32::try_from(base).map_err(|_| VideoError::TooLarge)?;
+    let (video_chunks, sound_chunks, _) =
+        interleave(&units, &video_seconds, frames, &sound_seconds, base)?;
+    let moov = moov(video, &av1c, &units, &video_chunks, sound, &sound_chunks)?;
+    if moov.len() != probe.len() {
+        return Err(VideoError::Encoder);
+    }
     let mdat = boxed(b"mdat", &[&data])?;
     let mut file = Vec::with_capacity(
         ftyp.len()
@@ -103,6 +161,57 @@ pub fn write(
         return Err(VideoError::TooLarge);
     }
     Ok(file)
+}
+
+/// The mdat's data, a second of video then the same second of sound, and
+/// each track's chunks, their offsets counted from `base`.
+fn interleave(
+    units: &[Vec<u8>],
+    video_seconds: &[u64],
+    frames: &[Vec<u8>],
+    sound_seconds: &[u64],
+    base: u32,
+) -> Result<(Chunks, Chunks, Vec<u8>), VideoError> {
+    let mut data = Vec::new();
+    let (mut video_chunks, mut sound_chunks) = (Chunks::new(), Chunks::new());
+    let (mut v, mut a) = (0usize, 0usize);
+    let last = video_seconds
+        .last()
+        .copied()
+        .unwrap_or(0)
+        .max(sound_seconds.last().copied().unwrap_or(0));
+    for second in 0..=last {
+        for (items, seconds, next, chunks) in [
+            (units, video_seconds, &mut v, &mut video_chunks),
+            (frames, sound_seconds, &mut a, &mut sound_chunks),
+        ] {
+            let from = *next;
+            while seconds.get(*next).is_some_and(|s| *s == second) {
+                let item = items.get(*next).ok_or(VideoError::Encoder)?;
+                data.extend_from_slice(item);
+                *next = next.saturating_add(1);
+            }
+            if *next > from {
+                let count =
+                    u32::try_from(next.saturating_sub(from)).map_err(|_| VideoError::TooLarge)?;
+                let size = items
+                    .get(from..*next)
+                    .ok_or(VideoError::Encoder)?
+                    .iter()
+                    .fold(0usize, |n, item| n.saturating_add(item.len()));
+                let start = data.len().saturating_sub(size);
+                let offset = u32::try_from(start)
+                    .ok()
+                    .and_then(|n| n.checked_add(base))
+                    .ok_or(VideoError::TooLarge)?;
+                chunks.push((from, count, offset));
+            }
+        }
+    }
+    if v != units.len() || a != frames.len() || data.len() > MAX_FILE_BYTES {
+        return Err(VideoError::TooLarge);
+    }
+    Ok((video_chunks, sound_chunks, data))
 }
 
 /// The OBUs of a temporal unit: each one's type and whole bytes.
@@ -148,26 +257,39 @@ fn leb128(bytes: &[u8]) -> Result<(usize, usize), VideoError> {
 }
 
 fn moov(
-    width: u32,
-    height: u32,
+    video: &Video<'_>,
     av1c: &[u8],
-    samples: &[Sample],
-    sizes: &[u32],
-    offset: u32,
+    units: &[Vec<u8>],
+    video_chunks: &[(usize, u32, u32)],
+    sound: Option<&Sound<'_>>,
+    sound_chunks: &[(usize, u32, u32)],
 ) -> Result<Vec<u8>, VideoError> {
-    let count = u32::try_from(samples.len()).map_err(|_| VideoError::TooLarge)?;
-    let duration = samples
+    let video_duration = video
+        .samples
         .iter()
         .try_fold(0u32, |sum, s| sum.checked_add(s.duration))
         .ok_or(VideoError::TooLarge)?;
-    let w16 = u16::try_from(width).map_err(|_| VideoError::Unsupported)?;
-    let h16 = u16::try_from(height).map_err(|_| VideoError::Unsupported)?;
-    let matrix: Vec<u8> = [0x0001_0000u32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000]
-        .iter()
-        .flat_map(|v| v.to_be_bytes())
-        .collect();
+    // The sound's length in its own ticks, then in the movie's.
+    let sound_ticks = match sound {
+        Some(s) => u32::try_from(s.frames.len())
+            .ok()
+            .and_then(|n| n.checked_mul(AAC_FRAME))
+            .ok_or(VideoError::TooLarge)?,
+        None => 0,
+    };
+    let sound_duration = match sound {
+        Some(s) => u32::try_from(
+            u64::from(sound_ticks)
+                .saturating_mul(u64::from(TIMESCALE))
+                .checked_div(u64::from(s.rate))
+                .ok_or(VideoError::Encoder)?,
+        )
+        .map_err(|_| VideoError::TooLarge)?,
+        None => 0,
+    };
+    let duration = video_duration.max(sound_duration);
+    let next_track: u32 = if sound.is_some() { 3 } else { 2 };
     let zeros = |n: usize| vec![0u8; n];
-
     let mvhd = full(
         b"mvhd",
         0,
@@ -178,11 +300,40 @@ fn moov(
             &0x0001_0000u32.to_be_bytes(),
             &0x0100u16.to_be_bytes(),
             &zeros(10),
-            &matrix,
+            &matrix(),
             &zeros(24),
-            &2u32.to_be_bytes(),
+            &next_track.to_be_bytes(),
         ],
     )?;
+    let video_trak = video_trak(video, av1c, units, video_chunks, video_duration)?;
+    match sound {
+        Some(sound) => {
+            let sound_trak = sound_trak(sound, sound_chunks, sound_ticks, sound_duration)?;
+            boxed(b"moov", &[&mvhd, &video_trak, &sound_trak])
+        }
+        None => boxed(b"moov", &[&mvhd, &video_trak]),
+    }
+}
+
+/// The identity matrix of `mvhd` and `tkhd`.
+fn matrix() -> Vec<u8> {
+    [0x0001_0000u32, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x4000_0000]
+        .iter()
+        .flat_map(|v| v.to_be_bytes())
+        .collect()
+}
+
+fn video_trak(
+    video: &Video<'_>,
+    av1c: &[u8],
+    units: &[Vec<u8>],
+    chunks: &[(usize, u32, u32)],
+    duration: u32,
+) -> Result<Vec<u8>, VideoError> {
+    let (width, height) = (video.width, video.height);
+    let w16 = u16::try_from(width).map_err(|_| VideoError::Unsupported)?;
+    let h16 = u16::try_from(height).map_err(|_| VideoError::Unsupported)?;
+    let zeros = |n: usize| vec![0u8; n];
     let tkhd = full(
         b"tkhd",
         3,
@@ -192,33 +343,20 @@ fn moov(
             &zeros(4),
             &duration.to_be_bytes(),
             &zeros(16),
-            &matrix,
-            &(width << 16).to_be_bytes(),
-            &(height << 16).to_be_bytes(),
+            &matrix(),
+            &width
+                .checked_shl(16)
+                .ok_or(VideoError::Unsupported)?
+                .to_be_bytes(),
+            &height
+                .checked_shl(16)
+                .ok_or(VideoError::Unsupported)?
+                .to_be_bytes(),
         ],
     )?;
-    let mdhd = full(
-        b"mdhd",
-        0,
-        &[
-            &zeros(8),
-            &TIMESCALE.to_be_bytes(),
-            &duration.to_be_bytes(),
-            &0x55C4u16.to_be_bytes(),
-            &zeros(2),
-        ],
-    )?;
+    let mdhd = mdhd(TIMESCALE, duration)?;
     let hdlr = full(b"hdlr", 0, &[&zeros(4), b"vide", &zeros(12), &[0]])?;
     let vmhd = full(b"vmhd", 1, &[&zeros(8)])?;
-    let dinf = boxed(
-        b"dinf",
-        &[&full(
-            b"dref",
-            0,
-            &[&1u32.to_be_bytes(), &full(b"url ", 1, &[])?],
-        )?],
-    )?;
-
     let av01 = boxed(
         b"av01",
         &[
@@ -238,31 +376,9 @@ fn moov(
         ],
     )?;
     let stsd = full(b"stsd", 0, &[&1u32.to_be_bytes(), &av01])?;
-    // Durations, run-length coded.
-    let mut runs: Vec<(u32, u32)> = Vec::new();
-    for s in samples {
-        match runs.last_mut() {
-            Some((n, d)) if *d == s.duration => *n = n.saturating_add(1),
-            _ => runs.push((1, s.duration)),
-        }
-    }
-    let stts_body: Vec<u8> = runs
-        .iter()
-        .flat_map(|(n, d)| [n.to_be_bytes(), d.to_be_bytes()])
-        .flatten()
-        .collect();
-    let stts = full(
-        b"stts",
-        0,
-        &[
-            &u32::try_from(runs.len())
-                .map_err(|_| VideoError::TooLarge)?
-                .to_be_bytes(),
-            &stts_body,
-        ],
-    )?;
+    let durations: Vec<u32> = video.samples.iter().map(|s| s.duration).collect();
     let keys: Vec<u32> = (1u32..)
-        .zip(samples)
+        .zip(video.samples)
         .filter(|(_, s)| s.key)
         .map(|(n, _)| n)
         .collect();
@@ -277,25 +393,206 @@ fn moov(
             &stss_body,
         ],
     )?;
-    let stsc = full(
-        b"stsc",
-        0,
+    let sizes: Vec<usize> = units.iter().map(Vec::len).collect();
+    let stbl = boxed(
+        b"stbl",
         &[
-            &1u32.to_be_bytes(),
-            &1u32.to_be_bytes(),
-            &count.to_be_bytes(),
-            &1u32.to_be_bytes(),
+            &stsd,
+            &stts(&durations)?,
+            &stss,
+            &stsc(chunks)?,
+            &stsz(&sizes)?,
+            &stco(chunks)?,
         ],
     )?;
-    let size_body: Vec<u8> = sizes.iter().flat_map(|n| n.to_be_bytes()).collect();
-    let stsz = full(b"stsz", 0, &[&zeros(4), &count.to_be_bytes(), &size_body])?;
-    let stco = full(b"stco", 0, &[&1u32.to_be_bytes(), &offset.to_be_bytes()])?;
-    let stbl = boxed(b"stbl", &[&stsd, &stts, &stss, &stsc, &stsz, &stco])?;
-
-    let minf = boxed(b"minf", &[&vmhd, &dinf, &stbl])?;
+    let minf = boxed(b"minf", &[&vmhd, &dinf()?, &stbl])?;
     let mdia = boxed(b"mdia", &[&mdhd, &hdlr, &minf])?;
-    let trak = boxed(b"trak", &[&tkhd, &mdia])?;
-    boxed(b"moov", &[&mvhd, &trak])
+    boxed(b"trak", &[&tkhd, &mdia])
+}
+
+fn sound_trak(
+    sound: &Sound<'_>,
+    chunks: &[(usize, u32, u32)],
+    ticks: u32,
+    duration: u32,
+) -> Result<Vec<u8>, VideoError> {
+    let zeros = |n: usize| vec![0u8; n];
+    let tkhd = full(
+        b"tkhd",
+        3,
+        &[
+            &zeros(8),
+            &2u32.to_be_bytes(),
+            &zeros(4),
+            &duration.to_be_bytes(),
+            &zeros(12),
+            &0x0100u16.to_be_bytes(),
+            &zeros(2),
+            &matrix(),
+            &zeros(8),
+        ],
+    )?;
+    let mdhd = mdhd(sound.rate, ticks)?;
+    let hdlr = full(b"hdlr", 0, &[&zeros(4), b"soun", &zeros(12), &[0]])?;
+    let smhd = full(b"smhd", 0, &[&zeros(4)])?;
+    let sizes: Vec<usize> = sound.frames.iter().map(Vec::len).collect();
+    let largest = sizes.iter().copied().max().unwrap_or(0);
+    let bytes = sizes.iter().fold(0u64, |n, s| {
+        n.saturating_add(u64::try_from(*s).unwrap_or(u64::MAX))
+    });
+    let seconds_x_rate = u64::from(ticks);
+    let average = bytes
+        .saturating_mul(8)
+        .saturating_mul(u64::from(sound.rate))
+        .checked_div(seconds_x_rate)
+        .unwrap_or(0);
+    let peak = u64::try_from(largest)
+        .unwrap_or(u64::MAX)
+        .saturating_mul(8)
+        .saturating_mul(u64::from(sound.rate))
+        .checked_div(u64::from(AAC_FRAME))
+        .unwrap_or(0);
+    let u32_of = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+    let buffer = u32_of(u64::try_from(largest).unwrap_or(u64::MAX)).min(0x00FF_FFFF);
+    let specific = descriptor(0x05, &sound.config)?;
+    let decoder_config = descriptor(
+        0x04,
+        &[
+            &[0x40, 0x15][..],
+            &buffer.to_be_bytes()[1..],
+            &u32_of(peak).to_be_bytes(),
+            &u32_of(average).to_be_bytes(),
+            &specific,
+        ]
+        .concat(),
+    )?;
+    let sl_config = descriptor(0x06, &[0x02])?;
+    let es = descriptor(
+        0x03,
+        &[&[0, 0, 0][..], &decoder_config, &sl_config].concat(),
+    )?;
+    let esds = full(b"esds", 0, &[&es])?;
+    let rate16 = u16::try_from(sound.rate).map_err(|_| VideoError::Unsupported)?;
+    let mp4a = boxed(
+        b"mp4a",
+        &[
+            &zeros(6),
+            &1u16.to_be_bytes(),
+            &zeros(8),
+            &u16::from(sound.channels).to_be_bytes(),
+            &16u16.to_be_bytes(),
+            &zeros(4),
+            &rate16.to_be_bytes(),
+            &zeros(2),
+            &esds,
+        ],
+    )?;
+    let stsd = full(b"stsd", 0, &[&1u32.to_be_bytes(), &mp4a])?;
+    let durations = vec![AAC_FRAME; sound.frames.len()];
+    let stbl = boxed(
+        b"stbl",
+        &[
+            &stsd,
+            &stts(&durations)?,
+            &stsc(chunks)?,
+            &stsz(&sizes)?,
+            &stco(chunks)?,
+        ],
+    )?;
+    let minf = boxed(b"minf", &[&smhd, &dinf()?, &stbl])?;
+    let mdia = boxed(b"mdia", &[&mdhd, &hdlr, &minf])?;
+    boxed(b"trak", &[&tkhd, &mdia])
+}
+
+/// An MPEG-4 descriptor with a one-byte length.
+fn descriptor(tag: u8, body: &[u8]) -> Result<Vec<u8>, VideoError> {
+    let len = u8::try_from(body.len())
+        .ok()
+        .filter(|n| *n < 0x80)
+        .ok_or(VideoError::Encoder)?;
+    Ok([&[tag, len][..], body].concat())
+}
+
+fn mdhd(timescale: u32, duration: u32) -> Result<Vec<u8>, VideoError> {
+    full(
+        b"mdhd",
+        0,
+        &[
+            &[0; 8],
+            &timescale.to_be_bytes(),
+            &duration.to_be_bytes(),
+            &0x55C4u16.to_be_bytes(),
+            &[0; 2],
+        ],
+    )
+}
+
+fn dinf() -> Result<Vec<u8>, VideoError> {
+    boxed(
+        b"dinf",
+        &[&full(
+            b"dref",
+            0,
+            &[&1u32.to_be_bytes(), &full(b"url ", 1, &[])?],
+        )?],
+    )
+}
+
+/// Durations, run-length coded.
+fn stts(durations: &[u32]) -> Result<Vec<u8>, VideoError> {
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for &d in durations {
+        match runs.last_mut() {
+            Some((n, last)) if *last == d => *n = n.saturating_add(1),
+            _ => runs.push((1, d)),
+        }
+    }
+    let body: Vec<u8> = runs
+        .iter()
+        .flat_map(|(n, d)| [n.to_be_bytes(), d.to_be_bytes()])
+        .flatten()
+        .collect();
+    let count = u32::try_from(runs.len()).map_err(|_| VideoError::TooLarge)?;
+    full(b"stts", 0, &[&count.to_be_bytes(), &body])
+}
+
+/// Samples per chunk, an entry wherever the count changes.
+fn stsc(chunks: &[(usize, u32, u32)]) -> Result<Vec<u8>, VideoError> {
+    let mut entries: Vec<(u32, u32)> = Vec::new();
+    for (index, (_, count, _)) in (1u32..).zip(chunks) {
+        if entries.last().is_none_or(|(_, last)| last != count) {
+            entries.push((index, *count));
+        }
+    }
+    let body: Vec<u8> = entries
+        .iter()
+        .flat_map(|(first, count)| [first.to_be_bytes(), count.to_be_bytes(), 1u32.to_be_bytes()])
+        .flatten()
+        .collect();
+    let count = u32::try_from(entries.len()).map_err(|_| VideoError::TooLarge)?;
+    full(b"stsc", 0, &[&count.to_be_bytes(), &body])
+}
+
+fn stsz(sizes: &[usize]) -> Result<Vec<u8>, VideoError> {
+    let mut body = Vec::with_capacity(sizes.len().saturating_mul(4));
+    for size in sizes {
+        body.extend_from_slice(
+            &u32::try_from(*size)
+                .map_err(|_| VideoError::TooLarge)?
+                .to_be_bytes(),
+        );
+    }
+    let count = u32::try_from(sizes.len()).map_err(|_| VideoError::TooLarge)?;
+    full(b"stsz", 0, &[&[0; 4], &count.to_be_bytes(), &body])
+}
+
+fn stco(chunks: &[(usize, u32, u32)]) -> Result<Vec<u8>, VideoError> {
+    let body: Vec<u8> = chunks
+        .iter()
+        .flat_map(|(_, _, offset)| offset.to_be_bytes())
+        .collect();
+    let count = u32::try_from(chunks.len()).map_err(|_| VideoError::TooLarge)?;
+    full(b"stco", 0, &[&count.to_be_bytes(), &body])
 }
 
 /// A box of `kind` holding `parts` in order.
@@ -336,6 +633,82 @@ mod tests {
         0x12, 0x00, 0x0A, 0x02, 0xAA, 0xBB, 0x32, 0x03, 0x01, 0x02, 0x03,
     ];
 
+    fn video<'a>(config: &'a [u8], samples: &'a [Sample]) -> Video<'a> {
+        Video {
+            width: 64,
+            height: 48,
+            level: 5,
+            config,
+            samples,
+        }
+    }
+
+    fn u32_at(file: &[u8], at: usize) -> u32 {
+        u32::from_be_bytes(file[at..at + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn sound_is_interleaved_with_the_video_a_second_at_a_time() {
+        // Three seconds of video at 1 fps, and sound at 8 kHz: 7.8 frames a
+        // second, so 24 frames end inside the fourth second.
+        let samples: Vec<Sample> = (0..3)
+            .map(|i| Sample {
+                data: if i == 0 {
+                    UNIT.to_vec()
+                } else {
+                    vec![0x32, 0x01, 0xA0 + i]
+                },
+                key: i == 0,
+                duration: TIMESCALE,
+            })
+            .collect();
+        let frames: Vec<Vec<u8>> = (0..24).map(|i| vec![0xC0 | i; 3]).collect();
+        let sound = Sound {
+            rate: 8_000,
+            channels: 1,
+            config: [0x15, 0x88],
+            frames: &frames,
+        };
+        let file = write(&video(&[0x81, 0x1F, 0x0C, 0x00], &samples), Some(&sound)).unwrap();
+        let find = |kind: &[u8]| file.windows(kind.len()).position(|w| w == kind);
+        let all = |kind: &[u8]| -> Vec<usize> {
+            file.windows(kind.len())
+                .enumerate()
+                .filter(|(_, w)| *w == kind)
+                .map(|(i, _)| i)
+                .collect()
+        };
+        assert_eq!(all(b"trak").len(), 2);
+        assert!(find(b"soun").is_some() && find(b"smhd").is_some());
+        assert!(find(b"mdat").unwrap() < HEAD_BYTES);
+        // The AudioSpecificConfig, inside its descriptor.
+        assert!(find(&[0x05, 0x02, 0x15, 0x88]).is_some());
+        // Each track's chunks: video in seconds 0, 1, 2; sound in 0, 1, 2.
+        let stcos = all(b"stco");
+        let chunks = |at: usize| -> Vec<u32> {
+            let n = u32_at(&file, at + 8) as usize;
+            (0..n).map(|i| u32_at(&file, at + 12 + 4 * i)).collect()
+        };
+        let (video_chunks, sound_chunks) = (chunks(stcos[0]), chunks(stcos[1]));
+        assert_eq!((video_chunks.len(), sound_chunks.len()), (3, 3));
+        let mdat = find(b"mdat").unwrap() + 4;
+        // The file runs video, sound, video, sound...: each sound chunk right
+        // after its second's video, starting with that second's first frame.
+        assert_eq!(video_chunks[0] as usize, mdat);
+        assert_eq!(file[sound_chunks[0] as usize], 0xC0);
+        assert_eq!(
+            file[sound_chunks[1] as usize],
+            0xC0 | 8,
+            "8 frames start in second 0"
+        );
+        assert_eq!(file[sound_chunks[2] as usize], 0xC0 | 16);
+        assert!(video_chunks[1] > sound_chunks[0] && sound_chunks[1] > video_chunks[1]);
+        assert_eq!(
+            file[video_chunks[2] as usize..video_chunks[2] as usize + 3],
+            [0x32, 0x01, 0xA2]
+        );
+    }
+
     #[test]
     fn obus_are_split_and_lengths_read() {
         let parts = obus(&UNIT).unwrap();
@@ -364,7 +737,7 @@ mod tests {
                 duration: 3000,
             },
         ];
-        let file = write(64, 48, 5, &[0x81, 0x1F, 0x0C, 0x00], &samples).unwrap();
+        let file = write(&video(&[0x81, 0x1F, 0x0C, 0x00], &samples), None).unwrap();
         let find = |kind: &[u8]| file.windows(4).position(|w| w == kind);
         assert_eq!(find(b"ftyp"), Some(4));
         assert!(find(b"moov").unwrap() < find(b"mdat").unwrap());
@@ -397,7 +770,10 @@ mod tests {
             duration: 3000,
         };
         assert_eq!(
-            write(64, 48, 5, &[0x81, 0, 0x0C, 0], std::slice::from_ref(&unit)),
+            write(
+                &video(&[0x81, 0, 0x0C, 0], std::slice::from_ref(&unit)),
+                None
+            ),
             Err(VideoError::Encoder)
         );
         let bare = Sample {
@@ -406,11 +782,11 @@ mod tests {
             duration: 3000,
         };
         assert_eq!(
-            write(64, 48, 5, &[0x81, 0, 0x0C, 0], &[bare]),
+            write(&video(&[0x81, 0, 0x0C, 0], &[bare]), None),
             Err(VideoError::Encoder)
         );
         assert_eq!(
-            write(64, 48, 5, &[0x81, 0, 0x0C, 0], &[]),
+            write(&video(&[0x81, 0, 0x0C, 0], &[]), None),
             Err(VideoError::Empty)
         );
     }
