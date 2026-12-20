@@ -45,6 +45,8 @@ rustPlatform.buildRustPackage {
       (root + "/hqchat-safety/src")
       (root + "/hqchat-av1/Cargo.toml")
       (root + "/hqchat-av1/src")
+      (root + "/hqchat-video/Cargo.toml")
+      (root + "/hqchat-video/src")
     ];
   };
 
