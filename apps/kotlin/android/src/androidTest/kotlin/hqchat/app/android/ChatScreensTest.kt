@@ -8,6 +8,8 @@ package hqchat.app.android
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -267,6 +269,33 @@ class ChatScreensTest {
         rule.waitUntil { chat.fetched.isNotEmpty() }
         assertEquals(listOf(DemoChat.VIDEO_ID), chat.fetched)
         assertTrue(media.opened.none { it.first == DemoChat.VIDEO_ID }, "fetched, not opened")
+    }
+
+    @Test
+    fun aLoadedVideoPlaysInRunsWhenTapped() {
+        val media = FakeMedia()
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("video").assertIsDisplayed()
+        rule.onNodeWithText("▶  0:01").assertIsDisplayed()
+        assertTrue(media.played.isEmpty(), "nothing decoded before the tap")
+        rule.onNodeWithTag("video").performClick()
+        rule.waitUntil(5_000) { synchronized(media.played) { media.played.size == 3 } }
+        assertEquals(listOf(0 to 4, 4 to 4, 8 to 2), synchronized(media.played) { media.played.toList() })
+        // Played through: the poster and its play label are back.
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("▶  0:01").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aFlaggedVideoPlaysBlurredUntilShownAnyway() {
+        val media = FakeMedia(tier = SafetyTier.SENSITIVE)
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("video-blurred").assertIsDisplayed()
+        rule.onNodeWithText("may be sensitive").assertIsDisplayed()
+        rule.onNodeWithTag("show-anyway").performClick()
+        rule.waitUntil { rule.onAllNodesWithTag("video").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(media.opened.contains(DemoChat.VIDEO_ID to true), "opened again, clear")
     }
 
     @Test

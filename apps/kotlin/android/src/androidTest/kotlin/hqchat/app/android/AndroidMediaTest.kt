@@ -114,6 +114,21 @@ class AndroidMediaTest {
         }
 
     @Test
+    fun aReceivedVideoIsScannedThenPlayedInRunsThroughTheSandbox() =
+        runBlocking<Unit> {
+            val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("clip.mp4").use { it.readBytes() }
+            val media = AndroidMedia(context, OneFile(content = clip)) { false }
+            val video = assertIs<Shown.Video>(media.show(incoming("v1"), MediaKind.VIDEO, clear = false)).clip
+            assertEquals(10, video.frames)
+            assertEquals(1_000_000L, video.durationUs)
+            assertEquals(SafetyTier.CLEAR, video.poster.tier, "a test pattern")
+            assertFalse(video.poster.blurred)
+            val run = video.play(2, 3)
+            assertEquals(listOf(200_000L, 300_000L, 400_000L), run.map { it.atUs })
+            assertTrue(run.all { it.bitmap.width == 96 && it.bitmap.height == 64 })
+        }
+
+    @Test
     fun aPreviewIsAlwaysBlurredByTheCore() =
         runBlocking<Unit> {
             val chat = OneFile()

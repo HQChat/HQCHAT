@@ -777,6 +777,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_send_limits(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_video_decode_input(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_video_info(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_video_limits(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_worker_respond(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_safety_blur(
@@ -1063,6 +1069,12 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_hqchat_ffi_fn_func_media_send_limits(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_video_decode_input(`first`: Int,`count`: Int,`file`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_video_info(`bytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_video_limits(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_worker_respond(`request`: RustBuffer.ByValue,`isolated`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_safety_blur(`width`: Int,`height`: Int,`rgba`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1208,6 +1220,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_send_limits() and 0xFFFF) != 6983) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_decode_input() and 0xFFFF) != 27750) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_info() and 0xFFFF) != 35721) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_limits() and 0xFFFF) != 29850) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_worker_respond() and 0xFFFF) != 15849) {
@@ -5630,6 +5651,69 @@ public object FfiConverterTypeMediaSummary: FfiConverterRustBuffer<MediaSummary>
 
 
 /**
+ * A video as [`MediaJob::ProbeVideo`] reports it.
+ */
+data class MediaVideoInfo (
+    /**
+     * Pixels across.
+     */
+    var `width`: kotlin.UInt
+    , 
+    /**
+     * Pixels down.
+     */
+    var `height`: kotlin.UInt
+    , 
+    /**
+     * Number of frames.
+     */
+    var `frames`: kotlin.UInt
+    , 
+    /**
+     * Duration in microseconds.
+     */
+    var `durationUs`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaVideoInfo: FfiConverterRustBuffer<MediaVideoInfo> {
+    override fun read(buf: ByteBuffer): MediaVideoInfo {
+        return MediaVideoInfo(
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaVideoInfo) = (
+            FfiConverterUInt.allocationSize(value.`width`) +
+            FfiConverterUInt.allocationSize(value.`height`) +
+            FfiConverterUInt.allocationSize(value.`frames`) +
+            FfiConverterULong.allocationSize(value.`durationUs`)
+    )
+
+    override fun write(value: MediaVideoInfo, buf: ByteBuffer) {
+            FfiConverterUInt.write(value.`width`, buf)
+            FfiConverterUInt.write(value.`height`, buf)
+            FfiConverterUInt.write(value.`frames`, buf)
+            FfiConverterULong.write(value.`durationUs`, buf)
+    }
+}
+
+
+
+/**
  * A message as the UI shows it.
  */
 data class Message (
@@ -7964,7 +8048,22 @@ enum class MediaJob {
      * The app's own image or PDF page, from [`media_image_input`], to the
      * JPEG it sends.
      */
-    ENCODE_JPEG;
+    ENCODE_JPEG,
+    /**
+     * An AV1 video's size, frame count and duration: read the answer's
+     * bytes with [`media_video_info`].
+     */
+    PROBE_VIDEO,
+    /**
+     * A run of an AV1 video's frames, from [`media_video_decode_input`], to
+     * RGBA8.
+     */
+    DECODE_VIDEO,
+    /**
+     * An AV1 video's keyframes, scaled to fit 448 pixels, for the safety
+     * engine to rate before the video plays.
+     */
+    VIDEO_KEYFRAMES;
 
     
 
@@ -8092,6 +8191,34 @@ sealed class MediaOutput {
         companion object
     }
     
+    /**
+     * A run of video frames, each `width × height × 4` RGBA8 bytes, one
+     * after the other.
+     */
+    data class Video(
+        /**
+         * Pixels across.
+         */
+        val `width`: kotlin.UInt, 
+        /**
+         * Pixels down.
+         */
+        val `height`: kotlin.UInt, 
+        /**
+         * Each frame's presentation time, in microseconds.
+         */
+        val `timesUs`: List<kotlin.ULong>, 
+        /**
+         * The frames' pixels.
+         */
+        val `pixels`: kotlin.ByteArray) : MediaOutput()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -8116,6 +8243,12 @@ public object FfiConverterTypeMediaOutput : FfiConverterRustBuffer<MediaOutput>{
             2 -> MediaOutput.Bytes(
                 FfiConverterByteArray.read(buf),
                 )
+            3 -> MediaOutput.Video(
+                FfiConverterUInt.read(buf),
+                FfiConverterUInt.read(buf),
+                FfiConverterSequenceULong.read(buf),
+                FfiConverterByteArray.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -8137,6 +8270,16 @@ public object FfiConverterTypeMediaOutput : FfiConverterRustBuffer<MediaOutput>{
                 + FfiConverterByteArray.allocationSize(value.`bytes`)
             )
         }
+        is MediaOutput.Video -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`width`)
+                + FfiConverterUInt.allocationSize(value.`height`)
+                + FfiConverterSequenceULong.allocationSize(value.`timesUs`)
+                + FfiConverterByteArray.allocationSize(value.`pixels`)
+            )
+        }
     }
 
     override fun write(value: MediaOutput, buf: ByteBuffer) {
@@ -8151,6 +8294,14 @@ public object FfiConverterTypeMediaOutput : FfiConverterRustBuffer<MediaOutput>{
             is MediaOutput.Bytes -> {
                 buf.putInt(2)
                 FfiConverterByteArray.write(value.`bytes`, buf)
+                Unit
+            }
+            is MediaOutput.Video -> {
+                buf.putInt(3)
+                FfiConverterUInt.write(value.`width`, buf)
+                FfiConverterUInt.write(value.`height`, buf)
+                FfiConverterSequenceULong.write(value.`timesUs`, buf)
+                FfiConverterByteArray.write(value.`pixels`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -9066,6 +9217,38 @@ public object FfiConverterOptionalTypeImportSessionData: FfiConverterRustBuffer<
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeMediaVideoInfo: FfiConverterRustBuffer<MediaVideoInfo?> {
+    override fun read(buf: ByteBuffer): MediaVideoInfo? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeMediaVideoInfo.read(buf)
+    }
+
+    override fun allocationSize(value: MediaVideoInfo?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeMediaVideoInfo.allocationSize(value)
+        }
+    }
+
+    override fun write(value: MediaVideoInfo?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeMediaVideoInfo.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeModerationKey: FfiConverterRustBuffer<ModerationKey?> {
     override fun read(buf: ByteBuffer): ModerationKey? {
         if (buf.get().toInt() == 0) {
@@ -9152,6 +9335,34 @@ public object FfiConverterOptionalTypeDelivery: FfiConverterRustBuffer<Delivery?
         } else {
             buf.put(1)
             FfiConverterTypeDelivery.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceULong: FfiConverterRustBuffer<List<kotlin.ULong>> {
+    override fun read(buf: ByteBuffer): List<kotlin.ULong> {
+        val len = buf.getInt()
+        return List<kotlin.ULong>(len) {
+            FfiConverterULong.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.ULong>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterULong.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.ULong>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterULong.write(it, buf)
         }
     }
 }
@@ -9691,6 +9902,54 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
             return FfiConverterTypeMediaSendLimits.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_hqchat_ffi_fn_func_media_send_limits(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * A [`MediaJob::DecodeVideo`] input: frames `first` to `first + count - 1`
+         * of the video `file`. Fails when it would be over the largest a worker
+         * takes.
+         */
+    @Throws(MediaException::class) fun `mediaVideoDecodeInput`(`first`: kotlin.UInt, `count`: kotlin.UInt, `file`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_video_decode_input(
+    
+        
+        FfiConverterUInt.lower(`first`),
+        FfiConverterUInt.lower(`count`),
+        FfiConverterByteArray.lower(`file`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Reads the bytes of an accepted [`MediaJob::ProbeVideo`] answer; `None`
+         * if they are not one.
+         */ fun `mediaVideoInfo`(`bytes`: kotlin.ByteArray): MediaVideoInfo? {
+            return FfiConverterOptionalTypeMediaVideoInfo.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_video_info(
+    
+        
+        FfiConverterByteArray.lower(`bytes`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The caps for video jobs: 1920 pixels a side, 128 MiB of frames per run
+         * (34 frames at 720p), 30 seconds.
+         */ fun `mediaVideoLimits`(): MediaLimits {
+            return FfiConverterTypeMediaLimits.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_video_limits(
     
         _status)
 }

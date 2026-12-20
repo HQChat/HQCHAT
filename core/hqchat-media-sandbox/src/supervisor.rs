@@ -44,7 +44,9 @@ impl Sandbox {
         let probe = b"hqchat media sandbox self-test".to_vec();
         match self.run(Job::SelfTest, &probe)? {
             Output::Bytes(_) => Ok(()),
-            Output::Image { .. } => Err(SandboxError::Invalid(ValidationError::WrongKind)),
+            Output::Image { .. } | Output::Video { .. } => {
+                Err(SandboxError::Invalid(ValidationError::WrongKind))
+            }
         }
     }
 

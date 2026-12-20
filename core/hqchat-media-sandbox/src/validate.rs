@@ -5,7 +5,7 @@
 use thiserror::Error;
 
 use crate::frame::{Job, Output};
-use crate::{encode, text};
+use crate::{encode, text, video};
 
 /// The caps one job runs under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,22 @@ pub struct Limits {
     pub cpu_seconds: u32,
     /// Wall-clock time before the app kills the worker, in seconds.
     pub wall_seconds: u32,
+}
+
+impl Limits {
+    /// Caps for one video job: frames up to 1920 pixels a side (HQChat
+    /// sends at most 1280), 128 MiB of frames per run (34 frames at 720p),
+    /// in a 768 MiB address space, for 20 s of CPU and 30 s in all.
+    pub fn video() -> Self {
+        Self {
+            max_width: 1920,
+            max_height: 1920,
+            max_output_bytes: 128 * 1024 * 1024,
+            memory_mib: 768,
+            cpu_seconds: 20,
+            wall_seconds: 30,
+        }
+    }
 }
 
 impl Default for Limits {
@@ -68,6 +84,11 @@ pub enum ValidationError {
     /// carry metadata, or is not the size the app sends.
     #[error("the encoded image is not a plain JPEG")]
     NotAPlainJpeg(encode::EncodedError),
+    /// A video answer that is not what was asked: a probe that does not
+    /// parse or breaks the limits, or a run of the wrong length, out of
+    /// order, or outside the video.
+    #[error("the video answer does not fit the request")]
+    Video,
 }
 
 /// Checks `output` of `job`, run on `input`, against `limits`.
@@ -107,8 +128,69 @@ pub fn check(
                 .ok_or(ValidationError::WrongKind)?;
             encode::check_encoded(bytes, width, height).map_err(ValidationError::NotAPlainJpeg)
         }
-        (Job::SelfTest | Job::CleanText | Job::EncodeJpeg, Output::Image { .. })
-        | (Job::DecodeJpeg, Output::Bytes(_)) => Err(ValidationError::WrongKind),
+        (Job::ProbeVideo, Output::Bytes(bytes)) => {
+            let info = video::VideoInfo::from_bytes(bytes).ok_or(ValidationError::Video)?;
+            check_video_size(info.width, info.height, limits)?;
+            if info.frames == 0 || info.frames > video::MAX_FRAMES {
+                return Err(ValidationError::Video);
+            }
+            Ok(())
+        }
+        (
+            job @ (Job::DecodeVideo | Job::VideoKeyframes),
+            Output::Video {
+                width,
+                height,
+                times_us,
+                pixels,
+            },
+        ) => {
+            let count = if job == Job::DecodeVideo {
+                video::split_decode_input(input)
+                    .ok_or(ValidationError::WrongKind)?
+                    .1
+            } else {
+                // Any number of keyframes, each no larger than the scan size.
+                if (*width).max(*height) > video::SCAN_SIDE {
+                    return Err(ValidationError::Dimensions);
+                }
+                u32::try_from(times_us.len())
+                    .ok()
+                    .filter(|n| *n <= video::MAX_FRAMES)
+                    .ok_or(ValidationError::Video)?
+            };
+            check_video_size(*width, *height, limits)?;
+            within(pixels.len(), limits)?;
+            if u32::try_from(times_us.len()).ok() != Some(count) || count == 0 {
+                return Err(ValidationError::Video);
+            }
+            if !times_us.windows(2).all(|w| matches!(w, [a, b] if a < b)) {
+                return Err(ValidationError::Video);
+            }
+            let expected = u64::from(*width)
+                .checked_mul(u64::from(*height))
+                .and_then(|n| n.checked_mul(4))
+                .and_then(|n| n.checked_mul(u64::from(count)))
+                .ok_or(ValidationError::Dimensions)?;
+            if u64::try_from(pixels.len()).ok() != Some(expected) {
+                return Err(ValidationError::BufferLength);
+            }
+            Ok(())
+        }
+        (
+            Job::SelfTest
+            | Job::CleanText
+            | Job::EncodeJpeg
+            | Job::ProbeVideo
+            | Job::DecodeVideo
+            | Job::VideoKeyframes,
+            Output::Image { .. },
+        )
+        | (Job::DecodeJpeg | Job::DecodeVideo | Job::VideoKeyframes, Output::Bytes(_))
+        | (
+            Job::SelfTest | Job::DecodeJpeg | Job::CleanText | Job::EncodeJpeg | Job::ProbeVideo,
+            Output::Video { .. },
+        ) => Err(ValidationError::WrongKind),
     }
 }
 
@@ -133,6 +215,17 @@ pub fn check_image(
         .ok_or(ValidationError::Dimensions)?;
     if u64::try_from(pixels.len()).ok() != Some(expected) {
         return Err(ValidationError::BufferLength);
+    }
+    Ok(())
+}
+
+/// A video's frame size: non-empty and within the limits.
+fn check_video_size(width: u32, height: u32, limits: &Limits) -> Result<(), ValidationError> {
+    if width == 0 || height == 0 {
+        return Err(ValidationError::Empty);
+    }
+    if width > limits.max_width || height > limits.max_height {
+        return Err(ValidationError::Dimensions);
     }
     Ok(())
 }

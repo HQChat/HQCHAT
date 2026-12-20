@@ -14,9 +14,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import hqchat.app.Chat
+import hqchat.app.ui.Clip
 import hqchat.app.ui.MediaSupport
 import hqchat.app.ui.Picture
 import hqchat.app.ui.Shown
+import hqchat.app.ui.VideoFrame
 import hqchat.core.MediaJob
 import hqchat.core.MediaKind
 import hqchat.core.MediaOutput
@@ -28,6 +30,9 @@ import hqchat.core.SafetyTier
 import hqchat.core.android.media.MediaSandbox
 import hqchat.core.mediaImageInput
 import hqchat.core.mediaSendLimits
+import hqchat.core.mediaVideoDecodeInput
+import hqchat.core.mediaVideoInfo
+import hqchat.core.mediaVideoLimits
 import hqchat.core.safetyBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +57,9 @@ class AndroidMedia(
 ) : MediaSupport {
     private val app = context.applicationContext
     private val sandbox = MediaSandbox(app)
+
+    /** The same sandbox with the caps of video jobs (larger runs of output, longer deadline). */
+    private val videoSandbox = MediaSandbox(app, mediaVideoLimits())
 
     /** Few workers at once: each is a process of its own. */
     private val workers = Semaphore(2)
@@ -90,6 +98,7 @@ class AndroidMedia(
             try {
                 when (kind) {
                     MediaKind.IMAGE -> Shown.Image(picture(message, content, clear))
+                    MediaKind.VIDEO -> Shown.Video(clip(message, content, clear))
                     MediaKind.TEXT ->
                         when (val out = run(MediaJob.CLEAN_TEXT, content)) {
                             is MediaOutput.Bytes -> Shown.Text(out.bytes.decodeToString())
@@ -119,6 +128,46 @@ class AndroidMedia(
         val blurred = tier != SafetyTier.CLEAR && !wantClear
         val pixels = if (blurred) safetyBlur(image.width, image.height, image.pixels) else image.pixels
         return Picture(bitmap(image.width, image.height, pixels), tier, blurred).also { pictures.put(key, it) }
+    }
+
+    /**
+     * A video, checked before it plays: its size and length from the
+     * sandbox, then every keyframe, scaled down, rated by the safety engine.
+     * One flagged keyframe blurs the whole video, poster and every frame.
+     */
+    private suspend fun clip(
+        message: Message,
+        content: ByteArray,
+        clear: Boolean,
+    ): Clip {
+        val wantClear = message.outgoing || (clear && !neverShow())
+        val probe = run(MediaJob.PROBE_VIDEO, content, videoSandbox) as? MediaOutput.Bytes ?: throw IllegalStateException("no probe")
+        val info = mediaVideoInfo(probe.bytes) ?: throw IllegalStateException("not a video")
+        val keys = run(MediaJob.VIDEO_KEYFRAMES, content, videoSandbox) as? MediaOutput.Video ?: throw IllegalStateException("no keyframes")
+        val keyBytes = keys.width.toInt() * keys.height.toInt() * 4
+        val frames = List(keys.timesUs.size) { i -> keys.pixels.copyOfRange(i * keyBytes, (i + 1) * keyBytes) }
+        val tier =
+            if (message.outgoing) {
+                SafetyTier.CLEAR
+            } else {
+                frames.map { classifier.review(keys.width, keys.height, it).tier }.maxByOrNull(::rank) ?: SafetyTier.CLEAR
+            }
+        val blurred = tier != SafetyTier.CLEAR && !wantClear
+        val shown = { w: UInt, h: UInt, rgba: ByteArray -> bitmap(w, h, if (blurred) safetyBlur(w, h, rgba) else rgba) }
+        val poster = Picture(shown(keys.width, keys.height, frames.first()), tier, blurred)
+        val frameBytes = info.width.toLong() * info.height.toLong() * 4
+        val perRun = (mediaVideoLimits().maxOutputBytes.toLong() / frameBytes).coerceIn(1, MAX_RUN.toLong()).toInt()
+        val play: suspend (Int, Int) -> List<VideoFrame> = { first, count ->
+            withContext(Dispatchers.IO) {
+                val input = mediaVideoDecodeInput(first.toUInt(), count.toUInt(), content)
+                val out = run(MediaJob.DECODE_VIDEO, input, videoSandbox) as? MediaOutput.Video ?: throw IllegalStateException("no frames")
+                val size = out.width.toInt() * out.height.toInt() * 4
+                out.timesUs.mapIndexed { i, at ->
+                    VideoFrame(at.toLong(), shown(out.width, out.height, out.pixels.copyOfRange(i * size, (i + 1) * size)))
+                }
+            }
+        }
+        return Clip(poster, info.frames.toInt(), info.durationUs.toLong(), perRun, play)
     }
 
     override suspend fun preview(summary: MediaSummary): ImageBitmap? =
@@ -202,11 +251,12 @@ class AndroidMedia(
     private suspend fun run(
         job: MediaJob,
         input: ByteArray,
+        box: MediaSandbox = sandbox,
     ): MediaOutput =
         workers.withPermit {
             if (proven == null) proven = runCatching { sandbox.selfTest() }.isSuccess
             if (proven != true) throw IllegalStateException("the media sandbox does not run isolated on this phone")
-            sandbox.run(job, input)
+            box.run(job, input)
         }
 
     private fun rgba(bitmap: Bitmap): ByteArray {
@@ -232,6 +282,17 @@ class AndroidMedia(
         const val MODEL_ASSET = "safety/nsfw-mobilenet-v2-224.tflite"
         const val CACHE_BYTES = 48 * 1024 * 1024
         const val PREVIEW_SIDE = 32
+
+        /** Frames per video run: about a second, so the first frame shows soon after a tap. */
+        const val MAX_RUN = 30
+
+        /** Safety tiers from least to most severe. */
+        fun rank(tier: SafetyTier): Int =
+            when (tier) {
+                SafetyTier.CLEAR -> 0
+                SafetyTier.SENSITIVE -> 1
+                SafetyTier.EXPLICIT -> 2
+            }
 
         /** [w] × [h] scaled so the longest side is at most [longest], never up. */
         fun fit(
