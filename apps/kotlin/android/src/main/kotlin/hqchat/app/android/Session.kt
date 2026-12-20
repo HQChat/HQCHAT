@@ -6,12 +6,14 @@ import hqchat.app.Deployment
 import hqchat.app.EngineReads
 import hqchat.app.FileStore
 import hqchat.app.KeyProtection
+import hqchat.app.OkHttpMediaTransfer
 import hqchat.app.OkHttpPerformer
 import hqchat.app.PinPolicy
 import hqchat.app.PlatformConnections
 import hqchat.app.Profile
 import hqchat.app.Push
 import hqchat.app.httpClient
+import hqchat.app.mediaClient
 import hqchat.core.Config
 import hqchat.core.ConnState
 import hqchat.core.Device
@@ -35,11 +37,20 @@ class Session(
     val profile: Profile,
     serverUrl: String,
     notices: ChatStore.Notices,
+    /** The user chose never to see a picture the safety engine flags. */
+    neverShowSensitive: () -> Boolean = { false },
 ) : AutoCloseable {
     val vault = KeystoreVault(app, profile.id)
     private val engine =
         Engine(
-            Config(serverUrl = serverUrl, profileId = profile.id, device = Device.ANDROID, hqnPins = Deployment.HQN_KEY_PINS),
+            Config(
+                serverUrl = serverUrl,
+                profileId = profile.id,
+                device = Device.ANDROID,
+                hqnPins = Deployment.HQN_KEY_PINS,
+                mediaUrl = Deployment.MEDIA_URL,
+                moderationKey = Deployment.MODERATION_KEY,
+            ),
             vault,
             FileStore(AppPaths.profile(app, profile.id)),
         )
@@ -53,6 +64,8 @@ class Session(
             baseUrl = serverUrl,
             http = OkHttpPerformer(client),
             connections = PlatformConnections(client),
+            // Its own client: presigned URLs never meet the API's pins or connections.
+            media = OkHttpMediaTransfer(mediaClient()),
             // The store unlocks the engine itself, so it knows it is unlocked: nothing left for the shell.
             askToUnlock = { reason ->
                 store.unlock(reason)
@@ -61,7 +74,17 @@ class Session(
             onEffect = { store.apply(it) },
         )
 
-    val store = ChatStore(EngineReads(engine), { shell.perform(it.body) }, UnlockPrompt(app::currentActivity, vault::gate)::ask, notices)
+    val store =
+        ChatStore(
+            EngineReads(engine),
+            { shell.perform(it.body) },
+            UnlockPrompt(app::currentActivity, vault::gate)::ask,
+            notices,
+            canReportFiles = Deployment.MODERATION_KEY != null,
+        )
+
+    /** The sandbox, the safety engine and the photo picker, for the screens. */
+    val media = AndroidMedia(app, store, neverShowSensitive)
 
     /** Every effect, after the store took it (the app model: the username claim, an update required). */
     var onEffect: ((Effect) -> Unit)? = null

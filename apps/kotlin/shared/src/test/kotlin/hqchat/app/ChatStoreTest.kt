@@ -12,7 +12,10 @@ import hqchat.core.Delivery
 import hqchat.core.Effect
 import hqchat.core.FriendView
 import hqchat.core.InviteView
+import hqchat.core.MediaFailure
+import hqchat.core.MediaKind
 import hqchat.core.Message
+import hqchat.core.OutgoingFile
 import hqchat.core.SentInviteView
 import hqchat.core.UnlockReason
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -56,6 +60,10 @@ class ChatStoreTest {
         override fun myId(): String? = "m".repeat(64)
 
         override fun fingerprint(peer: String): String? = "12345 67890"
+
+        var content: ByteArray? = null
+
+        override fun mediaContent(peer: String, msgId: String): ByteArray? = content
     }
 
     private class Shell : ChatStore.Commands {
@@ -391,6 +399,58 @@ class ChatStoreTest {
             s.apply(Effect.FriendsChanged)
             delay(50)
             assertEquals(1, shell.ran.count { it == "sendText" }, "greeted once")
+        }
+
+    @Test
+    fun aFriendsAllowedMediaTypesReachTheirContact() {
+        val s = store()
+        reads.friends = listOf(friend(alice, "alice").copy(mediaAllowed = listOf(MediaKind.IMAGE)), friend(bob, "bob"))
+        s.apply(Effect.FriendsChanged)
+        val byName = s.state.value.contacts.associateBy { it.username }
+        assertEquals(setOf(MediaKind.IMAGE), byName.getValue("alice").mediaAllowed)
+        assertEquals(emptySet(), byName.getValue("bob").mediaAllowed, "none until allowed")
+    }
+
+    @Test
+    fun aFilesStateFollowsTheEngineAndALockForgetsIt() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            s.unlock()
+            s.fetchMedia(alice, "v1")
+            assertEquals("fetchMedia", shell.ran.last())
+            assertEquals(MediaState.Fetching, s.state.value.media["v1"])
+            s.apply(Effect.MediaReady(alice, "v1"))
+            s.apply(Effect.MediaFailed(alice, "p2", MediaFailure.GONE))
+            assertEquals(MediaState.Ready, s.state.value.media["v1"])
+            assertEquals(MediaState.Failed(MediaFailure.GONE), s.state.value.media["p2"])
+            s.lock()
+            assertTrue(s.state.value.media.isEmpty(), "nothing of a file is kept on screen once locked")
+        }
+
+    @Test
+    fun aFetchTheEngineRefusesLeavesNoSpinner() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            s.unlock()
+            shell.fail = CoreException.NotAFriend()
+            assertFailsWith<AppError> { s.fetchMedia(alice, "v1") }
+            assertNull(s.state.value.media["v1"])
+        }
+
+    @Test
+    fun mediaCommandsGoToTheEngineAndAFileIsReadOnlyUnlocked() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            reads.content = byteArrayOf(1, 2, 3)
+            assertNull(s.mediaContent(alice, "p1"), "locked: no file is read")
+            s.unlock()
+            assertContentEquals(byteArrayOf(1, 2, 3), s.mediaContent(alice, "p1"))
+            s.setMediaAllowed(alice, MediaKind.IMAGE, true)
+            s.sendFile(alice, OutgoingFile(MediaKind.IMAGE, byteArrayOf(9), byteArrayOf(), 1u, 1u, 0u, ""))
+            assertEquals(listOf("setMediaAllowed", "sendFile"), shell.ran.takeLast(2))
         }
 
     @Test

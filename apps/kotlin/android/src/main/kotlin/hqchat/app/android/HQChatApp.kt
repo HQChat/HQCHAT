@@ -3,6 +3,7 @@ package hqchat.app.android
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.os.Process
 import androidx.activity.ComponentActivity
 import java.lang.ref.WeakReference
 import hqchat.app.Push
@@ -32,6 +33,9 @@ class HQChatApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The media sandbox's workers start this class in isolated processes,
+        // which reach no system service: nothing of the app runs there.
+        if (Process.isIsolated()) return
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
                 override fun onActivityStarted(activity: Activity) {

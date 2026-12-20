@@ -108,18 +108,38 @@ fun ReportDialog(
     /** A message is reported: its text goes with the report. */
     uploadsText: Boolean,
     onDismiss: () -> Unit,
+    /** A file of theirs is reported: its kind ("photo"). */
+    file: String? = null,
+    /** The file goes with the report, sealed to the moderators; false on a build that can't hand files in. */
+    fileHandedIn: Boolean = false,
     onSend: (category: String, note: String?, block: Boolean) -> Unit,
 ) {
     var category by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf("") }
     var block by remember { mutableStateOf(false) }
+    val title =
+        when {
+            file != null && fileHandedIn -> "Report this $file"
+            uploadsText -> "Report this message"
+            else -> "Report $name"
+        }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = HQColor.menu,
-        title = { Text(if (uploadsText) "Report this message" else "Report $name", style = ui(18.sp, FontWeight.SemiBold, HQColor.textPrimary)) },
+        title = { Text(title, style = ui(18.sp, FontWeight.SemiBold, HQColor.textPrimary)) },
         text = {
             Column {
-                if (uploadsText) {
+                if (file != null && fileHandedIn) {
+                    Text(
+                        "This $file is sent to HQChat's moderators with your report, sealed so only they can open it, and can't be taken back. Your other messages stay encrypted.",
+                        Modifier.testTag("report-uploads-file"),
+                    )
+                } else if (file != null) {
+                    Text(
+                        "This version can't hand in the $file itself: the report goes to HQChat's moderators with $name's username. Your messages stay encrypted.",
+                        Modifier.testTag("report-file-withheld"),
+                    )
+                } else if (uploadsText) {
                     Text(
                         "This message's text is sent to HQChat's moderators with your report, and can't be taken back. Your other messages stay encrypted.",
                         Modifier.testTag("report-uploads-text"),

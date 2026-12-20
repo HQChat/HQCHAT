@@ -50,7 +50,9 @@ import hqchat.app.AppError
 import hqchat.app.Chat
 import hqchat.app.Contact
 import hqchat.app.Presentation
+import hqchat.core.Attachment
 import hqchat.core.Delivery
+import hqchat.core.MediaKind
 import hqchat.core.Message
 import kotlinx.coroutines.launch
 
@@ -149,6 +151,8 @@ fun ConversationScreen(
     peer: String,
     back: () -> Unit,
     verify: () -> Unit,
+    /** The platform's media; none on a build that can't open or send files. */
+    media: MediaSupport? = null,
 ) {
     val state by chat.state.collectAsState()
     val contact = state.contacts.firstOrNull { it.id == peer }
@@ -185,6 +189,13 @@ fun ConversationScreen(
         Box {
             Glyph("⋯", "more", { menu = true })
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (media != null && contact != null && !contact.readOnly) {
+                    val photosOn = MediaKind.IMAGE in contact.mediaAllowed
+                    DropdownMenuItem(text = { Text(if (photosOn) "stop photos from @$name" else "allow photos from @$name") }, onClick = {
+                        menu = false
+                        scope.launch { runCatching { chat.setMediaAllowed(peer, MediaKind.IMAGE, !photosOn) }.onFailure { error = it.message } }
+                    })
+                }
                 DropdownMenuItem(text = { Text("report") }, onClick = {
                     menu = false
                     reporting = true
@@ -225,7 +236,22 @@ fun ConversationScreen(
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
             items(messages, key = { it.msgId }) { m ->
-                Bubble(m, retry = { scope.launch { chat.retry(m.msgId) } }, report = if (m.outgoing) null else ({ reportingMsg = m.msgId }))
+                Bubble(m, retry = { scope.launch { chat.retry(m.msgId) } }, report = if (m.outgoing) null else ({ reportingMsg = m.msgId })) {
+                    when (val a = m.attachment) {
+                        null -> Unit
+                        is Attachment.Unsupported -> Text("something this version can't show", style = mono(11.5.sp, color = HQColor.textMuted))
+                        is Attachment.Media ->
+                            MediaBlock(
+                                m,
+                                a.summary,
+                                contact,
+                                state.media[m.msgId],
+                                media,
+                                allow = { kind -> scope.launch { runCatching { chat.setMediaAllowed(peer, kind, true) }.onFailure { error = it.message } } },
+                                fetch = { scope.launch { runCatching { chat.fetchMedia(peer, m.msgId) }.onFailure { error = it.message } } },
+                            )
+                    }
+                }
             }
         }
         ErrorText(error)
@@ -265,22 +291,55 @@ fun ConversationScreen(
                     Text("you can't reply to this identity", style = mono(12.sp, FontWeight.Bold, HQColor.warning))
                     Text("@$name signs in with a different key now, which makes them a separate contact.", style = ui(12.5.sp, color = HQColor.textMuted))
                 }
-            else ->
-                Composer { text ->
+            else -> {
+                var preparing by remember { mutableStateOf(false) }
+                val pick =
+                    media?.rememberPhotoPicker(
+                        send = { file ->
+                            preparing = false
+                            val failure = runCatching { chat.sendFile(peer, file) }.exceptionOrNull()
+                            error = failure?.let { (it as? AppError)?.message ?: "The photo wasn't sent." }
+                        },
+                        failed = {
+                            preparing = false
+                            error = it
+                        },
+                    )
+                if (preparing) Text("preparing the photo…", Modifier.padding(horizontal = 16.dp), style = mono(11.5.sp, color = HQColor.textDim))
+                Composer(
+                    attach =
+                        pick?.let {
+                            {
+                                error = null
+                                preparing = true
+                                it()
+                            }
+                        },
+                ) { text ->
                     val failure = runCatching { chat.send(text, peer) }.exceptionOrNull()
                     error = failure?.let { (it as? AppError)?.message ?: "Not sent." }
                     failure == null
                 }
+            }
         }
     }
 
     if (reporting || reportingMsg != null) {
-        val msgId = reportingMsg
+        val reported = messages.firstOrNull { it.msgId == reportingMsg }
+        val file = (reported?.attachment as? Attachment.Media)?.summary?.kind
+        // A file goes only sealed to the moderation key; a build without it reports the person instead.
+        val msgId = reportingMsg?.takeIf { file == null || chat.canReportFiles }
         val close = {
             reporting = false
             reportingMsg = null
         }
-        ReportDialog(name, uploadsText = msgId != null, onDismiss = close) { category, note, alsoBlock ->
+        ReportDialog(
+            name,
+            uploadsText = msgId != null && file == null,
+            onDismiss = close,
+            file = file?.let(Presentation::kindLabel),
+            fileHandedIn = msgId != null,
+        ) { category, note, alsoBlock ->
             close()
             scope.launch { runCatching { chat.report(peer, category, note, msgId, alsoBlock) }.onFailure { error = it.message } }
         }
@@ -305,14 +364,18 @@ private fun Bubble(
     retry: () -> Unit,
     /** Theirs only: a long press reports it. */
     report: (() -> Unit)?,
+    /** What it carries besides text, above it. */
+    attachment: @Composable () -> Unit = {},
 ) {
     val time = remember(m.at) { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(m.at)) }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (m.outgoing) Arrangement.End else Arrangement.Start) {
+        val pressToReport = if (report != null) Modifier.pointerInput(m.msgId) { detectTapGestures(onLongPress = { report() }) } else Modifier
         Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
+            if (m.attachment != null) Box(pressToReport) { attachment() }
+            if (m.attachment == null || m.text.isNotBlank()) Text(
                 m.text,
                 Modifier
-                    .then(if (report != null) Modifier.pointerInput(m.msgId) { detectTapGestures(onLongPress = { report() }) } else Modifier)
+                    .then(pressToReport)
                     .background(if (m.outgoing) HQColor.green.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.035f))
                     .border(1.dp, if (m.outgoing) HQColor.green.copy(alpha = 0.22f) else HQColor.hairline)
                     .padding(horizontal = 13.dp, vertical = 10.dp),
@@ -342,8 +405,11 @@ private fun Bubble(
 }
 
 @Composable
-/** [send] says whether it went; if not, the text comes back to the field. */
-private fun Composer(send: suspend (String) -> Boolean) {
+/** [send] says whether it went; if not, the text comes back to the field. [attach] opens the photo picker. */
+private fun Composer(
+    attach: (() -> Unit)? = null,
+    send: suspend (String) -> Boolean,
+) {
     var text by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val go = {
@@ -352,6 +418,12 @@ private fun Composer(send: suspend (String) -> Boolean) {
         scope.launch { if (!send(out) && text.isEmpty()) text = out }
     }
     Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (attach != null) {
+            Box(
+                Modifier.size(48.dp).border(1.dp, HQColor.hairline).clickable(role = Role.Button, onClick = attach).semantics { contentDescription = "send a photo" },
+                contentAlignment = Alignment.Center,
+            ) { Text("+", style = ui(22.sp, FontWeight.Medium, HQColor.textSecond)) }
+        }
         LineField(
             value = text,
             onValueChange = { text = it },

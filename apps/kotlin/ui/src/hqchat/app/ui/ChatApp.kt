@@ -38,6 +38,8 @@ data class Account(
     val keepConnected: Boolean,
     /** A username the server refused at sign-in (taken meanwhile). */
     val usernameRejected: String? = null,
+    /** Pictures the safety engine flags stay blurred, with no "show anyway". */
+    val neverShowSensitive: Boolean = false,
 )
 
 /** What Settings does beyond the conversations. */
@@ -49,6 +51,9 @@ interface AccountActions {
     fun resetAllData()
 
     fun lock()
+
+    /** Never show a picture the safety engine flags: no "show anyway". */
+    fun setNeverShowSensitive(on: Boolean) {}
 }
 
 private sealed interface Route {
@@ -71,6 +76,8 @@ fun ChatApp(
     chat: Chat,
     account: Account,
     actions: AccountActions,
+    /** The platform's media: the sandbox, the safety engine and the photo picker. */
+    media: MediaSupport? = null,
 ) {
     var tab by remember { mutableStateOf(Tab.chats) }
     var stack by remember { mutableStateOf(listOf<Route>()) }
@@ -83,7 +90,7 @@ fun ChatApp(
         when (val top = stack.lastOrNull()) {
             is Route.Conversation ->
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    ConversationScreen(chat, top.peer, back = pop, verify = { push(Route.Verify(top.peer)) })
+                    ConversationScreen(chat, top.peer, back = pop, verify = { push(Route.Verify(top.peer)) }, media = media)
                 }
             is Route.Verify ->
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) { VerifyScreen(chat, top.peer, back = pop) }
