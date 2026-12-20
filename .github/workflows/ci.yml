@@ -155,6 +155,24 @@ jobs:
           path: ~/.gradle/caches/modules-2
           key: gradle-android-${{ runner.os }}-${{ hashFiles('core/kotlin/**/*.gradle.kts', 'core/kotlin/gradle/libs.versions.toml', 'apps/kotlin/**/*.gradle.kts', 'apps/kotlin/gradle/libs.versions.toml') }}
           restore-keys: gradle-android-${{ runner.os }}-
+      # The Rust core's build output for Android and the host library: built
+      # from scratch it is 15 of this job's 35 minutes. Restored, cargo
+      # rebuilds only HQChat's own crates (their sources are newer than the
+      # cache), with the same release profile that ships. Keyed on the
+      # toolchain and Cargo.lock. Unlike the caches above it is also saved by
+      # a PR run that missed the key, because a PR's later pushes are where it
+      # pays; that copy is scoped to the PR, so no PR feeds another or main.
+      # Release workflows never use it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: rust-cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target/android
+            core/target/kotlin-host
+          key: rust-android-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', 'core/Cargo.lock') }}
+          restore-keys: rust-android-${{ runner.os }}-
       - name: Android core and Kotlin builds
         id: builds
         run: nix develop .#android --command scripts/check.sh android
@@ -171,6 +189,15 @@ jobs:
         with:
           path: ~/.gradle/caches/modules-2
           key: gradle-android-${{ runner.os }}-${{ hashFiles('core/kotlin/**/*.gradle.kts', 'core/kotlin/gradle/libs.versions.toml', 'apps/kotlin/**/*.gradle.kts', 'apps/kotlin/gradle/libs.versions.toml') }}
+      - if: always() && steps.builds.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            core/target/android
+            core/target/kotlin-host
+          key: rust-android-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix', 'core/Cargo.lock') }}
 
   heavy:
     if: (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'functional')) && github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'functional')
