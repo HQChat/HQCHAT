@@ -28,7 +28,7 @@ mod types;
 
 pub use directory::safety_number;
 pub use effect::{Action, CloseReason, ConnState, Effect, Endpoint, Method, UnlockReason};
-pub use engine::Engine;
+pub use engine::{Engine, MediaParts};
 pub use hqchat_protocol::media::MediaKind;
 pub use import::{
     Import, ImportIdentity, ImportMessage, ImportPeer, ImportPending, ImportPrekeys, ImportSchedule,

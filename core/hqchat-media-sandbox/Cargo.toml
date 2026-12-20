@@ -25,6 +25,10 @@ jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
 # sample table is behind unstable-api), hqchat-av1 decodes AV1 with rav1d.
 mp4parse = { version = "=0.17.0", features = ["unstable-api"] }
 hqchat-av1 = { path = "../hqchat-av1" }
+# Sound: Symphonia's AAC-LC decoder, no unsafe (forbid(unsafe_code)), no
+# default features, so no SIMD.
+symphonia-codec-aac = "=0.6.1"
+symphonia-core = { version = "=0.6.1", default-features = false }
 
 # Resource limits the worker sets on itself, through the rlimit crate's safe API.
 [target.'cfg(unix)'.dependencies]

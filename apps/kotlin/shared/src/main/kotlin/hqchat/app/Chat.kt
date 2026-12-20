@@ -1,6 +1,7 @@
 package hqchat.app
 
 import hqchat.core.MediaKind
+import hqchat.core.MediaRange
 import hqchat.core.OutgoingFile
 import hqchat.core.UnlockReason
 import kotlinx.coroutines.flow.StateFlow
@@ -87,6 +88,24 @@ interface Chat {
     fun mediaContent(
         peer: String,
         msgId: String,
+    ): ByteArray? = null
+
+    /**
+     * Streams a video: the parts covering [ranges] are fetched and checked,
+     * and the rest follows in the background. True once they are here, false
+     * if the video could not be fetched (its state then says why).
+     */
+    suspend fun streamMedia(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
+    ): Boolean = false
+
+    /** The parts of a video covering [ranges], as a sandbox job takes its file; null if they are not here. */
+    fun mediaParts(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
     ): ByteArray? = null
 
     /** A file can be handed in with a report: this build carries the moderation key. */

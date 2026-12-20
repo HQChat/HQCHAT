@@ -10,6 +10,7 @@ import hqchat.core.FriendView
 import hqchat.core.InviteView
 import hqchat.core.MediaFailure
 import hqchat.core.MediaKind
+import hqchat.core.MediaRange
 import hqchat.core.Message
 import hqchat.core.OutgoingFile
 import hqchat.core.PushToken
@@ -99,6 +100,13 @@ interface CoreReads {
         peer: String,
         msgId: String,
     ): ByteArray? = null
+
+    /** A video's parts covering [ranges], checked; null if they are not here. */
+    fun mediaParts(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
+    ): ByteArray? = null
 }
 
 class EngineReads(private val engine: Engine) : CoreReads {
@@ -123,6 +131,17 @@ class EngineReads(private val engine: Engine) : CoreReads {
     ): ByteArray? =
         try {
             engine.mediaContent(peer, msgId)
+        } catch (_: CoreException) {
+            null
+        }
+
+    override fun mediaParts(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
+    ): ByteArray? =
+        try {
+            engine.mediaParts(peer, msgId, ranges)
         } catch (_: CoreException) {
             null
         }
@@ -211,6 +230,10 @@ class ChatStore(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Any()
+
+    /** Streams waiting for their parts, by ticket: the message, and who waits. */
+    private val streams = java.util.concurrent.ConcurrentHashMap<ULong, Pair<String, CompletableDeferred<Boolean>>>()
+    private val nextTicket = java.util.concurrent.atomic.AtomicLong(1)
     private val lastMessages = HashMap<String, Message>()
     private val waiters = HashMap<Action, ArrayDeque<CompletableDeferred<Unit>>>()
     private val toGreet = HashSet<String>()
@@ -274,6 +297,8 @@ class ChatStore(
     /** Drops the keys and every text on screen. */
     suspend fun lock() {
         runCatching { commands.run(Command("lock") { e, _ -> e.lock() }) }
+        // The engine dropped its streams with its keys: nothing more will come.
+        streams.values.forEach { it.second.complete(false) }
         synchronized(lock) {
             lastMessages.clear()
             _state.update { s ->
@@ -426,6 +451,31 @@ class ChatStore(
         msgId: String,
     ): ByteArray? = if (_state.value.unlocked) reads.mediaContent(peer, msgId) else null
 
+    override suspend fun streamMedia(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
+    ): Boolean {
+        if (!_state.value.unlocked && !unlock(UnlockReason.READ)) throw AppError.locked
+        val ticket = nextTicket.getAndIncrement().toULong()
+        val done = CompletableDeferred<Boolean>()
+        streams[ticket] = msgId to done
+        return try {
+            run(Command("streamMedia") { e, _ -> e.streamMedia(peer, msgId, ticket, ranges) })
+            done.await()
+        } catch (_: AppError) {
+            false
+        } finally {
+            streams.remove(ticket)
+        }
+    }
+
+    override fun mediaParts(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
+    ): ByteArray? = if (_state.value.unlocked) reads.mediaParts(peer, msgId, ranges) else null
+
     // Effects
 
     /** Turns one effect into state; called on the shell's thread for every effect. */
@@ -503,7 +553,11 @@ class ChatStore(
             is Effect.ActionFailed -> resume(effect.action, AppError.of(effect.action, effect.status, effect.code))
             is Effect.AccountDeleted -> onAccountDeleted?.invoke()
             is Effect.MediaReady -> _state.update { it.copy(media = it.media + (effect.msgId to MediaState.Ready)) }
-            is Effect.MediaFailed -> _state.update { it.copy(media = it.media + (effect.msgId to MediaState.Failed(effect.reason))) }
+            is Effect.MediaFailed -> {
+                _state.update { it.copy(media = it.media + (effect.msgId to MediaState.Failed(effect.reason))) }
+                streams.values.filter { it.first == effect.msgId }.forEach { it.second.complete(false) }
+            }
+            is Effect.MediaRangesReady -> streams[effect.ticket]?.second?.complete(true)
             else -> Unit
         }
     }

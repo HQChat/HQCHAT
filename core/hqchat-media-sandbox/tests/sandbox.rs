@@ -93,15 +93,18 @@ mod linux {
 
     #[test]
     fn the_real_worker_plays_a_video_under_confinement() {
+        use hqchat_media_sandbox::sparse::whole;
+        use hqchat_media_sandbox::video::{self, Want};
         let _serial = serial();
-        let clip = include_bytes!("fixtures/clip.mp4");
+        let clip = whole(include_bytes!("fixtures/clip-sound.mp4"));
         let sandbox = Sandbox::new(worker(), Limits::video());
-        let Output::Bytes(info) = sandbox.run(Job::ProbeVideo, clip).unwrap() else {
+        let Output::Bytes(info) = sandbox.run(Job::ProbeVideo, &clip).unwrap() else {
             panic!("no probe")
         };
-        let info = hqchat_media_sandbox::video::VideoInfo::from_bytes(&info).unwrap();
+        let info = video::VideoInfo::from_bytes(&info).unwrap();
         assert_eq!((info.width, info.height, info.frames), (96, 64, 10));
-        let input = hqchat_media_sandbox::video::decode_input(3, 4, clip);
+        assert_eq!((info.audio_rate, info.audio_channels), (48_000, 1));
+        let input = video::decode_input(3, 4, &clip);
         match sandbox.run(Job::DecodeVideo, &input).unwrap() {
             Output::Video {
                 times_us, pixels, ..
@@ -111,10 +114,24 @@ mod linux {
             }
             other => panic!("{other:?}"),
         }
-        match sandbox.run(Job::VideoKeyframes, clip).unwrap() {
+        match sandbox.run(Job::VideoKeyframes, &clip).unwrap() {
             Output::Video { times_us, .. } => assert_eq!(times_us, [0, 500_000]),
             other => panic!("{other:?}"),
         }
+        let want = video::ranges_input(Want::Run { first: 3, count: 4 }, &clip);
+        let Output::Bytes(ranges) = sandbox.run(Job::VideoRanges, &want).unwrap() else {
+            panic!("no ranges")
+        };
+        assert!(!video::ranges_from_bytes(&ranges).unwrap().is_empty());
+        let Output::Bytes(sound) = sandbox
+            .run(Job::DecodeAudio, &video::audio_input(0, 500_000, &clip))
+            .unwrap()
+        else {
+            panic!("no sound")
+        };
+        let pcm = video::Pcm::from_bytes(&sound).unwrap();
+        assert_eq!((pcm.rate, pcm.channels, pcm.start_us), (48_000, 1, 0));
+        assert!(pcm.samples.len() >= 48_000);
     }
 
     #[test]

@@ -63,6 +63,8 @@ pub struct VideoSendLimits {
     pub max_duration_ms: u32,
     /// Most frames a second.
     pub max_fps: u32,
+    /// The bitrate to ask the platform's AAC-LC encoder for, per channel.
+    pub audio_bitrate_per_channel: u32,
 }
 
 /// What a sent video may be at most: the app refuses a longer pick before
@@ -72,6 +74,7 @@ pub fn video_send_limits() -> VideoSendLimits {
     VideoSendLimits {
         max_duration_ms: u32::try_from(hqchat_video::MAX_DURATION_US / 1000).unwrap_or(u32::MAX),
         max_fps: u32::try_from(hqchat_video::MAX_FPS).unwrap_or(u32::MAX),
+        audio_bitrate_per_channel: hqchat_video::AUDIO_BITRATE_PER_CHANNEL,
     }
 }
 
@@ -144,6 +147,27 @@ impl VideoEncoder {
         encoder.push(&source, frame.at_us).map_err(error)
     }
 
+    /// Gives the video sound: the platform AAC-LC encoder's two-byte
+    /// AudioSpecificConfig (mono or stereo, 8 to 48 kHz).
+    pub fn set_audio(&self, config: Vec<u8>) -> Result<(), MediaError> {
+        let mut guard = self.encoder.lock().map_err(|_| MediaError::Corrupt)?;
+        guard
+            .as_mut()
+            .ok_or(MediaError::Corrupt)?
+            .set_audio(&config)
+            .map_err(error)
+    }
+
+    /// Adds the next AAC frame, which the platform's encoder put at `at_us`.
+    pub fn push_audio(&self, frame: Vec<u8>, at_us: u64) -> Result<(), MediaError> {
+        let mut guard = self.encoder.lock().map_err(|_| MediaError::Corrupt)?;
+        guard
+            .as_mut()
+            .ok_or(MediaError::Corrupt)?
+            .push_audio(&frame, at_us)
+            .map_err(error)
+    }
+
     /// The MP4 of every frame kept, and the first frame for the preview.
     pub fn finish(&self) -> Result<EncodedVideo, MediaError> {
         let encoder = self
@@ -207,7 +231,8 @@ mod tests {
         let done = encoder.finish().unwrap();
         assert_eq!((done.width, done.height, done.duration_ms), (48, 32, 200));
         assert_eq!(done.poster.len(), 48 * 32 * 4);
-        let probed = hqchat_media_sandbox::video::probe(&done.mp4, 1920, 1920).unwrap();
+        let file = hqchat_media_sandbox::sparse::whole(&done.mp4);
+        let probed = hqchat_media_sandbox::video::probe(&file, 1920, 1920).unwrap();
         let hqchat_media_sandbox::frame::Output::Bytes(bytes) = probed else {
             panic!("not a probe answer")
         };
@@ -220,9 +245,27 @@ mod tests {
             video_send_limits(),
             VideoSendLimits {
                 max_duration_ms: 60_000,
-                max_fps: 30
+                max_fps: 30,
+                audio_bitrate_per_channel: 48_000,
             }
         );
+    }
+
+    #[test]
+    fn sound_goes_in_beside_the_frames() {
+        let encoder = VideoEncoder::new(48, 32, 0).unwrap();
+        assert_eq!(
+            encoder.push_audio(vec![1], 0),
+            Err(MediaError::Corrupt),
+            "no config yet"
+        );
+        assert_eq!(
+            encoder.set_audio(vec![0x10, 0x10]),
+            Err(MediaError::Unsupported),
+            "96 kHz"
+        );
+        encoder.set_audio(vec![0x11, 0x90]).unwrap();
+        encoder.push_audio(vec![0x21; 10], 0).unwrap();
     }
 
     #[test]

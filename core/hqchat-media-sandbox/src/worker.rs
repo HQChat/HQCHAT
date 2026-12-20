@@ -24,6 +24,8 @@ pub fn run(request: Request) -> Result<Output, JobError> {
         Job::ProbeVideo => video::probe(&input, max_width, max_height)?,
         Job::DecodeVideo => video::decode(&input, max_width, max_height, max_output_bytes)?,
         Job::VideoKeyframes => video::keyframes(&input, max_width, max_height, max_output_bytes)?,
+        Job::VideoRanges => video::ranges(&input, max_width, max_height)?,
+        Job::DecodeAudio => video::decode_audio(&input, max_width, max_height, max_output_bytes)?,
     };
     let len = match &output {
         Output::Bytes(bytes) => bytes.len(),

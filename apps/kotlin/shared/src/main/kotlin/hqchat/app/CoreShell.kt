@@ -41,6 +41,13 @@ interface MediaTransfer {
 
     /** GETs [url], reading at most [maxBytes]: status 0 past it. */
     suspend fun download(url: String, maxBytes: ULong): HttpAnswer
+
+    /**
+     * GETs bytes [start] to [start] + [len] of [url]: 206 and exactly those
+     * bytes, or 200 and the whole blob (at most [maxBytes]) from a server
+     * that ignores ranges; status 0 for anything else.
+     */
+    suspend fun downloadRange(url: String, start: ULong, len: ULong, maxBytes: ULong): HttpAnswer = HttpAnswer(0u, ByteArray(0))
 }
 
 /** An open connection, as the engine sees it: bytes out, and a close. */
@@ -154,6 +161,7 @@ class CoreShell(
             is Effect.NeedUnlock -> scope.launch { unlock(effect.reason) }
             is Effect.Upload -> upload(effect)
             is Effect.Download -> download(effect)
+            is Effect.DownloadRange -> downloadRange(effect)
             else -> Unit
         }
     }
@@ -189,6 +197,14 @@ class CoreShell(
         val transfer = media ?: return handle(engine.onDownloaded(effect.job, 0u, ByteArray(0)))
         scope.launch {
             val answer = transfer.download(effect.url, effect.maxBytes)
+            handle(engine.onDownloaded(effect.job, answer.status, answer.body))
+        }
+    }
+
+    private fun downloadRange(effect: Effect.DownloadRange) {
+        val transfer = media ?: return handle(engine.onDownloaded(effect.job, 0u, ByteArray(0)))
+        scope.launch {
+            val answer = transfer.downloadRange(effect.url, effect.start, effect.len, effect.maxBytes)
             handle(engine.onDownloaded(effect.job, answer.status, answer.body))
         }
     }

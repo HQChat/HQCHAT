@@ -5,6 +5,7 @@
 use thiserror::Error;
 
 use crate::frame::{Job, Output};
+use crate::sparse::Sparse;
 use crate::{encode, text, video};
 
 /// The caps one job runs under.
@@ -89,6 +90,10 @@ pub enum ValidationError {
     /// order, or outside the video.
     #[error("the video answer does not fit the request")]
     Video,
+    /// A sound answer that does not parse, has a rate or channel count
+    /// HQChat does not play, or more sound than the span holds.
+    #[error("the sound answer does not fit the request")]
+    Audio,
 }
 
 /// Checks `output` of `job`, run on `input`, against `limits`.
@@ -131,8 +136,68 @@ pub fn check(
         (Job::ProbeVideo, Output::Bytes(bytes)) => {
             let info = video::VideoInfo::from_bytes(bytes).ok_or(ValidationError::Video)?;
             check_video_size(info.width, info.height, limits)?;
-            if info.frames == 0 || info.frames > video::MAX_FRAMES {
+            if info.frames == 0 || info.frames > video::MAX_FRAMES || !info.audio_is_valid() {
                 return Err(ValidationError::Video);
+            }
+            Ok(())
+        }
+        (Job::VideoRanges, Output::Bytes(bytes)) => {
+            within(bytes.len(), limits)?;
+            let total = video::split_ranges_input(input)
+                .and_then(|(_, file)| Sparse::read(file).ok())
+                .ok_or(ValidationError::WrongKind)?
+                .total();
+            let ranges = video::ranges_from_bytes(bytes).ok_or(ValidationError::Video)?;
+            let max = video::MAX_FRAMES.saturating_add(video::MAX_AUDIO_FRAMES);
+            if u32::try_from(ranges.len()).map_or(true, |n| n > max) {
+                return Err(ValidationError::Video);
+            }
+            let mut previous_end = None;
+            for (start, len) in ranges {
+                let end = start.checked_add(len).ok_or(ValidationError::Video)?;
+                let apart = previous_end.is_none_or(|previous| start > previous);
+                if len == 0 || end > total || !apart {
+                    return Err(ValidationError::Video);
+                }
+                previous_end = Some(end);
+            }
+            Ok(())
+        }
+        (Job::DecodeAudio, Output::Bytes(bytes)) => {
+            within(bytes.len(), limits)?;
+            let (from_us, until_us, _) =
+                video::split_audio_input(input).ok_or(ValidationError::WrongKind)?;
+            let pcm = video::Pcm::from_bytes(bytes).ok_or(ValidationError::Audio)?;
+            let channels = u64::from(pcm.channels);
+            let audio = video::VideoInfo {
+                width: 1,
+                height: 1,
+                frames: 1,
+                duration_us: 0,
+                audio_rate: pcm.rate,
+                audio_channels: pcm.channels,
+            };
+            if !audio.audio_is_valid() || channels == 0 {
+                return Err(ValidationError::Audio);
+            }
+            let len = u64::try_from(pcm.samples.len()).map_err(|_| ValidationError::Audio)?;
+            let frame = channels.saturating_mul(2);
+            let frames = len.checked_div(frame).ok_or(ValidationError::Audio)?;
+            let whole =
+                len.is_multiple_of(frame) && frames.is_multiple_of(u64::from(video::AAC_FRAME));
+            if !whole {
+                return Err(ValidationError::Audio);
+            }
+            // Whole AAC frames that play in the span: at most one frame more
+            // on each side than the span holds.
+            let span_frames = until_us
+                .saturating_sub(from_us)
+                .saturating_mul(u64::from(pcm.rate))
+                .div_ceil(1_000_000);
+            let most = span_frames.saturating_add(2 * u64::from(video::AAC_FRAME));
+            let late = pcm.start_us >= until_us && len > 0;
+            if frames > most || late {
+                return Err(ValidationError::Audio);
             }
             Ok(())
         }
@@ -183,12 +248,20 @@ pub fn check(
             | Job::EncodeJpeg
             | Job::ProbeVideo
             | Job::DecodeVideo
-            | Job::VideoKeyframes,
+            | Job::VideoKeyframes
+            | Job::VideoRanges
+            | Job::DecodeAudio,
             Output::Image { .. },
         )
         | (Job::DecodeJpeg | Job::DecodeVideo | Job::VideoKeyframes, Output::Bytes(_))
         | (
-            Job::SelfTest | Job::DecodeJpeg | Job::CleanText | Job::EncodeJpeg | Job::ProbeVideo,
+            Job::SelfTest
+            | Job::DecodeJpeg
+            | Job::CleanText
+            | Job::EncodeJpeg
+            | Job::ProbeVideo
+            | Job::VideoRanges
+            | Job::DecodeAudio,
             Output::Video { .. },
         ) => Err(ValidationError::WrongKind),
     }
@@ -355,6 +428,90 @@ mod tests {
                 &l
             ),
             Err(ValidationError::WrongKind)
+        );
+    }
+
+    #[test]
+    fn byte_ranges_must_be_in_order_apart_and_inside_the_file() {
+        let l = Limits::video();
+        let input = video::ranges_input(video::Want::Keyframes, &crate::sparse::encode(100, &[]));
+        let answer = |pairs: &[(u64, u64)]| {
+            let bytes: Vec<u8> = pairs
+                .iter()
+                .flat_map(|(start, len)| [start.to_be_bytes(), len.to_be_bytes()].concat())
+                .collect();
+            check(Job::VideoRanges, &input, &Output::Bytes(bytes), &l)
+        };
+        assert_eq!(answer(&[(10, 5), (20, 80)]), Ok(()));
+        assert_eq!(answer(&[]), Ok(()));
+        assert_eq!(answer(&[(20, 5), (10, 5)]), Err(ValidationError::Video));
+        assert_eq!(
+            answer(&[(10, 5), (15, 5)]),
+            Err(ValidationError::Video),
+            "touching"
+        );
+        assert_eq!(
+            answer(&[(90, 11)]),
+            Err(ValidationError::Video),
+            "past the end"
+        );
+        assert_eq!(answer(&[(10, 0)]), Err(ValidationError::Video));
+        assert_eq!(answer(&[(u64::MAX, 2)]), Err(ValidationError::Video));
+        assert_eq!(
+            check(Job::VideoRanges, &input, &Output::Bytes(vec![0; 15]), &l),
+            Err(ValidationError::Video)
+        );
+    }
+
+    #[test]
+    fn sound_must_be_whole_frames_no_longer_than_its_span() {
+        let l = Limits::video();
+        let input = video::audio_input(0, 1_000_000, &[]);
+        let pcm = |rate, channels, start_us, frames: usize| {
+            let samples = vec![0; frames * usize::from(channels) * 2];
+            let answer = video::Pcm {
+                rate,
+                channels,
+                start_us,
+                samples: &samples,
+            }
+            .to_bytes();
+            check(Job::DecodeAudio, &input, &Output::Bytes(answer), &l)
+        };
+        assert_eq!(pcm(48_000, 2, 0, 48 * 1024), Ok(()));
+        assert_eq!(pcm(48_000, 1, 0, 0), Ok(()));
+        assert_eq!(
+            pcm(48_000, 2, 0, 50 * 1024),
+            Err(ValidationError::Audio),
+            "more than the span"
+        );
+        assert_eq!(
+            pcm(48_000, 2, 0, 1000),
+            Err(ValidationError::Audio),
+            "not whole frames"
+        );
+        assert_eq!(pcm(96_000, 2, 0, 1024), Err(ValidationError::Audio));
+        assert_eq!(pcm(48_000, 3, 0, 1024), Err(ValidationError::Audio));
+        assert_eq!(pcm(48_000, 0, 0, 0), Err(ValidationError::Audio));
+        assert_eq!(
+            pcm(48_000, 1, 1_000_000, 1024),
+            Err(ValidationError::Audio),
+            "after the span"
+        );
+        let odd = [
+            video::Pcm {
+                rate: 48_000,
+                channels: 2,
+                start_us: 0,
+                samples: &[],
+            }
+            .to_bytes(),
+            vec![0; 3],
+        ]
+        .concat();
+        assert_eq!(
+            check(Job::DecodeAudio, &input, &Output::Bytes(odd), &l),
+            Err(ValidationError::Audio)
         );
     }
 }

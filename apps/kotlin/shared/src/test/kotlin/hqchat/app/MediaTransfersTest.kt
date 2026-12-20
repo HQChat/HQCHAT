@@ -97,12 +97,56 @@ class MediaTransfersTest {
         }
 
     @Test
+    fun aRangeAsksForItsBytesAndTakesExactlyThose() =
+        runBlocking {
+            val part = ByteArray(1_000) { (it % 13).toByte() }
+            server.enqueue(
+                MockResponse.Builder().code(206).addHeader("Content-Range", "bytes 500-1499/9000").body(okio.Buffer().write(part)).build(),
+            )
+            val answer = transfer().downloadRange(server.url("/b/1").toString(), 500u, 1_000u, 9_000u)
+            assertEquals(206.toUShort(), answer.status)
+            assertContentEquals(part, answer.body)
+            val seen = server.takeRequest()
+            assertEquals("bytes=500-1499", seen.headers["Range"])
+            assertNull(seen.headers["Authorization"])
+            assertNull(seen.headers["Cookie"])
+        }
+
+    @Test
+    fun aRangeFromElsewhereOrCutShortIsAFailure() =
+        runBlocking {
+            server.enqueue(
+                MockResponse.Builder().code(206).addHeader("Content-Range", "bytes 0-999/9000").body(okio.Buffer().write(ByteArray(1_000))).build(),
+            )
+            assertEquals(0.toUShort(), transfer().downloadRange(server.url("/b").toString(), 500u, 1_000u, 9_000u).status, "other bytes")
+            server.enqueue(
+                MockResponse.Builder().code(206).addHeader("Content-Range", "bytes 500-1499/9000").body(okio.Buffer().write(ByteArray(900))).build(),
+            )
+            assertEquals(0.toUShort(), transfer().downloadRange(server.url("/b").toString(), 500u, 1_000u, 9_000u).status, "short")
+            assertEquals(0.toUShort(), transfer().downloadRange(server.url("/b").toString(), 0u, 10_000u, 9_000u).status, "past the blob")
+            assertEquals(2, server.requestCount)
+        }
+
+    @Test
+    fun aServerThatIgnoresRangesGivesTheWholeBlobWithinItsCap() =
+        runBlocking {
+            val blob = ByteArray(3_000) { it.toByte() }
+            server.enqueue(MockResponse.Builder().code(200).body(okio.Buffer().write(blob)).build())
+            val whole = transfer().downloadRange(server.url("/b").toString(), 0u, 1_000u, 3_000u)
+            assertEquals(200.toUShort(), whole.status)
+            assertContentEquals(blob, whole.body)
+            server.enqueue(MockResponse.Builder().code(200).body(okio.Buffer().write(blob)).build())
+            assertEquals(0.toUShort(), transfer().downloadRange(server.url("/b").toString(), 0u, 1_000u, 2_999u).status)
+        }
+
+    @Test
     fun onlyHttpsIsFetched() =
         runBlocking {
             val plain = "http://localhost:${server.port}/b"
             assertEquals(0.toUShort(), transfer().download(plain, 1_000u).status)
             assertEquals(0.toUShort(), transfer().upload(plain, emptyList(), byteArrayOf(1)))
             assertEquals(0.toUShort(), transfer().download("not a url", 1_000u).status)
+            assertEquals(0.toUShort(), transfer().downloadRange(plain, 0u, 10u, 1_000u).status)
             assertEquals(0, server.requestCount)
         }
 }

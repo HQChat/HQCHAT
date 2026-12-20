@@ -43,10 +43,10 @@ class FakeMedia(
             // Ten frames a tenth of a second apart, in runs of four.
             MediaKind.VIDEO ->
                 Shown.Video(
-                    Clip(picture, frames = 10, durationUs = 1_000_000, perRun = 4) { first, count ->
+                    Clip(picture, frames = 10, durationUs = 1_000_000, perRun = 4, play = { first, count ->
                         synchronized(played) { played += first to count }
                         List(count) { VideoFrame((first + it) * 100_000L, ImageBitmap(64, 48)) }
-                    },
+                    }),
                 )
             else -> Shown.NotYet
         }
