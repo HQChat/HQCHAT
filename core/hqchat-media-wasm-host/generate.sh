@@ -11,7 +11,10 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 core="$(cd "$here/.." && pwd)"
 out="$core/target/media-wasm"
-command -v wasm2c >/dev/null || { echo "wasm2c not found: run inside nix develop .#apple" >&2; exit 1; }
+command -v wasm2c >/dev/null || {
+  echo "wasm2c not found: run inside nix develop .#apple" >&2
+  exit 1
+}
 runtime="$(cd "$(dirname "$(command -v wasm2c)")/../share/wabt/wasm2c" && pwd)"
 include="$(cd "$(dirname "$(command -v wasm2c)")/../include" && pwd)"
 
