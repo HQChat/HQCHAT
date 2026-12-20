@@ -1010,6 +1010,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hqchat-review"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "hqc",
+ "hqchat-media-sandbox",
+ "hqchat-protocol",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
 name = "hqchat-vault-desktop"
 version = "0.1.0"
 dependencies = [

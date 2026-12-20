@@ -36,6 +36,17 @@ export interface AdminReport {
   disposition: string | null;
 }
 
+/** One row of the media upload log, as the review tool's attribution check needs it. */
+export interface AdminUpload {
+  blobId: string;
+  uploaderId: string;
+  uploaderUsername: string | null;
+  sha256: string;
+  size: number;
+  createdAt: Date;
+  deletedAt: Date | null;
+}
+
 export interface AdminBan {
   id: string;
   username: string | null;
@@ -202,6 +213,38 @@ export const admin = {
       id,
     ]);
     return res.rows[0]?.media_evidence ?? null;
+  },
+
+  /** The upload log's row for a blob id, while it lasts (90 days). */
+  async adminUpload(blobId: string): Promise<AdminUpload | null> {
+    const res = await q<{
+      blob_id: string;
+      uploader_id: string;
+      uploader_username: string | null;
+      sha256: string;
+      size: string;
+      created_at: Date;
+      deleted_at: Date | null;
+    }>(
+      `SELECT m.blob_id, m.uploader_id, coalesce(u.username, b.username)::text AS uploader_username,
+              m.sha256, m.size::text AS size, m.created_at, m.deleted_at
+         FROM media_uploads m
+         LEFT JOIN users u ON u.id = m.uploader_id
+         LEFT JOIN banned_ids b ON b.id = m.uploader_id
+        WHERE m.blob_id = $1 AND m.expires_at > now()`,
+      [blobId],
+    );
+    const x = res.rows[0];
+    if (!x) return null;
+    return {
+      blobId: x.blob_id,
+      uploaderId: x.uploader_id,
+      uploaderUsername: x.uploader_username,
+      sha256: x.sha256,
+      size: Number(x.size),
+      createdAt: x.created_at,
+      deletedAt: x.deleted_at,
+    };
   },
 
   /** Bans, newest first. */

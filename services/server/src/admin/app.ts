@@ -24,6 +24,7 @@ import {
   type Page,
   reportsPage,
   STYLE,
+  uploadPage,
   userPage,
   usersPage,
 } from "./views";
@@ -188,6 +189,15 @@ export function createAdminHandler(opts: AdminOptions): (req: http.IncomingMessa
       if (!u) throw new HttpError(404, "No such account. It may have been deleted.");
       const against = await DB.adminReports({ state: "all", reportedId: u.id }, 200);
       return send(res, 200, userPage(await page(u.username ? `@${u.username}` : "Account", url), u, against));
+    }
+    if (path === "/uploads") {
+      const blob = (url.searchParams.get("blob") ?? "").trim().toLowerCase();
+      const valid = /^[0-9a-f]{64}$/.test(blob) ? blob : "";
+      return send(
+        res,
+        200,
+        uploadPage(await page("Upload log", url), valid, valid ? await DB.adminUpload(valid) : null),
+      );
     }
     if (path === "/bans") return send(res, 200, bansPage(await page("Bans", url), await DB.adminBans()));
     throw new HttpError(404, "Not found.");
