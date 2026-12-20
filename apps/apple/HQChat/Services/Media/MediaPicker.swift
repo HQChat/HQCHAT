@@ -80,16 +80,7 @@ private struct MediaPickerModifier: ViewModifier {
         }
     }
 
-    /// The pick decoded upright and scaled down by ImageIO (the user's own
-    /// photo, so no sandbox); none of its metadata goes further.
     private static func photo(_ data: Data, longest: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: longest,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap { MediaService.upright($0, longest: longest) }
     }
 }
