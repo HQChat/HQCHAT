@@ -37,7 +37,12 @@ confidence-threshold = 0.9
 # jpeg-encoder ports libjpeg's code: its IJG licence is permissive and asks
 # for "this software is based in part on the work of the Independent JPEG
 # Group" in the documentation of what ships it (the apps' licence notices).
-exceptions = [{ allow = ["IJG"], crate = "jpeg-encoder" }]
+# foldhash (tract's hash tables, through hashbrown) is under the zlib licence:
+# permissive, OSI and FSF approved, and it asks only that its notice stay.
+exceptions = [
+    { allow = ["IJG"], crate = "jpeg-encoder" },
+    { allow = ["Zlib"], crate = "foldhash" },
+]
 
 [bans]
 # Two versions of one crate is a cost, not a risk: reported, not refused.

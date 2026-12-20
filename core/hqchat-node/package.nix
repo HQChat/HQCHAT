@@ -41,6 +41,8 @@ rustPlatform.buildRustPackage {
       (root + "/hqchat-media-sandbox/src")
       (root + "/hqchat-review/Cargo.toml")
       (root + "/hqchat-review/src")
+      (root + "/hqchat-safety/Cargo.toml")
+      (root + "/hqchat-safety/src")
     ];
   };
 

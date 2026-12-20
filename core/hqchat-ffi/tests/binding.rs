@@ -265,3 +265,23 @@ fn a_wrong_size_refuses_the_import_and_leaves_the_profile_empty() {
         "nothing was kept; the import can be redone"
     );
 }
+
+#[test]
+fn the_safety_engine_loads_only_its_model_and_blurs_in_the_core() {
+    assert!(matches!(
+        SafetyEngine::new(b"not the model".to_vec()),
+        Err(SafetyError::WrongModel)
+    ));
+    let model = std::fs::read(
+        std::env::var("HQCHAT_SAFETY_MODEL")
+            .expect("run inside `nix develop`, which sets HQCHAT_SAFETY_MODEL"),
+    )
+    .unwrap();
+    let engine = SafetyEngine::new(model).unwrap();
+    let grey = vec![128u8; 300 * 200 * 4];
+    let v = engine.review(300, 200, grey.clone()).unwrap();
+    assert_eq!(v.tier, SafetyTier::Clear);
+    assert_eq!(v.views, 1);
+    assert!(engine.review(300, 200, vec![0; 10]).is_err());
+    assert_eq!(safety_blur(300, 200, grey).unwrap().len(), 300 * 200 * 4);
+}

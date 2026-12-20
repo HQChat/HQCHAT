@@ -15,6 +15,7 @@ use hqchat_engine as core;
 
 mod import;
 mod media;
+mod safety;
 mod types;
 
 pub use import::{
@@ -24,6 +25,7 @@ pub use import::{
 };
 
 pub use media::*;
+pub use safety::*;
 pub use types::*;
 
 uniffi::setup_scaffolding!();
