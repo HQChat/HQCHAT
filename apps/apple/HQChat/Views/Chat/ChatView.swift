@@ -159,7 +159,8 @@ struct ChatView: View {
                                 onRetry: { chat.retry(message) },
                                 // Incoming only; the text is copied now, while the finger is on the bubble.
                                 onReport: message.isOutgoing ? nil : {
-                                    reportDraft = ReportDraft(excerpt: message.content, messageId: message.id)
+                                    reportDraft = ReportDraft(excerpt: message.content, messageId: message.id,
+                                                              file: message.attachment.map { MediaWords.label($0.kind) })
                                 },
                                 attachment: message.attachment.map { summary in
                                     AnyView(MediaBlock(

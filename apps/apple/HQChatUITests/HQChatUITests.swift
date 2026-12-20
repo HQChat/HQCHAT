@@ -110,6 +110,27 @@ final class HQChatUITests: XCTestCase {
                       "The photo should open through the sandbox once allowed")
     }
 
+    /// A file goes to the moderators only sealed to the operator's key: a build
+    /// without one says so, and reports the person instead.
+    func testReportingAPhotoWithoutTheModerationKeyWithholdsIt() {
+        let app = launchDemoApp()
+        let sarah = app.staticTexts["sarah_k"]
+        XCTAssertTrue(sarah.waitForExistence(timeout: 20))
+        sarah.tap()
+        let allow = app.buttons["allow photos from @sarah_k"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 20))
+        allow.tap()
+        let picture = app.images["picture"]
+        XCTAssertTrue(picture.waitForExistence(timeout: 20))
+        picture.press(forDuration: 1.2)
+        let report = app.buttons["report"]
+        XCTAssertTrue(report.waitForExistence(timeout: 5), "A friend's photo can be reported")
+        report.tap()
+        XCTAssertTrue(app.staticTexts["report-file-withheld"].waitForExistence(timeout: 5),
+                      "Without a moderation key the photo itself is not handed in")
+        XCTAssertTrue(app.staticTexts["report @sarah_k"].exists, "The report is about the person")
+    }
+
     /// The message composer exists in a conversation (input affordance present).
     func testComposerIsPresentInConversation() {
         let app = launchDemoApp()
