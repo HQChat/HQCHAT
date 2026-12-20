@@ -4,6 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
+import android.graphics.ImageFormat
+import android.media.Image
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
 import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,6 +33,9 @@ import hqchat.core.Message
 import hqchat.core.OutgoingFile
 import hqchat.core.SafetyEngine
 import hqchat.core.SafetyTier
+import hqchat.core.SourceFrame
+import hqchat.core.SourcePlane
+import hqchat.core.VideoEncoder
 import hqchat.core.android.media.MediaSandbox
 import hqchat.core.mediaImageInput
 import hqchat.core.mediaSendLimits
@@ -34,8 +43,11 @@ import hqchat.core.mediaVideoDecodeInput
 import hqchat.core.mediaVideoInfo
 import hqchat.core.mediaVideoLimits
 import hqchat.core.safetyBlur
+import hqchat.core.videoSendLimits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -184,30 +196,37 @@ class AndroidMedia(
         }
 
     @Composable
-    override fun rememberPhotoPicker(
+    override fun rememberPicker(
+        preparing: (MediaKind) -> Unit,
         send: suspend (OutgoingFile) -> Unit,
         failed: (String) -> Unit,
     ): () -> Unit {
         val scope = rememberCoroutineScope()
         val launcher =
             rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-                if (uri == null) {
-                    failed("No photo picked.")
-                    return@rememberLauncherForActivityResult
-                }
+                if (uri == null) return@rememberLauncherForActivityResult
                 scope.launch {
+                    val video = app.contentResolver.getType(uri)?.startsWith("video/") == true
+                    preparing(if (video) MediaKind.VIDEO else MediaKind.IMAGE)
                     val file =
                         try {
-                            prepare(uri)
+                            if (video) prepareVideo(uri) else prepare(uri)
                         } catch (e: CancellationException) {
                             throw e
+                        } catch (_: VideoTooLong) {
+                            failed("Videos can be up to ${videoSendLimits().maxDurationMs.toInt() / 1000} seconds long.")
+                            return@launch
                         } catch (_: Exception) {
                             null
                         }
-                    if (file == null) failed("That photo couldn't be prepared for sending.") else send(file)
+                    when {
+                        file != null -> send(file)
+                        video -> failed("That video couldn't be prepared for sending.")
+                        else -> failed("That photo couldn't be prepared for sending.")
+                    }
                 }
             }
-        return { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+        return { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     }
 
     /** The picked photo, decoded with rotation applied, re-encoded in the sandbox, with a blurred preview. */
@@ -223,19 +242,141 @@ class AndroidMedia(
                 }
             try {
                 val jpeg = encode(photo.width, photo.height, rgba(photo))
-                val (pw, ph) = fit(photo.width, photo.height, PREVIEW_SIDE)
-                val small = Bitmap.createScaledBitmap(photo, pw, ph, true)
-                val preview =
-                    try {
-                        encode(pw, ph, safetyBlur(pw.toUInt(), ph.toUInt(), rgba(small)))
-                    } finally {
-                        if (small !== photo) small.recycle()
-                    }
-                OutgoingFile(MediaKind.IMAGE, jpeg, preview, photo.width.toUInt(), photo.height.toUInt(), 0u, "")
+                OutgoingFile(MediaKind.IMAGE, jpeg, preview(photo), photo.width.toUInt(), photo.height.toUInt(), 0u, "")
             } finally {
                 photo.recycle()
             }
         }
+
+    /**
+     * The picked video, decoded by the platform's own decoder (the user's
+     * pick, so no sandbox), its frames turned upright, scaled, encoded to AV1
+     * and written to a metadata-free MP4 by the core, with a blurred preview of
+     * the first frame. No sound yet.
+     */
+    internal suspend fun prepareVideo(uri: Uri): OutgoingFile =
+        withContext(Dispatchers.IO) {
+            val extractor = MediaExtractor()
+            var decoder: MediaCodec? = null
+            try {
+                extractor.setDataSource(app, uri, null)
+                val track =
+                    (0 until extractor.trackCount).firstOrNull {
+                        extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+                    } ?: throw IllegalArgumentException("no video track")
+                val format = extractor.getTrackFormat(track)
+                val longest = videoSendLimits().maxDurationMs.toLong() * 1000
+                // A minute and a few frames is still a minute: the core keeps the first 60 s.
+                if (format.containsKey(MediaFormat.KEY_DURATION) && format.getLong(MediaFormat.KEY_DURATION) > longest + 1_000_000) {
+                    throw VideoTooLong()
+                }
+                val rotation = if (format.containsKey(MediaFormat.KEY_ROTATION)) format.getInteger(MediaFormat.KEY_ROTATION).mod(360) else 0
+                extractor.selectTrack(track)
+                val mime = format.getString(MediaFormat.KEY_MIME) ?: throw IllegalArgumentException("no type")
+                format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+                val codec = MediaCodec.createDecoderByType(mime).also { decoder = it }
+                codec.configure(format, null, null, 0)
+                codec.start()
+                val done = decodeInto(extractor, codec, rotation).finish()
+                val poster =
+                    Bitmap.createBitmap(done.width.toInt(), done.height.toInt(), Bitmap.Config.ARGB_8888).apply {
+                        copyPixelsFromBuffer(ByteBuffer.wrap(done.poster))
+                    }
+                try {
+                    OutgoingFile(MediaKind.VIDEO, done.mp4, preview(poster), done.width, done.height, done.durationMs, "")
+                } finally {
+                    poster.recycle()
+                }
+            } finally {
+                decoder?.let {
+                    runCatching { it.stop() }
+                    it.release()
+                }
+                extractor.release()
+            }
+        }
+
+    /** Feeds the extractor's samples to [codec] and its frames to a new encoder, until the end or a full minute. */
+    private suspend fun decodeInto(
+        extractor: MediaExtractor,
+        codec: MediaCodec,
+        rotation: Int,
+    ): VideoEncoder {
+        val info = MediaCodec.BufferInfo()
+        var encoder: VideoEncoder? = null
+        var inputDone = false
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (!inputDone) {
+                val i = codec.dequeueInputBuffer(TIMEOUT_US)
+                if (i >= 0) {
+                    val buffer = codec.getInputBuffer(i) ?: throw IllegalStateException("no input buffer")
+                    val n = extractor.readSampleData(buffer, 0)
+                    if (n < 0 || encoder?.full() == true) {
+                        codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        codec.queueInputBuffer(i, 0, n, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+            val o = codec.dequeueOutputBuffer(info, TIMEOUT_US)
+            if (o < 0) continue
+            try {
+                val at = info.presentationTimeUs.coerceAtLeast(0)
+                if (info.size > 0) {
+                    codec.getOutputImage(o)?.use { image ->
+                        val crop = image.cropRect
+                        val enc =
+                            encoder ?: VideoEncoder(crop.width().toUInt(), crop.height().toUInt(), rotation.toUInt()).also { encoder = it }
+                        if (enc.wants(at.toULong())) enc.push(sourceFrame(image, at))
+                    }
+                }
+            } finally {
+                codec.releaseOutputBuffer(o, false)
+            }
+            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+        }
+        return encoder ?: throw IllegalStateException("the video has no frames")
+    }
+
+    /** A decoded frame's planes as the platform lays them out; the core checks them before any read. */
+    private fun sourceFrame(
+        image: Image,
+        at: Long,
+    ): SourceFrame {
+        if (image.format != ImageFormat.YUV_420_888 || image.planes.size != 3) throw IllegalStateException("not 4:2:0")
+        fun plane(p: Image.Plane): SourcePlane {
+            val bytes = p.buffer.duplicate()
+            return SourcePlane(ByteArray(bytes.remaining()).also { bytes.get(it) }, p.rowStride.toUInt(), p.pixelStride.toUInt())
+        }
+        val crop = image.cropRect
+        return SourceFrame(
+            crop.width().toUInt(),
+            crop.height().toUInt(),
+            crop.left.toUInt(),
+            crop.top.toUInt(),
+            plane(image.planes[0]),
+            plane(image.planes[1]),
+            plane(image.planes[2]),
+            at.toULong(),
+        )
+    }
+
+    /** A small blurred JPEG of [picture], for the message before the file arrives. */
+    private suspend fun preview(picture: Bitmap): ByteArray {
+        val (pw, ph) = fit(picture.width, picture.height, PREVIEW_SIDE)
+        val small = Bitmap.createScaledBitmap(picture, pw, ph, true)
+        return try {
+            encode(pw, ph, safetyBlur(pw.toUInt(), ph.toUInt(), rgba(small)))
+        } finally {
+            if (small !== picture) small.recycle()
+        }
+    }
+
+    /** The pick is longer than a sent video may be. */
+    private class VideoTooLong : Exception()
 
     private suspend fun encode(
         width: Int,
@@ -282,6 +423,9 @@ class AndroidMedia(
         const val MODEL_ASSET = "safety/nsfw-mobilenet-v2-224.tflite"
         const val CACHE_BYTES = 48 * 1024 * 1024
         const val PREVIEW_SIDE = 32
+
+        /** How long one decoder call waits for a buffer. */
+        const val TIMEOUT_US = 10_000L
 
         /** Frames per video run: about a second, so the first frame shows soon after a tap. */
         const val MAX_RUN = 30

@@ -17,6 +17,7 @@ mod import;
 mod media;
 mod safety;
 mod types;
+mod video;
 
 pub use import::{
     ImportChain, ImportData, ImportInit, ImportMessageData, ImportOneTimeKey, ImportPeerData,

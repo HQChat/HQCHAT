@@ -114,6 +114,28 @@ class AndroidMediaTest {
         }
 
     @Test
+    fun aPickedVideoIsDecodedByThePhoneAndEncodedByTheCoreUpright() =
+        runBlocking<Unit> {
+            // ffmpeg's test pattern: 320×240 H.264 at 60 fps for 1 s, flagged
+            // as shot sideways (display rotation 90).
+            val source = File(context.cacheDir, "sideways-h264.mp4")
+            InstrumentationRegistry.getInstrumentation().context.assets.open("sideways-h264.mp4").use { input ->
+                source.outputStream().use { input.copyTo(it) }
+            }
+            val sent = AndroidMedia(context, OneFile()) { false }.prepareVideo(Uri.fromFile(source))
+            assertEquals(MediaKind.VIDEO, sent.kind)
+            assertEquals(240u to 320u, sent.width to sent.height, "upright")
+            assertTrue(sent.durationMs in 990u..1010u, "${sent.durationMs} ms")
+            assertTrue(sent.preview.isNotEmpty())
+            // What the receiver gets: its sandbox reads it, 30 frames a second kept.
+            val received = AndroidMedia(context, OneFile(content = sent.content)) { false }
+            val clip = assertIs<Shown.Video>(received.show(incoming("v2"), MediaKind.VIDEO, clear = false)).clip
+            assertEquals(30, clip.frames)
+            val run = clip.play(0, 2)
+            assertTrue(run.all { it.bitmap.width == 240 && it.bitmap.height == 320 })
+        }
+
+    @Test
     fun aReceivedVideoIsScannedThenPlayedInRunsThroughTheSandbox() =
         runBlocking<Unit> {
             val clip = InstrumentationRegistry.getInstrumentation().context.assets.open("clip.mp4").use { it.readBytes() }

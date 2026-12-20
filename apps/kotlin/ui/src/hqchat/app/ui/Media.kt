@@ -120,12 +120,15 @@ interface MediaSupport {
     val neverShowSensitive: Boolean
 
     /**
-     * A launcher for the system's photo picker, which runs outside the app.
-     * The picked photo is re-encoded in the sandbox, then handed to [send];
-     * [failed] says why it could not be.
+     * A launcher for the system's photo and video picker, which runs outside
+     * the app. [preparing] hears what was picked as soon as it is; a photo is
+     * then re-encoded in the sandbox, a video decoded by the platform and
+     * encoded by the core, and the result handed to [send]; [failed] says why
+     * it could not be.
      */
     @Composable
-    fun rememberPhotoPicker(
+    fun rememberPicker(
+        preparing: (MediaKind) -> Unit,
         send: suspend (OutgoingFile) -> Unit,
         failed: (String) -> Unit,
     ): () -> Unit

@@ -292,26 +292,31 @@ fun ConversationScreen(
                     Text("@$name signs in with a different key now, which makes them a separate contact.", style = ui(12.5.sp, color = HQColor.textMuted))
                 }
             else -> {
-                var preparing by remember { mutableStateOf(false) }
+                var preparing by remember { mutableStateOf<MediaKind?>(null) }
                 val pick =
-                    media?.rememberPhotoPicker(
+                    media?.rememberPicker(
+                        preparing = { preparing = it },
                         send = { file ->
-                            preparing = false
+                            preparing = null
                             val failure = runCatching { chat.sendFile(peer, file) }.exceptionOrNull()
-                            error = failure?.let { (it as? AppError)?.message ?: "The photo wasn't sent." }
+                            error = failure?.let { (it as? AppError)?.message ?: "It wasn't sent." }
                         },
                         failed = {
-                            preparing = false
+                            preparing = null
                             error = it
                         },
                     )
-                if (preparing) Text("preparing the photo…", Modifier.padding(horizontal = 16.dp), style = mono(11.5.sp, color = HQColor.textDim))
+                when (preparing) {
+                    null -> {}
+                    // Software AV1 on the phone: about as long as the video, or more.
+                    MediaKind.VIDEO -> Text("preparing the video… this can take a minute", Modifier.padding(horizontal = 16.dp).testTag("preparing"), style = mono(11.5.sp, color = HQColor.textDim))
+                    else -> Text("preparing the photo…", Modifier.padding(horizontal = 16.dp).testTag("preparing"), style = mono(11.5.sp, color = HQColor.textDim))
+                }
                 Composer(
                     attach =
                         pick?.let {
                             {
                                 error = null
-                                preparing = true
                                 it()
                             }
                         },
@@ -420,7 +425,7 @@ private fun Composer(
     Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (attach != null) {
             Box(
-                Modifier.size(48.dp).border(1.dp, HQColor.hairline).clickable(role = Role.Button, onClick = attach).semantics { contentDescription = "send a photo" },
+                Modifier.size(48.dp).border(1.dp, HQColor.hairline).clickable(role = Role.Button, onClick = attach).semantics { contentDescription = "send a photo or video" },
                 contentAlignment = Alignment.Center,
             ) { Text("+", style = ui(22.sp, FontWeight.Medium, HQColor.textSecond)) }
         }

@@ -28,6 +28,7 @@ hqchat-engine = { path = "../hqchat-engine" }
 hqchat-media-sandbox = { path = "../hqchat-media-sandbox" }
 hqchat-protocol = { path = "../hqchat-protocol" }
 hqchat-safety = { path = "../hqchat-safety" }
+hqchat-video = { path = "../hqchat-video" }
 thiserror = "2"
 uniffi = "0.32"
 zeroize = "1"

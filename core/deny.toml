@@ -51,6 +51,9 @@ exceptions = [
     { allow = ["IJG"], crate = "jpeg-encoder" },
     { allow = ["Zlib"], crate = "foldhash" },
     { allow = ["CC0-1.0"], crate = "to_method" },
+    # rav1e lists it under cfg(fuzzing) only, which no build of ours sets:
+    # it is in the lock file but never compiled.
+    { allow = ["NCSA"], crate = "libfuzzer-sys" },
 ]
 
 [bans]
