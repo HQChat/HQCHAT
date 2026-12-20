@@ -1,6 +1,8 @@
 package hqchat.app
 
+import hqchat.core.Attachment
 import hqchat.core.ConnState
+import hqchat.core.MediaKind
 import hqchat.core.Message
 import java.time.Instant
 import java.time.ZoneId
@@ -69,9 +71,37 @@ object Presentation {
 
     /** A message as a row's one-line preview. */
     fun preview(message: Message): String {
-        val body = message.text.replace('\n', ' ')
+        val text = message.text.replace('\n', ' ')
+        val body = attachmentLabel(message)?.let { label -> if (text.isBlank()) label else "$label · $text" } ?: text
         return if (message.outgoing) "you: $body" else body
     }
+
+    /** What a message carries besides text, in a word: "photo", "video", … */
+    fun attachmentLabel(message: Message): String? =
+        when (val a = message.attachment) {
+            null -> null
+            is Attachment.Unsupported -> "something this version can't show"
+            is Attachment.Media -> kindLabel(a.summary.kind)
+        }
+
+    fun kindLabel(kind: MediaKind): String =
+        when (kind) {
+            MediaKind.IMAGE -> "photo"
+            MediaKind.VIDEO -> "video"
+            MediaKind.AUDIO -> "voice note"
+            MediaKind.DOCUMENT -> "document"
+            MediaKind.TEXT -> "text file"
+        }
+
+    /** The kind in the plural, for an opt-in: "photos", "videos", … */
+    fun kindPlural(kind: MediaKind): String =
+        when (kind) {
+            MediaKind.IMAGE -> "photos"
+            MediaKind.VIDEO -> "videos"
+            MediaKind.AUDIO -> "voice notes"
+            MediaKind.DOCUMENT -> "documents"
+            MediaKind.TEXT -> "text files"
+        }
 
     /** Where a contact stands, under their name. */
     fun contactLine(contact: Contact): String =

@@ -68,6 +68,34 @@ android {
     }
 }
 
+/**
+ * The safety engine's classifier, which the core accepts only by its pinned
+ * SHA-256: fetched by nix (native/safety-model) and named by
+ * HQCHAT_SAFETY_MODEL in `nix develop .#android`, then shipped as an asset.
+ */
+abstract class SafetyModel : DefaultTask() {
+    @get:Input abstract val source: Property<String>
+
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun install() {
+        val model = File(source.get())
+        require(source.get().isNotEmpty() && model.isFile) { "HQCHAT_SAFETY_MODEL names no file: build inside `nix develop .#android`" }
+        val dir = outputDir.get().asFile.resolve("safety").apply { mkdirs() }
+        model.copyTo(dir.resolve("nsfw-mobilenet-v2-224.tflite"), overwrite = true)
+    }
+}
+
+val safetyModel =
+    tasks.register<SafetyModel>("safetyModel") {
+        source.set(providers.environmentVariable("HQCHAT_SAFETY_MODEL").orElse(""))
+    }
+
+androidComponents {
+    onVariants { variant -> variant.sources.assets?.addGeneratedSourceDirectory(safetyModel, SafetyModel::outputDir) }
+}
+
 kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }

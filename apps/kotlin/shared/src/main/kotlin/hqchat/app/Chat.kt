@@ -1,5 +1,7 @@
 package hqchat.app
 
+import hqchat.core.MediaKind
+import hqchat.core.OutgoingFile
 import hqchat.core.UnlockReason
 import kotlinx.coroutines.flow.StateFlow
 
@@ -59,4 +61,34 @@ interface Chat {
 
     /** Declines the reset [peer] asked for; the session stands. */
     suspend fun declineReset(peer: String) {}
+
+    // Media
+
+    /** Allows or stops one type of media from [peer]; allowing fetches what recently came, video excepted. */
+    suspend fun setMediaAllowed(
+        peer: String,
+        kind: MediaKind,
+        allowed: Boolean,
+    ) {}
+
+    /** Brings a message's file here: a video tapped, or a fetch that failed. */
+    suspend fun fetchMedia(
+        peer: String,
+        msgId: String,
+    ) {}
+
+    /** Sends a file already converted in the media sandbox. */
+    suspend fun sendFile(
+        peer: String,
+        file: OutgoingFile,
+    ) {}
+
+    /** A message's file, opened from its sealed copy here; null until it is here. Decode it only in the sandbox. */
+    fun mediaContent(
+        peer: String,
+        msgId: String,
+    ): ByteArray? = null
+
+    /** A file can be handed in with a report: this build carries the moderation key. */
+    val canReportFiles: Boolean get() = false
 }

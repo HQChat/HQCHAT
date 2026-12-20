@@ -77,6 +77,23 @@ fun SettingsScreen(
             )
         }
 
+        SettingsLabel("media", HQColor.textDim)
+        Row(Modifier.card(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("never show sensitive pictures", style = ui(15.sp, FontWeight.SemiBold, HQColor.textPrimary))
+                Text(
+                    "A check on this phone blurs pictures that may be sensitive and tells no one. On: they stay blurred, with no \"show anyway\".",
+                    style = ui(12.5.sp, color = HQColor.textMuted),
+                )
+            }
+            Switch(
+                checked = account.neverShowSensitive,
+                onCheckedChange = actions::setNeverShowSensitive,
+                modifier = Modifier.testTag("never-show-sensitive"),
+                colors = SwitchDefaults.colors(checkedTrackColor = HQColor.green, checkedThumbColor = HQColor.onGreen),
+            )
+        }
+
         SettingsLabel("about", HQColor.textDim)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             InlineAction("privacy", { links.openUri(Deployment.PRIVACY_URL) }, tint = HQColor.textSecond)

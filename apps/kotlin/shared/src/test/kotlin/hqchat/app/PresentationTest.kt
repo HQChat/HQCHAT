@@ -4,8 +4,11 @@
 
 package hqchat.app
 
+import hqchat.core.Attachment
 import hqchat.core.ConnState
 import hqchat.core.Delivery
+import hqchat.core.MediaKind
+import hqchat.core.MediaSummary
 import hqchat.core.Message
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -70,6 +73,16 @@ class PresentationTest {
     fun aPreviewIsOneLineAndSaysWhenItWasYours() {
         assertEquals("you: on my way", Presentation.preview(message("on my way", outgoing = true)))
         assertEquals("are you on site? soon", Presentation.preview(message("are you on site?\nsoon", outgoing = false)))
+    }
+
+    @Test
+    fun aFileIsPreviewedByItsKindNeverItsContent() {
+        val summary = MediaSummary(MediaKind.IMAGE, 640u, 480u, 0u, 1_000u, byteArrayOf(1), "beach.jpg")
+        val photo = message("", outgoing = false).copy(attachment = Attachment.Media(summary))
+        assertEquals("photo", Presentation.preview(photo))
+        assertEquals("you: photo · look", Presentation.preview(message("look", outgoing = true).copy(attachment = Attachment.Media(summary))))
+        assertEquals("something this version can't show", Presentation.preview(message("", outgoing = false).copy(attachment = Attachment.Unsupported)))
+        assertEquals("videos", Presentation.kindPlural(MediaKind.VIDEO))
     }
 
     @Test

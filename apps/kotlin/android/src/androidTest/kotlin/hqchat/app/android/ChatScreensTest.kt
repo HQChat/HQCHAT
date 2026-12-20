@@ -21,6 +21,8 @@ import hqchat.app.ui.Account
 import hqchat.app.ui.AccountActions
 import hqchat.app.ui.ChatApp
 import hqchat.app.ui.Onboarding
+import hqchat.core.MediaKind
+import hqchat.core.SafetyTier
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,8 +62,9 @@ class ChatScreensTest {
     private fun launch(
         chat: DemoChat = DemoChat(),
         account: Account = this.account,
+        media: FakeMedia? = null,
     ): DemoChat {
-        rule.setContent { HQChatTheme { ChatApp(chat, account, actions) } }
+        rule.setContent { HQChatTheme { ChatApp(chat, account, actions, media) } }
         return chat
     }
 
@@ -205,6 +208,89 @@ class ChatScreensTest {
         rule.onNodeWithText("sarah_k").performClick()
         rule.onNodeWithText("On my way").performTouchInput { longClick() }
         rule.onNodeWithText("send report").assertDoesNotExist()
+    }
+
+    // Media
+
+    @Test
+    fun aPhotoFromSomeoneNotAllowedIsAnOptInAndNothingIsOpened() {
+        val media = FakeMedia()
+        val chat = launch(media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("opt-in:image").assertIsDisplayed()
+        rule.onNodeWithTag("opt-in:video").assertIsDisplayed()
+        assertTrue(media.opened.isEmpty(), "nothing of theirs is opened before an opt-in")
+        rule.onNodeWithText("allow photos from @milo").performClick()
+        rule.waitUntil { chat.allowed.isNotEmpty() }
+        assertEquals(Triple(DemoChat.MILO, MediaKind.IMAGE, true), chat.allowed.single())
+        rule.onNodeWithTag("picture").assertIsDisplayed()
+        rule.onNodeWithTag("opt-in:video").assertIsDisplayed()
+    }
+
+    @Test
+    fun aFlaggedPictureIsBlurredUntilShowAnyway() {
+        val media = FakeMedia(tier = SafetyTier.SENSITIVE)
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture-blurred").assertIsDisplayed()
+        rule.onNodeWithTag("show-anyway").performClick()
+        rule.onNodeWithTag("picture").assertIsDisplayed()
+        assertTrue(media.shownAnyway(DemoChat.PHOTO_ID))
+    }
+
+    @Test
+    fun anExplicitPictureAsksBeforeItIsShown() {
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia(tier = SafetyTier.EXPLICIT))
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("show-anyway").performClick()
+        rule.onNodeWithTag("picture-blurred").assertIsDisplayed()
+        rule.onNodeWithTag("confirm").performClick()
+        rule.onNodeWithTag("picture").assertIsDisplayed()
+    }
+
+    @Test
+    fun neverShowLeavesNoShowAnyway() {
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia(tier = SafetyTier.SENSITIVE, neverShowSensitive = true))
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture-blurred").assertIsDisplayed()
+        rule.onNodeWithTag("show-anyway").assertDoesNotExist()
+    }
+
+    @Test
+    fun aVideoIsFetchedOnlyWhenTapped() {
+        val media = FakeMedia()
+        val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("tap-to-load").assertIsDisplayed()
+        assertTrue(chat.fetched.isEmpty())
+        rule.onNodeWithTag("tap-to-load").performClick()
+        rule.waitUntil { chat.fetched.isNotEmpty() }
+        assertEquals(listOf(DemoChat.VIDEO_ID), chat.fetched)
+        assertTrue(media.opened.none { it.first == DemoChat.VIDEO_ID }, "fetched, not opened")
+    }
+
+    @Test
+    fun aPhotoIsReportedAsThePersonWhenThisBuildCantHandFilesIn() {
+        val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia())
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture").performTouchInput { longClick() }
+        rule.onNodeWithTag("report-file-withheld").assertIsDisplayed()
+        rule.onNodeWithText("illegal content").performClick()
+        rule.onNodeWithText("send report").performClick()
+        rule.waitUntil { chat.reports.isNotEmpty() }
+        assertEquals(null, chat.reports.single().msgId, "no file leaves without the moderation key")
+    }
+
+    @Test
+    fun aPhotoGoesSealedWithTheReportWhenThisBuildCan() {
+        val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE), canReportFiles = true), media = FakeMedia())
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture").performTouchInput { longClick() }
+        rule.onNodeWithTag("report-uploads-file").assertIsDisplayed()
+        rule.onNodeWithText("illegal content").performClick()
+        rule.onNodeWithText("send report").performClick()
+        rule.waitUntil { chat.reports.isNotEmpty() }
+        assertEquals(DemoChat.PHOTO_ID, chat.reports.single().msgId)
     }
 
     @Test

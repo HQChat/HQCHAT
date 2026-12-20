@@ -181,6 +181,10 @@
             HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
             ANDROID_HOME = home;
             ANDROID_SDK_ROOT = home;
+            # The safety engine's classifier, which the app ships as an asset.
+            HQCHAT_SAFETY_MODEL = "${
+              p.callPackage ./native/safety-model/package.nix { }
+            }/nsfw-mobilenet-v2-224.tflite";
             ANDROID_NDK_HOME = "${home}/ndk/28.2.13676358";
             JAVA_HOME = p.jdk17.home;
             # Gradle fetches aapt2 from Google's Maven for the host; on Linux that
