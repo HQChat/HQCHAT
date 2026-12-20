@@ -92,6 +92,32 @@ mod linux {
     }
 
     #[test]
+    fn the_real_worker_plays_a_video_under_confinement() {
+        let _serial = serial();
+        let clip = include_bytes!("fixtures/clip.mp4");
+        let sandbox = Sandbox::new(worker(), Limits::video());
+        let Output::Bytes(info) = sandbox.run(Job::ProbeVideo, clip).unwrap() else {
+            panic!("no probe")
+        };
+        let info = hqchat_media_sandbox::video::VideoInfo::from_bytes(&info).unwrap();
+        assert_eq!((info.width, info.height, info.frames), (96, 64, 10));
+        let input = hqchat_media_sandbox::video::decode_input(3, 4, clip);
+        match sandbox.run(Job::DecodeVideo, &input).unwrap() {
+            Output::Video {
+                times_us, pixels, ..
+            } => {
+                assert_eq!(times_us, [300_000, 400_000, 500_000, 600_000]);
+                assert_eq!(pixels.len(), 96 * 64 * 4 * 4);
+            }
+            other => panic!("{other:?}"),
+        }
+        match sandbox.run(Job::VideoKeyframes, clip).unwrap() {
+            Output::Video { times_us, .. } => assert_eq!(times_us, [0, 500_000]),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn the_real_worker_cleans_text_under_confinement() {
         let _serial = serial();
         let sandbox = Sandbox::new(worker(), Limits::default());

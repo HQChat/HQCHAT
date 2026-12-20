@@ -11,6 +11,9 @@ import hqchat.core.MediaOutput
 import hqchat.core.mediaDefaultLimits
 import hqchat.core.mediaImageInput
 import hqchat.core.mediaSendLimits
+import hqchat.core.mediaVideoDecodeInput
+import hqchat.core.mediaVideoInfo
+import hqchat.core.mediaVideoLimits
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -68,6 +71,24 @@ class MediaSandboxTest {
         val out = sandbox.run(MediaJob.SELF_TEST, bytes)
         if (out !is MediaOutput.Bytes) fail("$out")
         assertContentEquals(bytes, out.bytes)
+    }
+
+    @Test
+    fun aVideoIsProbedAndPlayedInRunsInAnIsolatedProcess() {
+        val clip = fixture("clip.mp4")
+        val video = MediaSandbox(instrumentation.targetContext, mediaVideoLimits())
+        val probe = video.run(MediaJob.PROBE_VIDEO, clip)
+        if (probe !is MediaOutput.Bytes) fail("$probe")
+        val info = mediaVideoInfo(probe.bytes) ?: fail("no info")
+        assertEquals(Triple(96u, 64u, 10u), Triple(info.width, info.height, info.frames))
+        val run = video.run(MediaJob.DECODE_VIDEO, mediaVideoDecodeInput(4u, 3u, clip))
+        if (run !is MediaOutput.Video) fail("$run")
+        assertEquals(listOf(400_000uL, 500_000uL, 600_000uL), run.timesUs)
+        assertEquals(96 * 64 * 4 * 3, run.pixels.size)
+        val keys = video.run(MediaJob.VIDEO_KEYFRAMES, clip)
+        if (keys !is MediaOutput.Video) fail("$keys")
+        assertEquals(listOf(0uL, 500_000uL), keys.timesUs)
+        assertFailsWith<MediaException.Unsupported> { video.run(MediaJob.PROBE_VIDEO, fixture("clip444.mp4")) }
     }
 
     @Test

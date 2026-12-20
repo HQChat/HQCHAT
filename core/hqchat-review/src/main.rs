@@ -210,12 +210,12 @@ fn firewall(
             };
             match sandbox.run(Job::EncodeJpeg, &input)? {
                 Output::Bytes(jpeg) => Ok(Some((jpeg, "jpg"))),
-                Output::Image { .. } => Ok(None),
+                Output::Image { .. } | Output::Video { .. } => Ok(None),
             }
         }
         MediaKind::Text => match sandbox.run(Job::CleanText, file)? {
             Output::Bytes(text) => Ok(Some((text, "txt"))),
-            Output::Image { .. } => Ok(None),
+            Output::Image { .. } | Output::Video { .. } => Ok(None),
         },
         _ => Ok(None),
     }

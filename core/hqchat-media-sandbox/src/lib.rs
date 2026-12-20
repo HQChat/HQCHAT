@@ -5,7 +5,7 @@
 //! - [`frame`]: the request and response bytes between app and worker.
 //! - [`confine`]: what the worker does to itself before reading input.
 //! - [`worker`]: the worker's loop of one job: [`jpeg`] decoding, [`text`]
-//!   cleaning and [`encode`] (what the app sends).
+//!   cleaning, [`encode`] (what the app sends) and [`video`] (AV1 in MP4).
 //! - [`host`]: the app's side of a job, whatever carries the bytes.
 //! - [`supervisor`]: carries them to a child process, with the wall-clock
 //!   deadline (desktop).
@@ -25,6 +25,7 @@ pub mod jpeg;
 pub mod supervisor;
 pub mod text;
 pub mod validate;
+pub mod video;
 pub mod worker;
 
 pub use frame::{Confinement, Job, JobError, Output};

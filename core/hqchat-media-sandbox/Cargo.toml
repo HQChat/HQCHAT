@@ -21,6 +21,10 @@ zune-core = { version = "0.5", default-features = false, features = ["std"] }
 # The JPEG encoder for what the app sends, likewise without SIMD, which
 # makes it forbid(unsafe_code).
 jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
+# Video: mp4parse reads the container (no unsafe, fallible allocation; its
+# sample table is behind unstable-api), hqchat-av1 decodes AV1 with rav1d.
+mp4parse = { version = "=0.17.0", features = ["unstable-api"] }
+hqchat-av1 = { path = "../hqchat-av1" }
 
 # Resource limits the worker sets on itself, through the rlimit crate's safe API.
 [target.'cfg(unix)'.dependencies]

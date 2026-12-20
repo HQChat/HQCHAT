@@ -6,7 +6,9 @@
 
 use hqchat_media_sandbox::frame::{self, Confinement};
 use hqchat_media_sandbox::validate::Limits;
-use hqchat_media_sandbox::{Job, JobError, Output, SandboxError, encode, host, text, worker};
+use hqchat_media_sandbox::{
+    Job, JobError, Output, SandboxError, encode, host, text, video, worker,
+};
 
 /// A job for the worker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -20,6 +22,15 @@ pub enum MediaJob {
     /// The app's own image or PDF page, from [`media_image_input`], to the
     /// JPEG it sends.
     EncodeJpeg,
+    /// An AV1 video's size, frame count and duration: read the answer's
+    /// bytes with [`media_video_info`].
+    ProbeVideo,
+    /// A run of an AV1 video's frames, from [`media_video_decode_input`], to
+    /// RGBA8.
+    DecodeVideo,
+    /// An AV1 video's keyframes, scaled to fit 448 pixels, for the safety
+    /// engine to rate before the video plays.
+    VideoKeyframes,
 }
 
 impl From<MediaJob> for Job {
@@ -29,6 +40,9 @@ impl From<MediaJob> for Job {
             MediaJob::DecodeJpeg => Job::DecodeJpeg,
             MediaJob::CleanText => Job::CleanText,
             MediaJob::EncodeJpeg => Job::EncodeJpeg,
+            MediaJob::ProbeVideo => Job::ProbeVideo,
+            MediaJob::DecodeVideo => Job::DecodeVideo,
+            MediaJob::VideoKeyframes => Job::VideoKeyframes,
         }
     }
 }
@@ -75,6 +89,18 @@ pub enum MediaOutput {
         /// The bytes.
         bytes: Vec<u8>,
     },
+    /// A run of video frames, each `width × height × 4` RGBA8 bytes, one
+    /// after the other.
+    Video {
+        /// Pixels across.
+        width: u32,
+        /// Pixels down.
+        height: u32,
+        /// Each frame's presentation time, in microseconds.
+        times_us: Vec<u64>,
+        /// The frames' pixels.
+        pixels: Vec<u8>,
+    },
 }
 
 impl From<Output> for MediaOutput {
@@ -90,6 +116,17 @@ impl From<Output> for MediaOutput {
                 pixels,
             },
             Output::Bytes(bytes) => MediaOutput::Bytes { bytes },
+            Output::Video {
+                width,
+                height,
+                times_us,
+                pixels,
+            } => MediaOutput::Video {
+                width,
+                height,
+                times_us,
+                pixels,
+            },
         }
     }
 }
@@ -142,6 +179,60 @@ pub fn media_default_limits() -> MediaLimits {
         max_output_bytes: l.max_output_bytes,
         wall_seconds: l.wall_seconds,
     }
+}
+
+/// The caps for video jobs: 1920 pixels a side, 128 MiB of frames per run
+/// (34 frames at 720p), 30 seconds.
+#[uniffi::export]
+pub fn media_video_limits() -> MediaLimits {
+    let l = Limits::video();
+    MediaLimits {
+        max_width: l.max_width,
+        max_height: l.max_height,
+        max_output_bytes: l.max_output_bytes,
+        wall_seconds: l.wall_seconds,
+    }
+}
+
+/// A video as [`MediaJob::ProbeVideo`] reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct MediaVideoInfo {
+    /// Pixels across.
+    pub width: u32,
+    /// Pixels down.
+    pub height: u32,
+    /// Number of frames.
+    pub frames: u32,
+    /// Duration in microseconds.
+    pub duration_us: u64,
+}
+
+/// Reads the bytes of an accepted [`MediaJob::ProbeVideo`] answer; `None`
+/// if they are not one.
+#[uniffi::export]
+pub fn media_video_info(bytes: Vec<u8>) -> Option<MediaVideoInfo> {
+    video::VideoInfo::from_bytes(&bytes).map(|i| MediaVideoInfo {
+        width: i.width,
+        height: i.height,
+        frames: i.frames,
+        duration_us: i.duration_us,
+    })
+}
+
+/// A [`MediaJob::DecodeVideo`] input: frames `first` to `first + count - 1`
+/// of the video `file`. Fails when it would be over the largest a worker
+/// takes.
+#[uniffi::export]
+pub fn media_video_decode_input(
+    first: u32,
+    count: u32,
+    file: Vec<u8>,
+) -> Result<Vec<u8>, MediaError> {
+    let input = video::decode_input(first, count, &file);
+    if u32::try_from(input.len()).map_or(true, |n| n > frame::MAX_INPUT_BYTES) {
+        return Err(MediaError::InputTooLarge);
+    }
+    Ok(input)
 }
 
 /// An [`MediaJob::EncodeJpeg`] input: RGBA8 pixels, row by row, as the
@@ -275,6 +366,36 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_video_is_probed_and_played_in_runs_through_an_isolated_worker() {
+        const CLIP: &[u8] = include_bytes!("../../hqchat-media-sandbox/tests/fixtures/clip.mp4");
+        let limits = media_video_limits();
+        let go = |job: MediaJob, input: Vec<u8>| {
+            let request = media_request(job, input.clone(), limits).unwrap();
+            media_accept_isolated(job, input, media_worker_respond(request, true), limits)
+        };
+        let Ok(MediaOutput::Bytes { bytes }) = go(MediaJob::ProbeVideo, CLIP.to_vec()) else {
+            panic!("no probe")
+        };
+        let info = media_video_info(bytes).unwrap();
+        assert_eq!((info.width, info.height, info.frames), (96, 64, 10));
+        let input = media_video_decode_input(8, 2, CLIP.to_vec()).unwrap();
+        match go(MediaJob::DecodeVideo, input) {
+            Ok(MediaOutput::Video {
+                times_us, pixels, ..
+            }) => {
+                assert_eq!(times_us, [800_000, 900_000]);
+                assert_eq!(pixels.len(), 96 * 64 * 4 * 2);
+            }
+            other => panic!("{other:?}"),
+        }
+        match go(MediaJob::VideoKeyframes, CLIP.to_vec()) {
+            Ok(MediaOutput::Video { times_us, .. }) => assert_eq!(times_us, [0, 500_000]),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(media_video_info(vec![0; 3]), None);
     }
 
     #[test]
