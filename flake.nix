@@ -89,7 +89,9 @@
             # the Nix library and the Apple builds.
             HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
             # The safety engine's classifier, which core/hqchat-safety's tests load.
-            HQCHAT_SAFETY_MODEL = "${p.callPackage ./native/safety-model/package.nix { }}/nsfw-mobilenet-v2-224.tflite";
+            HQCHAT_SAFETY_MODEL = "${
+              p.callPackage ./native/safety-model/package.nix { }
+            }/nsfw-mobilenet-v2-224.tflite";
             packages =
               with p;
               [
