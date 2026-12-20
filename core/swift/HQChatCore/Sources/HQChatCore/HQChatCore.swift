@@ -9845,6 +9845,24 @@ public func mediaRequestCap() -> UInt64  {
 })
 }
 /**
+ * Runs `job` on `input` in the in-process WebAssembly sandbox (iOS): a fresh
+ * instance of the worker, on its own thread, given fuel for the limits'
+ * seconds; then checks its answer as [`media_accept_isolated`] checks a
+ * process's, requiring the WebAssembly confinement. Blocks until the job
+ * ends: call it off the main thread. A job that runs out of fuel is a
+ * timeout; any other trap means the worker broke.
+ */
+public func mediaRunWasm(job: MediaJob, input: Data, limits: MediaLimits)throws  -> MediaOutput  {
+    return try  FfiConverterTypeMediaOutput_lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_run_wasm(
+        FfiConverterTypeMediaJob_lower(job),
+        FfiConverterData.lower(input),
+        FfiConverterTypeMediaLimits_lower(limits),uniffiCallStatus
+    )
+})
+}
+/**
  * What the app sends at most.
  */
 public func mediaSendLimits() -> MediaSendLimits  {
@@ -9941,6 +9959,17 @@ public func mediaVideoRangesInput(want: VideoWant, file: Data)throws  -> Data  {
 })
 }
 /**
+ * Whether this build carries the in-process WebAssembly sandbox (iOS,
+ * which starts no child processes, has nothing else).
+ */
+public func mediaWasmAvailable() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_wasm_available(uniffiCallStatus
+    )
+})
+}
+/**
  * Runs in the worker: answers one encoded request. `isolated` is whether
  * this process is an isolated one (Android's `Process.isIsolated()`); the
  * app refuses answers from any other.
@@ -10021,6 +10050,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_func_media_request_cap() != 50519) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_func_media_run_wasm() != 4221) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_func_media_send_limits() != 6983) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10043,6 +10075,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_func_media_video_ranges_input() != 619) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_media_wasm_available() != 58371) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_func_media_worker_respond() != 15849) {
