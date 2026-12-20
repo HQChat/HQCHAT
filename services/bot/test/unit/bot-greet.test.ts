@@ -11,7 +11,11 @@ import type { CoreEffect } from "@hqchat/common/core";
 import type { CoreClient } from "@hqchat/common/core-client";
 import { Bot, Greeted } from "../../src/bot";
 
-function fakeClient() {
+/**
+ * `onSend` runs inside `send`, before it returns the id, the way the real
+ * client hands out the message's effects: it may emit, or throw.
+ */
+function fakeClient(onSend: (msgId: string, emit: (e: CoreEffect) => void) => void = () => {}) {
   let emit: (e: CoreEffect) => void = () => {};
   const sent: string[] = [];
   const retried: string[] = [];
@@ -23,7 +27,9 @@ function fakeClient() {
     run: (command: () => CoreEffect[]) => command(),
     send: (_peer: string, text: string) => {
       sent.push(text);
-      return `m${sent.length}`;
+      const msgId = `m${sent.length}`;
+      onSend(msgId, emit);
+      return msgId;
     },
     engine: {
       friends: () => [{ id: "friend", username: "alice" }],
@@ -64,4 +70,59 @@ test("a failed welcome is retried as the same message until the broker takes it,
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function withGreeted(body: (greeted: Greeted) => void) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-bot-greet-"));
+  try {
+    body(new Greeted(path.join(dir, "greeted.json")));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a welcome that fails before send returns is still retried", () => {
+  withGreeted((greeted) => {
+    const { client, sent, retried } = fakeClient((msgId, emit) =>
+      emit({ kind: "messageStatus", msgId, state: "failed" } as CoreEffect),
+    );
+    const bot = new Bot(client, greeted, "helper", 60_000);
+    bot.greetFriends();
+    bot.retryGreetings();
+    assert.deepEqual(retried, ["m1"], "the failure reported during send counts");
+    assert.equal(sent.length, 1, "and it is the same welcome that goes again");
+    assert.ok(!greeted.has("friend"));
+  });
+});
+
+test("a welcome the broker takes before send returns counts as greeted", () => {
+  withGreeted((greeted) => {
+    const { client, sent } = fakeClient((msgId, emit) =>
+      emit({ kind: "messageStatus", msgId, state: "queued" } as CoreEffect),
+    );
+    const bot = new Bot(client, greeted, "helper", 60_000);
+    bot.greetFriends();
+    assert.ok(greeted.has("friend"));
+    bot.retryGreetings();
+    assert.equal(sent.length, 1);
+  });
+});
+
+test("a welcome that could not be written is written again on the retry timer", () => {
+  withGreeted((greeted) => {
+    let fail = true;
+    const { client, sent, emit } = fakeClient(() => {
+      if (fail) throw new Error("no session yet");
+    });
+    const bot = new Bot(client, greeted, "helper", 60_000);
+    bot.greetFriends();
+    assert.equal(sent.length, 1);
+    fail = false;
+    bot.retryGreetings();
+    assert.equal(sent.length, 2, "a new welcome goes");
+    emit({ kind: "messageStatus", msgId: "m2", state: "sent" } as CoreEffect);
+    assert.ok(greeted.has("friend"));
+    bot.retryGreetings();
+    assert.equal(sent.length, 2, "and only until one is taken");
+  });
 });
