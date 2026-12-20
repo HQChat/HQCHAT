@@ -132,6 +132,27 @@
             LD_LIBRARY_PATH = "${p.tpm2-tss}/lib";
           }
         );
+      # The iOS media sandbox (core/hqchat-media-wasm-host): the media worker
+      # built for wasm32-wasip1 and translated to C by wasm2c (wabt). The
+      # Apple shell has the same; CI tests the sandbox on Linux from here.
+      wasmShellFor =
+        system:
+        let
+          p = import nixpkgs {
+            inherit system;
+            overlays = [ rust-overlay.overlays.default ];
+          };
+        in
+        p.mkShellNoCC {
+          packages = [
+            (p.rust-bin.stable."1.95.0".minimal.override {
+              targets = [ "wasm32-wasip1" ];
+            })
+            p.wabt
+          ]
+          # cc for the translated worker; macOS uses the Xcode toolchain.
+          ++ lib.optional p.stdenv.hostPlatform.isLinux p.gcc;
+        };
       # The core for Android and the Kotlin app (apps/kotlin, core/kotlin):
       # core/hqchat-ffi/build-android.sh, then Gradle. Same Rust release as the
       # Apple shell, plus the two Android targets; a JDK, Gradle, and an Android
@@ -273,6 +294,7 @@
         lib.genAttrs devSystems (system: {
           default = devShellFor system;
           android = androidShellFor system;
+          wasm = wasmShellFor system;
         })
         // {
           # The core for iOS and macOS: core/hqchat-ffi/build-apple.sh. Same Rust
@@ -280,6 +302,7 @@
           aarch64-darwin = {
             default = devShellFor "aarch64-darwin";
             android = androidShellFor "aarch64-darwin";
+            wasm = wasmShellFor "aarch64-darwin";
             apple =
               let
                 p = import nixpkgs {
@@ -297,8 +320,12 @@
                       "aarch64-apple-ios"
                       "aarch64-apple-ios-sim"
                       "x86_64-apple-ios"
+                      # The media decoders, built as WebAssembly and turned into
+                      # C by wasm2c: iOS runs them sandboxed in the app's process.
+                      "wasm32-wasip1"
                     ];
                   })
+                  p.wabt
                 ];
               };
           };

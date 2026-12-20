@@ -47,6 +47,15 @@ rustPlatform.buildRustPackage {
       (root + "/hqchat-av1/src")
       (root + "/hqchat-video/Cargo.toml")
       (root + "/hqchat-video/src")
+      (root + "/hqchat-media-wasm/Cargo.toml")
+      (root + "/hqchat-media-wasm/build.rs")
+      (root + "/hqchat-media-wasm/src")
+      (root + "/hqchat-wasm-fuel/Cargo.toml")
+      (root + "/hqchat-wasm-fuel/src")
+      (root + "/hqchat-media-wasm-host/Cargo.toml")
+      (root + "/hqchat-media-wasm-host/build.rs")
+      (root + "/hqchat-media-wasm-host/csrc")
+      (root + "/hqchat-media-wasm-host/src")
     ];
   };
 

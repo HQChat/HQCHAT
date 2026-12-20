@@ -15,7 +15,8 @@
 # `.built-from` records the commit built, or `dirty` when the core's inputs had
 # uncommitted changes; apps/apple/release.sh ships nothing else.
 #
-# Runs inside `nix develop .#apple` (Rust with the Apple targets, HQC_SOURCE),
+# Runs inside `nix develop .#apple` (Rust with the Apple targets and
+# wasm32-wasip1, wabt, HQC_SOURCE),
 # or anywhere `cargo` has those four targets and HQC_SOURCE names the prepared
 # HQC tree (`nix build .#hqc.source`, or native/hqc/prepare-source.sh). Needs
 # Xcode. The deployment targets are the app's own.
@@ -24,6 +25,12 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 core="$(cd "$here/.." && pwd)"
 : "${HQC_SOURCE:?HQC_SOURCE is not set: run inside nix develop .#apple}"
+
+# The media sandbox iOS runs in-process: the worker as WebAssembly, metered and
+# translated to C, which hqchat-media-wasm-host compiles in (its build fails
+# for iOS without it).
+HQCHAT_MEDIA_WASM="$("$core/hqchat-media-wasm-host/generate.sh")"
+export HQCHAT_MEDIA_WASM
 
 export IPHONEOS_DEPLOYMENT_TARGET=18.5
 export MACOSX_DEPLOYMENT_TARGET=15.5
