@@ -779,6 +779,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_request_cap(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_run_wasm(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_send_limits(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_video_decode_input(
@@ -794,6 +796,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hqchat_ffi_checksum_func_media_video_ranges(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_video_ranges_input(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_wasm_available(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_worker_respond(
     ): Int
@@ -1125,6 +1129,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_request_cap(uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_hqchat_ffi_fn_func_media_run_wasm(`job`: RustBuffer.ByValue,`input`: RustBuffer.ByValue,`limits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_send_limits(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_video_decode_input(`first`: Int,`count`: Int,`file`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1141,6 +1147,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_video_ranges_input(`want`: RustBuffer.ByValue,`file`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_wasm_available(uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     external fun uniffi_hqchat_ffi_fn_func_media_worker_respond(`request`: RustBuffer.ByValue,`isolated`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_safety_blur(`width`: Int,`height`: Int,`rgba`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1293,6 +1301,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_request_cap() and 0xFFFF) != 50519) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_run_wasm() and 0xFFFF) != 4221) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_send_limits() and 0xFFFF) != 6983) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1315,6 +1326,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_video_ranges_input() and 0xFFFF) != 619) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_wasm_available() and 0xFFFF) != 58371) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_worker_respond() and 0xFFFF) != 15849) {
@@ -11345,6 +11359,28 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
     
 
         /**
+         * Runs `job` on `input` in the in-process WebAssembly sandbox (iOS): a fresh
+         * instance of the worker, on its own thread, given fuel for the limits'
+         * seconds; then checks its answer as [`media_accept_isolated`] checks a
+         * process's, requiring the WebAssembly confinement. Blocks until the job
+         * ends: call it off the main thread. A job that runs out of fuel is a
+         * timeout; any other trap means the worker broke.
+         */
+    @Throws(MediaException::class) fun `mediaRunWasm`(`job`: MediaJob, `input`: kotlin.ByteArray, `limits`: MediaLimits): MediaOutput {
+            return FfiConverterTypeMediaOutput.lift(
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_run_wasm(
+    
+        
+        FfiConverterTypeMediaJob.lower(`job`),
+        FfiConverterByteArray.lower(`input`),
+        FfiConverterTypeMediaLimits.lower(`limits`),_status)
+}
+    )
+    }
+    
+
+        /**
          * What the app sends at most.
          */ fun `mediaSendLimits`(): MediaSendLimits {
             return FfiConverterTypeMediaSendLimits.lift(
@@ -11462,6 +11498,20 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
         
         FfiConverterTypeVideoWant.lower(`want`),
         FfiConverterByteArray.lower(`file`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether this build carries the in-process WebAssembly sandbox (iOS,
+         * which starts no child processes, has nothing else).
+         */ fun `mediaWasmAvailable`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_wasm_available(
+    
+        _status)
 }
     )
     }
