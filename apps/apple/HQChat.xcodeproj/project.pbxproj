@@ -13,6 +13,7 @@
 		C0EE00000000000000000005 /* HQChatCore in Frameworks */ = {isa = PBXBuildFile; productRef = C0EE00000000000000000003 /* HQChatCore */; };
 		C0EE00000000000000000009 /* CoreShell in Frameworks */ = {isa = PBXBuildFile; productRef = C0EE00000000000000000007 /* CoreShell */; };
 		C0EE0000000000000000000A /* CoreShell in Frameworks */ = {isa = PBXBuildFile; productRef = C0EE00000000000000000008 /* CoreShell */; };
+		5A4E00000000000000000010 /* HQChat Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5A4E00000000000000000002 /* HQChat Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -23,12 +24,34 @@
 			remoteGlobalIDString = D96CE2E12FDC9750004125B6;
 			remoteInfo = "HQChat iOS";
 		};
+		5A4E00000000000000000011 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D96B8E562EF6EB4D0063D07E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5A4E00000000000000000001;
+			remoteInfo = "HQChat Share";
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		5A4E00000000000000000012 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				5A4E00000000000000000010 /* HQChat Share.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		D96B8E5E2EF6EB4D0063D07E /* HQChat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HQChat.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D96CE2E22FDC9750004125B6 /* HQChat iOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "HQChat iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		DDE2E0000000000000000002 /* HQChatUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HQChatUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A4E00000000000000000002 /* HQChat Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "HQChat Share.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -91,6 +114,7 @@
 				Views/Chat/ChatHeader.swift,
 				Views/Chat/ChatView.swift,
 				Views/Chat/MediaViews.swift,
+				Views/Chat/SharedItemsView.swift,
 				Views/Chat/MessageBubble.swift,
 				Views/Chat/ReportSheet.swift,
 				Views/ChatListView.swift,
@@ -108,6 +132,20 @@
 				Views/SettingsView.swift,
 				Views/Shell/ConnectionStatus.swift,
 				Views/Shell/MainAppView.swift,
+			);
+			target = D96CE2E12FDC9750004125B6 /* HQChat iOS */;
+		};
+		5A4E00000000000000000003 /* Exceptions for "HQChat Share" folder in "HQChat Share" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 5A4E00000000000000000001 /* HQChat Share */;
+		};
+		5A4E00000000000000000004 /* Exceptions for "HQChat Share" folder in "HQChat iOS" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ShareInbox.swift,
 			);
 			target = D96CE2E12FDC9750004125B6 /* HQChat iOS */;
 		};
@@ -130,6 +168,15 @@
 		DDE2E0000000000000000003 /* HQChatUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = HQChatUITests;
+			sourceTree = "<group>";
+		};
+		5A4E00000000000000000005 /* HQChat Share */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				5A4E00000000000000000003 /* Exceptions for "HQChat Share" folder in "HQChat Share" target */,
+				5A4E00000000000000000004 /* Exceptions for "HQChat Share" folder in "HQChat iOS" target */,
+			);
+			path = "HQChat Share";
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -162,6 +209,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A4E00000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -171,6 +225,7 @@
 				D96B8E602EF6EB4D0063D07E /* HQChat */,
 				D96CE2E32FDC9750004125B6 /* HQChat iOS */,
 				DDE2E0000000000000000003 /* HQChatUITests */,
+				5A4E00000000000000000005 /* HQChat Share */,
 				D96B8E722EF6F3560063D07E /* Frameworks */,
 				D96B8E5F2EF6EB4D0063D07E /* Products */,
 			);
@@ -182,6 +237,7 @@
 				D96B8E5E2EF6EB4D0063D07E /* HQChat.app */,
 				D96CE2E22FDC9750004125B6 /* HQChat iOS.app */,
 				DDE2E0000000000000000002 /* HQChatUITests.xctest */,
+				5A4E00000000000000000002 /* HQChat Share.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -228,10 +284,12 @@
 				D96CE2DE2FDC9750004125B6 /* Sources */,
 				D96CE2DF2FDC9750004125B6 /* Frameworks */,
 				D96CE2E02FDC9750004125B6 /* Resources */,
+				5A4E00000000000000000012 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				5A4E00000000000000000013 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				D96CE2E32FDC9750004125B6 /* HQChat iOS */,
@@ -269,6 +327,28 @@
 			productReference = DDE2E0000000000000000002 /* HQChatUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		5A4E00000000000000000001 /* HQChat Share */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A4E00000000000000000009 /* Build configuration list for PBXNativeTarget "HQChat Share" */;
+			buildPhases = (
+				5A4E00000000000000000008 /* Sources */,
+				5A4E00000000000000000006 /* Frameworks */,
+				5A4E00000000000000000007 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5A4E00000000000000000005 /* HQChat Share */,
+			);
+			name = "HQChat Share";
+			packageProductDependencies = (
+			);
+			productName = "HQChat Share";
+			productReference = 5A4E00000000000000000002 /* HQChat Share.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -279,6 +359,9 @@
 				LastSwiftUpdateCheck = 1640;
 				LastUpgradeCheck = 1640;
 				TargetAttributes = {
+					5A4E00000000000000000001 = {
+						CreatedOnToolsVersion = 16.4;
+					};
 					D96B8E5D2EF6EB4D0063D07E = {
 						CreatedOnToolsVersion = 16.4;
 					};
@@ -313,6 +396,7 @@
 				D96B8E5D2EF6EB4D0063D07E /* HQChat */,
 				D96CE2E12FDC9750004125B6 /* HQChat iOS */,
 				DDE2E0000000000000000001 /* HQChatUITests */,
+				5A4E00000000000000000001 /* HQChat Share */,
 			);
 		};
 /* End PBXProject section */
@@ -333,6 +417,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		DDE2E0000000000000000006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A4E00000000000000000007 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -363,6 +454,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A4E00000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -370,6 +468,11 @@
 			isa = PBXTargetDependency;
 			target = D96CE2E12FDC9750004125B6 /* HQChat iOS */;
 			targetProxy = DDE2E0000000000000000007 /* PBXContainerItemProxy */;
+		};
+		5A4E00000000000000000013 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5A4E00000000000000000001 /* HQChat Share */;
+			targetProxy = 5A4E00000000000000000011 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -677,6 +780,67 @@
 			};
 			name = Release;
 		};
+		5A4E0000000000000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "HQChat Share/HQChat_Share.entitlements";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 22;
+				DEVELOPMENT_TEAM = 2K837KD8A7;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "HQChat Share/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = hqChat;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "martin.rougeron.DissQus-iOS.Share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5A4E0000000000000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = "HQChat Share/HQChat_Share.entitlements";
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 22;
+				DEVELOPMENT_TEAM = 2K837KD8A7;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "HQChat Share/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = hqChat;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 3.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "martin.rougeron.DissQus-iOS.Share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -712,6 +876,15 @@
 			buildConfigurations = (
 				DDE2E000000000000000000A /* Debug */,
 				DDE2E000000000000000000B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A4E00000000000000000009 /* Build configuration list for PBXNativeTarget "HQChat Share" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A4E0000000000000000000A /* Debug */,
+				5A4E0000000000000000000B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

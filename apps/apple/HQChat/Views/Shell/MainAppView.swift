@@ -60,6 +60,8 @@ struct MainAppView: View {
             adaptiveContent
         }
         #if os(iOS)
+        // Photos and videos shared from another app's share button.
+        .sharedItems()
         // Full screen: the selector paints its own full-bleed backdrop.
         .fullScreenCover(isPresented: $showingProfileSelection) {
             profileSelectionSheet { showingProfileSelection = false }

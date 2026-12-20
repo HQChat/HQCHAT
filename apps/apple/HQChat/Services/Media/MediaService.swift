@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import HQChatCore
+import ImageIO
 
 /// How a message's file is shown.
 enum Shown {
@@ -320,6 +321,19 @@ final class MediaService: @unchecked Sendable {
 
     /// A JPEG of `image` re-encoded in the sandbox, at most the send limit's
     /// longest side, and its small blurred preview: the file to send.
+    /// The user's own photo decoded upright and scaled down by ImageIO (no
+    /// sandbox: it is theirs); none of its metadata goes further. Used for a
+    /// pick from the picker and for a photo shared from another app.
+    static func upright(_ source: CGImageSource, longest: Int) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: longest,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
     func preparePhoto(_ image: CGImage) async throws -> OutgoingFile {
         let (w, h) = Self.fit(image.width, image.height, Int(mediaSendLimits().longestSide))
         guard let pixels = Self.rgba(image, width: w, height: h) else { throw MediaServiceError.cannotPrepare }

@@ -145,6 +145,17 @@ xcrun swiftc -O $COV_FLAGS \
 "$BINDIR/pureHelpersTests"
 
 echo ""
+echo "── Share inbox (from the share extension) ─────"
+# What another app's share button leaves for this one: never half a share,
+# never kept past a day, never anything but photos and videos.
+MAIN="$(stage ShareInboxTests.swift)"
+xcrun swiftc -O $COV_FLAGS \
+  "$MAIN" TestSupport.swift \
+  "../HQChat Share/ShareInbox.swift" \
+  -o "$BINDIR/shareInboxTests"
+"$BINDIR/shareInboxTests"
+
+echo ""
 echo "── Announcement feed (what the app accepts) ───"
 # The site's feed is read on every launch; only its version-1 shape gets shown.
 MAIN="$(stage AnnouncementTests.swift)"
