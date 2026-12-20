@@ -130,6 +130,11 @@ pub enum Confinement {
     /// permissions, in the `isolated_app` SELinux domain (no network, no app
     /// or user files).
     Isolated,
+    /// WebAssembly translated ahead of time to C, in the app's process (iOS,
+    /// which starts no child processes): the worker sees only its own
+    /// bounds-checked memory and the few host functions it imports (its
+    /// request in, its answer out), and meters its own loops.
+    Wasm,
 }
 
 impl Confinement {
@@ -138,6 +143,7 @@ impl Confinement {
             Self::Full => 1,
             Self::ResourceLimitsOnly => 2,
             Self::Isolated => 3,
+            Self::Wasm => 4,
         }
     }
 
@@ -146,6 +152,7 @@ impl Confinement {
             1 => Ok(Self::Full),
             2 => Ok(Self::ResourceLimitsOnly),
             3 => Ok(Self::Isolated),
+            4 => Ok(Self::Wasm),
             other => Err(FrameError::UnknownTag(other)),
         }
     }
@@ -597,8 +604,8 @@ mod tests {
             Err(FrameError::UnknownTag(9))
         );
         assert_eq!(
-            Response::decode(b"HQMR\x01\x00\x04\x02\x00\x00\x00\x00", 10),
-            Err(FrameError::UnknownTag(4))
+            Response::decode(b"HQMR\x01\x00\x05\x02\x00\x00\x00\x00", 10),
+            Err(FrameError::UnknownTag(5))
         );
     }
 

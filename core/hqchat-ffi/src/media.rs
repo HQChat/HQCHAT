@@ -451,6 +451,39 @@ pub fn media_accept_isolated(
     .map_err(MediaError::from)
 }
 
+/// Whether this build carries the in-process WebAssembly sandbox (iOS,
+/// which starts no child processes, has nothing else).
+#[uniffi::export]
+pub fn media_wasm_available() -> bool {
+    hqchat_media_wasm_host::AVAILABLE
+}
+
+/// Runs `job` on `input` in the in-process WebAssembly sandbox (iOS): a fresh
+/// instance of the worker, on its own thread, given fuel for the limits'
+/// seconds; then checks its answer as [`media_accept_isolated`] checks a
+/// process's, requiring the WebAssembly confinement. Blocks until the job
+/// ends: call it off the main thread. A job that runs out of fuel is a
+/// timeout; any other trap means the worker broke.
+#[uniffi::export]
+pub fn media_run_wasm(
+    job: MediaJob,
+    input: Vec<u8>,
+    limits: MediaLimits,
+) -> Result<MediaOutput, MediaError> {
+    use hqchat_media_wasm_host::{FUEL_PER_CPU_SECOND, WasmError};
+    let request = media_request(job, input.clone(), limits)?;
+    let limits: Limits = limits.into();
+    let cap = usize::try_from(host::answer_cap(&limits)).map_err(|_| MediaError::TooLarge)?;
+    let fuel = FUEL_PER_CPU_SECOND.saturating_mul(u64::from(limits.wall_seconds));
+    let answer = hqchat_media_wasm_host::respond(&request, cap, fuel).map_err(|e| match e {
+        WasmError::Trapped(WasmError::TRAP_UNREACHABLE) => MediaError::Timeout,
+        _ => MediaError::Worker,
+    })?;
+    host::accept(job.into(), &input, &answer, &limits, Confinement::Wasm)
+        .map(MediaOutput::from)
+        .map_err(MediaError::from)
+}
+
 /// Runs in the worker: answers one encoded request. `isolated` is whether
 /// this process is an isolated one (Android's `Process.isIsolated()`); the
 /// app refuses answers from any other.
@@ -641,6 +674,19 @@ mod tests {
                 media_accept_isolated(MediaJob::SelfTest, vec![], answer, limits),
                 Err(MediaError::Worker)
             );
+        }
+    }
+
+    #[test]
+    fn the_wasm_sandbox_runs_a_job_or_refuses_without_the_worker() {
+        let result = media_run_wasm(MediaJob::DecodeJpeg, JPEG.to_vec(), media_default_limits());
+        if media_wasm_available() {
+            assert!(
+                matches!(result, Ok(MediaOutput::Image { .. })),
+                "{result:?}"
+            );
+        } else {
+            assert_eq!(result, Err(MediaError::Worker));
         }
     }
 }
