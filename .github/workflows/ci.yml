@@ -85,7 +85,7 @@ jobs:
   core:
     if: github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'functional')
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
