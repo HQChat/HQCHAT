@@ -25,6 +25,8 @@ class DemoChat(
     /** The media types Milo's files are accepted in. */
     miloAllows: Set<MediaKind> = emptySet(),
     override val canReportFiles: Boolean = false,
+    /** Files already here, as if fetched. */
+    ready: Set<String> = emptySet(),
 ) : Chat {
     data class Report(val peer: String, val category: String, val note: String?, val block: Boolean, val msgId: String? = null)
 
@@ -62,6 +64,7 @@ class DemoChat(
                 connection = ConnState.CONNECTED,
                 unlocked = unlocked,
                 myId = "e".repeat(64),
+                media = ready.associateWith { MediaState.Ready },
             ),
         )
     override val state: StateFlow<ChatState> = _state

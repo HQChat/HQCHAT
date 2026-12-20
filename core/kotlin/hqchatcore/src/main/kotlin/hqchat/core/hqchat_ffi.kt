@@ -8058,7 +8058,12 @@ enum class MediaJob {
      * A run of an AV1 video's frames, from [`media_video_decode_input`], to
      * RGBA8.
      */
-    DECODE_VIDEO;
+    DECODE_VIDEO,
+    /**
+     * An AV1 video's keyframes, scaled to fit 448 pixels, for the safety
+     * engine to rate before the video plays.
+     */
+    VIDEO_KEYFRAMES;
 
     
 

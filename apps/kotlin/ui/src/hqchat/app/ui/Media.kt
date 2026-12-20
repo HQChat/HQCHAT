@@ -38,6 +38,10 @@ import hqchat.core.MediaSummary
 import hqchat.core.Message
 import hqchat.core.OutgoingFile
 import hqchat.core.SafetyTier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 
 /** A picture ready to draw: blurred by the core until the receiver asks otherwise. */
 class Picture(
@@ -48,13 +52,38 @@ class Picture(
     val blurred: Boolean,
 )
 
+/** One decoded video frame, ready to draw, and when it shows. */
+class VideoFrame(
+    /** Presentation time from the video's start, in microseconds. */
+    val atUs: Long,
+    val bitmap: ImageBitmap,
+)
+
+/**
+ * A video ready to play: its poster and how the safety engine rated it,
+ * both as a [Picture], and its frames decoded in runs on demand. When any
+ * keyframe is flagged the whole video is blurred, every frame of it.
+ */
+class Clip(
+    /** The first keyframe, blurred with the rest of the video when [Picture.blurred]. */
+    val poster: Picture,
+    val frames: Int,
+    val durationUs: Long,
+    /** The most frames one [play] call returns. */
+    val perRun: Int,
+    /** Frames [first] to `first + count - 1`, decoded in the sandbox, blurred like the poster. */
+    val play: suspend (first: Int, count: Int) -> List<VideoFrame>,
+)
+
 /** What a message's file opens to. */
 sealed interface Shown {
     data class Image(val picture: Picture) : Shown
 
+    data class Video(val clip: Clip) : Shown
+
     data class Text(val text: String) : Shown
 
-    /** A kind this version can't open yet (video, voice notes, documents). */
+    /** A kind this version can't open yet (voice notes, documents). */
     data object NotYet : Shown
 
     /** The sandbox refused it, or this phone can't run the sandbox: never opened any other way. */
@@ -184,6 +213,7 @@ private fun FileView(
 
     when (val s = shown) {
         is Shown.Image -> PictureView(s.picture, ratio(summary), media.neverShowSensitive) { if (s.picture.tier == SafetyTier.EXPLICIT) confirming = true else reveal() }
+        is Shown.Video -> VideoView(s.clip, media.neverShowSensitive) { if (s.clip.poster.tier == SafetyTier.EXPLICIT) confirming = true else reveal() }
         is Shown.Text -> Text(s.text, Modifier.width(280.dp).card().testTag("text-file"), style = mono(12.sp, color = HQColor.textOnCard), maxLines = 40)
         Shown.NotYet -> Note("${Presentation.kindLabel(summary.kind)} · this version can't open it yet")
         Shown.Refused -> Note("${Presentation.kindLabel(summary.kind)} · couldn't be opened safely on this phone")
@@ -205,7 +235,7 @@ private fun FileView(
     }
     if (confirming) {
         Confirm(
-            title = "Show this picture?",
+            title = if (summary.kind == MediaKind.VIDEO) "Show this video?" else "Show this picture?",
             text = "HQChat's on-device check rated it explicit. It runs only on this phone and tells no one, and it can be wrong.",
             action = "show",
             onConfirm = {
@@ -227,18 +257,90 @@ private fun PictureView(
     val drawn = if (p.bitmap.height > 0) p.bitmap.width.toFloat() / p.bitmap.height else ratio
     Box(Modifier.width(240.dp).aspectRatio(drawn.coerceIn(0.4f, 2.5f)).testTag(if (p.blurred) "picture-blurred" else "picture"), contentAlignment = Alignment.Center) {
         Image(p.bitmap, contentDescription = if (p.blurred) "blurred picture" else "picture", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        if (p.blurred) {
-            Column(
-                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).padding(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val explicit = p.tier == SafetyTier.EXPLICIT
-                Text(if (explicit) "may be explicit" else "may be sensitive", style = mono(12.sp, FontWeight.Bold, if (explicit) HQColor.dangerLight else HQColor.warning))
-                if (!neverShow) InlineAction("show anyway", showAnyway, Modifier.testTag("show-anyway"), tint = HQColor.textSecond)
-            }
-        }
+        if (p.blurred) Flagged(p.tier, neverShow, showAnyway)
     }
+}
+
+/** The core's verdict over a blurred picture or video, and "show anyway" unless the user refused it. */
+@Composable
+private fun Flagged(
+    tier: SafetyTier,
+    neverShow: Boolean,
+    showAnyway: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val explicit = tier == SafetyTier.EXPLICIT
+        Text(if (explicit) "may be explicit" else "may be sensitive", style = mono(12.sp, FontWeight.Bold, if (explicit) HQColor.dangerLight else HQColor.warning))
+        if (!neverShow) InlineAction("show anyway", showAnyway, Modifier.testTag("show-anyway"), tint = HQColor.textSecond)
+    }
+}
+
+/**
+ * A video: its poster until tapped, then its frames at their times, decoded
+ * a run ahead so the next run is ready when the current one ends. No sound
+ * yet. A flagged video plays blurred, every frame, until "show anyway".
+ */
+@Composable
+private fun VideoView(
+    clip: Clip,
+    neverShow: Boolean,
+    showAnyway: () -> Unit,
+) {
+    val poster = clip.poster
+    var playing by remember(clip) { mutableStateOf(false) }
+    var frame by remember(clip) { mutableStateOf<ImageBitmap?>(null) }
+    var failed by remember(clip) { mutableStateOf(false) }
+    LaunchedEffect(clip, playing) {
+        if (!playing) return@LaunchedEffect
+        failed = false
+        try {
+            coroutineScope {
+                val start = System.nanoTime()
+                var first = 0
+                var next = async { clip.play(0, minOf(clip.perRun, clip.frames)) }
+                while (first < clip.frames) {
+                    val run = next.await()
+                    if (run.isEmpty()) break
+                    first += run.size
+                    if (first < clip.frames) next = async { clip.play(first, minOf(clip.perRun, clip.frames - first)) }
+                    for (f in run) {
+                        val wait = f.atUs / 1000 - (System.nanoTime() - start) / 1_000_000
+                        if (wait > 0) delay(wait)
+                        frame = f.bitmap
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+        frame = null
+        playing = false
+    }
+    val drawn = poster.bitmap.width.toFloat() / poster.bitmap.height.coerceAtLeast(1)
+    Box(
+        Modifier.width(240.dp).aspectRatio(drawn.coerceIn(0.4f, 2.5f))
+            .clickable(role = Role.Button) { playing = !playing }
+            .testTag(if (poster.blurred) "video-blurred" else "video"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(frame ?: poster.bitmap, contentDescription = if (poster.blurred) "blurred video" else "video", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (!playing) {
+            val line = if (failed) "couldn't play it safely" else "▶  ${seconds(clip.durationUs)}"
+            Text(line, Modifier.background(Color.Black.copy(alpha = 0.45f)).padding(6.dp).testTag("play"), style = mono(11.5.sp, FontWeight.Medium, HQColor.textSecond))
+        }
+        if (poster.blurred) Box(Modifier.align(Alignment.BottomCenter)) { Flagged(poster.tier, neverShow, showAnyway) }
+    }
+}
+
+private fun seconds(us: Long): String {
+    val s = (us + 500_000) / 1_000_000
+    return String.format(java.util.Locale.ROOT, "%d:%02d", s / 60, s % 60)
 }
 
 @Composable

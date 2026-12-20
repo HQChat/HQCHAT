@@ -60,7 +60,11 @@ android {
         buildConfig = true
     }
     // The screens, shared with the desktop app (ui/README.md).
-    sourceSets { getByName("main") { kotlin.srcDir("../ui/src") } }
+    sourceSets {
+        getByName("main") { kotlin.srcDir("../ui/src") }
+        // The core's media fixtures (a short AV1 clip), for the device tests.
+        getByName("androidTest") { assets.srcDir("../../../core/hqchat-media-sandbox/tests/fixtures") }
+    }
     packaging {
         // The .so stays uncompressed and page-aligned in the APK, as Play's
         // 16 KB page rule needs.
