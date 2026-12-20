@@ -1,3 +1,5 @@
 .build/
 # Built from the core by core/hqchat-ffi/build-apple.sh, never committed.
 HQChatCoreFFI.xcframework/
+# The safety engine's classifier, installed by build-apple.sh.
+Sources/HQChatCore/Safety/

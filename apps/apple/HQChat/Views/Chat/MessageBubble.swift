@@ -20,6 +20,8 @@ struct MessageBubble: View {
     var onRetry: (() -> Void)?
     /// Reports this message; nil on outgoing messages and in previews.
     var onReport: (() -> Void)?
+    /// The file the message carries, drawn above its text; nil in previews.
+    var attachment: AnyView?
     
     /// The delivery glyph's VoiceOver label.
     private var deliveryDescription: String {
@@ -55,7 +57,26 @@ struct MessageBubble: View {
     
     /// The bubble, with its pressable area grown to at least 44pt and aligned
     /// to its own side, so short messages can be long-pressed.
+    @ViewBuilder
     private var bubble: some View {
+        if let attachment {
+            VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 6) {
+                attachment
+                if !message.content.isEmpty { text }
+            }
+        } else if message.unsupportedAttachment {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("something this version can't show")
+                    .font(HQFont.mono(11.5))
+                    .foregroundColor(HQColor.textMuted)
+                if !message.content.isEmpty { text }
+            }
+        } else {
+            text
+        }
+    }
+
+    private var text: some View {
         Text(message.content)
             .font(HQFont.ui(14.5))
             .foregroundColor(message.isOutgoing ? HQColor.inkOnGreenBubble : HQColor.inkOnGreyBubble)

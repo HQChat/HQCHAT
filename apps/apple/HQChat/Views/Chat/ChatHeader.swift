@@ -1,3 +1,4 @@
+import HQChatCore
 import SwiftUI
 
 /// The notices above a conversation: a clock off by more than an hour, an
@@ -58,6 +59,8 @@ struct ChatHeader: View {
     let onVerify: () -> Void
     let onReport: () -> Void
     let onError: (AppError) -> Void
+    /// Allows or stops a type of media from this contact; nil hides it.
+    var onMedia: ((MediaKind, Bool) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appState: AppState
@@ -110,6 +113,18 @@ struct ChatHeader: View {
 
             // Reporting sits in a menu, away from the frequently used controls.
             Menu {
+                if let onMedia, !friend.isReadOnly {
+                    let photos = friend.mediaAllowed.contains(.image)
+                    let videos = friend.mediaAllowed.contains(.video)
+                    Button { onMedia(.image, !photos) } label: {
+                        Label(photos ? "stop photos from @\(friend.username)" : "allow photos from @\(friend.username)",
+                              systemImage: photos ? "photo.badge.minus" : "photo.badge.plus")
+                    }
+                    Button { onMedia(.video, !videos) } label: {
+                        Label(videos ? "stop videos from @\(friend.username)" : "allow videos from @\(friend.username)",
+                              systemImage: videos ? "video.slash" : "video")
+                    }
+                }
                 Button(role: .destructive, action: onReport) {
                     Label("report @\(friend.username)", systemImage: "flag")
                 }

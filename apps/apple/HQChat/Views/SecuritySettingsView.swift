@@ -6,6 +6,7 @@ import SwiftUI
 struct SecuritySettingsView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(MediaService.neverShowKey) private var neverShowSensitive = false
 
     /// Which gate the active profile's keys carry, read back from the tier marker.
     private var tier: KeyProtectionTier {
@@ -23,6 +24,7 @@ struct SecuritySettingsView: View {
             ScrollView {
                 VStack(spacing: 22) {
                     protectionCard
+                    mediaCard
                 }
                 .padding()
             }
@@ -67,6 +69,30 @@ struct SecuritySettingsView: View {
         }
         .padding(16)
         .hqCard(accent: HQColor.green)
+    }
+
+    private var mediaCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HQFieldLabel(text: "photos and videos", tint: HQColor.purpleLight)
+            Toggle(isOn: $neverShowSensitive) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Never show flagged media")
+                        .font(HQFont.ui(14, weight: .semibold))
+                        .foregroundColor(HQColor.textPrimary)
+                    Text("A check on this device blurs photos and videos it rates sensitive. On, they stay blurred, with no \"show anyway\". The check tells no one.")
+                        .font(HQFont.ui(12))
+                        .foregroundColor(HQColor.textMuted)
+                }
+            }
+            .tint(HQColor.green)
+            .accessibilityIdentifier("never-show-sensitive")
+            protectionRow(icon: "shippingbox.fill",
+                          title: "Files from others",
+                          detail: "Opened only in a sandbox with its own memory and a time limit, after you allow photos or videos from that contact",
+                          ok: true)
+        }
+        .padding(16)
+        .hqCard(accent: HQColor.purpleLight)
     }
 
     private func protectionRow(icon: String, title: String, detail: String, ok: Bool) -> some View {

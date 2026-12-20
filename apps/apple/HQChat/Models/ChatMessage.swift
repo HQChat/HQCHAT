@@ -24,13 +24,25 @@ struct ChatMessage: Identifiable, Hashable {
     var timestamp: Date
     /// Where an outgoing message has got to; `.sent` for received ones.
     var deliveryStatus: DeliveryStatus
+    /// The file it carries: its kind, size and sender's preview, never its key.
+    var attachment: MediaSummary? = nil
+    /// It carries a file of a type this version can't show.
+    var unsupportedAttachment = false
 }
 
 extension ChatMessage {
     init(_ m: HQChatCore.Message) {
+        var media: MediaSummary?
+        var unsupported = false
+        switch m.attachment {
+        case let .media(summary): media = summary
+        case .unsupported: unsupported = true
+        case nil: break
+        }
         self.init(id: m.msgId, peer: m.peer, isOutgoing: m.outgoing, content: m.text,
                   timestamp: Date(milliseconds: m.at),
-                  deliveryStatus: m.delivery.map(DeliveryStatus.init) ?? .sent)
+                  deliveryStatus: m.delivery.map(DeliveryStatus.init) ?? .sent,
+                  attachment: media, unsupportedAttachment: unsupported)
     }
 }
 

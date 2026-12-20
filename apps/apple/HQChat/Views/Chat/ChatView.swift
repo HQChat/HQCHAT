@@ -1,3 +1,4 @@
+import HQChatCore
 import SwiftUI
 
 /// One conversation: notices, the header, the transcript and the composer.
@@ -20,6 +21,10 @@ struct ChatView: View {
     /// presentation state are one value, so they cannot disagree.
     @State private var reportDraft: ReportDraft?
     @FocusState private var composerFocused: Bool
+    /// The system picker is up.
+    @State private var picking = false
+    /// What was picked, while it is re-encoded for sending.
+    @State private var preparing: MediaKind?
 
     /// The contact, or a placeholder for a moment after they are removed.
     private var friend: Contact {
@@ -40,13 +45,23 @@ struct ChatView: View {
                        isSearching: $isSearching,
                        onVerify: { showingVerification = true },
                        onReport: { reportDraft = ReportDraft(excerpt: nil, messageId: nil) },
-                       onError: { appError = $0 })
+                       onError: { appError = $0 },
+                       onMedia: { kind, allowed in run { try await chat.setMediaAllowed(peer, kind, allowed) } })
             if isSearching {
                 ChatSearchBar(text: $searchText)
             }
             transcript
+            if let preparing {
+                Text(preparing == .video ? "preparing the video… this can take a minute" : "preparing the photo…")
+                    .font(HQFont.mono(11.5))
+                    .foregroundColor(HQColor.textDim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .accessibilityIdentifier("preparing")
+            }
             ChatComposer(friend: friend, text: $messageText, isSending: isSending,
-                         focused: $composerFocused, onSend: sendMessage)
+                         focused: $composerFocused, onSend: sendMessage,
+                         onAttach: preparing == nil ? { picking = true } : nil)
                 .padding(12)
                 .background(HQColor.screen.opacity(0.5))
                 .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .top)
@@ -70,6 +85,16 @@ struct ChatView: View {
                 if blocked { dismiss() }
             }
         }
+        .mediaPicker(isPresented: $picking, media: chat.mediaService,
+                     preparing: { preparing = $0 },
+                     send: { file in
+                         preparing = nil
+                         do { try await chat.sendFile(file, to: peer) } catch { appError = .from(error) }
+                     },
+                     failed: { why in
+                         preparing = nil
+                         appError = .validation(why)
+                     })
         .hqError($appError)
         .hqScreenBackground()
         #if os(iOS)
@@ -135,6 +160,13 @@ struct ChatView: View {
                                 // Incoming only; the text is copied now, while the finger is on the bubble.
                                 onReport: message.isOutgoing ? nil : {
                                     reportDraft = ReportDraft(excerpt: message.content, messageId: message.id)
+                                },
+                                attachment: message.attachment.map { summary in
+                                    AnyView(MediaBlock(
+                                        message: message, summary: summary, contact: friend,
+                                        state: chat.media[message.id], media: chat.mediaService,
+                                        allow: { kind in run { try await chat.setMediaAllowed(peer, kind, true) } },
+                                        fetch: { run { try await chat.fetchMedia(peer, message.id) } }))
                                 })
                                 .id(message.id)
                         }

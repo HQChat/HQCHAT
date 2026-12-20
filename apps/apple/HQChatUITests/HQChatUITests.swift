@@ -94,6 +94,22 @@ final class HQChatUITests: XCTestCase {
                       "The seeded conversation with Sarah should be visible")
     }
 
+    /// A photo from a friend waits behind the opt-in; once photos are allowed
+    /// it is decoded in the WebAssembly sandbox, rated by the safety engine
+    /// and shown.
+    func testAPhotoShowsOnceAllowed() {
+        let app = launchDemoApp()
+        let sarah = app.staticTexts["sarah_k"]
+        XCTAssertTrue(sarah.waitForExistence(timeout: 20))
+        sarah.tap()
+        let allow = app.buttons["allow photos from @sarah_k"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 20), "The photo should wait behind the opt-in")
+        XCTAssertFalse(app.images["picture"].exists, "Nothing of it is shown before photos are allowed")
+        allow.tap()
+        XCTAssertTrue(app.images["picture"].waitForExistence(timeout: 20),
+                      "The photo should open through the sandbox once allowed")
+    }
+
     /// The message composer exists in a conversation (input affordance present).
     func testComposerIsPresentInConversation() {
         let app = launchDemoApp()
