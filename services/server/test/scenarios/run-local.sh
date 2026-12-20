@@ -154,7 +154,7 @@ export TEST_BOT_AI=stub
 
 step "Helper bot"
 setsid env BASE_URL="$TEST_BASE_URL" MQTT_URL="$TEST_MQTT_URL" BOT_STATE_DIR="$WORK/bot" \
-  BOT_USERNAME=helper \
+  BOT_USERNAME=helper LOG_LEVEL=debug \
   ANTHROPIC_API_KEY_PATH="$WORK/anthropic_key" ANTHROPIC_BASE_URL="http://127.0.0.1:${ANTHROPIC_STUB_PORT}" \
   npm run bot --prefix "$ROOT/services/bot" >"$WORK/bot.log" 2>&1 &
 BOT_PID=$!
@@ -182,7 +182,11 @@ fi
 
 if [ "${ANDROID:-1}" != 0 ] && command -v nix >/dev/null; then
   step "The Android app's store over hqn/1 and WSS, and with the helper bot"
-  bash "$ROOT/apps/kotlin/e2e/run-live.sh"
+  bash "$ROOT/apps/kotlin/e2e/run-live.sh" || {
+    # The app's half is in the test's output; the bot's and the server's are here.
+    tail -n 60 "$WORK/bot.log" "$WORK/server.log"
+    exit 1
+  }
 fi
 
 if [ -n "${LOAD:-}" ]; then
