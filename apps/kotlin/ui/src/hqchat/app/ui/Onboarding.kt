@@ -41,26 +41,38 @@ fun Onboarding(onCreate: suspend (String) -> Unit) {
     val reason = UsernameRule.rejectionReason(name).takeIf { name.isNotEmpty() }
 
     Backdrop {
-        Column(
-            Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = HQMetric.gutter, vertical = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            LogoMark(72.dp)
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Wordmark(34.sp)
-                Text("private, post-quantum messaging", style = mono(12.sp, FontWeight.SemiBold, HQColor.textSecond).copy(letterSpacing = 2.sp))
+        // The field takes the keyboard at launch, so the button that makes the profile
+        // sits under what scrolls, not in it: it stays in sight over the keyboard.
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = HQMetric.gutter).padding(top = 32.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                LogoMark(72.dp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Wordmark(34.sp)
+                    Text("private, post-quantum messaging", style = mono(12.sp, FontWeight.SemiBold, HQColor.textSecond).copy(letterSpacing = 2.sp))
+                }
+                Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Feature(Icons.lock, "end-to-end encrypted", "HQC + AES-256 on every message", HQColor.green)
+                    Feature(Icons.key, "keys stay on your device", "secured by the Android Keystore", HQColor.purpleLight)
+                    Feature(Icons.contacts, "just a username", "no phone number, no email address", HQColor.green)
+                }
+                Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    FieldLabel("username", Modifier.padding(bottom = 9.dp))
+                    UsernameField(name, { name = it; error = null }, reason)
+                }
+                ErrorText(error)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("a fresh keypair is forged on-device · keys never leave this phone", style = mono(12.sp, color = HQColor.textMuted), textAlign = TextAlign.Center)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        InlineAction("terms", { links.openUri(Deployment.TERMS_URL) }, tint = null)
+                        InlineAction("privacy", { links.openUri(Deployment.PRIVACY_URL) }, tint = null)
+                    }
+                    Text("By making a profile you accept the terms.", style = ui(13.sp, color = HQColor.textMuted), textAlign = TextAlign.Center)
+                }
             }
-            Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Feature(Icons.lock, "end-to-end encrypted", "HQC + AES-256 on every message", HQColor.green)
-                Feature(Icons.key, "keys stay on your device", "secured by the Android Keystore", HQColor.purpleLight)
-                Feature(Icons.contacts, "just a username", "no phone number, no email address", HQColor.green)
-            }
-            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                FieldLabel("username", Modifier.padding(bottom = 9.dp))
-                UsernameField(name, { name = it; error = null }, reason)
-            }
-            ErrorText(error)
             PrimaryButton(
                 if (busy) "making your keys…" else "new profile",
                 icon = if (busy) null else Icons.plus,
@@ -73,15 +85,8 @@ fun Onboarding(onCreate: suspend (String) -> Unit) {
                     }
                 },
                 enabled = !busy && UsernameRule.isValid(name),
+                modifier = Modifier.padding(horizontal = HQMetric.gutter).padding(top = 8.dp, bottom = 16.dp),
             )
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("a fresh keypair is forged on-device · keys never leave this phone", style = mono(12.sp, color = HQColor.textMuted), textAlign = TextAlign.Center)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    InlineAction("terms", { links.openUri(Deployment.TERMS_URL) }, tint = null)
-                    InlineAction("privacy", { links.openUri(Deployment.PRIVACY_URL) }, tint = null)
-                }
-                Text("By making a profile you accept the terms.", style = ui(13.sp, color = HQColor.textMuted), textAlign = TextAlign.Center)
-            }
         }
     }
 }
