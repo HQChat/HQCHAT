@@ -30,29 +30,42 @@ enum HQColor {
     // Danger
     static let danger      = Color(hex: 0xff5a3c)
     static let dangerLight = Color(hex: 0xff8a72)
+    /// The fill of a destructive button.
+    static let dangerFill  = Color(hex: 0x3a0f0a)
 
     // Text. Every step clears WCAG AA for body text (4.5:1) against `bgTop`
-    // (0x101116) and the standard card fill.
+    // (0x101116) and against `surface`, the card fill. The lower steps were
+    // raised: at 11–13 pt on a phone in daylight, 5:1 read as disabled.
     static let textPrimary = Color(hex: 0xeef0f3)   // 16.5:1
-    static let textSecond  = Color(hex: 0x9a9ca6)   //  6.9:1
-    static let textMuted   = Color(hex: 0x83858f)   //  5.1:1
-    static let textDim     = Color(hex: 0x8b8d96)   //  5.6:1
-    static let textFaint   = Color(hex: 0x83858f)   //  5.1:1
+    static let textSecond  = Color(hex: 0xb6b8c2)   //  9.5:1
+    static let textMuted   = Color(hex: 0xa2a4ae)   //  7.6:1
+    static let textDim     = Color(hex: 0x9799a3)   //  6.6:1
+    static let textFaint   = Color(hex: 0x9092a0)   //  6.1:1
 
     /// Dark ink for text sitting *on* a brand-green fill (primary buttons,
     /// unread pills, accept).
     static let onGreen     = Color(hex: 0x06140c)
     /// Body text one step below primary, on cards.
     static let textOnCard  = Color(hex: 0xcdcfd6)
-    /// A disabled control's label.
-    static let textOff     = Color(hex: 0x4a4b52)
+    /// A disabled control's label: readable (5.1:1 on `controlOff`), and
+    /// plainly not the live colour.
+    static let textOff     = Color(hex: 0x8a8c96)
     /// Message text inside an outgoing (green) bubble, and inside an incoming one.
     static let inkOnGreenBubble = Color(hex: 0xeafff4)
     static let inkOnGreyBubble  = Color(hex: 0xdfe1e8)
 
     // Hairlines / fills
-    static let hairline    = Color.white.opacity(0.08)
+    static let hairline    = Color.white.opacity(0.10)
     static let fillSoft     = Color.white.opacity(0.04)
+
+    // Surfaces a finger lands on. A card is a solid step above the backdrop,
+    // so its text never sits on the scanlines; a control is a step above the
+    // card and wears an outline that can be seen at arm's length.
+    static let surface       = Color(hex: 0x15161c)
+    static let surfaceBorder = Color.white.opacity(0.12)
+    static let control       = Color(hex: 0x22242d)
+    static let controlBorder = Color.white.opacity(0.34)
+    static let controlOff    = Color(hex: 0x1a1b21)
 }
 
 extension Color {
@@ -96,6 +109,25 @@ enum HQFont {
         return size
         #endif
     }
+}
+
+// MARK: - Sizes
+
+/// The sizes controls are built from. Nothing a finger is meant to hit is
+/// smaller than `tap` in either direction.
+enum HQMetric {
+    /// Apple's minimum hit area.
+    static let tap: CGFloat = 44
+    /// The one main action on a screen.
+    static let primary: CGFloat = 52
+    /// Any other full-width button, and a text field.
+    static let control: CGFloat = 50
+    /// What a row action *looks* like; its hit area is still `tap`.
+    static let compact: CGFloat = 36
+    /// A row that opens something.
+    static let row: CGFloat = 60
+    /// The screen's side margin.
+    static let gutter: CGFloat = 16
 }
 
 // MARK: - Tap targets

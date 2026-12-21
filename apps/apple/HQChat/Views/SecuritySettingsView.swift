@@ -22,11 +22,11 @@ struct SecuritySettingsView: View {
             HQSubScreenHeader(path: "settings/security") { dismiss() }
             #endif
             ScrollView {
-                VStack(spacing: 22) {
+                VStack(spacing: 24) {
                     protectionCard
                     mediaCard
                 }
-                .padding()
+                .padding(HQMetric.gutter)
             }
         }
         .background(HQScreenBackground())
@@ -40,11 +40,11 @@ struct SecuritySettingsView: View {
     }
 
     private var protectionCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             HQFieldLabel(text: "what's protected", tint: HQColor.green)
 
             protectionRow(icon: "key.fill",
-                          title: "Identity key",
+                          title: "identity key",
                           detail: "Sealed to this device's Secure Enclave key · \(tier.detail). "
                             + "Opened once per session, forgotten when the app goes to the background.",
                           ok: !tier.isReduced)
@@ -55,15 +55,15 @@ struct SecuritySettingsView: View {
                               ok: false)
             }
             protectionRow(icon: "key.horizontal.fill",
-                          title: "Session keys",
+                          title: "session keys",
                           detail: "Sealed on this device, never in a backup",
                           ok: true)
             protectionRow(icon: "lock.fill",
-                          title: "Messages in transit",
+                          title: "messages in transit",
                           detail: "HQC + AES-256-GCM, end-to-end",
                           ok: true)
             protectionRow(icon: "externaldrive.fill",
-                          title: "Messages at rest",
+                          title: "messages at rest",
                           detail: "Sealed with a per-profile key only the Secure Enclave opens",
                           ok: true)
         }
@@ -72,51 +72,48 @@ struct SecuritySettingsView: View {
     }
 
     private var mediaCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HQFieldLabel(text: "photos and videos", tint: HQColor.purpleLight)
-            Toggle(isOn: $neverShowSensitive) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Never show flagged media")
-                        .font(HQFont.ui(14, weight: .semibold))
-                        .foregroundColor(HQColor.textPrimary)
-                    Text("A check on this device blurs photos and videos it rates sensitive. On, they stay blurred, with no \"show anyway\". The check tells no one.")
-                        .font(HQFont.ui(12))
-                        .foregroundColor(HQColor.textMuted)
-                }
-            }
-            .tint(HQColor.green)
-            .accessibilityIdentifier("never-show-sensitive")
+        HQGroup(title: "photos and videos", tint: HQColor.purpleLight) {
+            HQSwitchRow(title: "never show flagged media",
+                        subtitle: "a check on this device blurs photos and videos it rates sensitive. on, they stay blurred, with no \"show anyway\". the check tells no one.",
+                        tint: HQColor.purpleLight,
+                        isOn: $neverShowSensitive)
+                .accessibilityIdentifier("never-show-sensitive")
+            HQRowDivider()
             protectionRow(icon: "shippingbox.fill",
-                          title: "Files from others",
+                          title: "files from others",
                           detail: "Opened only in a sandbox with its own memory and a time limit, after you allow photos or videos from that contact",
                           ok: true)
+                .padding(14)
         }
-        .padding(16)
-        .hqCard(accent: HQColor.purpleLight)
     }
 
     private func protectionRow(icon: String, title: String, detail: String, ok: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 15))
+                .font(.system(size: 17))
                 .foregroundColor(ok ? HQColor.green : HQColor.warning)
-                .frame(width: 24)
+                .frame(width: 26)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(HQFont.ui(14.5, weight: .medium))
+                    .font(HQFont.ui(16, weight: .semibold))
                     .foregroundColor(HQColor.textPrimary)
                 Text(detail)
-                    .font(HQFont.ui(11.5))
+                    .font(HQFont.ui(13.5))
                     .foregroundColor(HQColor.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.system(size: 14))
+                .font(.system(size: 17))
                 .foregroundColor(ok ? HQColor.green : HQColor.warning)
+                .padding(.top, 2)
+                .accessibilityLabel(ok ? "protected" : "reduced")
         }
+        .accessibilityElement(children: .combine)
     }
 }

@@ -90,7 +90,8 @@ extension View {
 // MARK: - Surface card
 
 extension View {
-    /// A standard hqchat surface panel: faint fill, hairline border.
+    /// A standard hqchat surface panel: a solid step above the backdrop, so
+    /// the text on it never sits on the scanlines, with a hairline border.
     ///
     /// `accent` colours the border and adds a lit left rail. Settings uses one
     /// accent per section — identity, security, danger — so a screen of stacked
@@ -99,10 +100,11 @@ extension View {
                 cornerRadius: CGFloat = 0,
                 padding: CGFloat = 14,
                 accent: Color? = nil) -> some View {
-        self
+        let wash: Color = selected ? HQColor.green.opacity(0.10) : (accent?.opacity(0.06) ?? .clear)
+        return self
             .padding(padding)
-            .background(selected ? HQColor.green.opacity(0.06)
-                        : (accent?.opacity(0.05) ?? HQColor.fillSoft))
+            .background(wash)
+            .background(HQColor.surface)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .overlay(alignment: .leading) {
                 if let accent {
@@ -114,8 +116,8 @@ extension View {
             }
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius)
-                    .stroke(selected ? HQColor.green.opacity(0.55)
-                            : (accent?.opacity(0.40) ?? Color.white.opacity(0.08)), lineWidth: 1)
+                    .stroke(selected ? HQColor.green.opacity(0.7)
+                            : (accent?.opacity(0.45) ?? HQColor.surfaceBorder), lineWidth: 1)
             )
     }
 }

@@ -15,6 +15,12 @@ enum Deployment {
     /// every such profile on update. A profile that names a host keeps it.
     static let serverHost = "api.hqchat.app"
 
+    /// Several profiles on one device, and switching between them. Off until
+    /// switching is stable: the code stays, and no screen offers it. One profile
+    /// is created on first run; `ProfileSelectionView` still lists what exists,
+    /// so a device that already holds several can always get back in.
+    static let profileSwitching = false
+
     /// The host of the site and legal pages, served by the Cloudflare Worker.
     /// It is not `serverHost`: the apex is the Worker, `api.` is the origin.
     static let siteHost = "hqchat.app"

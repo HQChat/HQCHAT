@@ -1,9 +1,6 @@
 package hqchat.app.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,11 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,16 +42,16 @@ fun Onboarding(onCreate: suspend (String) -> Unit) {
 
     Backdrop {
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 32.dp),
+            Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = HQMetric.gutter, vertical = 32.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             LogoMark(72.dp)
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Wordmark(34.sp)
-                Text("private, post-quantum messaging", style = mono(11.sp, FontWeight.SemiBold, HQColor.textDim).copy(letterSpacing = 2.sp))
+                Text("private, post-quantum messaging", style = mono(12.sp, FontWeight.SemiBold, HQColor.textSecond).copy(letterSpacing = 2.sp))
             }
-            Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Feature(Icons.lock, "end-to-end encrypted", "HQC + AES-256 on every message", HQColor.green)
                 Feature(Icons.key, "keys stay on your device", "secured by the Android Keystore", HQColor.purpleLight)
                 Feature(Icons.contacts, "just a username", "no phone number, no email address", HQColor.green)
@@ -69,6 +63,7 @@ fun Onboarding(onCreate: suspend (String) -> Unit) {
             ErrorText(error)
             PrimaryButton(
                 if (busy) "making your keys…" else "new profile",
+                icon = if (busy) null else Icons.plus,
                 onClick = {
                     busy = true
                     error = null
@@ -80,12 +75,12 @@ fun Onboarding(onCreate: suspend (String) -> Unit) {
                 enabled = !busy && UsernameRule.isValid(name),
             )
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("a fresh keypair is forged on-device · keys never leave this phone", style = mono(11.sp, color = HQColor.textMuted), textAlign = TextAlign.Center)
+                Text("a fresh keypair is forged on-device · keys never leave this phone", style = mono(12.sp, color = HQColor.textMuted), textAlign = TextAlign.Center)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    InlineAction("terms", { links.openUri(Deployment.TERMS_URL) }, tint = HQColor.textSecond)
-                    InlineAction("privacy", { links.openUri(Deployment.PRIVACY_URL) }, tint = HQColor.textSecond)
+                    InlineAction("terms", { links.openUri(Deployment.TERMS_URL) }, tint = null)
+                    InlineAction("privacy", { links.openUri(Deployment.PRIVACY_URL) }, tint = null)
                 }
-                Text("By making a profile you accept the terms.", style = ui(12.sp, color = HQColor.textMuted), textAlign = TextAlign.Center)
+                Text("By making a profile you accept the terms.", style = ui(13.sp, color = HQColor.textMuted), textAlign = TextAlign.Center)
             }
         }
     }
@@ -99,13 +94,10 @@ private fun Feature(
     tint: Color,
 ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        val shape = RoundedCornerShape(5.dp)
-        Box(Modifier.size(38.dp).background(tint.copy(alpha = 0.1f), shape).border(1.dp, tint.copy(alpha = 0.35f), shape), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = tint)
-        }
+        IconTile(icon, tint, 38.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = ui(15.sp, FontWeight.Bold, HQColor.textPrimary))
-            Text(subtitle, style = ui(12.5.sp, color = HQColor.textMuted))
+            Text(title, style = ui(16.sp, FontWeight.Bold, HQColor.textPrimary))
+            Text(subtitle, style = ui(13.sp, color = HQColor.textMuted))
         }
     }
 }

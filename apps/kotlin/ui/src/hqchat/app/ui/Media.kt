@@ -184,7 +184,7 @@ private fun OptInCard(
         Text("@$name sent a ${Presentation.kindLabel(kind)}", style = mono(12.sp, FontWeight.Bold, HQColor.purpleLight))
         Text(
             "${Presentation.kindPlural(kind).replaceFirstChar { it.uppercase() }} from @$name are off: nothing of it is downloaded until you allow them. You can stop them again from the menu.",
-            style = ui(12.5.sp, color = HQColor.textMuted),
+            style = ui(13.sp, color = HQColor.textMuted),
         )
         InlineAction("allow ${Presentation.kindPlural(kind)} from @$name", allow, tint = HQColor.purpleLight)
     }
@@ -209,7 +209,7 @@ private fun TapToLoad(
             .then(if (state == MediaState.Fetching) Modifier else Modifier.clickable(role = Role.Button, onClick = fetch))
             .testTag("tap-to-load"),
         contentAlignment = Alignment.Center,
-    ) { Text("▶  $line", style = mono(11.5.sp, FontWeight.Medium, HQColor.textSecond)) }
+    ) { Text("▶  $line", style = mono(12.sp, FontWeight.Medium, HQColor.textSecond)) }
 }
 
 @Composable
@@ -254,7 +254,7 @@ private fun FileView(
                 contentAlignment = Alignment.Center,
             ) {
                 preview?.let { Image(it, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                Text(line, Modifier.background(Color.Black.copy(alpha = 0.45f)).padding(6.dp), style = mono(11.sp, color = HQColor.textSecond))
+                Text(line, Modifier.background(Color.Black.copy(alpha = 0.45f)).padding(6.dp), style = mono(12.sp, color = HQColor.textSecond))
             }
         }
     }
@@ -300,7 +300,7 @@ private fun Flagged(
     ) {
         val explicit = tier == SafetyTier.EXPLICIT
         Text(if (explicit) "may be explicit" else "may be sensitive", style = mono(12.sp, FontWeight.Bold, if (explicit) HQColor.dangerLight else HQColor.warning))
-        if (!neverShow) InlineAction("show anyway", showAnyway, Modifier.testTag("show-anyway"), tint = HQColor.textSecond)
+        if (!neverShow) InlineAction("show anyway", showAnyway, Modifier.testTag("show-anyway"), tint = null)
     }
 }
 
@@ -377,7 +377,7 @@ private fun VideoView(
             Image(frame ?: poster.bitmap, contentDescription = if (poster.blurred) "blurred video" else "video", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             if (!playing) {
                 val line = if (failed) "couldn't play it safely" else "▶  ${seconds(if (from > 0) from else clip.durationUs)}"
-                Text(line, Modifier.background(Color.Black.copy(alpha = 0.45f)).padding(6.dp).testTag("play"), style = mono(11.5.sp, FontWeight.Medium, HQColor.textSecond))
+                Text(line, Modifier.background(Color.Black.copy(alpha = 0.45f)).padding(6.dp).testTag("play"), style = mono(12.sp, FontWeight.Medium, HQColor.textSecond))
             }
             if (poster.blurred) Box(Modifier.align(Alignment.BottomCenter)) { Flagged(poster.tier, neverShow, showAnyway) }
         }
@@ -390,7 +390,7 @@ private fun VideoView(
                     seeking = null
                     playing = true
                 },
-                modifier = Modifier.fillMaxWidth().height(24.dp).testTag("seek"),
+                modifier = Modifier.fillMaxWidth().height(HQMetric.tap).testTag("seek"),
             )
         }
     }
@@ -403,7 +403,7 @@ private fun seconds(us: Long): String {
 
 @Composable
 private fun Note(text: String) {
-    Text(text, Modifier.width(260.dp).card(), style = mono(11.5.sp, color = HQColor.textMuted))
+    Text(text, Modifier.width(260.dp).card(), style = mono(12.sp, color = HQColor.textMuted))
 }
 
 private fun failure(reason: MediaFailure): String =

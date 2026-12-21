@@ -6,20 +6,18 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
  * A screen's top bar, as on iOS: a tab root wears the shell prompt
- * (`hqchat:~/chats$ █`), a pushed screen `[<]` and its path one level deeper.
+ * (`hqchat:~/chats$ █`), a pushed screen the way back and its path one level deeper.
  */
 @Composable
 fun Header(
@@ -30,26 +28,13 @@ fun Header(
     if (back == null) PromptHeader(path, actions) else SubHeader(path, back, actions)
 }
 
-/** A one-character button, named for screen readers and tests. */
-@Composable
-fun Glyph(
-    glyph: String,
-    description: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.semantics { contentDescription = description }) {
-        Text(glyph, style = ui(17.sp, FontWeight.SemiBold, if (enabled) HQColor.textSecond else HQColor.textMuted))
-    }
-}
-
 /** A section's label: monospace capitals, in the section's tint. */
 @Composable
 fun SectionTitle(
     text: String,
     tint: androidx.compose.ui.graphics.Color = HQColor.textDim,
 ) {
-    FieldLabel(text, Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 9.dp), tint)
+    FieldLabel(text, Modifier.padding(start = 2.dp, top = 22.dp, bottom = 9.dp), tint)
 }
 
 /** A question before something that cannot be undone, or that others will notice. */
@@ -65,7 +50,7 @@ fun Confirm(
         onDismissRequest = onDismiss,
         containerColor = HQColor.menu,
         title = { Text(title, style = ui(18.sp, FontWeight.SemiBold, HQColor.textPrimary)) },
-        text = { Text(text, style = ui(14.sp, color = HQColor.textOnCard)) },
+        text = { Text(text, style = ui(15.sp, color = HQColor.textOnCard)) },
         confirmButton = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlineButton("cancel", onDismiss, Modifier.weight(1f))
@@ -76,6 +61,9 @@ fun Confirm(
 }
 
 @Composable
-fun ErrorText(text: String?) {
-    if (text != null) Text(text, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = mono(12.sp, color = HQColor.dangerLight))
+fun ErrorText(
+    text: String?,
+    inset: Dp = HQMetric.gutter,
+) {
+    if (text != null) Text(text, Modifier.padding(horizontal = inset, vertical = 4.dp), style = mono(13.sp, color = HQColor.dangerLight))
 }

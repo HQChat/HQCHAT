@@ -77,6 +77,9 @@ struct HQAvatar: View {
     var size: CGFloat = 128
     var glow: Color = HQColor.purple
     var isOnline: Bool? = nil
+    /// No halo: for rows and bars, where a glow spills over the row's edge and
+    /// its neighbours. The halo stays on the large avatar of a profile card.
+    var flat = false
 
     private var initials: String {
         let parts = name
@@ -101,15 +104,17 @@ struct HQAvatar: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        .stroke(flat ? glow.opacity(0.55) : Color.white.opacity(0.08), lineWidth: 1)
                 )
                 .overlay(
                     Text(initials)
                         .font(.system(size: size * 0.34, weight: .semibold))
                         .foregroundColor(.white)
+                        // Initials repeat the name beside them.
+                        .accessibilityHidden(true)
                 )
                 .frame(width: size, height: size)
-                .shadow(color: glow.opacity(0.6), radius: size * 0.35, y: 4)
+                .shadow(color: glow.opacity(flat ? 0 : 0.6), radius: size * 0.35, y: 4)
 
             if let isOnline {
                 Circle()

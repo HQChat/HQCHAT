@@ -1,4 +1,4 @@
-// Screen headers: the prompt line of a tab root and of a pushed screen.
+// Screen headers: the prompt line of a tab root, of a pushed screen and of a sheet.
 
 import SwiftUI
 
@@ -24,9 +24,34 @@ struct HQRule: View {
     }
 }
 
-/// The top bar every screen except a conversation wears: a shell prompt naming
-/// the app and the screen, a blinking cursor, and whatever status the caller
-/// hands it.
+/// The shell prompt that names a screen: `hqchat:~/chats$`.
+struct HQPromptPath: View {
+    let path: String
+    var size: CGFloat = 16
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text("hqchat")
+                .font(HQFont.mono(size, weight: .bold))
+                .foregroundColor(HQColor.green)
+            Text(":~/")
+                .font(HQFont.mono(size))
+                .foregroundColor(HQColor.textDim)
+            Text(path)
+                .font(HQFont.mono(size, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundColor(HQColor.purpleLight)
+                .accessibilityAddTraits(.isHeader)
+            Text("$")
+                .font(HQFont.mono(size))
+                .foregroundColor(HQColor.textDim)
+        }
+    }
+}
+
+/// The top bar every tab root wears: a shell prompt naming the app and the
+/// screen, a blinking cursor, and whatever status the caller hands it.
 ///
 /// It replaces `.navigationTitle`, which put a system-styled sentence-case title
 /// on screens that are otherwise a terminal — and, on Contacts, said the word
@@ -38,39 +63,26 @@ struct HQPromptHeader<Trailing: View>: View {
     let path: String
     @ViewBuilder var trailing: () -> Trailing
 
-    private let size: CGFloat = 16
-
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             HStack(spacing: 0) {
-                Text("hqchat")
-                    .font(HQFont.mono(size, weight: .bold))
-                    .foregroundColor(HQColor.green)
-                Text(":~/")
-                    .font(HQFont.mono(size))
-                    .foregroundColor(HQColor.textDim)
-                Text(path)
-                    .font(HQFont.mono(size, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundColor(HQColor.purpleLight)
-                Text("$")
-                    .font(HQFont.mono(size))
-                    .foregroundColor(HQColor.textDim)
+                HQPromptPath(path: path)
                 Text(" \u{2588}")
-                    .font(HQFont.mono(size))
+                    .font(HQFont.mono(16))
                     .foregroundColor(HQColor.green)
                     .modifier(BlinkModifier())
+                    .accessibilityHidden(true)
 
                 Spacer(minLength: 8)
 
                 trailing()
             }
-            .padding(.horizontal, 16)
+            .frame(minHeight: HQMetric.tap)
+            .padding(.horizontal, HQMetric.gutter)
 
             HQRule()
         }
-        .padding(.top, 8)
+        .padding(.top, 4)
         .padding(.bottom, 2)
     }
 }
@@ -81,51 +93,42 @@ extension HQPromptHeader where Trailing == EmptyView {
     }
 }
 
-/// The header a pushed screen wears: the same prompt, one path segment deeper,
-/// with a `[<]` back control in place of the tab roots' status chips. Sheets
-/// keep the system look.
-struct HQSubScreenHeader: View {
+/// The header a pushed screen or a sheet wears: the same prompt, one path
+/// segment deeper, behind a back key (or a close key, on a sheet), with room
+/// for the screen's own controls at the end.
+struct HQSubScreenHeader<Trailing: View>: View {
     /// Full path, e.g. `settings/account`.
     let path: String
+    /// A sheet closes; a pushed screen goes back.
+    var closes = false
     let onBack: () -> Void
+    @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             HStack(spacing: 12) {
-                Button(action: onBack) {
-                    Text("[<]")
-                        .font(HQFont.mono(15, weight: .bold))
-                        .foregroundColor(HQColor.green)
-                        .hqTapTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("back")
+                HQIconButton(systemName: closes ? "xmark" : "chevron.left",
+                             label: closes ? "close" : "back",
+                             tint: HQColor.green,
+                             action: onBack)
 
-                HStack(spacing: 0) {
-                    Text("hqchat")
-                        .font(HQFont.mono(15, weight: .bold))
-                        .foregroundColor(HQColor.green)
-                    Text(":~/")
-                        .font(HQFont.mono(15))
-                        .foregroundColor(HQColor.textDim)
-                    Text(path)
-                        .font(HQFont.mono(15, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .foregroundColor(HQColor.purpleLight)
-                    Text("$")
-                        .font(HQFont.mono(15))
-                        .foregroundColor(HQColor.textDim)
-                }
-                .accessibilityAddTraits(.isHeader)
+                HQPromptPath(path: path, size: 15)
 
                 Spacer(minLength: 0)
+
+                trailing()
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, HQMetric.gutter)
 
             HQRule()
         }
         .padding(.top, 6)
         .padding(.bottom, 2)
+    }
+}
+
+extension HQSubScreenHeader where Trailing == EmptyView {
+    init(path: String, closes: Bool = false, onBack: @escaping () -> Void) {
+        self.init(path: path, closes: closes, onBack: onBack) { EmptyView() }
     }
 }

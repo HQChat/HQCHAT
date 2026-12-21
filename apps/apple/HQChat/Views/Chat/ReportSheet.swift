@@ -56,25 +56,50 @@ struct ReportSheet: View {
         Category(id: "other", label: "something else"),
     ]
 
+    /// What the sheet is about, as its heading.
+    private var title: String {
+        if let file = draft.file {
+            return draft.canHandInFile ? "report \(file)" : "report @\(friend.username)"
+        }
+        // With no message picked, the report is about the person.
+        return draft.messageId == nil ? "report @\(friend.username)" : "report message"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            navBar
+            HQSubScreenHeader(path: "report", closes: true) { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(HQFont.ui(22, weight: .bold))
+                        .foregroundColor(HQColor.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.bottom, 18)
                     subject
-                    HQFieldLabel(text: "what happened").padding(.top, 26).padding(.bottom, 9)
+                    HQFieldLabel(text: "what happened", tint: HQColor.textSecond).padding(.top, 26).padding(.bottom, 9)
                     categoryPicker
-                    HQFieldLabel(text: "anything to add (optional)")
+                    HQFieldLabel(text: "anything to add (optional)", tint: HQColor.textSecond)
                         .padding(.top, 26).padding(.bottom, 9)
                     HQTextField(placeholder: "what should we know?", text: $note)
                     // What will be sent, stated above the button that sends it.
                     disclosure.padding(.top, 26)
-                    blockToggle.padding(.top, 20)
+                    blockToggle.padding(.top, 14)
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, 26)
-                .padding(.bottom, 40)
+                .padding(.horizontal, HQMetric.gutter)
+                .padding(.top, 18)
+                .padding(.bottom, 24)
             }
+
+            // Sending is a filled button at the bottom, not a red word in a corner.
+            Button(sending ? "sending…" : "send report") { send() }
+                .buttonStyle(HQDangerButtonStyle(height: HQMetric.primary))
+                .disabled(sending)
+                .accessibilityIdentifier("send-report")
+                .padding(.horizontal, HQMetric.gutter)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+                .background(HQColor.screen.opacity(0.7))
+                .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hqScreenBackground()
@@ -82,110 +107,80 @@ struct ReportSheet: View {
         .hqError($appError)
     }
 
-    private var navBar: some View {
-    HStack {
-        Button("cancel") { dismiss() }
-            .buttonStyle(.plain)
+    /// A quoted passage: the message, or what the report covers.
+    private func quote(_ text: String, minHeight: CGFloat? = nil) -> some View {
+        Text(text)
             .font(HQFont.ui(15))
-            .foregroundColor(HQColor.textSecond)
-        Spacer()
-        Text(draft.file.map { draft.canHandInFile ? "report \($0)" : "report @\(friend.username)" } ?? "report message")
-            .font(HQFont.ui(16, weight: .bold))
-            .foregroundColor(.white)
-        Spacer()
-        Button(sending ? "sending…" : "send") { send() }
-            .buttonStyle(.plain)
-            .font(HQFont.ui(15, weight: .semibold))
-            .foregroundColor(sending ? HQColor.textOff : HQColor.danger)
-            .disabled(sending)
-    }
-    .padding(.horizontal, 22)
-    .padding(.vertical, 16)
-    .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .bottom)
+            .foregroundColor(HQColor.textOnCard)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+            .hqCard(padding: 14)
     }
 
     /// The quoted message, or what a conversation report covers.
     @ViewBuilder
     private var subject: some View {
         if let file = draft.file, draft.messageId != nil {
-            HQFieldLabel(text: "the \(file)").padding(.bottom, 9)
-            Text(draft.canHandInFile
-                 ? "this \(file) is sent to hqchat's moderators with your report, sealed so only "
-                   + "they can open it, and can't be taken back. your other messages stay encrypted."
-                 : "this version can't hand in the \(file) itself: the report goes to hqchat's "
-                   + "moderators with @\(friend.username)'s username. your messages stay encrypted.")
-                .font(HQFont.ui(13.5))
-                .foregroundColor(HQColor.textOnCard)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(13)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .background(Color.white.opacity(0.03))
-                .overlay(Rectangle().stroke(Color.white.opacity(0.08), lineWidth: 1))
+            HQFieldLabel(text: "the \(file)", tint: HQColor.textSecond).padding(.bottom, 9)
+            quote(draft.canHandInFile
+                  ? "this \(file) is sent to hqchat's moderators with your report, sealed so only "
+                    + "they can open it, and can't be taken back. your other messages stay encrypted."
+                  : "this version can't hand in the \(file) itself: the report goes to hqchat's "
+                    + "moderators with @\(friend.username)'s username. your messages stay encrypted.")
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier(draft.canHandInFile ? "report-uploads-file" : "report-file-withheld")
         } else if let excerpt = draft.excerpt {
-            HQFieldLabel(text: "the message").padding(.bottom, 9)
-            Text(excerpt)
-                .font(HQFont.ui(13.5))
-                .foregroundColor(HQColor.textOnCard)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(13)
-                // A minimum height, scaled with Dynamic Type.
-                .frame(maxWidth: .infinity,
-                       minHeight: HQFont.scaled(64),
-                       alignment: .topLeading)
-                .background(Color.white.opacity(0.03))
-                .overlay(Rectangle().stroke(Color.white.opacity(0.08), lineWidth: 1))
+            HQFieldLabel(text: "the message", tint: HQColor.textSecond).padding(.bottom, 9)
+            // A minimum height, scaled with Dynamic Type.
+            quote(excerpt, minHeight: HQFont.scaled(40))
         } else {
-            HQFieldLabel(text: "what you're reporting").padding(.bottom, 9)
-            Text("this conversation with @\(friend.username). no message text is "
-                 + "attached — say what happened below, and name a message if you can.")
-                .font(HQFont.ui(13.5))
-                .foregroundColor(HQColor.textOnCard)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(13)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .background(Color.white.opacity(0.03))
-                .overlay(Rectangle().stroke(Color.white.opacity(0.08), lineWidth: 1))
+            HQFieldLabel(text: "what you're reporting", tint: HQColor.textSecond).padding(.bottom, 9)
+            quote("this conversation with @\(friend.username). no message text is "
+                  + "attached — say what happened below, and name a message if you can.")
         }
     }
 
+    /// One reason, picked from a list where every row is the target.
     private var categoryPicker: some View {
-        VStack(spacing: 9) {
-            ForEach(Self.categories) { option in
+        VStack(spacing: 0) {
+            ForEach(Array(Self.categories.enumerated()), id: \.element.id) { index, option in
+                if index > 0 { HQRowDivider() }
                 Button { category = option.id } label: {
-                    HStack(spacing: 11) {
-                        Image(systemName: category == option.id
-                              ? "largecircle.fill.circle" : "circle")
-                            .font(.system(size: 14))
-                            .foregroundColor(category == option.id ? HQColor.danger : HQColor.textDim)
+                    HStack(spacing: 12) {
+                        Rectangle()
+                            .fill(category == option.id ? HQColor.danger : Color.clear)
+                            .frame(width: 12, height: 12)
+                            .frame(width: 24, height: 24)
+                            .background(HQColor.control)
+                            .overlay(Rectangle().stroke(category == option.id ? HQColor.danger : HQColor.controlBorder,
+                                                        lineWidth: 1))
                             .accessibilityHidden(true)
-                            .frame(width: 30, height: 30)
                         Text(option.label)
-                            .font(HQFont.ui(13.5))
+                            .font(HQFont.ui(16, weight: category == option.id ? .semibold : .regular))
                             .foregroundColor(HQColor.textPrimary)
                         Spacer(minLength: 0)
                     }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: HQMetric.control)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HQPressStyle())
                 .accessibilityLabel(option.label)
                 .accessibilityAddTraits(category == option.id ? [.isSelected] : [])
             }
         }
+        .hqCard(padding: 0)
     }
 
     private var disclosure: some View {
-        HStack(alignment: .top, spacing: 11) {
-            Image(systemName: "arrow.up.doc")
-                .font(.system(size: 14))
-                .foregroundColor(HQColor.warning)
-                .accessibilityHidden(true)
-                .frame(width: 30, height: 30)
+        HStack(alignment: .top, spacing: 12) {
+            HQIconTile(systemName: "arrow.up.doc", tint: HQColor.warning)
             VStack(alignment: .leading, spacing: 4) {
                 Text(draft.excerpt == nil
                      ? "this sends what you type to the server"
                      : "this sends the message text to the server")
-                    .font(HQFont.ui(13, weight: .semibold))
-                    .foregroundColor(HQColor.textOnCard)
+                    .font(HQFont.ui(15, weight: .semibold))
+                    .foregroundColor(HQColor.textPrimary)
                 Text(draft.excerpt == nil
                      ? "no message text is attached to this one — only your note, the "
                        + "category, and which conversation it is about. we cannot check "
@@ -195,40 +190,44 @@ struct ReportSheet: View {
                        + "an excerpt is real — anyone could type anything here — so it is "
                        + "read as what you handed in, not as proof of what was said. "
                        + "it is deleted after 90 days.")
-                    .font(HQFont.ui(11.5))
+                    .font(HQFont.ui(13.5))
                     .foregroundColor(HQColor.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
-        .background(Color.white.opacity(0.02))
-        .overlay(Rectangle().stroke(HQColor.warning.opacity(0.25), lineWidth: 1))
+        .hqCard(padding: 14, accent: HQColor.warning)
+        .accessibilityElement(children: .combine)
     }
 
     private var blockToggle: some View {
         Button { alsoBlock.toggle() } label: {
-            HStack(alignment: .top, spacing: 11) {
-                Image(systemName: alsoBlock ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 14))
-                    .foregroundColor(alsoBlock ? HQColor.danger : HQColor.textDim)
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .heavy))
+                    .foregroundColor(alsoBlock ? HQColor.onGreen : .clear)
+                    .frame(width: 24, height: 24)
+                    .background(alsoBlock ? HQColor.danger : HQColor.control)
+                    .overlay(Rectangle().stroke(alsoBlock ? HQColor.danger : HQColor.controlBorder, lineWidth: 1))
                     .accessibilityHidden(true)
-                    .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("also block @\(friend.username)")
-                        .font(HQFont.ui(13.5, weight: .semibold))
+                        .font(HQFont.ui(16, weight: .semibold))
                         .foregroundColor(HQColor.textPrimary)
                     Text("they can no longer reach you, and cannot add you again. "
                          + "your messages stay on this device.")
-                        .font(HQFont.ui(11.5))
+                        .font(HQFont.ui(13.5))
                         .foregroundColor(HQColor.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, minHeight: HQMetric.row - 24, alignment: .leading)
+            .hqCard(padding: 12)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .hqTapTarget()
+        .buttonStyle(HQPressStyle())
         .accessibilityLabel("also block \(friend.username)")
         .accessibilityAddTraits(alsoBlock ? [.isSelected] : [])
     }

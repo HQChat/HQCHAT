@@ -9,29 +9,27 @@ struct WelcomeHero: View {
             VStack(spacing: 8) {
                 HQWordmark(size: 34)
                 Text("private, post-quantum messaging")
-                    .font(HQFont.mono(11, weight: .semibold))
-                    .tracking(2)
-                    .foregroundColor(HQColor.textDim)
+                    .font(HQFont.mono(13, weight: .semibold))
+                    .tracking(1.5)
+                    .foregroundColor(HQColor.textSecond)
             }
 
-            VStack(spacing: 14) {
+            VStack(spacing: 16) {
                 Feature(icon: "lock.fill", title: "end-to-end encrypted",
-                        subtitle: "HQC + AES-256 on every message and call", tint: HQColor.green)
+                        subtitle: "HQC + AES-256 on every message", tint: HQColor.green)
                 Feature(icon: "key.fill", title: "keys stay on your device",
                         subtitle: "secured by the Secure Enclave & Keychain", tint: HQColor.purpleLight)
-                Feature(icon: "person.2.fill", title: "multiple identities",
-                        subtitle: "separate profiles, each with its own keys", tint: HQColor.green)
+                if Deployment.profileSwitching {
+                    Feature(icon: "person.2.fill", title: "multiple identities",
+                            subtitle: "separate profiles, each with its own keys", tint: HQColor.green)
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 4)
+            .hqCard(padding: 16)
+            .padding(.top, 6)
 
-            Text("create a profile to get started")
-                .font(HQFont.ui(13))
-                .foregroundColor(HQColor.textMuted)
-                .padding(.top, 4)
         }
-        .padding(.top, 40)
-        .padding(.horizontal)
+        .padding(.top, 32)
+        .padding(.horizontal, 4)
     }
 }
 
@@ -43,20 +41,14 @@ private struct Feature: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 16))
-                .foregroundColor(tint)
-                .accessibilityHidden(true)
-                .frame(width: 38, height: 38)
-                .background(tint.opacity(0.1))
-                .clipShape(RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(tint.opacity(0.35), lineWidth: 1))
+            HQIconTile(systemName: icon, tint: tint, size: 42)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(HQFont.ui(15, weight: .bold)).foregroundColor(HQColor.textPrimary)
-                Text(subtitle).font(HQFont.ui(12.5)).foregroundColor(HQColor.textMuted)
+                Text(title).font(HQFont.ui(17, weight: .bold)).foregroundColor(HQColor.textPrimary)
+                Text(subtitle).font(HQFont.ui(14)).foregroundColor(HQColor.textSecond)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
+        .accessibilityElement(children: .combine)
     }
 }

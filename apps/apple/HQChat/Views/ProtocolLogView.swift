@@ -44,10 +44,10 @@ struct ProtocolLogView: View {
                         ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                             HStack(alignment: .top, spacing: 8) {
                                 Text(Self.clock.string(from: entry.at))
-                                    .font(HQFont.mono(10))
-                                    .foregroundColor(HQColor.textFaint)
+                                    .font(HQFont.mono(11.5))
+                                    .foregroundColor(HQColor.textSecond)
                                 Text(entry.line)
-                                    .font(HQFont.mono(11))
+                                    .font(HQFont.mono(12.5))
                                     .foregroundColor(HQColor.textPrimary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -74,10 +74,10 @@ struct ProtocolLogView: View {
     private var emptyState: some View {
         VStack(spacing: 8) {
             Text("nothing yet")
-                .font(HQFont.ui(15, weight: .semibold))
+                .font(HQFont.ui(18, weight: .semibold))
                 .foregroundColor(HQColor.textPrimary)
-            Text("connect and open a conversation — key exchange, greetings and\nanything dropped along the way show up here.")
-                .font(HQFont.mono(11))
+            Text("connect and open a conversation: key exchange, greetings and anything dropped along the way show up here.")
+                .font(HQFont.ui(15))
                 .multilineTextAlignment(.center)
                 .foregroundColor(HQColor.textSecond)
         }
@@ -86,10 +86,9 @@ struct ProtocolLogView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button("refresh") { entries = ProtocolLog.entries() }
-                .font(HQFont.mono(12, weight: .semibold))
-                .foregroundColor(HQColor.textSecond)
+                .buttonStyle(HQCompactButtonStyle())
 
             Button(copied ? "copied" : "copy") {
                 copyTranscript()
@@ -99,8 +98,7 @@ struct ProtocolLogView: View {
                     copied = false
                 }
             }
-            .font(HQFont.mono(12, weight: .semibold))
-            .foregroundColor(HQColor.green)
+            .buttonStyle(HQCompactButtonStyle(look: .accent(HQColor.green)))
 
             Spacer()
 
@@ -108,12 +106,12 @@ struct ProtocolLogView: View {
                 ProtocolLog.clear()
                 entries = []
             }
-            .font(HQFont.mono(12, weight: .semibold))
-            .foregroundColor(HQColor.dangerLight)
+            .buttonStyle(HQCompactButtonStyle(look: .danger))
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal)
-        .padding(.vertical, 12)
+        .padding(.horizontal, HQMetric.gutter)
+        .padding(.vertical, 8)
+        .background(HQColor.screen.opacity(0.7))
+        .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .top)
     }
 
     /// How long the copied transcript stays on the pasteboard.

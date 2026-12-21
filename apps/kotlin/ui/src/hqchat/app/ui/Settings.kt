@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,75 +35,83 @@ fun SettingsScreen(
     var erasing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-        SettingsLabel("account", HQColor.green)
-        Column(Modifier.card(HQColor.green), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(account.username?.let { "@$it" } ?: "no username yet", style = mono(17.sp, FontWeight.SemiBold, HQColor.textPrimary))
-            account.usernameRejected?.let {
-                Text("@$it was taken before you could claim it. Pick another from a new profile.", style = ui(13.sp, color = HQColor.dangerLight))
+    // Groups of rows, each row one control as wide as its card: nothing to aim at.
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = HQMetric.gutter).padding(top = 14.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) {
+        Row(Modifier.card(HQColor.green), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Avatar(account.username ?: "?", 52.dp, glow = HQColor.green)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(account.username?.let { "@$it" } ?: "no username yet", style = mono(18.sp, FontWeight.SemiBold, HQColor.textPrimary))
+                account.usernameRejected?.let {
+                    Text("@$it was taken before you could claim it. Pick another from a new profile.", style = ui(13.sp, color = HQColor.dangerLight))
+                }
             }
         }
 
-        SettingsLabel("security", HQColor.purpleLight)
-        Column(Modifier.card(HQColor.purpleLight), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Your key: ", style = mono(11.sp, FontWeight.SemiBold, HQColor.textDim))
-            Text(account.protection, style = ui(14.sp, color = HQColor.textOnCard))
+        Group("security", HQColor.purpleLight) {
+            InfoRow(Icons.key, "your key", account.protection, tint = HQColor.purpleLight)
             if (account.softwareOnly) {
                 Text(
                     "This phone keeps your key in software, not in a secure chip: someone who gets into its storage could copy it. Messages are still end-to-end encrypted.",
-                    Modifier.testTag("software-warning"),
+                    Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp).testTag("software-warning"),
                     style = ui(13.sp, color = HQColor.warning),
                 )
             }
-            InlineAction("lock now", actions::lock, tint = HQColor.purpleLight)
+            RowDivider()
+            ActionRow(Icons.lock, "lock now", actions::lock, tint = HQColor.purpleLight)
         }
 
-        SettingsLabel("notifications", HQColor.textDim)
-        Row(Modifier.card(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("keep connected", style = ui(15.sp, FontWeight.SemiBold, HQColor.textPrimary))
-                Text(
-                    "A quiet notification keeps HQChat running, so messages arrive even when push is late.",
-                    style = ui(12.5.sp, color = HQColor.textMuted),
-                )
-            }
-            Switch(
-                checked = account.keepConnected,
-                onCheckedChange = actions::setKeepConnected,
-                modifier = Modifier.testTag("keep-connected"),
-                colors = SwitchDefaults.colors(checkedTrackColor = HQColor.green, checkedThumbColor = HQColor.onGreen),
+        Group("notifications") {
+            SwitchRow(
+                "keep connected",
+                account.keepConnected,
+                actions::setKeepConnected,
+                Modifier.testTag("keep-connected"),
+                subtitle = "A quiet notification keeps HQChat running, so messages arrive even when push is late.",
             )
         }
 
-        SettingsLabel("media", HQColor.textDim)
-        Row(Modifier.card(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("never show sensitive pictures", style = ui(15.sp, FontWeight.SemiBold, HQColor.textPrimary))
-                Text(
-                    "A check on this phone blurs pictures that may be sensitive and tells no one. On: they stay blurred, with no \"show anyway\".",
-                    style = ui(12.5.sp, color = HQColor.textMuted),
-                )
-            }
-            Switch(
-                checked = account.neverShowSensitive,
-                onCheckedChange = actions::setNeverShowSensitive,
-                modifier = Modifier.testTag("never-show-sensitive"),
-                colors = SwitchDefaults.colors(checkedTrackColor = HQColor.green, checkedThumbColor = HQColor.onGreen),
+        Group("media") {
+            SwitchRow(
+                "never show sensitive pictures",
+                account.neverShowSensitive,
+                actions::setNeverShowSensitive,
+                Modifier.testTag("never-show-sensitive"),
+                subtitle = "A check on this phone blurs pictures that may be sensitive and tells no one. On: they stay blurred, with no \"show anyway\".",
             )
         }
 
-        SettingsLabel("about", HQColor.textDim)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            InlineAction("privacy", { links.openUri(Deployment.PRIVACY_URL) }, tint = HQColor.textSecond)
-            InlineAction("terms", { links.openUri(Deployment.TERMS_URL) }, tint = HQColor.textSecond)
-            InlineAction("support", { links.openUri(Deployment.SUPPORT_URL) }, tint = HQColor.textSecond)
+        Group("about") {
+            ActionRow(Icons.page, "privacy", { links.openUri(Deployment.PRIVACY_URL) }, tint = HQColor.textSecond, trailing = Trailing.EXTERNAL)
+            RowDivider()
+            ActionRow(Icons.page, "terms", { links.openUri(Deployment.TERMS_URL) }, tint = HQColor.textSecond, trailing = Trailing.EXTERNAL)
+            RowDivider()
+            ActionRow(Icons.chats, "support", { links.openUri(Deployment.SUPPORT_URL) }, tint = HQColor.textSecond, trailing = Trailing.EXTERNAL)
         }
 
-        SettingsLabel("danger zone", HQColor.danger)
-        ErrorText(error)
-        Column(Modifier.card(HQColor.danger), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlineButton("delete account", { deleting = true }, danger = true)
-            OutlineButton("erase this device", { erasing = true }, danger = true)
+        Column {
+            Group("danger zone", HQColor.danger) {
+                ActionRow(
+                    Icons.contacts,
+                    "delete account",
+                    { deleting = true },
+                    tint = HQColor.danger,
+                    titleColor = HQColor.dangerLight,
+                    subtitle = "from the server and from this phone",
+                )
+                RowDivider()
+                ActionRow(
+                    Icons.trash,
+                    "erase this device",
+                    { erasing = true },
+                    tint = HQColor.danger,
+                    titleColor = HQColor.dangerLight,
+                    subtitle = "every profile, key and message on this phone",
+                )
+            }
+            ErrorText(error, inset = 2.dp)
         }
     }
 
@@ -133,12 +139,4 @@ fun SettingsScreen(
             onDismiss = { erasing = false },
         )
     }
-}
-
-@Composable
-private fun SettingsLabel(
-    text: String,
-    tint: androidx.compose.ui.graphics.Color,
-) {
-    FieldLabel(text, Modifier.padding(top = 22.dp, bottom = 9.dp), tint)
 }

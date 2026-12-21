@@ -19,9 +19,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,6 +59,9 @@ interface AccountActions {
 private sealed interface Route {
     data class Conversation(val peer: String) : Route
 
+    /** One contact's screen: verification, what they may send, block, report, remove. */
+    data class Person(val peer: String) : Route
+
     data class Verify(val peer: String) : Route
 
     data object AddContact : Route
@@ -83,6 +86,9 @@ fun ChatApp(
     var stack by remember { mutableStateOf(listOf<Route>()) }
     val push = { r: Route -> stack = stack + r }
     val pop = { stack = stack.dropLast(1) }
+    // A conversation and its contact's screen lead to each other; going to the
+    // one you came from goes back to it, so they never pile up.
+    val go = { r: Route -> stack = if (stack.dropLast(1).lastOrNull() == r) stack.dropLast(1) else stack + r }
     val state by chat.state.collectAsState()
     SystemBack(enabled = stack.isNotEmpty()) { pop() }
 
@@ -90,7 +96,20 @@ fun ChatApp(
         when (val top = stack.lastOrNull()) {
             is Route.Conversation ->
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    ConversationScreen(chat, top.peer, back = pop, verify = { push(Route.Verify(top.peer)) }, media = media)
+                    ConversationScreen(chat, top.peer, back = pop, person = { go(Route.Person(top.peer)) }, media = media)
+                }
+            is Route.Person ->
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    ContactScreen(
+                        chat,
+                        top.peer,
+                        back = pop,
+                        message = { go(Route.Conversation(top.peer)) },
+                        verify = { push(Route.Verify(top.peer)) },
+                        // Back to the tab it started from: their conversation is gone too.
+                        removed = { stack = emptyList() },
+                        media = media,
+                    )
                 }
             is Route.Verify ->
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) { VerifyScreen(chat, top.peer, back = pop) }
@@ -116,7 +135,7 @@ fun ChatApp(
                                             Icon(t.icon, contentDescription = null)
                                         }
                                     },
-                                    label = { Text(t.name, style = mono(11.sp, FontWeight.SemiBold)) },
+                                    label = { Text(t.name, style = mono(12.sp, FontWeight.SemiBold)) },
                                     colors =
                                         NavigationBarItemDefaults.colors(
                                             selectedIconColor = HQColor.green,
@@ -135,7 +154,7 @@ fun ChatApp(
                         PromptHeader(tab.name) { StatusChip(state.connection) }
                         when (tab) {
                             Tab.chats -> ChatListScreen(chat, open = { push(Route.Conversation(it)) }, addContact = { tab = Tab.contacts })
-                            Tab.contacts -> ContactsScreen(chat, open = { push(Route.Conversation(it)) }, add = { push(Route.AddContact) })
+                            Tab.contacts -> ContactsScreen(chat, open = { push(Route.Person(it)) }, add = { push(Route.AddContact) })
                             Tab.settings -> SettingsScreen(account, actions)
                         }
                     }

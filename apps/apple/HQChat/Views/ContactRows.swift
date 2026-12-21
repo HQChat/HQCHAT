@@ -12,7 +12,9 @@ struct ContactRow: View {
     /// unread badge. Contact rows (Contacts tab) show identity and presence.
     var style: Style = .contact
     var onAccept: (() -> Void)?
+    /// Withdraws an invite sent, or declines one received.
     var onCancel: (() -> Void)?
+    var onUnblock: (() -> Void)?
 
     enum Style { case conversation, contact }
 
@@ -48,17 +50,43 @@ struct ContactRow: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                summary
+                trailing
+            }
+            // A received invite is a question; its two answers get a line of
+            // their own, side by side and equally easy to press.
+            if friend.inviteStatus == .inviteReceived, let onAccept {
+                HStack(spacing: 10) {
+                    if let onCancel {
+                        Button("decline", action: onCancel)
+                            .buttonStyle(HQCompactButtonStyle(fills: true))
+                            .accessibilityHint("refuses the invite from \(friend.username)")
+                    }
+                    Button("accept", action: onAccept)
+                        .buttonStyle(HQCompactButtonStyle(look: .primary, fills: true))
+                        .accessibilityHint("accepts the invite from \(friend.username)")
+                }
+            }
+        }
+        .frame(minHeight: HQMetric.row - 12)
+    }
+
+    /// Avatar, name and the line under it.
+    private var summary: some View {
         HStack(spacing: 12) {
-            HQAvatar(name: friend.username, size: 44,
-                     glow: HQColor.purple, isOnline: friend.isOnline)
+            HQAvatar(name: friend.username, size: 48,
+                     glow: HQColor.purple, isOnline: friend.isOnline, flat: true)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(friend.username)
-                        .font(HQFont.ui(16, weight: .semibold))
+                        .font(HQFont.ui(17, weight: .semibold))
                         .foregroundColor(HQColor.textPrimary)
+                        .lineLimit(1)
                     if Deployment.isHelper(friend.peerID) {
-                        HelperAIBadge()
+                        HelperAIMark()
                     }
                     if style == .contact {
                         // ID stamp: the same at-a-glance identity check the
@@ -70,67 +98,63 @@ struct ContactRow: View {
                         // contact with the same handle differs in, and it is
                         // short enough to read out loud.
                         Text(friend.peerID.prefix(6))
-                            .font(HQFont.mono(10))
-                            .foregroundColor(HQColor.textFaint)
+                            .font(HQFont.mono(12))
+                            .foregroundColor(HQColor.textDim)
                     }
                     Spacer(minLength: 4)
                     if style == .conversation, let stamp {
                         Text(stamp)
-                            .font(HQFont.mono(10.5))
-                            .foregroundColor(HQColor.textDim)
+                            .font(HQFont.mono(12, weight: unreadCount > 0 ? .bold : .regular))
+                            .foregroundColor(unreadCount > 0 ? HQColor.green : HQColor.textSecond)
                     }
                 }
 
-                if style == .conversation, let preview {
-                    Text(preview)
-                        .font(HQFont.ui(13))
-                        .foregroundColor(unreadCount > 0 ? HQColor.textSecond : HQColor.textMuted)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                } else {
-                    statusLine
+                // The second line ends in the unread badge, under the time: the
+                // row's right edge is one column, and it stops at the gutter.
+                HStack(spacing: 8) {
+                    if style == .conversation, let preview {
+                        Text(preview)
+                            .font(HQFont.ui(15, weight: unreadCount > 0 ? .medium : .regular))
+                            .foregroundColor(unreadCount > 0 ? HQColor.textPrimary : HQColor.textMuted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else {
+                        statusLine
+                    }
+                    Spacer(minLength: 0)
+                    unreadBadge
                 }
-            }
-
-            Spacer(minLength: 6)
-
-            // The badge only where tapping opens the thread.
-            if style == .conversation, unreadCount > 0 {
-                Text("\(unreadCount)")
-                    .font(HQFont.mono(11, weight: .bold))
-                    .foregroundColor(HQColor.onGreen)
-                    .padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(HQColor.greenBright)
-                    .shadow(color: HQColor.green.opacity(0.6), radius: 5)
-                    .accessibilityLabel("\(unreadCount) unread")
-            }
-
-            if friend.inviteStatus == .inviteReceived, let onAccept {
-                Button(action: onAccept) {
-                    Text("accept")
-                        .font(HQFont.ui(13, weight: .semibold))
-                        .foregroundColor(HQColor.onGreen)
-                        .padding(.horizontal, 14).padding(.vertical, 7)
-                        .background(LinearGradient(colors: [HQColor.greenBright, HQColor.greenDeep],
-                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                }
-                .buttonStyle(.plain)
-            } else if friend.inviteStatus == .inviteSent, let onCancel {
-                // An invite you sent can be withdrawn.
-                Button(action: onCancel) {
-                    Text("cancel")
-                        .font(HQFont.mono(11, weight: .semibold))
-                        .foregroundColor(HQColor.textMuted)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .overlay(RoundedRectangle(cornerRadius: 3)
-                            .stroke(HQColor.hairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("cancel the invite to \(friend.username)")
             }
         }
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The badge only where tapping opens the thread.
+    @ViewBuilder
+    private var unreadBadge: some View {
+        if style == .conversation, unreadCount > 0 {
+            Text("\(unreadCount)")
+                .font(HQFont.mono(12, weight: .bold))
+                .foregroundColor(HQColor.onGreen)
+                .padding(.horizontal, 6)
+                .frame(minWidth: 22, minHeight: 22)
+                .background(HQColor.greenBright)
+                .accessibilityLabel("\(unreadCount) unread")
+        }
+    }
+
+    @ViewBuilder
+    private var trailing: some View {
+        if friend.inviteStatus == .inviteSent, let onCancel {
+            // An invite you sent can be withdrawn.
+            Button("withdraw", action: onCancel)
+                .buttonStyle(HQCompactButtonStyle())
+                .accessibilityLabel("withdraw the invite to \(friend.username)")
+        } else if friend.isBlocked, let onUnblock {
+            Button("unblock", action: onUnblock)
+                .buttonStyle(HQCompactButtonStyle(look: .accent(HQColor.green)))
+                .accessibilityLabel("unblock \(friend.username)")
+        }
     }
 
     @ViewBuilder
@@ -138,11 +162,11 @@ struct ContactRow: View {
         switch friend.inviteStatus {
         case .inviteSent:
             Text("invite sent")
-                .font(HQFont.mono(11.5, weight: .medium))
+                .font(HQFont.mono(13, weight: .medium))
                 .foregroundColor(HQColor.warning)
         case .inviteReceived:
             Text("wants to connect")
-                .font(HQFont.mono(11.5, weight: .medium))
+                .font(HQFont.mono(13, weight: .medium))
                 .foregroundColor(HQColor.purpleLight)
         case .accepted:
             // A vanished identity has no presence and no session to describe —
@@ -153,12 +177,16 @@ struct ContactRow: View {
             if friend.isVanished {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 9))
+                        .font(.system(size: 11))
                     Text("identity gone")
                 }
-                .font(HQFont.mono(11.5, weight: .medium))
+                .font(HQFont.mono(13, weight: .medium))
                 .foregroundColor(HQColor.warning)
                 .accessibilityLabel("\(friend.username)'s identity no longer exists")
+            } else if friend.isBlocked {
+                Text("blocked · can't reach you")
+                    .font(HQFont.mono(13, weight: .medium))
+                    .foregroundColor(HQColor.warning)
             } else {
                 HStack(spacing: 5) {
                     Text(friend.isOnline ? "live" : "offline")
@@ -169,19 +197,19 @@ struct ContactRow: View {
                         // The directory ships ids; the key is fetched and checked
                         // against the id separately. Worth distinguishing from
                         // "setting up", which is about the session.
-                        Text("· awaiting key").foregroundColor(HQColor.textDim)
+                        Text("· awaiting key").foregroundColor(HQColor.textSecond)
                     } else if friend.isReadyButUnopened {
                         // Not "setting up": the key is pinned, the topics are subscribed, and the
                         // session opens when the first message is sent.
-                        Text("· ready").foregroundColor(HQColor.textDim)
+                        Text("· ready").foregroundColor(HQColor.textSecond)
                     } else {
                         // Messages on record but no session: one existed and is
                         // gone. Same remedy — the next message re-opens it — but
                         // worth not calling that "ready".
-                        Text("· reconnecting").foregroundColor(HQColor.textDim)
+                        Text("· reconnecting").foregroundColor(HQColor.textSecond)
                     }
                 }
-                .font(HQFont.mono(11.5, weight: .medium))
+                .font(HQFont.mono(13, weight: .medium))
             }
         }
     }
@@ -212,108 +240,101 @@ struct UserSearchRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            HQAvatar(name: user.username, size: 40, glow: HQColor.purple)
+            HQAvatar(name: user.username, size: 48, glow: HQColor.purple)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("@\(user.username)")
-                    .font(HQFont.ui(15, weight: .semibold))
+                    .font(HQFont.ui(17, weight: .semibold))
                     .foregroundColor(HQColor.textPrimary)
+                    .lineLimit(1)
                 Text("id \(user.id.prefix(5))…")
-                    .font(HQFont.mono(11))
-                    .foregroundColor(HQColor.textFaint)
+                    .font(HQFont.mono(13))
+                    .foregroundColor(HQColor.textSecond)
                     .lineLimit(1)
             }
+            .accessibilityElement(children: .combine)
 
-            Spacer()
+            Spacer(minLength: 8)
 
             switch relation {
             case .added:
                 // The whole point of the tick: you can stop wondering whether
                 // you already added them.
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundColor(HQColor.onGreen)
-                        .frame(width: 17, height: 17)
-                        .background(HQColor.green)
-                        .clipShape(Circle())
-                    Text("added")
-                        .font(HQFont.mono(11, weight: .semibold))
-                        .foregroundColor(HQColor.green)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("already a contact")
+                state("added", systemImage: "checkmark", tint: HQColor.green)
+                    .accessibilityLabel("already a contact")
             case .invited:
-                Text("invited")
-                    .font(HQFont.mono(11, weight: .semibold))
-                    .foregroundColor(HQColor.warning)
+                state("invited", systemImage: "paperplane.fill", tint: HQColor.warning)
             case .awaitingYou:
-                Text("wants to connect")
-                    .font(HQFont.mono(11, weight: .semibold))
-                    .foregroundColor(HQColor.purpleLight)
+                state("wants to connect", systemImage: "person.fill.questionmark", tint: HQColor.purpleLight)
             case .you:
-                Text("you")
-                    .font(HQFont.mono(11, weight: .semibold))
-                    .foregroundColor(HQColor.textMuted)
+                state("you", systemImage: "person.fill", tint: HQColor.textSecond)
             case .none:
                 Button(action: onAdd) {
-                    Image(systemName: "person.badge.plus")
-                        .font(.system(size: 15))
-                        .foregroundColor(HQColor.green)
-                        .frame(width: 34, height: 34)
-                        .background(HQColor.green.opacity(0.08))
-                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(HQColor.green.opacity(0.4), lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 7) {
+                        Image(systemName: "person.badge.plus").accessibilityHidden(true)
+                        Text("add")
+                    }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HQCompactButtonStyle(look: .primary))
                 .accessibilityLabel("add @\(user.username)")
             }
         }
+        .frame(minHeight: HQMetric.row)
+    }
+
+    /// Where this person already stands: a fact, drawn flat so it is not
+    /// mistaken for the button it replaces.
+    private func state(_ text: String, systemImage: String, tint: Color) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .bold))
+                .accessibilityHidden(true)
+            Text(text)
+                .font(HQFont.mono(13, weight: .semibold))
+        }
+        .foregroundColor(tint)
+        .accessibilityElement(children: .combine)
     }
 }
 
 /// "AI" beside the helper's name: its replies come from Claude once the user
-/// sends it `/ai on`. Tapping it says what that shares, in the words the
-/// helper's `/ai` and the privacy policy use.
-struct HelperAIBadge: View {
-    @State private var explaining = false
-
+/// sends it `/ai on`. A mark, not a control; what that shares is explained
+/// from the helper's own screen.
+struct HelperAIMark: View {
     var body: some View {
-        Button { explaining = true } label: {
-            Text("AI")
-                .font(HQFont.mono(9.5, weight: .bold))
-                .foregroundColor(HQColor.purpleLight)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1.5)
-                .overlay(RoundedRectangle(cornerRadius: 3).stroke(HQColor.purpleLight.opacity(0.6), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("AI assistant")
-        .accessibilityHint("explains what the helper's AI replies share")
-        .sheet(isPresented: $explaining) { HelperAISheet() }
+        Text("AI")
+            .font(HQFont.mono(11, weight: .bold))
+            .foregroundColor(HQColor.purpleLight)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .overlay(Rectangle().stroke(HQColor.purpleLight.opacity(0.7), lineWidth: 1))
+            .accessibilityLabel("AI assistant")
     }
 }
 
-private struct HelperAISheet: View {
+/// What the helper's AI replies share, in the words the helper's `/ai` and
+/// the privacy policy use.
+struct HelperAISheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
-            HQSubScreenHeader(path: "contacts/helper/ai") { dismiss() }
+            HQSubScreenHeader(path: "contacts/helper/ai", closes: true) { dismiss() }
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 14) {
                     Text("the helper can answer with AI: Claude Haiku, by Anthropic. it's off until you send /ai on.")
                     Text("when on, only the text you send in this chat goes to Anthropic to write a reply — never your other chats, contacts or keys. the helper keeps the last few messages in memory to follow along; nothing is saved to disk, and /forget clears it. /ai off stops it.")
                     Text("AI replies can be wrong.")
-                    Link("privacy policy", destination: Deployment.privacyURL)
-                        .foregroundColor(HQColor.green)
+                    Link(destination: Deployment.privacyURL) {
+                        HQNavRow(icon: "hand.raised", tint: HQColor.green, title: "privacy policy",
+                                 subtitle: "opens in your browser", trailing: .external)
+                            .hqCard(padding: 0)
+                    }
                 }
-                .font(HQFont.ui(15))
+                .font(HQFont.ui(16))
                 .foregroundColor(HQColor.textPrimary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
+                .padding(HQMetric.gutter)
             }
         }
         .background(HQScreenBackground())

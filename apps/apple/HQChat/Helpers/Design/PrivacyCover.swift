@@ -34,10 +34,10 @@ private struct PrivacyCover: ViewModifier {
             HQLogoMark(size: 44)
             if captured {
                 Text("your screen is being recorded or shared")
-                    .font(HQFont.ui(15, weight: .semibold))
+                    .font(HQFont.ui(17, weight: .semibold))
                     .foregroundColor(HQColor.textPrimary)
                 Text("conversations stay hidden until it stops.")
-                    .font(HQFont.mono(11))
+                    .font(HQFont.mono(13))
                     .foregroundColor(HQColor.textSecond)
             }
         }

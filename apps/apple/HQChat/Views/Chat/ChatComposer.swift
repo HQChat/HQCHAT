@@ -36,71 +36,52 @@ struct ChatComposer: View {
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var field: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             Text(">")
-                .font(HQFont.mono(15, weight: .bold))
-                .foregroundColor(isFocused ? HQColor.greenBright : HQColor.textDim)
-                .padding(.bottom, 1)
+                .font(HQFont.mono(16, weight: .bold))
+                .foregroundColor(isFocused ? HQColor.greenBright : HQColor.textSecond)
                 .accessibilityHidden(true)
 
-            TextField("type a message…", text: $text, axis: .vertical)
+            TextField("type a message…", text: $text,
+                      prompt: Text("type a message…").foregroundColor(HQColor.textDim), axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(HQFont.ui(14.5))
+                .font(HQFont.ui(16))
                 .foregroundColor(HQColor.textPrimary)
                 .lineLimit(1...5)
                 // What is typed here is the message: nothing learns from it.
                 .hqPrivateTextEntry(capitalize: true)
                 .focused(focused)
                 .accessibilityLabel("message")
+                .padding(.vertical, 10)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
         .frame(maxWidth: .infinity)
-        .background(Color.white.opacity(isFocused ? 0.05 : 0.03))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(isFocused ? HQColor.green : Color.white.opacity(0.14))
-                .frame(height: isFocused ? 1.5 : 1)
-                .shadow(color: isFocused ? HQColor.green.opacity(0.7) : .clear, radius: 5)
-        }
-        .animation(.easeOut(duration: 0.16), value: isFocused)
+        .hqFieldBox(focused: isFocused, minHeight: HQMetric.tap)
+        .contentShape(Rectangle())
+        .onTapGesture { focused.wrappedValue = true }
         .disabled(isSending)
     }
 
     private var attachButton: some View {
-        Button { onAttach?() } label: {
-            Image(systemName: "photo.on.rectangle.angled")
-                .font(.system(size: 17))
-                .foregroundColor(onAttach == nil ? HQColor.textDim : HQColor.textSecond)
-                .frame(width: 36, height: 44)
-        }
-        .buttonStyle(.plain)
-        .disabled(onAttach == nil || isSending)
-        .accessibilityLabel("send a photo or video")
-        .accessibilityIdentifier("attach")
+        HQIconButton(systemName: "photo.on.rectangle.angled", label: "send a photo or video") { onAttach?() }
+            .disabled(onAttach == nil || isSending)
+            .accessibilityIdentifier("attach")
     }
 
     private var sendButton: some View {
         Button(action: onSend) {
-            Group {
-                if isSending {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(HQColor.onGreen)
-                }
+            if isSending {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: HQMetric.tap, height: HQMetric.tap)
+                    .background(HQColor.control)
+                    .overlay(Rectangle().stroke(HQColor.controlBorder, lineWidth: 1))
+            } else {
+                HQIconCap(systemName: "paperplane.fill", solid: true)
+                    .shadow(color: hasText ? HQColor.green.opacity(0.5) : .clear, radius: 10)
             }
-            .frame(width: 44, height: 44)
-            .background(LinearGradient(colors: [HQColor.greenBright, HQColor.greenDeep],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-            .clipShape(Rectangle())
-            .shadow(color: HQColor.green.opacity(0.6), radius: 12)
-            .opacity(isSending ? 0.4 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HQPressStyle())
         .disabled(isSending || !hasText)
-        .opacity(hasText ? 1 : 0.45)
         .accessibilityLabel("send")
     }
 }
@@ -113,11 +94,11 @@ private struct ReadOnlyNotice: View {
     var body: some View {
         VStack(spacing: 4) {
             Text(title)
-                .font(HQFont.mono(12, weight: .semibold))
-                .foregroundColor(HQColor.textMuted)
+                .font(HQFont.mono(13.5, weight: .semibold))
+                .foregroundColor(HQColor.textPrimary)
             Text(detail)
-                .font(HQFont.ui(12))
-                .foregroundColor(HQColor.textDim)
+                .font(HQFont.ui(13.5))
+                .foregroundColor(HQColor.textSecond)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)

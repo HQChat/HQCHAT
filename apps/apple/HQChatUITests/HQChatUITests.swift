@@ -180,6 +180,168 @@ final class HQChatUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["contacts/add"].waitForExistence(timeout: 10))
     }
 
+    // MARK: - Controls a thumb can find and hit
+
+    /// Every button the app draws is at least 44×44 pt, Apple's minimum: text
+    /// links, icon-only controls and row actions included. The system tab bar
+    /// sizes its own.
+    private func assertTapTargets(_ app: XCUIApplication, on screen: String,
+                                  file: StaticString = #filePath, line: UInt = #line) {
+        let tabBar = app.tabBars.firstMatch
+        let bar = tabBar.exists ? tabBar.frame : .zero
+        for button in app.buttons.allElementsBoundByIndex where button.exists && button.isHittable {
+            let frame = button.frame
+            if bar.intersects(frame) { continue }
+            let name = button.label.isEmpty ? button.identifier : button.label
+            XCTAssertGreaterThanOrEqual(frame.width, 43.5, "\(screen): \"\(name)\" is \(frame.width) pt wide",
+                                        file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.height, 43.5, "\(screen): \"\(name)\" is \(frame.height) pt tall",
+                                        file: file, line: line)
+        }
+    }
+
+    func testEveryControlIsBigEnoughToTap() {
+        continueAfterFailure = true
+        let app = launchDemoApp()
+        let sarah = app.staticTexts["sarah_k"]
+        XCTAssertTrue(sarah.waitForExistence(timeout: 20))
+        assertTapTargets(app, on: "chats")
+
+        sarah.tap()
+        XCTAssertTrue(app.buttons["allow photos from @sarah_k"].waitForExistence(timeout: 20))
+        assertTapTargets(app, on: "conversation")
+
+        app.buttons["contact-detail"].tap()
+        XCTAssertTrue(app.buttons["verify safety number"].waitForExistence(timeout: 10))
+        assertTapTargets(app, on: "contact detail")
+        app.buttons["back"].tap()
+        app.buttons["back to chats"].tap()
+
+        app.tabBars.buttons["contacts"].tap()
+        XCTAssertTrue(app.buttons["accept"].waitForExistence(timeout: 10))
+        assertTapTargets(app, on: "contacts")
+
+        app.buttons["add contact"].tap()
+        XCTAssertTrue(app.staticTexts["contacts/add"].waitForExistence(timeout: 10))
+        assertTapTargets(app, on: "add contact")
+        app.buttons["back"].tap()
+
+        app.tabBars.buttons["settings"].tap()
+        XCTAssertTrue(app.staticTexts["account"].waitForExistence(timeout: 10))
+        assertTapTargets(app, on: "settings")
+
+        app.staticTexts["account"].tap()
+        XCTAssertTrue(app.buttons["delete my account"].waitForExistence(timeout: 10))
+        assertTapTargets(app, on: "account")
+        app.buttons["back"].tap()
+
+        app.staticTexts["security"].tap()
+        XCTAssertTrue(app.staticTexts["settings/security"].waitForExistence(timeout: 10))
+        assertTapTargets(app, on: "security")
+    }
+
+    /// A received invite can be refused as plainly as it can be accepted.
+    func testReceivedInviteCanBeDeclined() {
+        let app = launchDemoApp(tab: "contacts")
+        XCTAssertTrue(app.buttons["accept"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["decline"].exists, "A received invite should offer a visible decline")
+    }
+
+    // MARK: - Gestures
+
+    /// Swiping a contact's row reveals its own actions and nothing else. The tab
+    /// swipe used to fire on the same drag, so removing someone landed on Settings.
+    func testSwipingAContactRowStaysOnContacts() {
+        let app = launchDemoApp(tab: "contacts")
+        let mike = app.staticTexts["mike99"]
+        XCTAssertTrue(mike.waitForExistence(timeout: 20))
+        // A long, level drag across the row: well past what the tab swipe asks
+        // for (90 pt), which `swipeLeft()` on a short label is not.
+        let y = mike.frame.midY
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: app.frame.width * 0.85, dy: y))
+        let end = origin.withOffset(CGVector(dx: app.frame.width * 0.35, dy: y))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(app.buttons["Remove"].waitForExistence(timeout: 5),
+                      "Swiping a contact left should reveal remove")
+        XCTAssertTrue(app.tabBars.buttons["contacts"].isSelected, "The row's swipe must not change tab")
+        XCTAssertFalse(app.staticTexts["account"].exists, "The row's swipe must not open Settings")
+    }
+
+    /// Swiping back out of a pushed screen goes back one screen, in the same tab.
+    func testSwipingBackKeepsTheTab() {
+        let app = launchDemoApp(tab: "contacts")
+        let add = app.buttons["add contact"]
+        XCTAssertTrue(add.waitForExistence(timeout: 20))
+        add.tap()
+        XCTAssertTrue(app.staticTexts["contacts/add"].waitForExistence(timeout: 10))
+        app.swipeRight()
+        XCTAssertTrue(app.staticTexts["mike99"].waitForExistence(timeout: 5),
+                      "Swiping back from add-contact should land on the contact list")
+        XCTAssertTrue(app.tabBars.buttons["contacts"].isSelected, "…and stay on the contacts tab")
+
+        app.tabBars.buttons["settings"].tap()
+        let account = app.staticTexts["account"]
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        account.tap()
+        XCTAssertTrue(app.staticTexts["settings/account"].waitForExistence(timeout: 10))
+        app.swipeRight()
+        XCTAssertTrue(app.staticTexts["security"].waitForExistence(timeout: 5),
+                      "Swiping back from account should land on Settings")
+        XCTAssertTrue(app.tabBars.buttons["settings"].isSelected, "…and stay on the settings tab")
+    }
+
+    /// At a tab's root, the swipe still moves between tabs.
+    func testSwipingATabRootMovesToTheNextTab() {
+        let app = launchDemoApp()
+        XCTAssertTrue(app.staticTexts["sarah_k"].waitForExistence(timeout: 20))
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["add contact"].waitForExistence(timeout: 5),
+                      "Swiping left on Chats should show Contacts")
+    }
+
+    /// Switching between profiles is hidden until it is stable.
+    func testProfileSwitchingIsHidden() {
+        let app = launchDemoApp(tab: "settings")
+        XCTAssertTrue(app.staticTexts["account"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["switch profile"].exists, "Settings must not offer profile switching")
+    }
+
+    /// A contact opens its own screen, where everything that can be done with
+    /// that person is a labelled button rather than a swipe or a long press.
+    func testContactOpensItsDetailScreen() {
+        let app = launchDemoApp(tab: "contacts")
+        let mike = app.staticTexts["mike99"]
+        XCTAssertTrue(mike.waitForExistence(timeout: 20))
+        mike.tap()
+        XCTAssertTrue(app.staticTexts["contacts/mike99"].waitForExistence(timeout: 10))
+        for action in ["message", "verify safety number", "block", "remove contact", "report"] {
+            XCTAssertTrue(app.buttons[action].exists, "The contact screen should offer \"\(action)\"")
+        }
+        app.buttons["message"].tap()
+        let composer = app.textViews["type a message…"].firstMatch
+        let field = app.textFields["type a message…"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 10) || field.waitForExistence(timeout: 1),
+                      "\"message\" should open the conversation")
+    }
+
+    /// The conversation's header is the way to the contact's screen, and its
+    /// other controls are buttons with names.
+    func testConversationControlsAreButtons() {
+        let app = launchDemoApp()
+        let sarah = app.staticTexts["sarah_k"]
+        XCTAssertTrue(sarah.waitForExistence(timeout: 20))
+        sarah.tap()
+        for control in ["back to chats", "contact-detail", "contact settings", "search this conversation",
+                        "send a photo or video", "send"] {
+            XCTAssertTrue(app.buttons[control].waitForExistence(timeout: 10),
+                          "The conversation should have a \"\(control)\" button")
+        }
+        app.buttons["contact-detail"].tap()
+        XCTAssertTrue(app.staticTexts["contacts/sarah_k"].waitForExistence(timeout: 10),
+                      "The header should open the contact's screen")
+    }
+
     // MARK: - Profile creation (real store, no DEMO_MODE)
 
     /// Creating a profile must land in the app, not on the "no key for this

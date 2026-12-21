@@ -53,31 +53,31 @@ struct HQBanner: View {
         HStack(spacing: 10) {
             Image(systemName: kind.icon)
                 .accessibilityHidden(true)
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundColor(kind.tint)
                 .modifier(BlinkModifier(active: kind.pulses))
 
             Text(text)
-                .font(HQFont.ui(12, weight: .medium))
+                .font(HQFont.ui(14, weight: .medium))
                 .foregroundColor(HQColor.textPrimary)
-                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 8)
 
+            // A key, not a coloured word: the banner's verb is the way out of
+            // the condition it reports.
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .font(HQFont.mono(11, weight: .semibold))
-                    .foregroundColor(kind.tint)
-                    .buttonStyle(.plain)
+                    .buttonStyle(HQCompactButtonStyle(look: .accent(kind.tint)))
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.vertical, actionTitle == nil ? 11 : 5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(kind.tint.opacity(0.10))
+        .background(kind.tint.opacity(0.14))
+        .background(HQColor.surface)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(kind.tint.opacity(0.30)).frame(height: 1)
+            Rectangle().fill(kind.tint.opacity(0.45)).frame(height: 1)
         }
         .transition(.move(edge: .top).combined(with: .opacity))
     }
@@ -101,8 +101,8 @@ struct HQEmptyState: View {
             if let systemImage {
                 Image(systemName: systemImage)
                     .accessibilityHidden(true)
-                    .font(.system(size: 30, weight: .light))
-                    .foregroundColor(HQColor.textDim)
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundColor(HQColor.textSecond)
             } else {
                 HQLogoMark(size: 54)
                     .opacity(0.55)
@@ -110,12 +110,13 @@ struct HQEmptyState: View {
 
             VStack(spacing: 5) {
                 Text(title)
-                    .font(HQFont.ui(15, weight: .semibold))
+                    .font(HQFont.ui(18, weight: .semibold))
                     .foregroundColor(HQColor.textPrimary)
+                    .multilineTextAlignment(.center)
 
                 Text(message)
-                    .font(HQFont.ui(13))
-                    .foregroundColor(HQColor.textMuted)
+                    .font(HQFont.ui(15))
+                    .foregroundColor(HQColor.textSecond)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -123,8 +124,8 @@ struct HQEmptyState: View {
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(HQPrimaryButtonStyle())
-                    .padding(.top, 4)
-                    .frame(maxWidth: 240)
+                    .padding(.top, 6)
+                    .frame(maxWidth: 280)
             }
         }
         .padding(.horizontal, 32)
@@ -207,32 +208,30 @@ struct AnnouncementBanner: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "megaphone.fill")
                 .accessibilityHidden(true)
-                .font(.system(size: 12, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundColor(HQColor.green)
-                .padding(.top, 2)
+                .padding(.top, 13)
 
             Text(verbatim: announcement.text)
-                .font(HQFont.ui(12, weight: .medium))
+                .font(HQFont.ui(14, weight: .medium))
                 .foregroundColor(HQColor.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+                .padding(.vertical, 12)
 
             Spacer(minLength: 8)
 
             Button("ok", action: dismiss)
-                .font(HQFont.mono(11, weight: .semibold))
-                .foregroundColor(HQColor.green)
-                .buttonStyle(.plain)
+                .buttonStyle(HQCompactButtonStyle(look: .accent(HQColor.green)))
                 .accessibilityLabel("dismiss the announcement")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(HQColor.green.opacity(0.10))
+        .background(HQColor.green.opacity(0.14))
+        .background(HQColor.surface)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(HQColor.green.opacity(0.30)).frame(height: 1)
+            Rectangle().fill(HQColor.green.opacity(0.45)).frame(height: 1)
         }
-        .accessibilityElement(children: .combine)
         .transition(.move(edge: .top).combined(with: .opacity))
     }
 }

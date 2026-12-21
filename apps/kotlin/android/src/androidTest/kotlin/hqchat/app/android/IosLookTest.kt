@@ -1,7 +1,7 @@
 // The look the iOS app has (Helpers/Design, Views/Shell): the logo and
 // wordmark on the welcome screen, a shell prompt heading every tab with the
-// link's status chip, squircle avatars with initials, and the `[<]` back
-// control on a pushed screen. One design, so testing both apps compares like
+// link's status chip, squircle avatars with initials, and a green chevron to
+// go back from a pushed screen. One design, so testing both apps compares like
 // with like.
 
 package hqchat.app.android
@@ -74,10 +74,10 @@ class IosLookTest {
     }
 
     @Test
-    fun aConversationGoesBackWithTheBracketControl() {
+    fun aConversationGoesBackWithTheChevron() {
         launch()
         rule.onNodeWithText("sarah_k").performClick()
-        rule.onNodeWithText("[<]").assertIsDisplayed()
+        rule.onNodeWithText("[<]").assertDoesNotExist()
         rule.onNodeWithContentDescription("back").performClick()
         rule.onNodeWithTag("prompt:chats").assertIsDisplayed()
     }
