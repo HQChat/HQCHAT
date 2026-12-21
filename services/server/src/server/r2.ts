@@ -118,14 +118,15 @@ export interface UploadRequest {
  * SHA-256, so R2 refuses any other bytes; `If-None-Match: *` makes it
  * create-only, so the URL cannot overwrite the blob once written. The
  * metadata is what the public media domain serves back: never sniffed as a
- * page, always a download, cached an hour at most.
+ * page, always a download, and kept in no cache: the blob is deleted once
+ * received, and an edge copy would outlive it.
  */
 export function uploadRequest(
   config: R2Config,
   o: { key: string; size: number; sha256: string; expiresSeconds: number; now: Date },
 ): UploadRequest {
   const headers = {
-    "cache-control": "public, max-age=3600",
+    "cache-control": "private, no-store",
     "content-disposition": "attachment",
     "content-length": String(o.size),
     "content-type": "application/octet-stream",

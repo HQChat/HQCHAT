@@ -133,6 +133,22 @@ test("uploads are capped per account per day, by count and by bytes", async () =
   assert.equal(over.status, 429);
 });
 
+test("upload requests sent together cannot pass the daily caps together", async () => {
+  const ask = (token: string, size: number) => call("POST", "/media/upload", { token, body: { size, sha256: sha() } });
+  const a = await user();
+  const byCount = await Promise.all(Array.from({ length: 3 * CONFIG.uploadsPerDay }, () => ask(a.token, 100)));
+  assert.deepEqual(
+    byCount.map((r) => r.status).sort((x, y) => x - y),
+    [...Array(CONFIG.uploadsPerDay).fill(200), ...Array(2 * CONFIG.uploadsPerDay).fill(429)],
+  );
+
+  const b = await user();
+  const byBytes = await Promise.all(Array.from({ length: 4 }, () => ask(b.token, 1_000_000)));
+  assert.equal(byBytes.filter((r) => r.status === 200).length, 3, "3 MB a day at 1 MB each");
+  const logged = await q("SELECT count(*)::int AS n FROM media_uploads WHERE uploader_id = $1", [b.id]);
+  assert.equal(logged.rows[0]?.n, 3, "a refused slot is not logged");
+});
+
 // --- deletes -----------------------------------------------------------------
 
 test("the delete token deletes the blob without a session, once", async () => {
