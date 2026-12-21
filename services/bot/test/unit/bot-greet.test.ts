@@ -112,6 +112,46 @@ test("a welcome confirmed before send returns counts as greeted", () => {
   });
 });
 
+test("a welcome that keeps failing goes again less and less often, then is let go", () => {
+  withGreeted((greeted) => {
+    let now = 1_000_000;
+    const { client, emit, sent, retried } = fakeClient();
+    const bot = new Bot(client, greeted, "helper", 60_000, undefined, () => now);
+    bot.greetFriends();
+    const fail = () => emit({ kind: "messageStatus", msgId: "m1", state: "failed" } as CoreEffect);
+    fail();
+    bot.retryGreetings();
+    assert.equal(retried.length, 1, "the first retry goes at the next look");
+    // Each try claims the friend's prekeys: the gaps double instead of
+    // spending the bot's hourly claims on an account that has none.
+    const gaps: number[] = [];
+    let last = now;
+    while (now - 1_000_000 < 3 * 60 * 60_000) {
+      fail();
+      const before = retried.length;
+      for (;;) {
+        now += 15_000;
+        bot.retryGreetings();
+        if (retried.length > before) break;
+      }
+      gaps.push(now - last);
+      last = now;
+    }
+    assert.deepEqual(gaps.slice(0, 4), [30_000, 60_000, 120_000, 240_000]);
+    assert.ok(Math.max(...gaps) <= 60 * 60_000, "never more than an hour apart");
+    assert.ok(retried.length < 16, `${retried.length} tries in three hours, not one each 15 s`);
+    assert.equal(sent.length, 1, "always the same welcome");
+
+    fail();
+    now += RESEND_GIVE_UP_MS;
+    const before = retried.length;
+    bot.retryGreetings();
+    bot.retryGreetings();
+    assert.equal(retried.length, before, "after two days it is let go");
+    assert.equal(sent.length, 1, "and no new welcome replaces it");
+  });
+});
+
 test("a welcome the broker took but the friend never confirmed goes again, less and less often, then is let go", () => {
   withGreeted((greeted) => {
     let clock = 0;
