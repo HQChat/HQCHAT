@@ -212,6 +212,60 @@ test("the card image, the icon and the touch icon are real images", async () => 
   assert.match(csp, /img-src 'self' data:(;|$)/);
 });
 
+test("the logo is in every header: the app's icon and the wordmark, linking home", async () => {
+  for (const path of PAGES) {
+    const body = await text(path);
+    const bar = body.slice(body.indexOf('<header class="bar">'), body.indexOf("</header>"));
+    assert.match(
+      bar,
+      /<a class="logo" href="\/" aria-label="hqChat home"><img src="\/apple-touch-icon\.png" width="38" height="38" alt=""><span class="word">hq<b>chat<\/b><\/span><\/a>/,
+      `${path}: the header lost the logo`,
+    );
+  }
+});
+
+test("the fonts are served from this host, and nothing else is admitted", async () => {
+  for (const path of ["/fonts/inter.woff2", "/fonts/mono.woff2"]) {
+    const res = await get(path);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "font/woff2");
+    assert.match(res.headers.get("cache-control"), /max-age=\d+/);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.equal(String.fromCharCode(...bytes.slice(0, 4)), "wOF2", `${path} is not a WOFF2 font`);
+    // A whole family would be megabytes; these are cut down to Latin.
+    assert.ok(bytes.length < 80_000, `${path} is ${bytes.length} bytes: subset it`);
+  }
+  const home = await text("/");
+  assert.match(home, /@font-face\{font-family:"Inter"; src:url\(\/fonts\/inter\.woff2\) format\("woff2"\)/);
+  assert.match(home, /@font-face\{font-family:"JetBrains Mono"; src:url\(\/fonts\/mono\.woff2\) format\("woff2"\)/);
+  assert.match(home, /font-display:swap/, "text must show before the font arrives");
+  assert.doesNotMatch(home, /fonts\.googleapis|fonts\.gstatic|use\.typekit/, "no font service");
+  const csp = (await get("/")).headers.get("content-security-policy");
+  assert.match(csp, /font-src 'self'(;|$)/);
+});
+
+test("the app's screens are real images, sized, described, and not all loaded at once", async () => {
+  for (const name of ["chats", "conversation", "contact"]) {
+    const res = await get(`/shots/${name}.webp`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "image/webp");
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const tag = (from) => String.fromCharCode(...bytes.slice(from, from + 4));
+    assert.deepEqual([tag(0), tag(8)], ["RIFF", "WEBP"], `${name} is not a WebP image`);
+    assert.ok(bytes.length < 60_000, `${name} is ${bytes.length} bytes: a phone on mobile data pays for it`);
+  }
+  const home = await text("/");
+  const shots = [...home.matchAll(/<img src="\/shots\/[a-z]+\.webp"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(shots.length, 3);
+  for (const img of shots) {
+    // Width and height keep the page from jumping when the image arrives.
+    assert.match(img, /width="570" height="1240"/);
+    assert.match(img, /alt="[^"]{30,}"/, "a screen needs a description");
+  }
+  // The two at the top load first; the one further down waits until it is near.
+  assert.equal(shots.filter((img) => img.includes('loading="lazy"')).length, 1);
+});
+
 test("llms.txt summarises the site for a language model, and links what it summarises", async () => {
   const res = await get("/llms.txt");
   assert.equal(res.status, 200);

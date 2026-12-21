@@ -41,7 +41,19 @@ const ROUTES = [
 // Routed to the Worker, and answered by it, but NOT HTML — so every assertion
 // below that reads a document has to skip them, and the edge cross-check has to
 // not. Keeping them in a second list is what makes both of those automatic.
-const FILES = ["/robots.txt", "/sitemap.xml", "/llms.txt", "/favicon.svg", "/apple-touch-icon.png", "/og.png"];
+const FILES = [
+  "/robots.txt",
+  "/sitemap.xml",
+  "/llms.txt",
+  "/favicon.svg",
+  "/apple-touch-icon.png",
+  "/og.png",
+  "/fonts/inter.woff2",
+  "/fonts/mono.woff2",
+  "/shots/chats.webp",
+  "/shots/conversation.webp",
+  "/shots/contact.webp",
+];
 // The announcement: a page and its editor (noindex, out of the sitemap, since
 // what they say changes), and the feed the apps read. Tested on their own below.
 const ANNOUNCE = ["/announcement", "/announcement.json", "/announcement/edit"];
