@@ -134,8 +134,7 @@ test("uploads are capped per account per day, by count and by bytes", async () =
 });
 
 test("upload requests sent together cannot pass the daily caps together", async () => {
-  const ask = (token: string, size: number) =>
-    call("POST", "/media/upload", { token, body: { size, sha256: sha() } });
+  const ask = (token: string, size: number) => call("POST", "/media/upload", { token, body: { size, sha256: sha() } });
   const a = await user();
   const byCount = await Promise.all(Array.from({ length: 3 * CONFIG.uploadsPerDay }, () => ask(a.token, 100)));
   assert.deepEqual(
