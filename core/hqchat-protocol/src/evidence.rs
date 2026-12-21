@@ -32,8 +32,9 @@ const LABEL: &[u8] = b"hqchat/media/v1/report";
 /// Magic, version and key id: what the payload is bound to.
 const PREFIX_BYTES: usize = MAGIC.len() + 1 + 4;
 
-/// The largest file a report carries: a photo or voice note at its ceiling.
-pub const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
+/// The largest file a report carries: a video at its ceiling, so every file
+/// HQChat sends can be handed in whole and checked against the upload log.
+pub const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 /// The most a sealed report can be: header, ciphertext, IV, tag, pointer.
 pub const MAX_SEALED_BYTES: usize = MAX_FILE_BYTES + 64 * 1024;
 

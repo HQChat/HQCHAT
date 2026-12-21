@@ -1052,6 +1052,33 @@ test("a report can hand in one sealed file, stored as sent and never read", asyn
   assert.equal(plain.body.error, "INVALID_FIELD");
 });
 
+test("a report can hand in a sealed video up to the video ceiling, and no more", async () => {
+  const [a, b] = await friends();
+  const hash = await convoId(a.id, b.id);
+  const report = (bytes: number) =>
+    call(
+      "POST",
+      "/report",
+      {
+        conversation: hash,
+        peer: b.id,
+        category: "sexual",
+        evidence: Buffer.concat([Buffer.from("HQCR\x01", "latin1"), Buffer.alloc(bytes - 5, 7)]).toString("base64"),
+      },
+      a.token,
+    );
+  // A 64 MiB video sealed: the file, plus header, ciphertext, pointer and tag.
+  const video = await report(64 * 1024 * 1024 + 64 * 1024);
+  assert.equal(video.status, 200, video.text);
+  const row = await q<{ n: number }>(`SELECT length(media_evidence) AS n FROM reports WHERE id = $1::uuid`, [
+    video.body.id,
+  ]);
+  assert.equal(row.rows[0]?.n, 64 * 1024 * 1024 + 64 * 1024);
+
+  const over = await report(64 * 1024 * 1024 + 64 * 1024 + 1);
+  assert.ok(over.status >= 400 && over.status < 500, `${over.status}`);
+});
+
 test("a report is refused for a conversation the caller is not in", async () => {
   // The whole point of deriving the subject from the friendship: an outsider
   // holding the hash — which is derivable by anyone who knows both ids — must
