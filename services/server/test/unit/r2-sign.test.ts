@@ -71,7 +71,7 @@ test("an upload URL fixes the length, the hash, create-only and safe metadata", 
   assert.equal(url.searchParams.get("X-Amz-Expires"), "900");
   assert.equal(url.searchParams.get("X-Amz-Credential"), "key/19700101/auto/s3/aws4_request");
   assert.deepEqual(up.headers, {
-    "cache-control": "public, max-age=3600",
+    "cache-control": "private, no-store",
     "content-disposition": "attachment",
     "content-length": "4242",
     "content-type": "application/octet-stream",

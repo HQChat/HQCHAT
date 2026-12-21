@@ -17,7 +17,7 @@ import { deleteObject, type R2Config, uploadRequest } from "./r2";
 
 export interface MediaConfig {
   r2: R2Config;
-  /** Where blobs are read, `https://media.example`: a separate registrable domain. */
+  /** Where blobs are read, `https://media.example`: a host that serves nothing but blobs. */
   publicBase: string;
   maxBytes: number;
   uploadsPerDay: number;
@@ -117,13 +117,15 @@ export async function mediaUpload(req: http.IncomingMessage, res: http.ServerRes
     throw new HttpError(400, "INVALID_FIELD", `size must be an integer in ${MIN_BLOB_BYTES}..${config.maxBytes}`);
   }
   const hash = requireHex(body, "sha256", 32).toLowerCase();
-  const used = await DB.mediaUsageToday(id);
-  if (used.count >= config.uploadsPerDay || used.bytes + size > config.bytesPerDay) {
-    return send(res, 429, { error: "RATE_LIMITED", limit: config.uploadsPerDay, bytes: config.bytesPerDay });
-  }
   const blobId = crypto.randomBytes(32).toString("hex");
   const deleteToken = crypto.randomBytes(32);
-  await DB.recordMediaUpload({ blobId, uploaderId: id, sha256: hash, size, deleteHash: sha256(deleteToken) });
+  const claimed = await DB.claimMediaUpload(
+    { blobId, uploaderId: id, sha256: hash, size, deleteHash: sha256(deleteToken) },
+    config,
+  );
+  if (!claimed) {
+    return send(res, 429, { error: "RATE_LIMITED", limit: config.uploadsPerDay, bytes: config.bytesPerDay });
+  }
   const now = new Date();
   send(res, 200, {
     blobId,
