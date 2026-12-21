@@ -247,6 +247,66 @@ final class HQChatUITests: XCTestCase {
         XCTAssertTrue(app.buttons["decline"].exists, "A received invite should offer a visible decline")
     }
 
+    // MARK: - Gestures
+
+    /// Swiping a contact's row reveals its own actions and nothing else. The tab
+    /// swipe used to fire on the same drag, so removing someone landed on Settings.
+    func testSwipingAContactRowStaysOnContacts() {
+        let app = launchDemoApp(tab: "contacts")
+        let mike = app.staticTexts["mike99"]
+        XCTAssertTrue(mike.waitForExistence(timeout: 20))
+        // A long, level drag across the row: well past what the tab swipe asks
+        // for (90 pt), which `swipeLeft()` on a short label is not.
+        let y = mike.frame.midY
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: app.frame.width * 0.85, dy: y))
+        let end = origin.withOffset(CGVector(dx: app.frame.width * 0.35, dy: y))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(app.buttons["Remove"].waitForExistence(timeout: 5),
+                      "Swiping a contact left should reveal remove")
+        XCTAssertTrue(app.tabBars.buttons["contacts"].isSelected, "The row's swipe must not change tab")
+        XCTAssertFalse(app.staticTexts["account"].exists, "The row's swipe must not open Settings")
+    }
+
+    /// Swiping back out of a pushed screen goes back one screen, in the same tab.
+    func testSwipingBackKeepsTheTab() {
+        let app = launchDemoApp(tab: "contacts")
+        let add = app.buttons["add contact"]
+        XCTAssertTrue(add.waitForExistence(timeout: 20))
+        add.tap()
+        XCTAssertTrue(app.staticTexts["contacts/add"].waitForExistence(timeout: 10))
+        app.swipeRight()
+        XCTAssertTrue(app.staticTexts["mike99"].waitForExistence(timeout: 5),
+                      "Swiping back from add-contact should land on the contact list")
+        XCTAssertTrue(app.tabBars.buttons["contacts"].isSelected, "…and stay on the contacts tab")
+
+        app.tabBars.buttons["settings"].tap()
+        let account = app.staticTexts["account"]
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        account.tap()
+        XCTAssertTrue(app.staticTexts["settings/account"].waitForExistence(timeout: 10))
+        app.swipeRight()
+        XCTAssertTrue(app.staticTexts["security"].waitForExistence(timeout: 5),
+                      "Swiping back from account should land on Settings")
+        XCTAssertTrue(app.tabBars.buttons["settings"].isSelected, "…and stay on the settings tab")
+    }
+
+    /// At a tab's root, the swipe still moves between tabs.
+    func testSwipingATabRootMovesToTheNextTab() {
+        let app = launchDemoApp()
+        XCTAssertTrue(app.staticTexts["sarah_k"].waitForExistence(timeout: 20))
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["add contact"].waitForExistence(timeout: 5),
+                      "Swiping left on Chats should show Contacts")
+    }
+
+    /// Switching between profiles is hidden until it is stable.
+    func testProfileSwitchingIsHidden() {
+        let app = launchDemoApp(tab: "settings")
+        XCTAssertTrue(app.staticTexts["account"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["switch profile"].exists, "Settings must not offer profile switching")
+    }
+
     /// A contact opens its own screen, where everything that can be done with
     /// that person is a labelled button rather than a swipe or a long press.
     func testContactOpensItsDetailScreen() {
@@ -272,7 +332,7 @@ final class HQChatUITests: XCTestCase {
         let sarah = app.staticTexts["sarah_k"]
         XCTAssertTrue(sarah.waitForExistence(timeout: 20))
         sarah.tap()
-        for control in ["back to chats", "contact-detail", "search this conversation",
+        for control in ["back to chats", "contact-detail", "contact settings", "search this conversation",
                         "send a photo or video", "send"] {
             XCTAssertTrue(app.buttons[control].waitForExistence(timeout: 10),
                           "The conversation should have a \"\(control)\" button")
