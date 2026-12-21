@@ -19,8 +19,10 @@ struct WelcomeHero: View {
                         subtitle: "HQC + AES-256 on every message", tint: HQColor.green)
                 Feature(icon: "key.fill", title: "keys stay on your device",
                         subtitle: "secured by the Secure Enclave & Keychain", tint: HQColor.purpleLight)
-                Feature(icon: "person.2.fill", title: "multiple identities",
-                        subtitle: "separate profiles, each with its own keys", tint: HQColor.green)
+                if Deployment.profileSwitching {
+                    Feature(icon: "person.2.fill", title: "multiple identities",
+                            subtitle: "separate profiles, each with its own keys", tint: HQColor.green)
+                }
             }
             .hqCard(padding: 16)
             .padding(.top, 6)

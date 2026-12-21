@@ -63,7 +63,7 @@ struct ChatView: View {
             ChatComposer(friend: friend, text: $messageText, isSending: isSending,
                          focused: $composerFocused, onSend: sendMessage,
                          onAttach: preparing == nil ? { picking = true } : nil)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, HQMetric.gutter)
                 .padding(.vertical, 10)
                 .background(HQColor.screen.opacity(0.7))
                 .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .top)

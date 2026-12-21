@@ -36,22 +36,9 @@ struct RootTabView: View {
                 .tag(AppTab.settings)
         }
         .tint(HQColor.green)
-        // Swipe left/right between the three tabs. The tab bar is still the
-        // primary control; this just means a thumb already resting on the
-        // content doesn't have to travel to the bottom of the screen.
-        .hqSwipeNavigation(onBack: { move(-1) }, onForward: { move(1) })
+        // Swiping between tabs lives on each tab's root screen (`hqTabSwipe`), not
+        // here: around the `TabView` it also fired on every pushed screen.
         .onAppear { chat.refresh() }
     }
-
-    /// Step `delta` tabs along, stopping at the ends rather than wrapping —
-    /// wrapping from settings back to chats would make the gesture feel like it
-    /// had lost its place.
-    private func move(_ delta: Int) {
-        guard let i = AppTab.ordered.firstIndex(of: appState.selectedTab) else { return }
-        let next = i + delta
-        guard AppTab.ordered.indices.contains(next) else { return }
-        withAnimation(.easeOut(duration: 0.2)) { appState.selectedTab = AppTab.ordered[next] }
-    }
-
 }
 #endif

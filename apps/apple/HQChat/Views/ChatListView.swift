@@ -48,16 +48,25 @@ struct ChatListView: View {
                     .frame(maxHeight: .infinity)
                 } else {
                     List(conversations) { friend in
-                        NavigationLink(value: friend) {
+                        // A button, not a `NavigationLink`: the link draws the
+                        // system's chevron, and here the time and the unread
+                        // badge are the row's right edge.
+                        Button {
+                            path.append(friend)
+                        } label: {
                             ContactRow(friend: friend, style: .conversation)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(HQPressStyle())
                         .hqListRow()
                     }
                     .hqList()
+                    .contentMargins(.top, 10, for: .scrollContent)
                     .refreshable { chat.refresh() }
                 }
             }
             .background(HQScreenBackground())
+            .hqTabSwipe()
             // The prompt header names the screen; a system title on top of it
             // would say it twice, in a different voice.
             .toolbar(.hidden, for: .navigationBar)

@@ -45,17 +45,20 @@ struct ProfileSelectionView: View {
 
             VStack(spacing: 10) {
                 protectionNotice
-                Button(action: beginProfileCreation) {
-                    HStack(spacing: 9) {
-                        Image(systemName: "plus").font(.system(size: 15, weight: .heavy)).accessibilityHidden(true)
-                        Text(profileManager.profiles.isEmpty ? "create your profile" : "new profile")
+                // A second profile is only offered where switching is.
+                if profileManager.profiles.isEmpty || Deployment.profileSwitching {
+                    Button(action: beginProfileCreation) {
+                        HStack(spacing: 9) {
+                            Image(systemName: "plus").font(.system(size: 15, weight: .heavy)).accessibilityHidden(true)
+                            Text(profileManager.profiles.isEmpty ? "create your profile" : "new profile")
+                        }
                     }
+                    .buttonStyle(HQPrimaryButtonStyle())
+                    // The words differ on first run; the identifier does not.
+                    .accessibilityIdentifier("new profile")
+                    // No key can be stored at all in these states; the notice explains why.
+                    .disabled(capability.tier == nil)
                 }
-                .buttonStyle(HQPrimaryButtonStyle())
-                // The words differ on first run; the identifier does not.
-                .accessibilityIdentifier("new profile")
-                // No key can be stored at all in these states; the notice explains why.
-                .disabled(capability.tier == nil)
                 resetButton
             }
             .padding(.bottom, 8)

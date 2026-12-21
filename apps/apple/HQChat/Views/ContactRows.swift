@@ -77,7 +77,7 @@ struct ContactRow: View {
     private var summary: some View {
         HStack(spacing: 12) {
             HQAvatar(name: friend.username, size: 48,
-                     glow: HQColor.purple, isOnline: friend.isOnline)
+                     glow: HQColor.purple, isOnline: friend.isOnline, flat: true)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -109,34 +109,42 @@ struct ContactRow: View {
                     }
                 }
 
-                if style == .conversation, let preview {
-                    Text(preview)
-                        .font(HQFont.ui(15, weight: unreadCount > 0 ? .medium : .regular))
-                        .foregroundColor(unreadCount > 0 ? HQColor.textPrimary : HQColor.textMuted)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                } else {
-                    statusLine
+                // The second line ends in the unread badge, under the time: the
+                // row's right edge is one column, and it stops at the gutter.
+                HStack(spacing: 8) {
+                    if style == .conversation, let preview {
+                        Text(preview)
+                            .font(HQFont.ui(15, weight: unreadCount > 0 ? .medium : .regular))
+                            .foregroundColor(unreadCount > 0 ? HQColor.textPrimary : HQColor.textMuted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else {
+                        statusLine
+                    }
+                    Spacer(minLength: 0)
+                    unreadBadge
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// The badge only where tapping opens the thread.
     @ViewBuilder
-    private var trailing: some View {
-        // The badge only where tapping opens the thread.
+    private var unreadBadge: some View {
         if style == .conversation, unreadCount > 0 {
             Text("\(unreadCount)")
-                .font(HQFont.mono(13, weight: .bold))
+                .font(HQFont.mono(12, weight: .bold))
                 .foregroundColor(HQColor.onGreen)
-                .padding(.horizontal, 7)
-                .frame(minWidth: 24, minHeight: 24)
+                .padding(.horizontal, 6)
+                .frame(minWidth: 22, minHeight: 22)
                 .background(HQColor.greenBright)
-                .shadow(color: HQColor.green.opacity(0.6), radius: 5)
                 .accessibilityLabel("\(unreadCount) unread")
         }
+    }
 
+    @ViewBuilder
+    private var trailing: some View {
         if friend.inviteStatus == .inviteSent, let onCancel {
             // An invite you sent can be withdrawn.
             Button("withdraw", action: onCancel)

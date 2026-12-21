@@ -118,7 +118,7 @@ struct HQSubScreenHeader<Trailing: View>: View {
 
                 trailing()
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, HQMetric.gutter)
 
             HQRule()
         }

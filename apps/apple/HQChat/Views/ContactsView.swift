@@ -13,6 +13,8 @@ struct ContactsView: View {
     @State private var appError: AppError?
     @State private var friendToRemove: Contact?
     @State private var friendToBlock: Contact?
+    /// The rows with swipe actions, so their swipes don't also change tab.
+    @State private var swipeClaims = HQSwipeClaims()
 
     private var scoped: [Contact] { chat.contacts.sorted { $0.username < $1.username } }
 
@@ -54,6 +56,7 @@ struct ContactsView: View {
                 }
             }
             .background(HQScreenBackground())
+            .hqTabSwipe(claims: swipeClaims)
             // The prompt header names the screen.
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Route.self) { route in
@@ -103,12 +106,15 @@ struct ContactsView: View {
                 NavigationLink(value: Route.detail(friend.peerID)) {
                     ContactRow(friend: friend)
                 }
+                .hqClaimsSwipe(swipeClaims)
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) {
                         friendToRemove = friend
                     } label: {
                         Label("Remove", systemImage: "person.crop.circle.badge.minus")
                     }
+                    // The tab bar's green tint would otherwise colour a destructive action.
+                    .tint(HQColor.danger)
                     Button {
                         friendToBlock = friend
                     } label: {
@@ -128,12 +134,14 @@ struct ContactsView: View {
                 NavigationLink(value: Route.detail(friend.peerID)) {
                     ContactRow(friend: friend)
                 }
+                .hqClaimsSwipe(swipeClaims)
                 .swipeActions(edge: .trailing) {
                     Button(role: .destructive) {
                         friendToRemove = friend
                     } label: {
                         Label("Delete", systemImage: "trash")
                     }
+                    .tint(HQColor.danger)
                 }
             }
         }

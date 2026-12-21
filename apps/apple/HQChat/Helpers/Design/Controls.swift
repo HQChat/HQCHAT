@@ -146,16 +146,20 @@ struct HQIconCap: View {
     var tint: Color = HQColor.textPrimary
     /// A solid green cap, for the control that sends.
     var solid = false
+    /// No cap: a larger, bright glyph alone, still 44 pt to hit. For a bar that
+    /// is itself the surface (the conversation header), where three caps in a
+    /// row read as a row of boxes.
+    var bare = false
 
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Image(systemName: systemName)
-            .font(.system(size: 17, weight: .semibold))
+            .font(.system(size: bare ? 20 : 17, weight: .semibold))
             .foregroundColor(isEnabled ? (solid ? HQColor.onGreen : tint) : HQColor.textOff)
             .frame(width: HQMetric.tap, height: HQMetric.tap)
-            .background(background)
-            .overlay(Rectangle().stroke(border, lineWidth: 1))
+            .background(bare ? AnyShapeStyle(Color.clear) : background)
+            .overlay(Rectangle().stroke(bare ? Color.clear : border, lineWidth: 1))
             .contentShape(Rectangle())
             .accessibilityHidden(true)
     }
@@ -189,11 +193,12 @@ struct HQIconButton: View {
     let label: String
     var tint: Color = HQColor.textPrimary
     var solid = false
+    var bare = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HQIconCap(systemName: systemName, tint: tint, solid: solid)
+            HQIconCap(systemName: systemName, tint: tint, solid: solid, bare: bare)
         }
         .buttonStyle(HQPressStyle())
         .accessibilityLabel(label)

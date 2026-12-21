@@ -66,18 +66,24 @@ struct ChatHeader: View {
     @State private var showingProfileSelector = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        // One smooth bar, no boxes: the bar is the surface, and its controls are
+        // bright glyphs on it, each 44 pt to hit. Three caps in a row read as a
+        // row of boxes.
+        HStack(spacing: 2) {
             #if os(iOS)
             // The navigation and tab bars are hidden; this is the way back.
-            HQIconButton(systemName: "chevron.left", label: "back to chats", tint: HQColor.green) { dismiss() }
+            HQIconButton(systemName: "chevron.left", label: "back to chats",
+                         tint: HQColor.green, bare: true) { dismiss() }
             #endif
 
-            // Name and status are one button: everything about this person is
-            // behind it, and the chevron says so.
+            // Name and status open this person's screen (verify, photos and
+            // videos, block, report); the settings glyph after them says so,
+            // and does the same.
             Button(action: onContact) {
                 HStack(spacing: 10) {
-                    HQAvatar(name: friend.username, size: 40, glow: HQColor.purple, isOnline: friend.isOnline)
-                    VStack(alignment: .leading, spacing: 2) {
+                    HQAvatar(name: friend.username, size: 38, glow: HQColor.purple,
+                             isOnline: friend.isOnline, flat: true)
+                    VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 6) {
                             Text(friend.username)
                                 .font(HQFont.ui(17, weight: .semibold))
@@ -87,11 +93,9 @@ struct ChatHeader: View {
                             if Deployment.isHelper(friend.peerID) {
                                 HelperAIMark()
                             }
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(HQColor.textSecond)
                         }
-                        SessionStatus(friend: friend)
+                        // The avatar carries the presence dot here.
+                        SessionStatus(friend: friend, showsDot: false)
                     }
                     Spacer(minLength: 0)
                 }
@@ -104,21 +108,34 @@ struct ChatHeader: View {
             .accessibilityLabel("\(friend.username), \(SessionStatus.spoken(friend))")
             .accessibilityHint("opens this contact: verification, photos and videos, block, report")
 
+            // Green, like the way back: the two glyphs that lead somewhere. Search
+            // stays white.
+            HQIconButton(systemName: "slider.horizontal.3", label: "contact settings",
+                         tint: HQColor.green, bare: true, action: onContact)
+
             HQIconButton(systemName: isSearching ? "xmark" : "magnifyingglass",
-                         label: isSearching ? "close search" : "search this conversation") {
+                         label: isSearching ? "close search" : "search this conversation",
+                         bare: true) {
                 withAnimation { isSearching.toggle() }
             }
 
             #if os(macOS)
-            if let profileManager, !profileManager.profiles.isEmpty {
+            if Deployment.profileSwitching, let profileManager, !profileManager.profiles.isEmpty {
                 ProfileSwitchMenu(profileManager: profileManager,
                                   onManage: { showingProfileSelector = true },
                                   onError: onError)
             }
             #endif
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        // A bare glyph is centred in its 44 pt, so the bar's own inset is small:
+        // the glyphs' ink, not their hit areas, lands on the gutter.
+        #if os(iOS)
+        .padding(.horizontal, 3)
+        #else
+        .padding(.leading, HQMetric.gutter)
+        .padding(.trailing, 3)
+        #endif
+        .padding(.vertical, 6)
         .background(HQColor.screen.opacity(0.7))
         .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .bottom)
         .sheet(isPresented: $showingProfileSelector) {
@@ -133,6 +150,8 @@ struct ChatHeader: View {
 /// Online state and whether the contact's key is verified, as one line.
 struct SessionStatus: View {
     let friend: Contact
+    /// The lit presence dot before the words; off where an avatar already shows it.
+    var showsDot = true
 
     /// The line, as words: `live · e2e · verified`.
     static func text(_ friend: Contact) -> String {
@@ -167,14 +186,16 @@ struct SessionStatus: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Circle()
-                .fill(friend.isOnline ? HQColor.green : HQColor.textDim)
-                .frame(width: 7, height: 7)
-                .shadow(color: (friend.isOnline ? HQColor.green : .clear).opacity(0.9), radius: 4)
+            if showsDot {
+                Circle()
+                    .fill(friend.isOnline ? HQColor.green : HQColor.textDim)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: (friend.isOnline ? HQColor.green : .clear).opacity(0.9), radius: 4)
+            }
             Text(Self.text(friend))
-                .font(HQFont.mono(12.5, weight: .medium))
+                .font(HQFont.mono(12, weight: .medium))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.85)
                 .foregroundColor(Self.tint(friend))
         }
         .accessibilityElement(children: .ignore)

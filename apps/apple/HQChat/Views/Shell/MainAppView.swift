@@ -25,13 +25,15 @@ struct MainAppView: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
 
-                        Button {
-                            showingProfileSelection = true
-                        } label: {
-                            Text("Switch")
-                                .font(.caption2)
+                        if Deployment.profileSwitching {
+                            Button {
+                                showingProfileSelection = true
+                            } label: {
+                                Text("Switch")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.bordered)
                     }
                     .padding()
                     .frame(maxWidth: .infinity)

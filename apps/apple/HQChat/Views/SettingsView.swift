@@ -95,6 +95,7 @@ struct SettingsView: View {
             #if os(iOS)
             // The prompt header names the screen (see HQPromptHeader).
             .toolbar(.hidden, for: .navigationBar)
+            .hqTabSwipe()
             #else
             .navigationTitle("Settings")
             #endif
@@ -160,7 +161,8 @@ struct SettingsView: View {
         return profileManager?.currentProfile?.username
     }
 
-    /// Who you currently are, and a one-tap way to switch profile.
+    /// Who you currently are, and, where `Deployment.profileSwitching` is on, a
+    /// one-tap way to switch profile.
     private var profileHeader: some View {
         VStack(spacing: 14) {
             HQAvatar(name: handle ?? "?", size: 68, glow: HQColor.purple)
@@ -180,16 +182,18 @@ struct SettingsView: View {
             }
 
             #if os(iOS)
-            Button {
-                appState.showingProfileSwitcher = true
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "person.2.fill").accessibilityHidden(true)
-                    Text("switch profile")
+            if Deployment.profileSwitching {
+                Button {
+                    appState.showingProfileSwitcher = true
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "person.2.fill").accessibilityHidden(true)
+                        Text("switch profile")
+                    }
                 }
+                .buttonStyle(HQSecondaryButtonStyle())
+                .accessibilityLabel("switch profile")
             }
-            .buttonStyle(HQSecondaryButtonStyle())
-            .accessibilityLabel("switch profile")
             #endif
         }
         .frame(maxWidth: .infinity)
