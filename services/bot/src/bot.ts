@@ -262,6 +262,7 @@ export class Bot {
       try {
         const msgId = this.client.send(friend.id, WELCOME(friend.username || "there", !!this.ai));
         this.greeting.set(msgId, friend.id);
+        logger.info(`[bot] welcome ${msgId.slice(0, 8)} to ${friend.id.slice(0, 12)}…`);
         const state = this.early.get(msgId);
         if (state) this.settleGreeting(msgId, state);
       } catch (e) {
@@ -294,6 +295,7 @@ export class Bot {
       }
       u.wait = Math.min(u.wait * 2, RESEND_MAX_MS);
       u.next = now + u.wait;
+      logger.info(`[bot] welcome ${msgId.slice(0, 8)} not confirmed yet: sent again`);
       this.client.run(() => this.client.engine.retry(msgId, now));
     }
     this.greetFriends();
@@ -309,6 +311,7 @@ export class Bot {
       if (this.sending) this.early.set(msgId, state);
       return;
     }
+    if (state !== "sending") logger.info(`[bot] welcome ${msgId.slice(0, 8)} ${state}`);
     if (state === "failed") {
       this.failed.add(msgId);
     } else if (state === "delivered") {

@@ -184,7 +184,10 @@ if [ "${ANDROID:-1}" != 0 ] && command -v nix >/dev/null; then
   step "The Android app's store over hqn/1 and WSS, and with the helper bot"
   bash "$ROOT/apps/kotlin/e2e/run-live.sh" || {
     # The app's half is in the test's output; the bot's and the server's are here.
-    tail -n 60 "$WORK/bot.log" "$WORK/server.log"
+    # Without the bot's own frames coming back, which say nothing.
+    echo "==> $WORK/bot.log <=="
+    grep -v "dropped: own" "$WORK/bot.log" | tail -n 80
+    tail -n 60 "$WORK/server.log"
     exit 1
   }
 fi
