@@ -30,6 +30,13 @@ variable "announce_password_hash" {
   default     = ""
 }
 
+variable "resend_api_key" {
+  description = "Resend API key the site's report form (/report-abuse) sends its email with, from the RESEND_API_KEY secret; empty, the form is off."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "admin_ssh_sources" {
   description = "CIDRs the firewall admits to SSH (app and sim), from the ADMIN_SSH_SOURCES secret. It wins over the environment's adminSshSources; both empty, SSH is open to any address. Sensitive so plans in public CI logs don't print the admin's address."
   type        = list(string)

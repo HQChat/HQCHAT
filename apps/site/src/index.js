@@ -42,6 +42,7 @@
  *   /terms        terms of service
  *   /eula         the custom EULA given to App Store Connect
  *   /support      support + contact (App Store requires a support URL)
+ *   /report-abuse a form that emails a report of an account (noindex)
  *   /android      the Android preview for friends (noindex, unlisted)
  *   /robots.txt   crawl policy for the WHOLE host, API paths included
  *   /sitemap.xml  the HTML routes above, and nothing the origin serves
@@ -139,6 +140,13 @@ const ONE_TIME = { label: "€10 once" };
 const CONTACT_EMAIL = "support@martinrougeron.me";
 
 /**
+ * The report form's address on this site. Not /report: that path is the API
+ * the apps post their own reports to, and the edge never hands it to this
+ * Worker. See the /report-abuse section.
+ */
+const REPORT_PATH = "/report-abuse";
+
+/**
  * ── The Android preview ───────────────────────────────────────────────────
  * Before Google Play's testing, friends install the app from an APK that
  * .github/workflows/android-preview.yml builds from main and publishes as the
@@ -169,6 +177,8 @@ const ANDROID_RELEASE_URL = `${ORG_URL}/releases/tag/${ANDROID_PREVIEW_TAG}`;
 const CLIENT_REPO = `${ORG_URL}/tree/main/apps/apple`;
 const SERVER_REPO = `${ORG_URL}/tree/main/services/server`;
 const LAST_UPDATED = "December 19, 2026";
+/** The privacy policy changes on its own: it is the page that lists what is collected. */
+const PRIVACY_UPDATED = "December 21, 2026";
 
 /**
  * The social card: what a link to the site looks like when it is shared. The
@@ -400,6 +410,8 @@ form button{min-width:132px; flex:1 1 auto}
 .card.vio{border-color:rgba(123,47,247,.55); border-left:2px solid var(--purple)}
 .card.warn{border-color:rgba(255,178,59,.38); border-left:2px solid var(--warning)}
 .block .card{margin-top:22px}
+.lede + .card{margin-top:30px}
+.lede + p{margin-top:22px}
 
 /* Corner brackets mark a selected card in the app. Two on the box, two on the
    empty <i> it carries, because a box only has two pseudo-elements. */
@@ -567,6 +579,35 @@ footer p{font-size:14px; max-width:none; margin:0 0 6px}
 .doc textarea,.doc input{width:100%; max-width:820px; font:inherit; color:var(--text-on-card);
   background:var(--control-off); border:1px solid var(--control-border); border-radius:0; padding:12px}
 .doc form button{flex:0 0 auto}
+
+/* ── the report form: one field under another, as in the app's report sheet ── */
+form.report{display:block; max-width:680px; margin:34px 0 0}
+.field{display:block; margin:0 0 28px; padding:0; border:0; min-width:0; max-width:none}
+.field label,.field legend{display:block; font-family:var(--mono); font-size:13px; font-weight:700;
+  color:var(--text-second); margin:0 0 9px; padding:0}
+.field input[type=text],.field input[type=email],.field textarea{display:block; width:100%; max-width:none;
+  min-height:52px; font:inherit; color:var(--text-primary); background:var(--control-off);
+  border:1px solid var(--control-border); border-radius:0; padding:13px 14px}
+.field textarea{line-height:1.55; resize:vertical}
+.field input:focus-visible,.field textarea:focus-visible{outline:2px solid var(--green-pale); outline-offset:2px}
+.hint{display:block; font-size:14.5px; color:var(--text-faint); margin:8px 0 0}
+/* One reason, picked from a list where the whole row is the target. */
+.pick{display:flex !important; align-items:center; gap:14px; min-height:52px; margin:0 !important;
+  padding:0 16px !important; background:var(--surface); border:1px solid var(--surface-border);
+  border-top-width:0; cursor:pointer; font-family:var(--ui) !important; font-size:16px !important;
+  font-weight:400 !important; color:var(--text-primary) !important}
+legend + .pick{border-top-width:1px}
+.pick input{appearance:none; -webkit-appearance:none; flex:none; width:22px; height:22px; margin:0;
+  background:var(--control); border:1px solid var(--control-border); border-radius:0;
+  display:grid; place-items:center}
+.pick input:checked{border-color:var(--danger)}
+.pick input:checked::before{content:""; width:10px; height:10px; background:var(--danger)}
+.pick input:focus-visible{outline:2px solid var(--green-pale); outline-offset:3px}
+.pick:has(input:checked) span{font-weight:600}
+/* A field for programs that fill in everything: off the page, out of the tab order. */
+.hp{position:absolute; left:-9999px; width:1px; height:1px; overflow:hidden}
+button.stop,.cap.stop{color:#1a0600; background:var(--danger); border-color:var(--danger-light); min-width:220px}
+button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600; border-color:#fff}
 
 @media (max-width:1000px){
   .feats{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -851,7 +892,7 @@ const FOOTER = `<footer>
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number.</p></div>
     <div><b>hqchat</b><a href="/security">security</a><a href="/compare">compare</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/crypto">the protocol</a></div>
-    <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a></div>
+    <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a><a href="${REPORT_PATH}">report abuse</a></div>
     <div><b>legal</b><a href="/privacy">privacy</a><a href="/terms">terms</a><a href="/eula">eula</a></div>
   </nav>
   <p>The server and the cryptographic core are open source under AGPL-3.0; the apps' source is
@@ -2042,6 +2083,7 @@ const LLMS_TXT = `# hqChat
 - [Donate](${SITE_ORIGIN}/donate): what it costs to run, and who pays
 - [Privacy policy](${SITE_ORIGIN}/privacy)
 - [Support](${SITE_ORIGIN}/support)
+- [Report abuse](${SITE_ORIGIN}${REPORT_PATH}): a form to report an account, for people who cannot report from the app
 
 ## Source and downloads
 
@@ -2351,7 +2393,7 @@ const privacyPage = shell(
   },
   `<div class="doc">
   <h1>privacy policy</h1>
-  <p class="updated">last updated: ${LAST_UPDATED}</p>
+  <p class="updated">last updated: ${PRIVACY_UPDATED}</p>
 
   <p>hqchat (listed on the App Store as ${APP_STORE_NAME}) is an end-to-end encrypted messenger. This
   policy describes what the app and its servers do and do not collect. The guiding principle:
@@ -2382,6 +2424,13 @@ const privacyPage = shell(
         from. It is <a href="/eula">deleted after 90 days</a>. We cannot verify an excerpt —
         it is the reporter's own copy and anyone could type anything — so it is read as what
         somebody handed in, not as proof of what was said.</li>
+    <li><strong>A report you send from this website, if you send one</strong> — the form at
+        <a href="${REPORT_PATH}">hqchat.app${REPORT_PATH}</a> emails us what you type into it: the
+        username you are reporting, the reason, your description and, only if you give one, your
+        email address. Resend, an email service, delivers that email. To keep the form
+        from being flooded, a scrambled form of your network address is counted for one hour and
+        then discarded. We keep the email until the report is handled, and no longer than 90
+        days.</li>
     <li><strong>If your account is banned</strong> — an operator, usually acting on a report, can end an
         account and refuse its key from then on. We keep that account's id and the username
         it had, so the key cannot sign back in and the ban can be found and lifted. The
@@ -2490,6 +2539,7 @@ const privacyPage = shell(
 
   <h2>third parties</h2>
   <p>We use Apple (push notifications), Stripe (donations), Cloudflare (network and edge),
+  Resend (delivering a report sent from this website),
   Sentry (crash reporting), Better Stack (server logs) and, only if you turn on the helper's
   AI replies, Anthropic (AI replies). Each processes only the limited data described above under their own privacy
   terms.</p>
@@ -2689,6 +2739,12 @@ const supportPage = shell(
   <h2>contact</h2>
   <p>Email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and we will get back to you.</p>
 
+  <h2>report abuse</h2>
+  <p>If an account is harassing, scamming or threatening someone, tell us. In the app, hold the
+  message and choose <strong>report</strong>, or open the contact's screen. If the app is not an
+  option, use the form: a person reads every report, and we act within 24 hours.</p>
+  <p><a class="cap" href="${REPORT_PATH}">report abuse</a></p>
+
   <h2>common questions</h2>
   <p><strong>I reinstalled and lost my account.</strong> Your identity key lives only on your
   device and is not backed up to us, so reinstalling creates a fresh identity. This is
@@ -2841,7 +2897,7 @@ const SITEMAP = [
   ["/crypto", "2026-12-21"],
   ["/donate", "2026-12-21"],
   ["/support", "2026-12-21"],
-  ["/privacy", "2026-12-19"],
+  ["/privacy", "2026-12-21"],
   ["/terms", "2026-12-19"],
   ["/eula", "2026-12-19"],
 ];
@@ -3137,6 +3193,317 @@ async function editAnnouncement(request, env) {
   return editPage(announcement, "published. the apps show it within a few minutes.");
 }
 
+/* ── /report-abuse ───────────────────────────────────────────────────────────
+ * A form for reporting an account, for people who cannot report from the app:
+ * someone who does not use hqChat, a parent, or a user who has lost the
+ * conversation. It emails the operator; it stores nothing.
+ *
+ * It is not at /report, because that path is the API the apps post their own
+ * reports to (services/server/src/server/api.ts), and it never reaches this
+ * Worker. An in-app report carries the message and proves the reporter was in
+ * the conversation; this form can prove neither, and the page and the email
+ * both say so.
+ *
+ * The categories are the server's REPORT_CATEGORIES
+ * (services/server/src/server/db/reports.ts), with the labels the app shows
+ * (apps/apple/HQChat/Views/Chat/ReportSheet.swift). test/report.test.mjs reads
+ * the server's list and fails when the two differ.
+ *
+ * Keeping bots out, with no script on the page:
+ *   - the POST must come from this page (`fromThisSite`);
+ *   - a field people cannot see must stay empty; a filled one gets the same
+ *     "sent" page a person gets, and no email;
+ *   - the form carries a token signed for the address that asked for it, good
+ *     from REPORT_MIN_S to REPORT_MAX_AGE_S after the page was served, and
+ *     accepted once;
+ *   - an address sends REPORT_PER_ADDRESS reports per REPORT_WINDOW_S, and the
+ *     whole form REPORT_PER_DAY a day, so a flood cannot bury the mailbox.
+ * The counters live in the announcement store under `report:` keys. An address
+ * is counted under a keyed hash, never stored as it is.
+ *
+ * The email goes out through Resend's API (https://resend.com/docs/api-reference/emails/send-email),
+ * so the sender's domain has to be one verified in the Resend account.
+ *
+ * Bindings (infra/terraform/cloudflare.tf): RESEND_API_KEY, the Resend key, and
+ * REPORT_FORM_KEY, the key that signs the token; without either the page says
+ * the form is off and gives the address to write to. REPORT_TO and REPORT_FROM
+ * replace the two addresses below when an environment sets them.
+ */
+const RESEND_URL = "https://api.resend.com/emails";
+const REPORT_SEND_TIMEOUT_MS = 8000;
+const REPORT_SENDER = `reports@${CANONICAL_HOST}`;
+const REPORT_CATEGORIES = [
+  ["harassment", "harassment or bullying"],
+  ["spam", "spam or a scam"],
+  ["sexual", "sexual content"],
+  ["violence", "violence or threats"],
+  ["csae", "child sexual abuse or exploitation"],
+  ["other", "something else"],
+];
+const REPORT_USERNAME = /^[a-zA-Z0-9_]{3,32}$/;
+const REPORT_EMAIL_SHAPE = /^[^\s@<>"',;:\\]+@[^\s@<>"',;:\\]+\.[^\s@<>"',;:\\]{2,}$/;
+const REPORT_DETAILS_MIN = 20;
+const REPORT_DETAILS_MAX = 2000;
+const REPORT_BODY_MAX = 16 * 1024;
+const REPORT_MIN_S = 4;
+const REPORT_MAX_AGE_S = 2 * 60 * 60;
+const REPORT_PER_ADDRESS = 3;
+const REPORT_WINDOW_S = 60 * 60;
+const REPORT_PER_DAY = 40;
+
+/** HMAC-SHA256 of `text` under the form key, base64url. */
+async function reportMac(env, text) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(env.REPORT_FORM_KEY),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return b64url(await crypto.subtle.sign("HMAC", key, enc.encode(text)));
+}
+
+/** The form's token: when the page was served, signed together with who asked for it. */
+const reportToken = async (env, ip, now) => `${now}.${await reportMac(env, `form|${now}|${ip}`)}`;
+
+/** Why a token is refused ("early", "old", "forged"), or null when it is good. */
+async function reportTokenProblem(env, ip, token, now) {
+  const [stamp, mac, extra] = String(token).split(".");
+  const served = Number(stamp);
+  if (extra !== undefined || !mac || !Number.isSafeInteger(served)) return "forged";
+  const expected = await reportMac(env, `form|${served}|${ip}`);
+  let diff = mac.length ^ expected.length;
+  for (let i = 0; i < expected.length; i++) diff |= (mac.charCodeAt(i) || 0) ^ expected.charCodeAt(i);
+  if (diff !== 0) return "forged";
+  const age = (now - served) / 1000;
+  if (age < REPORT_MIN_S) return "early";
+  return age > REPORT_MAX_AGE_S ? "old" : null;
+}
+
+/** Text a person typed, with line ends made one kind and control characters dropped. */
+const reportText = (v) =>
+  String(v ?? "")
+    .replace(/\r\n?/g, "\n")
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this removes.
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
+    .trim();
+
+/** The fields of a submitted form, cleaned, and what is wrong with them. */
+function reportFields(form) {
+  const values = {
+    username: reportText(form.get("username")).replace(/^@/, ""),
+    category: reportText(form.get("category")),
+    details: reportText(form.get("details")),
+    email: reportText(form.get("email")),
+  };
+  const problems = [];
+  if (!REPORT_USERNAME.test(values.username))
+    problems.push("the username is 3 to 32 letters, digits or underscores, as it shows in the app.");
+  if (!REPORT_CATEGORIES.some(([id]) => id === values.category)) problems.push("choose what happened.");
+  if (values.details.length < REPORT_DETAILS_MIN)
+    problems.push(`tell us what happened, in at least ${REPORT_DETAILS_MIN} characters.`);
+  if (values.details.length > REPORT_DETAILS_MAX)
+    problems.push(`that is ${values.details.length} characters; the most is ${REPORT_DETAILS_MAX}.`);
+  if (values.email && (values.email.length > 254 || !REPORT_EMAIL_SHAPE.test(values.email)))
+    problems.push("that email address does not look right; leave it empty if you want no reply.");
+  return { values, problems };
+}
+
+/** The email the operator gets. Plain text: nothing typed into the form is ever markup. */
+function reportEmail(values, now) {
+  const label = REPORT_CATEGORIES.find(([id]) => id === values.category)[1];
+  const urgent = values.category === "csae" ? "URGENT " : "";
+  return {
+    subject: `${urgent}hqChat report: ${values.category}, @${values.username}`,
+    text: `A report sent from the form at ${SITE_ORIGIN}${REPORT_PATH}.
+
+About:     @${values.username}
+Reason:    ${label} (${values.category})
+Reply to:  ${values.email || "no address given"}
+Sent:      ${new Date(now).toISOString()}
+
+What happened:
+${values.details}
+
+--
+The web form cannot check who sent this, or that they ever talked to
+@${values.username}. Reports made in the app carry the message and arrive in the
+admin dashboard instead.
+`,
+  };
+}
+
+const REPORT_HEAD = {
+  title: "Report abuse on hqChat",
+  path: "report-abuse",
+  desc: "Report an hqChat account for harassment, spam, threats or abuse. A person reads every report.",
+  indexable: false,
+};
+
+const reportAnswer = (inner, status) =>
+  new Response(shell(REPORT_HEAD, `<div class="doc">${inner}</div>`), {
+    status,
+    headers: {
+      ...HEADERS,
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      // The site's no-referrer makes a browser send `Origin: null` on this
+      // form's own POST; same-origin keeps the real origin on it.
+      "referrer-policy": "same-origin",
+    },
+  });
+
+const REPORT_WRITE = `<p>You can still write to <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>`;
+
+/** The page when there is no form to show: the form is off, or it is over its limits. */
+const reportClosed = (message, status) =>
+  reportAnswer(`<h1>Report abuse</h1><p class="lede">${message}</p>${REPORT_WRITE}`, status);
+
+const REPORT_SENT = `<h1>Report sent</h1>
+  <p class="lede">Thank you. A person reads every report, and we act on reports within 24 hours.</p>
+  <p>If you left an email address, we may write to you there to ask for more. If the account keeps
+  bothering you in the app, block it from its contact screen: it will not be told.</p>
+  <p class="more"><a href="/support">back to support</a></p>`;
+
+/** The form, with what was typed put back and what was wrong said above it. */
+function reportForm(token, values = {}, problems = [], status = 200) {
+  const said = problems.length
+    ? `<div class="card warn" role="alert"><span class="lbl">not sent yet</span>
+    <ul class="bare">${problems.map((p) => `<li>${html(p)}</li>`).join("")}</ul></div>`
+    : "";
+  const picks = REPORT_CATEGORIES.map(
+    ([id, label]) =>
+      `<label class="pick"><input type="radio" name="category" value="${id}" required${values.category === id ? " checked" : ""}><span>${label}</span></label>`,
+  ).join("\n      ");
+  return reportAnswer(
+    `<h1>Report abuse</h1>
+  <p class="lede">Tell us about an hqChat account that is harassing, scamming or threatening
+  someone. A person reads every report, and we act within 24 hours.</p>
+
+  <div class="card acc"><span class="lbl">if you use the app, report there</span>
+    <p>Hold the message and choose <strong>report</strong>, or open the contact's screen. A report
+    made in the app carries the message itself and shows us you were in the conversation. This
+    form can do neither, so it is for when the app is not an option.</p></div>
+  <div class="card warn"><span class="lbl">if someone is in danger now</span>
+    <p>Call your local emergency number first. This form is read within a day, not within
+    minutes.</p></div>
+
+  ${said}
+  <form class="report" method="post" action="${REPORT_PATH}">
+    <p class="field"><label for="r-user">their username</label>
+      <input id="r-user" type="text" name="username" value="${attr(values.username ?? "")}" placeholder="username" required
+        maxlength="33" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <span class="hint">As it shows in the app, with or without the @.</span></p>
+
+    <fieldset class="field"><legend>what happened</legend>
+      ${picks}
+    </fieldset>
+
+    <p class="field"><label for="r-details">tell us what happened</label>
+      <textarea id="r-details" name="details" rows="8" required minlength="${REPORT_DETAILS_MIN}"
+        maxlength="${REPORT_DETAILS_MAX}">${html(values.details ?? "")}</textarea>
+      <span class="hint">What they did and when. Do not paste passwords or keys.</span></p>
+
+    <p class="field"><label for="r-email">your email, if you want a reply</label>
+      <input id="r-email" type="email" name="email" value="${attr(values.email ?? "")}" maxlength="254" autocomplete="email">
+      <span class="hint">Optional. It is used to answer this report and for nothing else.</span></p>
+
+    <p class="hp" aria-hidden="true"><label>leave this one empty
+      <input type="text" name="website" tabindex="-1" autocomplete="off"></label></p>
+    <input type="hidden" name="t" value="${attr(token)}">
+
+    <p class="note">what is sent: the username, the reason, your description and, if you gave one,
+    your email address, by email to the person who runs hqChat. nothing else about you is attached.</p>
+    <p><button class="stop" type="submit">send report</button></p>
+  </form>`,
+    status,
+  );
+}
+
+/**
+ * Hands one email to Resend. `once` names this report: Resend sends one email
+ * per idempotency key, so a request sent twice cannot become two emails.
+ */
+async function reportSend(env, mail, once) {
+  const res = await fetch(RESEND_URL, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${env.RESEND_API_KEY}`,
+      "content-type": "application/json",
+      "idempotency-key": `report-${once}`,
+    },
+    body: JSON.stringify({
+      from: `hqChat report form <${env.REPORT_FROM || REPORT_SENDER}>`,
+      to: [env.REPORT_TO || CONTACT_EMAIL],
+      subject: mail.subject,
+      text: mail.text,
+      ...(mail.replyTo ? { reply_to: mail.replyTo } : {}),
+    }),
+    signal: AbortSignal.timeout(REPORT_SEND_TIMEOUT_MS),
+  });
+  if (!res.ok) throw Object.assign(new Error("Resend refused the email"), { status: res.status });
+}
+
+async function reportAbuse(request, env) {
+  const store = env?.ANNOUNCEMENTS;
+  if (!store || !env?.RESEND_API_KEY || !env?.REPORT_FORM_KEY)
+    return reportClosed("The report form is not set up on this deployment.", 503);
+
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const now = Date.now();
+  const fresh = () => reportToken(env, ip, now);
+  if (request.method === "GET" || request.method === "HEAD") return reportForm(await fresh());
+  if (request.method !== "POST") return reportForm(await fresh(), {}, ["use the form."], 405);
+  // The form is only ever posted from this page.
+  if (!fromThisSite(request)) return reportForm(await fresh(), {}, ["refused: another site sent this."], 403);
+
+  if (Number(request.headers.get("content-length") || 0) > REPORT_BODY_MAX)
+    return reportForm(await fresh(), {}, ["that is too much text for this form."], 413);
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return reportForm(await fresh(), {}, ["the form could not be read."], 400);
+  }
+  // A field no person sees or reaches: whatever fills it gets the page a person would, and no email.
+  if (String(form.get("website") ?? "") !== "") return reportAnswer(REPORT_SENT, 200);
+
+  const { values, problems } = reportFields(form);
+  const token = String(form.get("t") ?? "");
+  const tokenProblem = await reportTokenProblem(env, ip, token, now);
+  if (tokenProblem === "forged")
+    return reportForm(await fresh(), values, ["this form was not the one we gave you; send it again."], 400);
+  if (tokenProblem === "old") problems.push("this page was open for a long time; check the report and send it again.");
+  if (tokenProblem === "early") problems.push("that was very fast; check the report and send it again.");
+  if (problems.length) return reportForm(await fresh(), values, problems, 400);
+
+  const usedKey = `report:used:${token.split(".")[1]}`;
+  if (await store.get(usedKey)) return reportAnswer(REPORT_SENT, 200);
+
+  const fromKey = `report:from:${(await reportMac(env, `address|${ip}`)).slice(0, 22)}`;
+  const dayKey = `report:day:${new Date(now).toISOString().slice(0, 10)}`;
+  const [fromCount, dayCount] = (await Promise.all([store.get(fromKey), store.get(dayKey)])).map((n) => Number(n || 0));
+  if (fromCount >= REPORT_PER_ADDRESS)
+    return reportClosed("You have sent several reports in the last hour; the form takes more later.", 429);
+  if (dayCount >= REPORT_PER_DAY) return reportClosed("The form has taken all the reports it can today.", 429);
+
+  // Counted before sending, so a failing mail service cannot be hammered either.
+  await Promise.all([
+    store.put(usedKey, "1", { expirationTtl: REPORT_MAX_AGE_S }),
+    store.put(fromKey, String(fromCount + 1), { expirationTtl: REPORT_WINDOW_S }),
+    store.put(dayKey, String(dayCount + 1), { expirationTtl: 2 * 24 * 60 * 60 }),
+  ]);
+  try {
+    await reportSend(env, { ...reportEmail(values, now), replyTo: values.email }, token.split(".")[1]);
+  } catch (error) {
+    // The status or the kind of failure only: Resend's answer can carry an address.
+    console.error("report email failed", error?.status ?? error?.name ?? "unknown");
+    return reportClosed("The report could not be sent just now.", 502);
+  }
+  return reportAnswer(REPORT_SENT, 200);
+}
+
 /* ── router ──────────────────────────────────────────────────────────────── */
 
 /** The security headers every answer carries, whatever its content type. */
@@ -3284,6 +3651,8 @@ export default {
         return announcementFeed(env);
       case "/announcement/edit":
         return editAnnouncement(request, env);
+      case REPORT_PATH:
+        return reportAbuse(request, env);
       default:
         return respond(notFoundPage, 404);
     }

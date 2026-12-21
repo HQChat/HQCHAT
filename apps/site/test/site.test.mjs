@@ -59,6 +59,8 @@ const FILES = [
 const ANNOUNCE = ["/announcement", "/announcement.json", "/announcement/edit"];
 // The Android preview for friends (noindex, unlisted): test/android.test.mjs.
 const ANDROID = ["/android"];
+// The report form (noindex, out of the sitemap): test/report.test.mjs.
+const REPORT = ["/report-abuse"];
 // The listing the site now links at. Written out once here, on purpose: these
 // tests are the only thing standing between a typo'd store id and a launch
 // announcement that links to somebody else's app.
@@ -303,7 +305,7 @@ function workerPaths() {
 test("every routed page is also routed AT THE EDGE", async () => {
   const routed = workerPaths();
   assert.ok(routed.length > 0, "worker_paths did not parse");
-  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID]) {
+  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT]) {
     assert.ok(
       routed.includes(path),
       `${path} answers 200 here but is not in worker_paths — it would reach the API instead`,
@@ -313,7 +315,7 @@ test("every routed page is also routed AT THE EDGE", async () => {
   // Worker that the Worker does not serve is a 404 the edge could have avoided.
   for (const path of routed) {
     assert.ok(
-      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID].includes(path),
+      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT].includes(path),
       `worker_paths routes ${path}, which this Worker 404s`,
     );
   }
