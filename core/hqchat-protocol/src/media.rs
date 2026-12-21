@@ -649,6 +649,18 @@ impl MediaPointer {
         Ok(out)
     }
 
+    /// Whether `bytes` start like a pointer from a later version: another
+    /// version byte, or this version with a kind this one does not know. Such
+    /// a body is kept unread, as a newer type is, rather than refused as
+    /// malformed: refusing would leave an authenticated message unreceived.
+    pub fn is_newer(bytes: &[u8]) -> bool {
+        match bytes {
+            [version, ..] if *version != POINTER_VERSION => true,
+            [_, kind, ..] => MediaKind::from_byte(*kind).is_none(),
+            _ => false,
+        }
+    }
+
     /// Reads a pointer, refusing everything [`MediaPointer::encode`] would
     /// refuse, so whatever is accepted encodes back to the same bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {

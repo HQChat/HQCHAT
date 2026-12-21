@@ -14,7 +14,8 @@
 //! ```
 //!
 //! A type this version does not know is kept as [`Body::Unsupported`], so
-//! the ratchet still advances and a later version can read it.
+//! the ratchet still advances and a later version can read it. So is a media
+//! pointer of a later version or kind ([`MediaPointer::is_newer`]).
 
 use crate::Error;
 use crate::media::MediaPointer;
@@ -59,7 +60,8 @@ impl Body {
             }
             Body::Open => Ok(vec![TYPED, OPEN]),
             Body::Unsupported { kind, bytes } => {
-                if matches!(*kind, RESERVED | MEDIA | OPEN) {
+                let newer_media = *kind == MEDIA && MediaPointer::is_newer(bytes);
+                if matches!(*kind, RESERVED | MEDIA | OPEN) && !newer_media {
                     return Err(Error::Invalid("body: a known type sent as unsupported"));
                 }
                 let mut out = Vec::with_capacity(bytes.len().saturating_add(2));
@@ -71,8 +73,8 @@ impl Body {
     }
 
     /// Reads an opened plaintext. Refuses text that is not UTF-8, a typed
-    /// body without its type, the reserved type 0, a malformed pointer and
-    /// an open body with content.
+    /// body without its type, the reserved type 0, a malformed pointer of
+    /// this version and an open body with content.
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.first() != Some(&TYPED) {
             return core::str::from_utf8(bytes)
@@ -83,7 +85,17 @@ impl Body {
         r.u8()?;
         match r.u8()? {
             RESERVED => Err(Error::Malformed("body: reserved type")),
-            MEDIA => MediaPointer::decode(r.rest()).map(Body::Media),
+            MEDIA => {
+                let rest = r.rest();
+                if MediaPointer::is_newer(rest) {
+                    Ok(Body::Unsupported {
+                        kind: MEDIA,
+                        bytes: rest.to_vec(),
+                    })
+                } else {
+                    MediaPointer::decode(rest).map(Body::Media)
+                }
+            }
             OPEN => r.finish().map(|()| Body::Open),
             kind => Ok(Body::Unsupported {
                 kind,
