@@ -97,7 +97,7 @@ private fun AppRoot(model: AppModel) {
                 val state = p.session.store.state.value
                 if (!state.unlocked && !state.unlockDeclined) p.session.store.unlock()
             }
-            Box(Modifier.safeDrawingPadding()) { ChatApp(p.session.store, account, model) }
+            Box(Modifier.safeDrawingPadding()) { ChatApp(p.session.store, account, model, media = p.session.media) }
         }
     }
 }

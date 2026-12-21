@@ -3,6 +3,7 @@
 import { logger } from "@hqchat/common/logger";
 import { admin } from "./admin";
 import { friends } from "./friends";
+import { media } from "./media";
 import { disconnect } from "./pg";
 import { prekeys } from "./prekeys";
 import { push } from "./push";
@@ -12,7 +13,7 @@ import { supporters } from "./supporters";
 import { usage } from "./usage";
 import { users } from "./users";
 
-export type { AdminBan, AdminReport, AdminStats, AdminUser } from "./admin";
+export type { AdminBan, AdminReport, AdminStats, AdminUpload, AdminUser } from "./admin";
 export type { FriendshipTopics } from "./friends";
 export type { MediumPrekey } from "./prekeys";
 export type { PushEnvironment, PushPlatform } from "./push";
@@ -26,6 +27,7 @@ export const DB = {
   ...supporters,
   ...friends,
   ...reports,
+  ...media,
   ...prekeys,
   ...push,
   ...sessions,

@@ -28,10 +28,23 @@ export interface AdminReport {
   note: string | null;
   excerpt: string | null;
   hasFrame: boolean;
+  /** A reported file is attached, sealed to the moderation key. */
+  hasEvidence: boolean;
   /** Reports against the same account, this one included. */
   againstSubject: number;
   handledAt: Date | null;
   disposition: string | null;
+}
+
+/** One row of the media upload log, as the review tool's attribution check needs it. */
+export interface AdminUpload {
+  blobId: string;
+  uploaderId: string;
+  uploaderUsername: string | null;
+  sha256: string;
+  size: number;
+  createdAt: Date;
+  deletedAt: Date | null;
 }
 
 export interface AdminBan {
@@ -148,6 +161,7 @@ export const admin = {
       reporter_note: string | null;
       message_excerpt: string | null;
       has_frame: boolean;
+      has_evidence: boolean;
       against_subject: number;
       handled_at: Date | null;
       disposition: string | null;
@@ -157,6 +171,7 @@ export const admin = {
               (ru.id IS NOT NULL) AS reported_exists, (b.id IS NOT NULL) AS reported_banned,
               r.reporter_id, rr.username::text AS reporter_username,
               r.reporter_note, r.message_excerpt, (r.message_frame IS NOT NULL) AS has_frame,
+              (r.media_evidence IS NOT NULL) AS has_evidence,
               (SELECT count(*) FROM reports a WHERE a.reported_id = r.reported_id)::int AS against_subject,
               r.handled_at, r.disposition
          FROM reports r
@@ -185,10 +200,51 @@ export const admin = {
       note: x.reporter_note,
       excerpt: x.message_excerpt,
       hasFrame: x.has_frame,
+      hasEvidence: x.has_evidence,
       againstSubject: x.against_subject,
       handledAt: x.handled_at,
       disposition: x.disposition,
     }));
+  },
+
+  /** A report's sealed file, which only the offline review tool opens. */
+  async adminReportEvidence(id: string): Promise<Buffer | null> {
+    const res = await q<{ media_evidence: Buffer | null }>(`SELECT media_evidence FROM reports WHERE id = $1::uuid`, [
+      id,
+    ]);
+    return res.rows[0]?.media_evidence ?? null;
+  },
+
+  /** The upload log's row for a blob id, while it lasts (90 days). */
+  async adminUpload(blobId: string): Promise<AdminUpload | null> {
+    const res = await q<{
+      blob_id: string;
+      uploader_id: string;
+      uploader_username: string | null;
+      sha256: string;
+      size: string;
+      created_at: Date;
+      deleted_at: Date | null;
+    }>(
+      `SELECT m.blob_id, m.uploader_id, coalesce(u.username, b.username)::text AS uploader_username,
+              m.sha256, m.size::text AS size, m.created_at, m.deleted_at
+         FROM media_uploads m
+         LEFT JOIN users u ON u.id = m.uploader_id
+         LEFT JOIN banned_ids b ON b.id = m.uploader_id
+        WHERE m.blob_id = $1 AND m.expires_at > now()`,
+      [blobId],
+    );
+    const x = res.rows[0];
+    if (!x) return null;
+    return {
+      blobId: x.blob_id,
+      uploaderId: x.uploader_id,
+      uploaderUsername: x.uploader_username,
+      sha256: x.sha256,
+      size: Number(x.size),
+      createdAt: x.created_at,
+      deletedAt: x.deleted_at,
+    };
   },
 
   /** Bans, newest first. */

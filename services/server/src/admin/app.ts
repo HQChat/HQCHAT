@@ -24,6 +24,7 @@ import {
   type Page,
   reportsPage,
   STYLE,
+  uploadPage,
   userPage,
   usersPage,
 } from "./views";
@@ -169,12 +170,34 @@ export function createAdminHandler(opts: AdminOptions): (req: http.IncomingMessa
       const users = await DB.adminUsers(search, PAGE_SIZE, (n - 1) * PAGE_SIZE);
       return send(res, 200, usersPage(await page("Users", url), users, search, n, PAGE_SIZE));
     }
+    const evidence = /^\/reports\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/evidence$/.exec(path);
+    if (evidence?.[1]) {
+      // Sealed bytes only; the dashboard never decrypts or renders a file.
+      const sealed = await DB.adminReportEvidence(evidence[1]);
+      if (!sealed) throw new HttpError(404, "No sealed file for this report. It may have lapsed.");
+      res.writeHead(200, {
+        "content-type": "application/octet-stream",
+        "content-disposition": `attachment; filename="report-${evidence[1]}.hqcr"`,
+        ...SECURITY_HEADERS,
+      });
+      res.end(sealed);
+      return;
+    }
     const user = /^\/users\/([0-9a-f]{64})$/.exec(path);
     if (user?.[1]) {
       const u = await DB.adminUser(user[1]);
       if (!u) throw new HttpError(404, "No such account. It may have been deleted.");
       const against = await DB.adminReports({ state: "all", reportedId: u.id }, 200);
       return send(res, 200, userPage(await page(u.username ? `@${u.username}` : "Account", url), u, against));
+    }
+    if (path === "/uploads") {
+      const blob = (url.searchParams.get("blob") ?? "").trim().toLowerCase();
+      const valid = /^[0-9a-f]{64}$/.test(blob) ? blob : "";
+      return send(
+        res,
+        200,
+        uploadPage(await page("Upload log", url), valid, valid ? await DB.adminUpload(valid) : null),
+      );
     }
     if (path === "/bans") return send(res, 200, bansPage(await page("Bans", url), await DB.adminBans()));
     throw new HttpError(404, "Not found.");

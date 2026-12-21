@@ -88,6 +88,10 @@
             # The prepared HQC tree that core/hqc-sys compiles: the same bytes as
             # the Nix library and the Apple builds.
             HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
+            # The safety engine's classifier, which core/hqchat-safety's tests load.
+            HQCHAT_SAFETY_MODEL = "${
+              p.callPackage ./native/safety-model/package.nix { }
+            }/nsfw-mobilenet-v2-224.tflite";
             packages =
               with p;
               [
@@ -128,6 +132,27 @@
             LD_LIBRARY_PATH = "${p.tpm2-tss}/lib";
           }
         );
+      # The iOS media sandbox (core/hqchat-media-wasm-host): the media worker
+      # built for wasm32-wasip1 and translated to C by wasm2c (wabt). The
+      # Apple shell has the same; CI tests the sandbox on Linux from here.
+      wasmShellFor =
+        system:
+        let
+          p = import nixpkgs {
+            inherit system;
+            overlays = [ rust-overlay.overlays.default ];
+          };
+        in
+        p.mkShellNoCC {
+          packages = [
+            (p.rust-bin.stable."1.95.0".minimal.override {
+              targets = [ "wasm32-wasip1" ];
+            })
+            p.wabt
+          ]
+          # cc for the translated worker; macOS uses the Xcode toolchain.
+          ++ lib.optional p.stdenv.hostPlatform.isLinux p.gcc;
+        };
       # The core for Android and the Kotlin app (apps/kotlin, core/kotlin):
       # core/hqchat-ffi/build-android.sh, then Gradle. Same Rust release as the
       # Apple shell, plus the two Android targets; a JDK, Gradle, and an Android
@@ -177,6 +202,10 @@
             HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
             ANDROID_HOME = home;
             ANDROID_SDK_ROOT = home;
+            # The safety engine's classifier, which the app ships as an asset.
+            HQCHAT_SAFETY_MODEL = "${
+              p.callPackage ./native/safety-model/package.nix { }
+            }/nsfw-mobilenet-v2-224.tflite";
             ANDROID_NDK_HOME = "${home}/ndk/28.2.13676358";
             JAVA_HOME = p.jdk17.home;
             # Gradle fetches aapt2 from Google's Maven for the host; on Linux that
@@ -265,6 +294,7 @@
         lib.genAttrs devSystems (system: {
           default = devShellFor system;
           android = androidShellFor system;
+          wasm = wasmShellFor system;
         })
         // {
           # The core for iOS and macOS: core/hqchat-ffi/build-apple.sh. Same Rust
@@ -272,6 +302,7 @@
           aarch64-darwin = {
             default = devShellFor "aarch64-darwin";
             android = androidShellFor "aarch64-darwin";
+            wasm = wasmShellFor "aarch64-darwin";
             apple =
               let
                 p = import nixpkgs {
@@ -281,6 +312,11 @@
               in
               p.mkShellNoCC {
                 HQC_SOURCE = (p.callPackage ./native/hqc/package.nix { }).source;
+                # The safety engine's classifier, which build-apple.sh installs
+                # beside the bindings for the app to ship.
+                HQCHAT_SAFETY_MODEL = "${
+                  p.callPackage ./native/safety-model/package.nix { }
+                }/nsfw-mobilenet-v2-224.tflite";
                 packages = [
                   (p.rust-bin.stable."1.95.0".minimal.override {
                     extensions = [ "clippy" ];
@@ -289,8 +325,12 @@
                       "aarch64-apple-ios"
                       "aarch64-apple-ios-sim"
                       "x86_64-apple-ios"
+                      # The media decoders, built as WebAssembly and turned into
+                      # C by wasm2c: iOS runs them sandboxed in the app's process.
+                      "wasm32-wasip1"
                     ];
                   })
+                  p.wabt
                 ];
               };
           };

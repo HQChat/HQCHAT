@@ -60,8 +60,26 @@ const MQTT_URL = process.env.MQTT_URL || "ws://127.0.0.1:8083/mqtt";
 const USERNAME = process.env.BOT_USERNAME || "helper";
 const STATE_DIR = process.env.BOT_STATE_DIR || path.join(process.cwd(), ".bot");
 const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || "support@example.com";
-/** How often a welcome that failed is sent again. */
+/**
+ * How often the bot looks for welcomes to send again. A failed one goes at
+ * the next look, then after twice as long each time, up to RESEND_MAX_MS:
+ * each try claims the friend's prekeys, and the server allows the bot
+ * PREKEY_CLAIMS_PER_HOUR claims. An account that never published any, at a
+ * steady 15 s, would use them all up within the hour and stop every other
+ * welcome.
+ */
 const GREET_RETRY_MS = 15_000;
+/**
+ * A welcome the broker took but the friend has not confirmed goes again after
+ * this, then after twice as long each time, up to RESEND_MAX_MS: the broker
+ * takes a frame for a conversation topic the new account's app has not
+ * subscribed to yet, and drops it. The friend keeps one copy of the same
+ * message and confirms each.
+ */
+export const RESEND_FIRST_MS = 20_000;
+const RESEND_MAX_MS = 60 * 60_000;
+/** A welcome failed or unconfirmed this long is let go: the account never came online. */
+export const RESEND_GIVE_UP_MS = 2 * 24 * 60 * 60_000;
 const AI_DAILY_LIMIT = positive(process.env.BOT_AI_DAILY_LIMIT) ?? 2000;
 /** Longer messages are refused, not cut: a cut question gets a wrong answer. */
 export const AI_MAX_INPUT = 4000;
@@ -105,6 +123,18 @@ export class Bot {
   private readonly greeting = new Map<string, string>();
   /** Welcomes the core marked failed, by message id, waiting to be sent again. */
   private readonly failed = new Set<string>();
+  /** When each welcome that has failed may go again: kept across its tries. */
+  private readonly backoff = new Map<string, { since: number; wait: number; next: number }>();
+  /**
+   * Statuses the core reported while a welcome was being sent: `send` hands
+   * out a message's effects before it returns the message's id, so a welcome
+   * that fails at once would otherwise never count as failed, stay in flight
+   * and never go again.
+   */
+  private readonly early = new Map<string, string>();
+  /** Welcomes the broker took, by message id, until the friend confirms one. */
+  private readonly unconfirmed = new Map<string, { since: number; wait: number; next: number }>();
+  private sending = false;
   private claimed = false;
   /** The conversation with the AI, per friend: memory only, never written to disk. */
   private readonly memory = new Map<string, Anthropic.MessageParam[]>();
@@ -119,6 +149,7 @@ export class Bot {
     private readonly username = USERNAME,
     retryMs = GREET_RETRY_MS,
     private readonly ai?: BotAi,
+    private readonly now: () => number = Date.now,
   ) {
     setInterval(() => this.retryGreetings(), retryMs).unref();
     client.onMessage((m) => this.answer(m.peer, m.text));
@@ -236,10 +267,19 @@ export class Bot {
     const pending = new Set(this.greeting.values());
     for (const friend of this.client.engine.friends()) {
       if (this.greeted.has(friend.id) || pending.has(friend.id)) continue;
+      this.sending = true;
       try {
-        this.greeting.set(this.client.send(friend.id, WELCOME(friend.username || "there", !!this.ai)), friend.id);
+        const msgId = this.client.send(friend.id, WELCOME(friend.username || "there", !!this.ai));
+        this.greeting.set(msgId, friend.id);
+        logger.info(`[bot] welcome ${msgId.slice(0, 8)} to ${friend.id.slice(0, 12)}…`);
+        const state = this.early.get(msgId);
+        if (state) this.settleGreeting(msgId, state);
       } catch (e) {
+        // Not in flight: the next retryGreetings sends a new one.
         logger.warn(`[bot] could not greet ${friend.id.slice(0, 12)}…: ${(e as Error).message}`);
+      } finally {
+        this.sending = false;
+        this.early.clear();
       }
     }
   }
@@ -247,25 +287,72 @@ export class Bot {
   /**
    * The server befriends a new account before its app publishes prekeys, so
    * the first welcome usually fails: the same message goes again until the
-   * broker takes it.
+   * broker takes it, and then, less and less often, until the friend confirms
+   * it. A friend whose welcome could not even be written gets a new one.
    */
   retryGreetings(): void {
+    const now = this.now();
     for (const msgId of this.failed) {
+      const b = this.backoff.get(msgId);
+      if (b && now < b.next) continue;
+      if (b && now - b.since >= RESEND_GIVE_UP_MS) {
+        this.settle(msgId);
+        continue;
+      }
       this.failed.delete(msgId);
-      this.client.run(() => this.client.engine.retry(msgId, Date.now()));
+      if (b) {
+        b.next = now + b.wait;
+        b.wait = Math.min(b.wait * 2, RESEND_MAX_MS);
+      }
+      this.client.run(() => this.client.engine.retry(msgId, now));
+    }
+    for (const [msgId, u] of this.unconfirmed) {
+      if (now < u.next) continue;
+      if (now - u.since >= RESEND_GIVE_UP_MS) {
+        this.settle(msgId);
+        continue;
+      }
+      u.wait = Math.min(u.wait * 2, RESEND_MAX_MS);
+      u.next = now + u.wait;
+      logger.info(`[bot] welcome ${msgId.slice(0, 8)} not confirmed yet: sent again`);
+      this.client.run(() => this.client.engine.retry(msgId, now));
+    }
+    this.greetFriends();
+  }
+
+  /**
+   * The friend's receipt counts; a failed welcome waits for retryGreetings,
+   * and one the broker took is sent again by it until the receipt comes.
+   */
+  private settleGreeting(msgId: string, state: string): void {
+    const id = this.greeting.get(msgId);
+    if (!id) {
+      if (this.sending) this.early.set(msgId, state);
+      return;
+    }
+    if (state !== "sending") logger.info(`[bot] welcome ${msgId.slice(0, 8)} ${state}`);
+    if (state === "failed") {
+      this.failed.add(msgId);
+      if (!this.backoff.has(msgId)) {
+        const now = this.now();
+        this.backoff.set(msgId, { since: now, wait: GREET_RETRY_MS * 2, next: now });
+      }
+    } else if (state === "delivered") {
+      this.settle(msgId);
+    } else if ((state === "sent" || state === "queued") && !this.unconfirmed.has(msgId)) {
+      const now = this.now();
+      this.unconfirmed.set(msgId, { since: now, wait: RESEND_FIRST_MS, next: now + RESEND_FIRST_MS });
     }
   }
 
-  /** A welcome the broker took counts; a failed one waits for retryGreetings. */
-  private settleGreeting(msgId: string, state: string): void {
+  /** Done with a welcome: its friend counts as greeted. */
+  private settle(msgId: string): void {
     const id = this.greeting.get(msgId);
-    if (!id) return;
-    if (state === "failed") this.failed.add(msgId);
-    else if (state === "sent" || state === "queued" || state === "delivered") {
-      this.greeting.delete(msgId);
-      this.failed.delete(msgId);
-      this.greeted.add(id);
-    }
+    this.greeting.delete(msgId);
+    this.failed.delete(msgId);
+    this.unconfirmed.delete(msgId);
+    this.backoff.delete(msgId);
+    if (id) this.greeted.add(id);
   }
 }
 

@@ -15,11 +15,12 @@ export const reports = {
     excerpt?: string | null;
     frame?: Buffer | null;
     messageId?: string | null;
+    evidence?: Buffer | null;
   }): Promise<string> {
     const row = await one<{ id: string }>(
       `INSERT INTO reports (reporter_id, reported_id, conversation_id, category,
-                            reporter_note, message_excerpt, message_frame, message_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                            reporter_note, message_excerpt, message_frame, message_id, media_evidence)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING id::text AS id`,
       [
         r.reporterId,
@@ -30,6 +31,7 @@ export const reports = {
         r.excerpt ?? null,
         r.frame ?? null,
         r.messageId ?? null,
+        r.evidence ?? null,
       ],
     );
     if (!row) throw new Error("report insert returned no id");
@@ -47,6 +49,7 @@ export const reports = {
       note: string | null;
       excerpt: string | null;
       hasFrame: boolean;
+      hasEvidence: boolean;
       messageId: string | null;
       createdAt: string;
       againstSubject: number;
@@ -62,13 +65,14 @@ export const reports = {
       reporter_note: string | null;
       message_excerpt: string | null;
       has_frame: boolean;
+      has_evidence: boolean;
       message_id: string | null;
       created_at: string;
       against_subject: number;
     }>(
       `SELECT r.id::text AS id, r.reporter_id, r.reported_id, r.conversation_id, r.category,
               r.reporter_note, r.message_excerpt, (r.message_frame IS NOT NULL) AS has_frame,
-              r.message_id, r.created_at::text AS created_at,
+              (r.media_evidence IS NOT NULL) AS has_evidence, r.message_id, r.created_at::text AS created_at,
               (SELECT count(*) FROM reports a WHERE a.reported_id = r.reported_id)::int AS against_subject
          FROM reports r
         WHERE r.handled_at IS NULL
@@ -85,6 +89,7 @@ export const reports = {
       note: x.reporter_note,
       excerpt: x.message_excerpt,
       hasFrame: x.has_frame,
+      hasEvidence: x.has_evidence,
       messageId: x.message_id,
       createdAt: x.created_at,
       againstSubject: x.against_subject,

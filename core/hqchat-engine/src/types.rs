@@ -20,6 +20,22 @@ pub struct Config {
     /// serves is taken on TLS alone; otherwise a key not listed is refused,
     /// and the engine keeps to WSS.
     pub hqn_pins: Vec<String>,
+    /// Where media blobs are read, `https://privatemedia.hqchat.app`: a host
+    /// that serves nothing but blobs. `None` turns fetching off; a file is
+    /// fetched from here by its id, never from a URL a friend sent.
+    pub media_url: Option<String>,
+    /// The operator's moderation key, which a reported file is sealed to.
+    /// `None` lets this build report text only.
+    pub moderation_key: Option<ModerationKey>,
+}
+
+/// The operator's public moderation key, as the app ships it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModerationKey {
+    /// Names the key, so a rotated one can be told apart.
+    pub id: u32,
+    /// Its HQC public key.
+    pub public: Vec<u8>,
 }
 
 /// The kind of device, as the server's push registration names it.
@@ -73,12 +89,83 @@ pub struct Message {
     pub peer: String,
     /// Sent by this user.
     pub outgoing: bool,
-    /// The text.
+    /// The text; empty for media.
     pub text: String,
     /// Unix milliseconds.
     pub at: i64,
     /// For outgoing messages.
     pub delivery: Option<Delivery>,
+    /// What the message carries besides text, if anything.
+    pub attachment: Option<Attachment>,
+}
+
+/// What a message carries besides text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attachment {
+    /// A file, shown by its summary until it is fetched.
+    Media(MediaSummary),
+    /// Content of a kind this version cannot show; a later one may.
+    Unsupported,
+}
+
+/// What a media message shows before its file is fetched. Never the secret
+/// or the delete token: those stay in the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaSummary {
+    /// What the file holds.
+    pub kind: hqchat_protocol::media::MediaKind,
+    /// Width in pixels, as the sender states it (0 if none).
+    pub width: u32,
+    /// Height in pixels, as the sender states it (0 if none).
+    pub height: u32,
+    /// Length of a video or voice note in milliseconds (0 if none).
+    pub duration_ms: u32,
+    /// The sealed blob's size, for a download estimate.
+    pub blob_len: u64,
+    /// A small, blurred JPEG; untrusted until the decoder has read it.
+    pub preview: Vec<u8>,
+    /// A file name to show, if any.
+    pub name: String,
+}
+
+/// A file to send, already converted in the sandbox: the engine seals it,
+/// uploads it and sends the pointer.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OutgoingFile {
+    /// What it holds.
+    pub kind: hqchat_protocol::media::MediaKind,
+    /// The converted file.
+    pub content: Vec<u8>,
+    /// A small, blurred JPEG shown before the download.
+    pub preview: Vec<u8>,
+    /// Width in pixels (0 if none).
+    pub width: u32,
+    /// Height in pixels (0 if none).
+    pub height: u32,
+    /// Length of a video or voice note in milliseconds (0 if none).
+    pub duration_ms: u32,
+    /// A file name to show, if any.
+    pub name: String,
+}
+
+impl std::fmt::Debug for OutgoingFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OutgoingFile")
+            .field("kind", &self.kind)
+            .field("content_len", &self.content.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a file could not be fetched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaFailure {
+    /// The blob is gone: already fetched and deleted, or past 14 days.
+    Gone,
+    /// The media domain could not be reached, or answered an error.
+    Network,
+    /// The bytes do not match the pointer: refused before decryption.
+    Corrupt,
 }
 
 /// A friend as the UI shows it.
@@ -105,6 +192,8 @@ pub struct FriendView {
     pub has_key: bool,
     /// The user compared the safety number with them.
     pub verified: bool,
+    /// The media types this user accepts from them; none until allowed.
+    pub media_allowed: Vec<hqchat_protocol::media::MediaKind>,
 }
 
 /// A friend request this user sent, not answered yet.
@@ -132,7 +221,8 @@ pub struct ReportInput {
     pub peer: String,
     /// The reason chosen.
     pub reason: String,
-    /// The one message, sent by the friend, whose text is the excerpt.
+    /// The one message the friend sent that the report hands in: its text as
+    /// the excerpt, or its file sealed to the operator's moderation key.
     pub msg_id: Option<String>,
     /// What the user added, if anything.
     pub note: Option<String>,

@@ -17,6 +17,7 @@ the flow of one message through it in
 | `hqchat-ffi` | the apps' binding (uniffi, Swift and Kotlin); what it generates is the Swift package `core/swift/HQChatCore` and the Gradle build `core/kotlin` |
 | `hqchat-vault-desktop` | the desktop `KeyVault` (Windows, Linux): a TPM key behind Windows Hello or its own PIN, else a key sealed under a passphrase (Argon2id), also bound to DPAPI or the Secret Service where there is one |
 | `hqchat-desktop` | the Linux and Windows apps' library: the engine and the desktop vault in one, the vault's Kotlin bindings in `core/kotlin/hqchatcore-desktop` (`hqchat-desktop/build-host.sh`) |
+| `hqchat-media-sandbox` | runs media jobs on other people's bytes in a confined child process, one per job: the request and response frames, the `hqchat-media-worker` binary (seccomp allow-list, Landlock, resource limits on Linux) with its jobs (JPEG to RGBA through zune-jpeg without SIMD, text cleaning), the app's supervisor with its deadline, and the checks on what a worker sends back |
 | `hqchat-verdict` | a test tool: the Rust side of the differential fuzzers in `services/server/test/fuzz` |
 
 ## Safety rules

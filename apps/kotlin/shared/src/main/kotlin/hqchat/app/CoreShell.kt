@@ -5,6 +5,7 @@ import hqchat.core.CoreException
 import hqchat.core.Effect
 import hqchat.core.Endpoint
 import hqchat.core.Engine
+import hqchat.core.Header
 import hqchat.core.Method
 import hqchat.core.NetworkInfo
 import hqchat.core.UnlockReason
@@ -27,6 +28,26 @@ class HttpAnswer(val status: UShort, val body: ByteArray)
 /** One request to the home server. Never throws: a failure is status 0. */
 fun interface HttpPerformer {
     suspend fun perform(method: Method, url: String, bearer: String?, body: ByteArray): HttpAnswer
+}
+
+/**
+ * Moves sealed media blobs to and from the media domain: never the home
+ * server's client, never a cookie or an authorization. Never throws: a
+ * failure is status 0.
+ */
+interface MediaTransfer {
+    /** PUTs [body] to the presigned [url] with exactly [headers]. */
+    suspend fun upload(url: String, headers: List<Header>, body: ByteArray): UShort
+
+    /** GETs [url], reading at most [maxBytes]: status 0 past it. */
+    suspend fun download(url: String, maxBytes: ULong): HttpAnswer
+
+    /**
+     * GETs bytes [start] to [start] + [len] of [url]: 206 and exactly those
+     * bytes, or 200 and the whole blob (at most [maxBytes]) from a server
+     * that ignores ranges; status 0 for anything else.
+     */
+    suspend fun downloadRange(url: String, start: ULong, len: ULong, maxBytes: ULong): HttpAnswer = HttpAnswer(0u, ByteArray(0))
 }
 
 /** An open connection, as the engine sees it: bytes out, and a close. */
@@ -72,6 +93,8 @@ class CoreShell(
     baseUrl: String,
     private val http: HttpPerformer,
     private val connections: ConnectionFactory,
+    /** Media blobs; none answers every transfer with status 0. */
+    private val media: MediaTransfer? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val askToUnlock: suspend (UnlockReason) -> Boolean,
     private val onEffect: (Effect) -> Unit,
@@ -136,6 +159,9 @@ class CoreShell(
             is Effect.Close -> open.remove(effect.conn)?.close()
             is Effect.Timer -> schedule(effect.at)
             is Effect.NeedUnlock -> scope.launch { unlock(effect.reason) }
+            is Effect.Upload -> upload(effect)
+            is Effect.Download -> download(effect)
+            is Effect.DownloadRange -> downloadRange(effect)
             else -> Unit
         }
     }
@@ -156,6 +182,30 @@ class CoreShell(
         scope.launch {
             val answer = http.perform(effect.method, url, effect.authorization, effect.body)
             handle(engine.onHttp(effect.req, answer.status, answer.body, clock()))
+        }
+    }
+
+    private fun upload(effect: Effect.Upload) {
+        val transfer = media ?: return handle(engine.onUploaded(effect.job, 0u, clock()))
+        scope.launch {
+            val status = transfer.upload(effect.url, effect.headers, effect.body)
+            handle(engine.onUploaded(effect.job, status, clock()))
+        }
+    }
+
+    private fun download(effect: Effect.Download) {
+        val transfer = media ?: return handle(engine.onDownloaded(effect.job, 0u, ByteArray(0)))
+        scope.launch {
+            val answer = transfer.download(effect.url, effect.maxBytes)
+            handle(engine.onDownloaded(effect.job, answer.status, answer.body))
+        }
+    }
+
+    private fun downloadRange(effect: Effect.DownloadRange) {
+        val transfer = media ?: return handle(engine.onDownloaded(effect.job, 0u, ByteArray(0)))
+        scope.launch {
+            val answer = transfer.downloadRange(effect.url, effect.start, effect.len, effect.maxBytes)
+            handle(engine.onDownloaded(effect.job, answer.status, answer.body))
         }
     }
 

@@ -25,7 +25,7 @@ export type JsonBody = Record<string, unknown>;
  * oversized body is rejected with 413 and the rest is discarded rather than the
  * socket destroyed, so the response still reaches the client.
  */
-export function readJson(req: http.IncomingMessage): Promise<JsonBody> {
+export function readJson(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<JsonBody> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -33,7 +33,7 @@ export function readJson(req: http.IncomingMessage): Promise<JsonBody> {
     req.on("data", (c: Buffer) => {
       if (tooBig) return;
       size += c.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         tooBig = true;
         reject(new HttpError(413, "BODY_TOO_LARGE"));
         chunks.length = 0;

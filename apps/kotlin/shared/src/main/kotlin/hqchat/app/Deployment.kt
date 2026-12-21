@@ -1,5 +1,7 @@
 package hqchat.app
 
+import hqchat.core.ModerationKey
+
 /**
  * Everything that ties this build to one deployment: the official app's
  * defaults, the Apple app's Deployment.swift. Nothing secret belongs here: it
@@ -9,6 +11,17 @@ object Deployment {
     /** The default home server: a profile is an identity plus a home server. */
     const val SERVER_HOST = "api.hqchat.app"
     const val SERVER_URL = "https://$SERVER_HOST"
+
+    /** Where sealed media blobs are read: a domain of its own, never the API's. */
+    const val MEDIA_URL = "https://privatemedia.hqchat.app"
+
+    /**
+     * The operator's moderation key, which a reported file is sealed to
+     * (core/hqchat-review keygen). None until it is made on the review
+     * machine: this build then reports text only, and a file is reported as
+     * the person, without the file.
+     */
+    val MODERATION_KEY: ModerationKey? = null
 
     /** The site and legal pages, served by the Cloudflare Worker (not the origin). */
     const val SITE_URL = "https://hqchat.app"

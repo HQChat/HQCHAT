@@ -48,7 +48,13 @@ class AppModel(
 
     private val _phase = MutableStateFlow<Phase>(Phase.Onboarding)
     val phase: StateFlow<Phase> = _phase.asStateFlow()
-    private val _account = MutableStateFlow(Account(null, "", softwareOnly = false, keepConnected = settings.getBoolean(KEEP_CONNECTED, false)))
+    private val _account = MutableStateFlow(Account(
+            null,
+            "",
+            softwareOnly = false,
+            keepConnected = settings.getBoolean(KEEP_CONNECTED, false),
+            neverShowSensitive = settings.getBoolean(NEVER_SHOW_SENSITIVE, false),
+        ))
     val account: StateFlow<Account> = _account.asStateFlow()
 
     /** The server refused this build (426): the app asks for an update. */
@@ -86,7 +92,7 @@ class AppModel(
         val profile = profiles.create(username)
         val s =
             try {
-                Session(app, profile, serverUrl, notices).also { it.store.createIdentity() }
+                Session(app, profile, serverUrl, notices, ::neverShowSensitive).also { it.store.createIdentity() }
             } catch (e: Exception) {
                 wipe(profile)
                 profiles.remove(profile.id)
@@ -99,7 +105,7 @@ class AppModel(
 
     private fun open(profile: Profile) {
         try {
-            ready(Session(app, profile, serverUrl, notices))
+            ready(Session(app, profile, serverUrl, notices, ::neverShowSensitive))
         } catch (e: Exception) {
             _phase.value = Phase.Failed("This profile couldn't be opened: ${e.message}")
         }
@@ -166,6 +172,13 @@ class AppModel(
         _account.update { it.copy(keepConnected = on) }
     }
 
+    private fun neverShowSensitive(): Boolean = settings.getBoolean(NEVER_SHOW_SENSITIVE, false)
+
+    override fun setNeverShowSensitive(on: Boolean) {
+        settings.edit().putBoolean(NEVER_SHOW_SENSITIVE, on).apply()
+        _account.update { it.copy(neverShowSensitive = on) }
+    }
+
     override suspend fun deleteAccount() {
         val s = session ?: return
         s.store.deleteAccount()
@@ -178,7 +191,7 @@ class AppModel(
         prefs.edit().clear().apply()
         settings.edit().clear().apply()
         KeepConnected.stop(app)
-        _account.value = Account(null, "", softwareOnly = false, keepConnected = false)
+        _account.value = Account(null, "", softwareOnly = false, keepConnected = false, neverShowSensitive = false)
         _phase.value = Phase.Onboarding
     }
 
@@ -225,5 +238,6 @@ class AppModel(
 
     private companion object {
         const val KEEP_CONNECTED = "keep_connected"
+        const val NEVER_SHOW_SENSITIVE = "never_show_sensitive"
     }
 }

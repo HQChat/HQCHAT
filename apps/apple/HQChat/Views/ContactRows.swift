@@ -25,7 +25,9 @@ struct ContactRow: View {
     /// One line of the last message, prefixed `you:` when it is ours.
     private var preview: String? {
         guard let m = lastMessage else { return nil }
-        let body = m.content.replacingOccurrences(of: "\n", with: " ")
+        var body = m.content.replacingOccurrences(of: "\n", with: " ")
+        // A file's message may carry no text: say what it is.
+        if body.isEmpty, let file = m.attachment { body = MediaWords.label(file.kind) }
         return m.isOutgoing ? "you: \(body)" : body
     }
 

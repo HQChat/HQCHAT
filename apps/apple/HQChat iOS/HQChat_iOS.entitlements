@@ -9,6 +9,11 @@
 	     Persistence.swift) and the core's store (completeUntilFirstUser-
 	     Authentication, CoreShell/FileStore.swift), which a push may need
 	     while locked. -->
+	<!-- The share inbox the share extension fills (HQChat Share/ShareInbox.swift). -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.martin.rougeron.DissQus</string>
+	</array>
 	<key>com.apple.developer.default-data-protection</key>
 	<string>NSFileProtectionComplete</string>
 </dict>

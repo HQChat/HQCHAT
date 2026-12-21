@@ -7,19 +7,33 @@ import hqchat.app.AppError
 import hqchat.app.Chat
 import hqchat.app.ChatState
 import hqchat.app.Contact
+import hqchat.app.MediaState
+import hqchat.core.Attachment
 import hqchat.core.ConnState
 import hqchat.core.Delivery
+import hqchat.core.MediaKind
+import hqchat.core.MediaSummary
 import hqchat.core.Message
 import hqchat.core.UnlockReason
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
-class DemoChat(unlocked: Boolean = true, private val unlockAccepted: Boolean = true) : Chat {
+class DemoChat(
+    unlocked: Boolean = true,
+    private val unlockAccepted: Boolean = true,
+    /** The media types Milo's files are accepted in. */
+    miloAllows: Set<MediaKind> = emptySet(),
+    override val canReportFiles: Boolean = false,
+    /** Files already here, as if fetched. */
+    ready: Set<String> = emptySet(),
+) : Chat {
     data class Report(val peer: String, val category: String, val note: String?, val block: Boolean, val msgId: String? = null)
 
     val reports = mutableListOf<Report>()
     val sent = mutableListOf<Pair<String, String>>()
+    val allowed = mutableListOf<Triple<String, MediaKind, Boolean>>()
+    val fetched = mutableListOf<String>()
     private var clock = 1_700_000_000_000L
 
     private val history =
@@ -30,6 +44,11 @@ class DemoChat(unlocked: Boolean = true, private val unlockAccepted: Boolean = t
                     message(SARAH, "On my way", outgoing = true, delivery = Delivery.DELIVERED),
                     message(SARAH, "Standing by 👍", outgoing = false),
                 ),
+            MILO to
+                listOf(
+                    file(MILO, PHOTO_ID, MediaKind.IMAGE),
+                    file(MILO, VIDEO_ID, MediaKind.VIDEO),
+                ),
         )
 
     private val _state =
@@ -38,13 +57,14 @@ class DemoChat(unlocked: Boolean = true, private val unlockAccepted: Boolean = t
                 contacts =
                     listOf(
                         Contact(SARAH, "sarah_k", Contact.Kind.FRIEND, online = true, unread = 1u, lastMessage = history.getValue(SARAH).last(), hasKey = true),
-                        Contact(MILO, "milo", Contact.Kind.FRIEND, hasKey = true),
+                        Contact(MILO, "milo", Contact.Kind.FRIEND, hasKey = true, mediaAllowed = miloAllows),
                         Contact(JORDAN, "jordan", Contact.Kind.INVITE_RECEIVED),
                         Contact("riley", "riley", Contact.Kind.INVITE_SENT),
                     ),
                 connection = ConnState.CONNECTED,
                 unlocked = unlocked,
                 myId = "e".repeat(64),
+                media = ready.associateWith { MediaState.Ready },
             ),
         )
     override val state: StateFlow<ChatState> = _state
@@ -55,6 +75,20 @@ class DemoChat(unlocked: Boolean = true, private val unlockAccepted: Boolean = t
         outgoing: Boolean,
         delivery: Delivery? = null,
     ) = Message(msgId = "m${clock++}", peer = peer, outgoing = outgoing, text = text, at = clock, delivery = delivery)
+
+    private fun file(
+        peer: String,
+        id: String,
+        kind: MediaKind,
+    ) = Message(
+        msgId = id,
+        peer = peer,
+        outgoing = false,
+        text = "",
+        at = clock++,
+        delivery = null,
+        attachment = Attachment.Media(MediaSummary(kind, 640u, 480u, 0u, 2_400_000u, ByteArray(0), "")),
+    )
 
     private fun contacts(change: (List<Contact>) -> List<Contact>) = _state.update { it.copy(contacts = change(it.contacts)) }
 
@@ -126,7 +160,32 @@ class DemoChat(unlocked: Boolean = true, private val unlockAccepted: Boolean = t
         verified: Boolean,
     ) = contact(peer) { it.copy(verified = verified) }
 
+    override suspend fun setMediaAllowed(
+        peer: String,
+        kind: MediaKind,
+        allowed: Boolean,
+    ) {
+        this.allowed += Triple(peer, kind, allowed)
+        contact(peer) { it.copy(mediaAllowed = if (allowed) it.mediaAllowed + kind else it.mediaAllowed - kind) }
+    }
+
+    override suspend fun fetchMedia(
+        peer: String,
+        msgId: String,
+    ) {
+        fetched += msgId
+        _state.update { it.copy(media = it.media + (msgId to MediaState.Fetching)) }
+    }
+
+    /** Every file is here, as bytes the fake media opens. */
+    override fun mediaContent(
+        peer: String,
+        msgId: String,
+    ): ByteArray = byteArrayOf(1)
+
     companion object {
+        const val PHOTO_ID = "milo-photo"
+        const val VIDEO_ID = "milo-video"
         val SARAH = "5".repeat(64)
         val MILO = "6".repeat(64)
         val JORDAN = "7".repeat(64)

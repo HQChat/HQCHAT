@@ -61,7 +61,11 @@ async function account(name?: string): Promise<{ id: string; username: string | 
   return { id, username };
 }
 
-async function report(reporterId: string, reportedId: string, extra: { note?: string; excerpt?: string } = {}) {
+async function report(
+  reporterId: string,
+  reportedId: string,
+  extra: { note?: string; excerpt?: string; evidence?: Buffer } = {},
+) {
   return DB.createReport({
     reporterId,
     reportedId,
@@ -69,6 +73,7 @@ async function report(reporterId: string, reportedId: string, extra: { note?: st
     category: "harassment",
     note: extra.note ?? null,
     excerpt: extra.excerpt ?? null,
+    evidence: extra.evidence ?? null,
   });
 }
 
@@ -276,6 +281,55 @@ test("an open report names both sides and marks the excerpt unverified, escaped"
   assert.match(r.body, /UNVERIFIED/);
   assert.match(r.body, /&lt;b&gt;rude&lt;\/b&gt;/);
   assert.match(r.body, /hi \\u202eevil/);
+});
+
+test("a reported file is only ever a download of its sealed bytes", async () => {
+  const reporter = await account("filer");
+  const reported = await account("sender");
+  const sealed = Buffer.from("HQCR\x01 sealed bytes", "latin1");
+  const id = await report(reporter.id, reported.id, { evidence: sealed });
+
+  const r = await get("/reports");
+  assert.match(r.body, /sealed to the moderation key/);
+  assert.match(r.body, new RegExp(`href="/reports/${id}/evidence"`));
+  assert.doesNotMatch(r.body, /<img|data:/, "never rendered");
+
+  const file = await get(`/reports/${id}/evidence`);
+  assert.equal(file.status, 200);
+  assert.equal(file.headers["content-type"], "application/octet-stream");
+  assert.match(String(file.headers["content-disposition"]), /^attachment;/);
+  assert.equal(file.body, sealed.toString("latin1"));
+
+  const none = await get(`/reports/${await report(reporter.id, reported.id)}/evidence`);
+  assert.equal(none.status, 404);
+});
+
+test("the upload log shows who uploaded a blob and the hash the review tool checks", async () => {
+  const uploader = await account("uploader");
+  const blobId = crypto.randomBytes(32).toString("hex");
+  const sha256 = crypto.randomBytes(32).toString("hex");
+  await DB.recordMediaUpload({
+    blobId,
+    uploaderId: uploader.id,
+    sha256,
+    size: 1234,
+    deleteHash: crypto.randomBytes(32),
+  });
+  try {
+    const r = await get(`/uploads?blob=${blobId}`);
+    assert.equal(r.status, 200);
+    assert.match(r.body, new RegExp(`@${uploader.username}`));
+    assert.match(r.body, new RegExp(`<code>${sha256}</code>`));
+
+    const unknown = await get(`/uploads?blob=${"ab".repeat(32)}`);
+    assert.match(unknown.body, /No upload logged/);
+    const junk = await get(`/uploads?blob=${encodeURIComponent("<script>")}`);
+    assert.equal(junk.status, 200);
+    // Anything but a blob id is dropped, never echoed back into the page.
+    assert.ok(!junk.body.toLowerCase().includes("script"), "the query is not echoed");
+  } finally {
+    await q(`DELETE FROM media_uploads WHERE blob_id = $1`, [blobId]);
+  }
 });
 
 test("a decision closes the report once; a second decision is refused", async () => {

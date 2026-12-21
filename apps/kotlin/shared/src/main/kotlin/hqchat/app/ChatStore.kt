@@ -8,7 +8,11 @@ import hqchat.core.Effect
 import hqchat.core.Engine
 import hqchat.core.FriendView
 import hqchat.core.InviteView
+import hqchat.core.MediaFailure
+import hqchat.core.MediaKind
+import hqchat.core.MediaRange
 import hqchat.core.Message
+import hqchat.core.OutgoingFile
 import hqchat.core.PushToken
 import hqchat.core.ReportInput
 import hqchat.core.SentInviteView
@@ -41,6 +45,8 @@ data class Contact(
     val blocked: Boolean = false,
     /** Their account is gone: kept read-only until forgotten. */
     val vanished: Boolean = false,
+    /** The media types this user accepts from them; none until allowed. */
+    val mediaAllowed: Set<MediaKind> = emptySet(),
 ) {
     enum class Kind { FRIEND, INVITE_RECEIVED, INVITE_SENT }
 
@@ -62,6 +68,7 @@ data class Contact(
             verified = f.verified,
             blocked = f.blockedAt != null,
             vanished = f.vanishedAt != null,
+            mediaAllowed = f.mediaAllowed.toSet(),
         )
 
         fun of(i: InviteView) = Contact(i.id, i.username, Kind.INVITE_RECEIVED)
@@ -87,6 +94,19 @@ interface CoreReads {
     fun myId(): String?
 
     fun fingerprint(peer: String): String?
+
+    /** A message's file, opened from its sealed copy here; null until it is here. */
+    fun mediaContent(
+        peer: String,
+        msgId: String,
+    ): ByteArray? = null
+
+    /** A video's parts covering [ranges], checked; null if they are not here. */
+    fun mediaParts(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
+    ): ByteArray? = null
 }
 
 class EngineReads(private val engine: Engine) : CoreReads {
@@ -104,6 +124,39 @@ class EngineReads(private val engine: Engine) : CoreReads {
     override fun myId() = engine.myId()
 
     override fun fingerprint(peer: String) = engine.fingerprint(peer)
+
+    override fun mediaContent(
+        peer: String,
+        msgId: String,
+    ): ByteArray? =
+        try {
+            engine.mediaContent(peer, msgId)
+        } catch (_: CoreException) {
+            null
+        }
+
+    override fun mediaParts(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
+    ): ByteArray? =
+        try {
+            engine.mediaParts(peer, msgId, ranges)
+        } catch (_: CoreException) {
+            null
+        }
+}
+
+/** Where a message's file stands, as the engine last said. */
+sealed interface MediaState {
+    /** Asked for and on its way. */
+    data object Fetching : MediaState
+
+    /** Here and checked: read it with [Chat.mediaContent]. */
+    data object Ready : MediaState
+
+    /** It could not be fetched. */
+    data class Failed(val reason: MediaFailure) : MediaState
 }
 
 /** What the screens read; one value, replaced whole on every change. */
@@ -126,6 +179,8 @@ data class ChatState(
      * the clock is likely wrong. Cleared once a message to or from them gets through.
      */
     val clockSkew: Set<String> = emptySet(),
+    /** Files fetched or failing in this run, by message id; a file kept from before shows as absent. */
+    val media: Map<String, MediaState> = emptyMap(),
 ) {
     val unread: UInt get() = contacts.filter { it.kind == Contact.Kind.FRIEND }.fold(0u) { sum, c -> sum + c.unread }
 }
@@ -143,6 +198,8 @@ class ChatStore(
     private val askToUnlock: suspend (UnlockReason) -> Boolean,
     private val notices: Notices,
     private val answerTimeoutMs: Long = 30_000,
+    /** The build carries the moderation key, so a file can be reported with the file. */
+    override val canReportFiles: Boolean = false,
 ) : Chat, AutoCloseable {
     /** One engine command, by name (the log, tests) and body. */
     class Command(val name: String, val body: (Engine, Long) -> List<Effect>)
@@ -173,6 +230,10 @@ class ChatStore(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Any()
+
+    /** Streams waiting for their parts, by ticket: the message, and who waits. */
+    private val streams = java.util.concurrent.ConcurrentHashMap<ULong, Pair<String, CompletableDeferred<Boolean>>>()
+    private val nextTicket = java.util.concurrent.atomic.AtomicLong(1)
     private val lastMessages = HashMap<String, Message>()
     private val waiters = HashMap<Action, ArrayDeque<CompletableDeferred<Unit>>>()
     private val toGreet = HashSet<String>()
@@ -236,12 +297,15 @@ class ChatStore(
     /** Drops the keys and every text on screen. */
     suspend fun lock() {
         runCatching { commands.run(Command("lock") { e, _ -> e.lock() }) }
+        // The engine dropped its streams with its keys: nothing more will come.
+        streams.values.forEach { it.second.complete(false) }
         synchronized(lock) {
             lastMessages.clear()
             _state.update { s ->
                 s.copy(
                     unlocked = false,
                     conversations = s.conversations.mapValues { emptyList() },
+                    media = emptyMap(),
                     contacts = s.contacts.map { it.copy(lastMessage = null) },
                 )
             }
@@ -352,6 +416,66 @@ class ChatStore(
         run(Command("declineReset") { e, _ -> e.declineReset(peer) })
     }
 
+    // Media
+
+    override suspend fun setMediaAllowed(
+        peer: String,
+        kind: MediaKind,
+        allowed: Boolean,
+    ) = run(Command("setMediaAllowed") { e, now -> e.setMediaAllowed(peer, kind, allowed, now) })
+
+    override suspend fun fetchMedia(
+        peer: String,
+        msgId: String,
+    ) {
+        if (!_state.value.unlocked && !unlock(UnlockReason.READ)) throw AppError.locked
+        _state.update { it.copy(media = it.media + (msgId to MediaState.Fetching)) }
+        try {
+            run(Command("fetchMedia") { e, _ -> e.fetchMedia(peer, msgId) })
+        } catch (e: AppError) {
+            _state.update { it.copy(media = it.media - msgId) }
+            throw e
+        }
+    }
+
+    override suspend fun sendFile(
+        peer: String,
+        file: OutgoingFile,
+    ) {
+        if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
+        run(Command("sendFile") { e, now -> e.sendFile(peer, file, now) })
+    }
+
+    override fun mediaContent(
+        peer: String,
+        msgId: String,
+    ): ByteArray? = if (_state.value.unlocked) reads.mediaContent(peer, msgId) else null
+
+    override suspend fun streamMedia(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
+    ): Boolean {
+        if (!_state.value.unlocked && !unlock(UnlockReason.READ)) throw AppError.locked
+        val ticket = nextTicket.getAndIncrement().toULong()
+        val done = CompletableDeferred<Boolean>()
+        streams[ticket] = msgId to done
+        return try {
+            run(Command("streamMedia") { e, _ -> e.streamMedia(peer, msgId, ticket, ranges) })
+            done.await()
+        } catch (_: AppError) {
+            false
+        } finally {
+            streams.remove(ticket)
+        }
+    }
+
+    override fun mediaParts(
+        peer: String,
+        msgId: String,
+        ranges: List<MediaRange>,
+    ): ByteArray? = if (_state.value.unlocked) reads.mediaParts(peer, msgId, ranges) else null
+
     // Effects
 
     /** Turns one effect into state; called on the shell's thread for every effect. */
@@ -428,6 +552,12 @@ class ChatStore(
             is Effect.ActionDone -> resume(effect.action, null)
             is Effect.ActionFailed -> resume(effect.action, AppError.of(effect.action, effect.status, effect.code))
             is Effect.AccountDeleted -> onAccountDeleted?.invoke()
+            is Effect.MediaReady -> _state.update { it.copy(media = it.media + (effect.msgId to MediaState.Ready)) }
+            is Effect.MediaFailed -> {
+                _state.update { it.copy(media = it.media + (effect.msgId to MediaState.Failed(effect.reason))) }
+                streams.values.filter { it.first == effect.msgId }.forEach { it.second.complete(false) }
+            }
+            is Effect.MediaRangesReady -> streams[effect.ticket]?.second?.complete(true)
             else -> Unit
         }
     }

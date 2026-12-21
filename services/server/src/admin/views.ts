@@ -5,7 +5,7 @@
  * escapes, so a note cannot reorder or hide what the operator reads.
  */
 
-import type { AdminBan, AdminReport, AdminStats, AdminUser } from "../server/db/api";
+import type { AdminBan, AdminReport, AdminStats, AdminUpload, AdminUser } from "../server/db/api";
 import { DISPOSITIONS, type Disposition } from "./actions";
 
 /** A fragment of HTML that is already safe to emit. */
@@ -171,7 +171,15 @@ ${
   r.excerpt
     ? html`<p class="label warn">Message they handed in — UNVERIFIED: the reporter's own copy, not proof of what was said</p>
 <blockquote class="excerpt">${r.excerpt}</blockquote>`
-    : html`<p class="muted">No message attached${r.hasFrame ? " (an encrypted frame is attached)" : ""}.</p>`
+    : r.hasEvidence
+      ? ""
+      : html`<p class="muted">No message attached${r.hasFrame ? " (an encrypted frame is attached)" : ""}.</p>`
+}
+${
+  r.hasEvidence
+    ? html`<p class="label warn">A reported file is attached, sealed to the moderation key. It is never shown here: download it and open it only with the review tool, on a machine with no access to production.</p>
+<p><a href="/reports/${r.id}/evidence" download>Download sealed file</a> · <a href="/uploads">Upload log</a></p>`
+    : ""
 }
 ${actions}
 <p class="muted small">report <code>${r.id}</code></p>
@@ -242,6 +250,37 @@ export function userPage(p: Page, u: AdminUser, reports: AdminReport[]): Html {
 </dl>
 <div class="actions">${button(p, `/users/${u.id}/delete`, "Delete account…", { cls: "quiet" })}${button(p, `/users/${u.id}/ban`, "Ban…", { cls: "danger" })}</div>
 ${reports.length ? html`<h2>Reports against this account</h2>${reports.map((r) => reportCard(p, r, r.handledAt === null))}` : ""}`,
+  );
+}
+
+/**
+ * The upload log for one blob id: who uploaded it and the hash the review
+ * tool checks a reported file against.
+ */
+export function uploadPage(p: Page, blobId: string, upload: AdminUpload | null): Html {
+  const found = upload
+    ? html`<table>
+<tbody>
+<tr><th>Uploaded by</th><td><a href="/users/${upload.uploaderId}">${upload.uploaderUsername ? html`@${upload.uploaderUsername}` : short(upload.uploaderId)}</a> <code class="muted">${upload.uploaderId}</code></td></tr>
+<tr><th>Logged SHA-256</th><td><code>${upload.sha256}</code></td></tr>
+<tr><th>Size</th><td>${String(upload.size)} bytes</td></tr>
+<tr><th>Uploaded</th><td>${time(upload.createdAt, p.now)}</td></tr>
+<tr><th>Deleted</th><td>${upload.deletedAt ? time(upload.deletedAt, p.now) : "not yet"}</td></tr>
+</tbody>
+</table>
+<p class="muted">Give the review tool this SHA-256. It says ATTRIBUTED only if the reported file, resealed under its pointer, is exactly this upload.</p>`
+    : blobId
+      ? html`<p class="empty">No upload logged for that blob id. It may have lapsed after 90 days.</p>`
+      : "";
+  return layout(
+    p,
+    "reports",
+    html`<h1>Upload log</h1>
+<form method="get" action="/uploads" class="search">
+<input type="text" name="blob" value="${blobId}" placeholder="blob id the review tool printed" pattern="[0-9a-f]{64}" required>
+<button>Look up</button>
+</form>
+${found}`,
   );
 }
 

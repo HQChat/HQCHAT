@@ -16,6 +16,11 @@ ignore = [
     # templates and uniffi.toml: nothing it parses comes from outside the
     # repository, and it ships in no binary. Drop this when uniffi moves off it.
     { id = "RUSTSEC-2026-0374", reason = "build-time only, through uniffi's askama; parses no untrusted input" },
+    # paste is unmaintained (its author archived it; no vulnerability). It is
+    # a proc macro that rav1d's own code uses to name functions at compile
+    # time: it reads only rav1d's source and ships in no binary. Drop this
+    # when rav1d moves to a successor.
+    { id = "RUSTSEC-2024-0436", reason = "compile-time macro used by rav1d's source only; ships in no binary" },
 ]
 
 [licenses]
@@ -26,6 +31,7 @@ allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-1-Clause",
+    "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
     "MIT",
@@ -34,6 +40,21 @@ allow = [
     "Unlicense",
 ]
 confidence-threshold = 0.9
+# jpeg-encoder ports libjpeg's code: its IJG licence is permissive and asks
+# for "this software is based in part on the work of the Independent JPEG
+# Group" in the documentation of what ships it (the apps' licence notices).
+# foldhash (tract's hash tables, through hashbrown) is under the zlib licence:
+# permissive, OSI and FSF approved, and it asks only that its notice stay.
+# to_method (a one-function helper rav1d uses) is dedicated to the public
+# domain under CC0-1.0, which grants everything and asks for nothing.
+exceptions = [
+    { allow = ["IJG"], crate = "jpeg-encoder" },
+    { allow = ["Zlib"], crate = "foldhash" },
+    { allow = ["CC0-1.0"], crate = "to_method" },
+    # rav1e lists it under cfg(fuzzing) only, which no build of ours sets:
+    # it is in the lock file but never compiled.
+    { allow = ["NCSA"], crate = "libfuzzer-sys" },
+]
 
 [bans]
 # Two versions of one crate is a cost, not a risk: reported, not refused.

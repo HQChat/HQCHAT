@@ -164,6 +164,8 @@ pub(crate) struct Core {
     pub write_failed: bool,
     /// How slots are named, known from the first unlock on.
     pub names: Option<persist::SlotNames>,
+    /// Files on the move.
+    pub media: crate::media::Media,
 }
 
 impl Core {
@@ -194,6 +196,7 @@ impl Core {
             out: Vec::new(),
             write_failed: false,
             names: None,
+            media: Default::default(),
         }
     }
 
@@ -715,7 +718,7 @@ impl Core {
 
     pub fn get_message(&self, slot: &str) -> Result<Option<StoredMessage>, CoreError> {
         let u = self.unlocked()?;
-        persist::get_data(self.store.as_ref(), &u.data_key, slot)
+        persist::get_message(self.store.as_ref(), &u.data_key, slot)
     }
 
     pub fn history(
@@ -743,14 +746,7 @@ impl Core {
                 Err(_) => None,
             };
             if let Some(m) = m {
-                out.push(Message {
-                    msg_id: m.msg_id,
-                    peer: peer.to_string(),
-                    outgoing: m.outgoing,
-                    text: m.text,
-                    at: m.at,
-                    delivery: m.delivery.map(persist::delivery_of),
-                });
+                out.push(self.view_of(peer, &m));
             }
         }
         Ok(out)
@@ -774,6 +770,7 @@ impl Core {
                 vanished_at: p.vanished_at,
                 has_key: p.pinned.is_some(),
                 verified: p.verified,
+                media_allowed: self.allowed_kinds(&p.id),
             })
             .collect();
         out.sort_by(|a, b| {

@@ -1,0 +1,175 @@
+(* M: media blobs and pointers.
+
+   Sources: core/hqchat-protocol/src/media.rs (key schedule, header with key
+   commitment, STREAM segments with the header as AAD, MediaPointer),
+   body.rs (the pointer rides a typed message body), core/hqchat-engine
+   (send_media), services/server/src/server/media.ts (server-chosen blob ids).
+
+   A sends B a file. A draws a fresh file secret s, derives the segment key
+   and the key commitment from it, seals the content in two segments, uploads
+   the blob under the id the server chose, and sends B the pointer
+   (blob id, s, SHA-256 of the blob) in a ratchet message. B downloads the blob
+   by id, checks its hash against the pointer, checks the commitment in the
+   header, and opens the segments.
+
+   The ratchet is abstracted: a pointer from an honest sender reaches its
+   honest receiver secret and unaltered, the properties ratchet.pv proves
+   (R1-R14). It is a private table. Its compromise, at the attacker's choice:
+     LeakPointer(p)   the ratchet message that carried pointer p (a leaked
+                      message key or device state, as ratchet.pv's leaks allow)
+   Receivers also take pointers straight from the network: the attacker owns
+   accounts that honest users befriend, and sends whatever pointers it likes.
+
+   The attacker is the server, the broker and R2: it chooses the blob id,
+   stores and serves every blob, and may serve any bytes for any id.
+
+   The segment AEAD (XChaCha20-Poly1305) is NOT key-committing, and the model
+   says so: the attacker may build one ciphertext that opens under two keys of
+   its choosing to two contents of its choosing (salamander, the "invisible
+   salamanders" attack). The header's key commitment is what makes a blob
+   open to one content only.
+
+   Three kinds of receiver run side by side on the same pointers and blobs:
+     full      as media.rs: hash check, commitment check (M3, M4)
+     nohash    control: no hash check, so a leaked pointer lets R2 swap the blob
+     nocommit  control: no commitment check, so one blob opens to two contents
+   Each control must find the attack the real check closes.
+
+   Expected results: expected/media.txt.
+
+   Not modelled (README): lengths and Padme padding (symbolic terms have no
+   length), the segment count and truncation beyond two segments (media.rs
+   tests: reordered, dropped or relabelled segments are refused), the delete
+   token (the server issues it, so against this attacker it guards nothing:
+   the server can delete any blob), download budgets, opt-in, and what the
+   upload log tells the server about who sent what to whom. *)
+
+(* The media key schedule (media.rs): HKDF over the file secret. *)
+const salt_media: bitstring.                     (* "hqchat/media/v1" *)
+const L_media_key: bitstring.                    (* "key" *)
+const L_media_commit: bitstring.                 (* "commit" *)
+letfun media_key(s: bitstring) = hkdf(salt_media, s, L_media_key).
+letfun media_commit(s: bitstring) = hkdf(salt_media, s, L_media_commit).
+
+(* A non-committing AEAD. menc/mdec is the honest use; salamander is a public
+   constructor, so the attacker builds one ciphertext that opens under k1 to
+   m1 and under k2 to m2. "otherwise" keeps mdec deterministic when k1 = k2. *)
+fun menc(bitstring, bitstring, bitstring): bitstring.
+fun salamander(bitstring, bitstring, bitstring, bitstring, bitstring): bitstring.
+fun mdec(bitstring, bitstring, bitstring): bitstring
+  reduc forall k: bitstring, ad: bitstring, m: bitstring;
+        mdec(k, ad, menc(k, ad, m)) = m
+  otherwise forall k1: bitstring, m1: bitstring, k2: bitstring, m2: bitstring, ad: bitstring;
+        mdec(k1, ad, salamander(k1, m1, k2, m2, ad)) = m1
+  otherwise forall k1: bitstring, m1: bitstring, k2: bitstring, m2: bitstring, ad: bitstring;
+        mdec(k2, ad, salamander(k1, m1, k2, m2, ad)) = m2.
+
+const magic: bitstring.                          (* "HQCM" v1 *)
+const seg0: bitstring.
+const seg1: bitstring.
+const more: bitstring.                           (* the STREAM nonce's last flag, 0 *)
+const final: bitstring.                          (* ... and 1 *)
+const leakptr: bitstring.
+const full: bitstring.
+const nohash: bitstring.
+const nocommit: bitstring.
+const from_peer: bitstring.                      (* the pointer came over the ratchet *)
+const from_net: bitstring.                       (* the attacker sent it *)
+
+table honest(bitstring).
+table pointers(bitstring, bitstring, bitstring). (* receiver, sender, pointer: the ratchet *)
+
+event Sealed(bitstring, bitstring, bitstring, bitstring, bitstring).              (* a, b, p, m0, m1 *)
+event OpenedFrom(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring). (* kind, b, a, p, m0, m1 *)
+event Opened(bitstring, bitstring, bitstring, bitstring).                         (* kind, H(blob), m0, m1 *)
+event LeakPointer(bitstring).
+
+(* ── Sanity: each kind opens a peer's file (reported false). *)
+query b: bitstring, a: bitstring, p: bitstring, m0: bitstring, m1: bitstring;
+  event(OpenedFrom(full, b, a, p, m0, m1)).
+query b: bitstring, a: bitstring, p: bitstring, m0: bitstring, m1: bitstring;
+  event(OpenedFrom(nohash, b, a, p, m0, m1)).
+query b: bitstring, a: bitstring, p: bitstring, m0: bitstring, m1: bitstring;
+  event(OpenedFrom(nocommit, b, a, p, m0, m1)).
+
+(* ── Secrecy *)
+
+(* M1. The content stays secret unless its pointer leaked. The blob, its id
+   and its hash, all the server and R2 hold, do not open it. *)
+query a: bitstring, b: bitstring, p: bitstring, m0: bitstring, m1: bitstring;
+  event(Sealed(a, b, p, m0, m1)) && attacker(m0) ==> event(LeakPointer(p)).
+query a: bitstring, b: bitstring, p: bitstring, m0: bitstring, m1: bitstring;
+  event(Sealed(a, b, p, m0, m1)) && attacker(m1) ==> event(LeakPointer(p)).
+
+(* M2. So does the file secret: the commitment in the header gives it away. *)
+query a: bitstring, b: bitstring, id: bitstring, s: bitstring, hb: bitstring, m0: bitstring, m1: bitstring;
+  event(Sealed(a, b, (id, s, hb), m0, m1)) && attacker(s) ==> event(LeakPointer((id, s, hb))).
+
+(* ── Integrity *)
+
+(* M3. What B shows as A's file is what A sealed for B, segment by segment,
+   even after the pointer leaked: the hash in the pointer pins the blob, so a
+   leaked pointer reveals the file but cannot change it. *)
+query b: bitstring, a: bitstring, p: bitstring, m0: bitstring, m1: bitstring;
+  event(OpenedFrom(full, b, a, p, m0, m1)) ==> event(Sealed(a, b, p, m0, m1)).
+
+(* M3c. EXPECTED ATTACK (control). Without the hash check, R2 holding a leaked
+   pointer seals a file of its own under s and serves it in place of A's. *)
+query b: bitstring, a: bitstring, p: bitstring, m0: bitstring, m1: bitstring;
+  event(OpenedFrom(nohash, b, a, p, m0, m1)) ==> event(Sealed(a, b, p, m0, m1)).
+
+(* M3d. ... and only with a leaked pointer: the AEAD alone stops R2 otherwise. *)
+query b: bitstring, a: bitstring, p: bitstring, m0: bitstring, m1: bitstring;
+  event(OpenedFrom(nohash, b, a, p, m0, m1)) ==> event(Sealed(a, b, p, m0, m1)) || event(LeakPointer(p)).
+
+(* M4. One blob opens to one content, whatever pointers name it, also when a
+   dishonest sender built the blob and the pointers. A report that quotes a
+   blob by hash therefore names what its receiver saw. *)
+query h: bitstring, x0: bitstring, x1: bitstring, y0: bitstring, y1: bitstring;
+  event(Opened(full, h, x0, x1)) && event(Opened(full, h, y0, y1)) ==> x0 = y0 && x1 = y1.
+
+(* M4c. EXPECTED ATTACK (control). Without the commitment check, a dishonest
+   sender builds one blob and two pointers that open it to two contents. *)
+query h: bitstring, x0: bitstring, x1: bitstring, y0: bitstring, y1: bitstring;
+  event(Opened(nocommit, h, x0, x1)) && event(Opened(nocommit, h, y0, y1)) ==> x0 = y0 && x1 = y1.
+
+(* ── Processes *)
+
+let Send(a: bitstring, b: bitstring) =
+  in(c, id: bitstring);                          (* the server chooses the blob id *)
+  (* Drawn after the id, so ProVerif keeps one session's secrets apart from
+     another's that differs only by id: drawn before it, a leak in one would
+     count against the other (a false attack). Same values either way. *)
+  new s: bitstring; new m0: bitstring; new m1: bitstring;
+  let k = media_key(s) in
+  let hdr = (magic, media_commit(s)) in
+  let blob = (hdr, menc(k, (hdr, seg0, more), m0), menc(k, (hdr, seg1, final), m1)) in
+  let p = (id, s, H(blob)) in
+  event Sealed(a, b, p, m0, m1);
+  out(c, (id, blob));                            (* the upload *)
+  insert pointers(b, a, p);
+  (in(c, =leakptr); event LeakPointer(p); out(c, p)).
+
+let Open(kind: bitstring, b: bitstring, a: bitstring, src: bitstring, p: bitstring) =
+  let (id: bitstring, s: bitstring, hb: bitstring) = p in
+  in(c, blob: bitstring);                        (* the download: R2 serves any bytes *)
+  if kind = nohash || H(blob) = hb then
+  let (hdr: bitstring, c0: bitstring, c1: bitstring) = blob in
+  let (=magic, commit: bitstring) = hdr in
+  if kind = nocommit || commit = media_commit(s) then
+  let k = media_key(s) in
+  let m0 = mdec(k, (hdr, seg0, more), c0) in
+  let m1 = mdec(k, (hdr, seg1, final), c1) in
+  event Opened(kind, H(blob), m0, m1);
+  if src = from_peer then event OpenedFrom(kind, b, a, p, m0, m1).
+
+let Receive(b: bitstring, a: bitstring, src: bitstring, p: bitstring) =
+  Open(full, b, a, src, p) | Open(nohash, b, a, src, p) | Open(nocommit, b, a, src, p).
+
+process
+  ! new id: bitstring;
+    out(c, id);
+    insert honest(id);
+    ( (! get honest(peer) in Send(id, peer))
+    | (! get pointers(=id, a, p) in Receive(id, a, from_peer, p))
+    | (! in(c, (a: bitstring, p: bitstring)); Receive(id, a, from_net, p)) )

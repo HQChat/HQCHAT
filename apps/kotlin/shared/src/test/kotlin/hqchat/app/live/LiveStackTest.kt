@@ -190,7 +190,10 @@ class LiveStackTest {
 
         println("\nthe helper bot, the same core in Node")
         until("every new account has the helper as a friend, its key pinned") { alice.contact(botName)?.hasKey == true }
-        until("its greeting arrives") { alice.contact(botName)?.lastMessage != null }
+        // The server befriends an account before its app publishes prekeys, so
+        // the bot's first welcome usually fails and goes again on its 15 s retry
+        // timer (services/bot/src/bot.ts): wait out two of those.
+        until("its greeting arrives", seconds = 45) { alice.contact(botName)?.lastMessage != null }
         val helper = assertNotNull(alice.contact(botName)).id
         val greeting = alice.contact(botName)?.lastMessage?.msgId
         alice.store.send("/help", helper)

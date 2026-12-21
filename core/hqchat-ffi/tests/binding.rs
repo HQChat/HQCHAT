@@ -63,7 +63,35 @@ fn config() -> Config {
         profile_id: "p".into(),
         device: Device::Ios,
         hqn_pins: vec![],
+        media_url: Some("https://media.test".into()),
+        moderation_key: None,
     }
+}
+
+#[test]
+fn files_go_only_to_friends_and_come_only_from_messages() {
+    let vault: Arc<dyn KeyVault> = Arc::new(Vault(SoftwareVault::default()));
+    let store: Arc<dyn Store> = Arc::new(Blobs(MemoryStore::default()));
+    let engine = Engine::new(config(), vault, store).unwrap();
+    engine.create_identity(NOW).unwrap();
+    let stranger = "a".repeat(64);
+    let file = OutgoingFile {
+        kind: MediaKind::Image,
+        content: vec![1; 1000],
+        preview: vec![],
+        width: 10,
+        height: 10,
+        duration_ms: 0,
+        name: String::new(),
+    };
+    assert!(engine.send_file(stranger.clone(), file, 0).is_err());
+    assert!(engine.fetch_media(stranger.clone(), "m".into()).is_err());
+    assert!(engine.media_content(stranger, "m".into()).is_err());
+    assert!(
+        engine.on_uploaded(7, 200, 0).is_empty(),
+        "an unknown job is ignored"
+    );
+    assert!(engine.on_downloaded(7, 200, vec![1, 2]).is_empty());
 }
 
 #[test]
@@ -236,4 +264,24 @@ fn a_wrong_size_refuses_the_import_and_leaves_the_profile_empty() {
         engine.import_state(good, NOW).is_ok(),
         "nothing was kept; the import can be redone"
     );
+}
+
+#[test]
+fn the_safety_engine_loads_only_its_model_and_blurs_in_the_core() {
+    assert!(matches!(
+        SafetyEngine::new(b"not the model".to_vec()),
+        Err(SafetyError::WrongModel)
+    ));
+    let model = std::fs::read(
+        std::env::var("HQCHAT_SAFETY_MODEL")
+            .expect("run inside `nix develop`, which sets HQCHAT_SAFETY_MODEL"),
+    )
+    .unwrap();
+    let engine = SafetyEngine::new(model).unwrap();
+    let grey = vec![128u8; 300 * 200 * 4];
+    let v = engine.review(300, 200, grey.clone()).unwrap();
+    assert_eq!(v.tier, SafetyTier::Clear);
+    assert_eq!(v.views, 1);
+    assert!(engine.review(300, 200, vec![0; 10]).is_err());
+    assert_eq!(safety_blur(300, 200, grey).unwrap().len(), 300 * 200 * 4);
 }

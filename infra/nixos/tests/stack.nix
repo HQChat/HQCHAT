@@ -30,6 +30,8 @@ let
     vpcRange = "192.168.1.0/24";
     sentryDsn = "";
     donations = null;
+    # No R2 here: media stays off rather than half configured.
+    media = null;
     apns = {
       keyId = "";
       teamId = "";

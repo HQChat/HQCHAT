@@ -1,0 +1,29 @@
+[package]
+name = "hqchat-video"
+description = "Video for sending: the platform's decoded frames in, a metadata-free AV1 MP4 out, the same on every OS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror = "2"
+
+# The AV1 encoder. It only ever sees raw pixels of a fixed size that our own
+# code produced, never a bitstream someone sent, so on arm64 (every phone) it
+# keeps its hand-written assembly: without it, 720p encodes about three
+# times slower. Elsewhere (the x86_64 emulator, desktops) it is pure Rust,
+# which needs no nasm. Resolver 2 keeps the two feature sets apart.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+rav1e = { version = "=0.8.1", default-features = false, features = ["threading", "asm"] }
+[target.'cfg(not(target_arch = "aarch64"))'.dependencies]
+rav1e = { version = "=0.8.1", default-features = false, features = ["threading"] }
+
+[dev-dependencies]
+# What the receiver runs: the round trip goes through its demuxer and decoder.
+hqchat-media-sandbox = { path = "../hqchat-media-sandbox" }
+
+[lints]
+workspace = true

@@ -130,7 +130,11 @@ export interface CoreEffect {
     | "actionFailed"
     | "accountDeleted"
     | "dropped"
-    | "storageFailed";
+    | "storageFailed"
+    | "upload"
+    | "download"
+    | "mediaReady"
+    | "mediaFailed";
   req?: number;
   method?: string;
   path?: string;

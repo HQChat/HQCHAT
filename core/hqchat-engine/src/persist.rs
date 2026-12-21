@@ -27,7 +27,9 @@
 //! time of each message stays in its name, which orders the history.
 
 use hqc::{Ciphertext, KeyPair, PublicKey, SecretKey};
+use hqchat_protocol::body::Body;
 use hqchat_protocol::kdf::hkdf_sha256;
+use hqchat_protocol::media::MediaPointer;
 use hqchat_protocol::ratchet::{
     Chain, InitHeader, PendingStep, SessionState, SkippedKey, SymmetricKey,
 };
@@ -35,10 +37,10 @@ use hqchat_protocol::wire::Reader;
 use hqchat_protocol::{OsEntropy, PeerId, aead};
 use p256::elliptic_curve::sec1::ToSec1Point;
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::ports::{KeyVault, Store};
-use crate::types::{CoreError, Delivery};
+use crate::types::{Attachment, CoreError, Delivery, MediaSummary, Message};
 
 /// The version of every record this module writes, but sessions. 2 is
 /// protocol v3: a prekey schedule, and friends pinned by identity record.
@@ -49,6 +51,10 @@ pub(crate) const FORMAT: u16 = 2;
 /// responder's prekey period. Sessions of earlier formats ran between v2 ids,
 /// which no longer exist, and are not read.
 pub(crate) const SESSION_FORMAT: u16 = 3;
+/// The version of a message record. 3 adds what a message carries besides
+/// text (a media pointer, or a typed body this version cannot read). Format-2
+/// messages, text only, are read as they are and written back as format 3.
+pub(crate) const MESSAGE_FORMAT: u16 = 3;
 const SEAL_VERSION: u8 = 1;
 const STATE_SEAL_VERSION: u8 = 2;
 const P256_POINT: usize = 65;
@@ -60,6 +66,12 @@ pub(crate) const SCHEDULE: &str = "schedule";
 
 pub(crate) const SESSION_PREFIX: &str = "session/";
 pub(crate) const MESSAGE_PREFIX: &str = "msg/";
+/// Sealed blobs kept on the device, by friend and message.
+pub(crate) const MEDIA_PREFIX: &str = "media/";
+/// The files still to upload, sealed with `data_key`.
+pub(crate) const UPLOADS: &str = "uploads";
+/// The media types allowed per friend, sealed with `data_key`.
+pub(crate) const OPT_IN: &str = "optin";
 
 /// Names slots by keyed tags of a friend's id and of message ids. Derived
 /// from `data_key`, and kept after a lock: a friend can be forgotten, and
@@ -109,6 +121,18 @@ impl SlotNames {
 
     pub(crate) fn message_tag(&self, msg_id: &str) -> String {
         self.tag("hqchat/v1/slot/message", msg_id)
+    }
+
+    pub(crate) fn media_prefix(&self, peer: &PeerId) -> String {
+        format!(
+            "{MEDIA_PREFIX}{}/",
+            self.tag("hqchat/v1/slot/peer", peer.as_str())
+        )
+    }
+
+    /// The blob a message carries, kept sealed under its file secret.
+    pub(crate) fn media(&self, peer: &PeerId, msg_id: &str) -> String {
+        format!("{}{}", self.media_prefix(peer), self.message_tag(msg_id))
     }
 }
 
@@ -446,6 +470,171 @@ pub(crate) struct StoredMessage {
     pub text: String,
     pub at: i64,
     pub delivery: Option<u8>,
+    pub attachment: Option<StoredAttachment>,
+}
+
+/// What a message carries besides text, as the store keeps it. A pointer's
+/// bytes hold its secret and delete token, so they are wiped when dropped.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub(crate) enum StoredAttachment {
+    /// A media pointer's bytes ([`MediaPointer::encode`]).
+    Media(Vec<u8>),
+    /// A typed body this version cannot read, kept for a later one.
+    Unsupported { kind: u8, bytes: Vec<u8> },
+    /// A file of this user's that is not uploaded yet: a pointer's bytes
+    /// whose blob id and delete token are still zero.
+    Unsent(Vec<u8>),
+}
+
+/// A format-2 message: text only. Postcard reads fields by position, so the
+/// format is read here too, but [`decode_message`] has already looked at it.
+#[derive(Deserialize)]
+struct StoredMessageV2 {
+    _format: u16,
+    msg_id: String,
+    outgoing: bool,
+    text: String,
+    at: i64,
+    delivery: Option<u8>,
+}
+
+impl StoredMessage {
+    /// A message holding `body`, as received or about to be sent.
+    pub fn of_body(
+        msg_id: String,
+        outgoing: bool,
+        body: Body,
+        at: i64,
+        delivery: Option<u8>,
+    ) -> Result<Self, CoreError> {
+        let (text, attachment) = match body {
+            Body::Text(text) => (text, None),
+            Body::Media(p) => (
+                String::new(),
+                Some(StoredAttachment::Media(p.encode().map_err(protocol)?)),
+            ),
+            Body::Unsupported { kind, bytes } => (
+                String::new(),
+                Some(StoredAttachment::Unsupported { kind, bytes }),
+            ),
+            Body::Open => {
+                return Err(CoreError::State("an open body is never kept".into()));
+            }
+        };
+        Ok(StoredMessage {
+            format: MESSAGE_FORMAT,
+            msg_id,
+            outgoing,
+            text,
+            at,
+            delivery,
+            attachment,
+        })
+    }
+
+    /// The plaintext to seal for this message, before padding.
+    pub fn wire_body(&self) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+        let body = match &self.attachment {
+            None => Body::Text(self.text.clone()),
+            Some(StoredAttachment::Media(bytes)) => {
+                Body::Media(MediaPointer::decode(bytes).map_err(protocol)?)
+            }
+            Some(StoredAttachment::Unsupported { .. }) => {
+                return Err(CoreError::State(
+                    "a message this version cannot read".into(),
+                ));
+            }
+            Some(StoredAttachment::Unsent(_)) => {
+                return Err(CoreError::State("a file not uploaded yet".into()));
+            }
+        };
+        body.encode().map(Zeroizing::new).map_err(protocol)
+    }
+
+    /// The pointer this message carries, uploaded or not.
+    pub fn pointer(&self) -> Option<MediaPointer> {
+        match self.attachment.as_ref()? {
+            StoredAttachment::Media(b) | StoredAttachment::Unsent(b) => {
+                MediaPointer::decode(b).ok()
+            }
+            StoredAttachment::Unsupported { .. } => None,
+        }
+    }
+
+    /// What the UI shows besides the text.
+    pub fn attachment_view(&self) -> Option<Attachment> {
+        match self.attachment.as_ref()? {
+            StoredAttachment::Media(bytes) | StoredAttachment::Unsent(bytes) => {
+                Some(match MediaPointer::decode(bytes) {
+                    Ok(p) => Attachment::Media(MediaSummary {
+                        kind: p.kind,
+                        width: p.width,
+                        height: p.height,
+                        duration_ms: p.duration_ms,
+                        blob_len: p.blob.blob_len,
+                        preview: p.preview.clone(),
+                        name: p.name.clone(),
+                    }),
+                    Err(_) => Attachment::Unsupported,
+                })
+            }
+            StoredAttachment::Unsupported { .. } => Some(Attachment::Unsupported),
+        }
+    }
+
+    /// The message as the UI shows it.
+    pub fn view(&self, peer: &PeerId) -> Message {
+        Message {
+            msg_id: self.msg_id.clone(),
+            peer: peer.to_string(),
+            outgoing: self.outgoing,
+            text: self.text.clone(),
+            at: self.at,
+            delivery: self.delivery.map(delivery_of),
+            attachment: self.attachment_view(),
+        }
+    }
+}
+
+/// Reads a message record of format 2 or 3.
+pub(crate) fn decode_message(slot: &str, plain: &[u8]) -> Result<StoredMessage, CoreError> {
+    let StoredFormat { format } = decode(slot, plain)?;
+    match format {
+        2 => {
+            let StoredMessageV2 {
+                _format: _,
+                msg_id,
+                outgoing,
+                text,
+                at,
+                delivery,
+            } = decode(slot, plain)?;
+            Ok(StoredMessage {
+                format: MESSAGE_FORMAT,
+                msg_id,
+                outgoing,
+                text,
+                at,
+                delivery,
+                attachment: None,
+            })
+        }
+        MESSAGE_FORMAT => decode(slot, plain),
+        other => Err(CoreError::State(format!("{slot}: message format {other}"))),
+    }
+}
+
+/// Reads the message at `slot` under the data key; `None` when absent.
+pub(crate) fn get_message(
+    store: &dyn Store,
+    data_key: &[u8; 32],
+    slot: &str,
+) -> Result<Option<StoredMessage>, CoreError> {
+    let Some(blob) = store.get(slot.to_owned()) else {
+        return Ok(None);
+    };
+    let plain = open_data(data_key, slot, &blob)?;
+    decode_message(slot, &plain).map(Some)
 }
 
 pub(crate) fn delivery_byte(d: Delivery) -> u8 {
@@ -693,6 +882,83 @@ impl Drop for StoredChain {
 mod tests {
     use super::*;
     use crate::software::SoftwareVault;
+
+    /// The format-2 record as clients before media wrote it.
+    #[derive(Serialize)]
+    struct WrittenV2 {
+        format: u16,
+        msg_id: String,
+        outgoing: bool,
+        text: String,
+        at: i64,
+        delivery: Option<u8>,
+    }
+
+    #[test]
+    fn a_format_2_message_reads_as_text_and_writes_back_as_format_3() {
+        let old = encode(&WrittenV2 {
+            format: 2,
+            msg_id: "m1".into(),
+            outgoing: true,
+            text: "from before media".into(),
+            at: 42,
+            delivery: Some(3),
+        })
+        .unwrap();
+        let m = decode_message("slot", &old).unwrap();
+        assert_eq!(m.format, MESSAGE_FORMAT);
+        assert_eq!(
+            (
+                m.msg_id.as_str(),
+                m.outgoing,
+                m.text.as_str(),
+                m.at,
+                m.delivery
+            ),
+            ("m1", true, "from before media", 42, Some(3))
+        );
+        assert!(m.attachment.is_none());
+        let again = decode_message("slot", &encode(&m).unwrap()).unwrap();
+        assert_eq!(again, m);
+    }
+
+    #[test]
+    fn a_format_3_message_keeps_its_attachment() {
+        let m = StoredMessage {
+            format: MESSAGE_FORMAT,
+            msg_id: "m2".into(),
+            outgoing: false,
+            text: String::new(),
+            at: 7,
+            delivery: None,
+            attachment: Some(StoredAttachment::Unsupported {
+                kind: 9,
+                bytes: vec![1, 2, 3],
+            }),
+        };
+        assert_eq!(decode_message("slot", &encode(&m).unwrap()).unwrap(), m);
+        assert_eq!(m.attachment_view(), Some(Attachment::Unsupported));
+        assert!(m.wire_body().is_err(), "never sent back out");
+    }
+
+    #[test]
+    fn a_message_of_an_unknown_format_is_refused() {
+        let future = encode(&WrittenV2 {
+            format: 4,
+            msg_id: "m3".into(),
+            outgoing: false,
+            text: "?".into(),
+            at: 1,
+            delivery: None,
+        })
+        .unwrap();
+        assert!(decode_message("slot", &future).is_err());
+    }
+
+    #[test]
+    fn an_open_body_is_never_kept() {
+        assert!(StoredMessage::of_body("m".into(), false, Body::Open, 1, None).is_err());
+    }
 
     fn vault() -> SoftwareVault {
         let v = SoftwareVault::default();

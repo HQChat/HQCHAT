@@ -14,7 +14,10 @@ use std::sync::Arc;
 use hqchat_engine as core;
 
 mod import;
+mod media;
+mod safety;
 mod types;
+mod video;
 
 pub use import::{
     ImportChain, ImportData, ImportInit, ImportMessageData, ImportOneTimeKey, ImportPeerData,
@@ -22,6 +25,8 @@ pub use import::{
     ImportSkippedKey,
 };
 
+pub use media::*;
+pub use safety::*;
 pub use types::*;
 
 uniffi::setup_scaffolding!();
@@ -171,6 +176,87 @@ impl Engine {
         now: i64,
     ) -> Result<Vec<Effect>, CoreError> {
         Ok(effects(self.inner.send_text(peer, text, now)?))
+    }
+    /// Sends a file, already converted in the sandbox: sealed, kept here,
+    /// uploaded, then its pointer sent. `retry` takes a failed upload up again.
+    pub fn send_file(
+        &self,
+        peer: String,
+        file: OutgoingFile,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.send_file(peer, file.into(), now)?))
+    }
+    /// Brings a message's file to this device: `MediaReady` or `MediaFailed`
+    /// follows.
+    pub fn fetch_media(&self, peer: String, msg_id: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.fetch_media(peer, msg_id)?))
+    }
+    /// Asks for content bytes of a video: the segments covering `ranges`
+    /// are fetched and checked, then `MediaRangesReady` with `ticket`
+    /// follows, or `MediaFailed`. The rest of the file follows in the
+    /// background, and is kept as a download is.
+    pub fn stream_media(
+        &self,
+        peer: String,
+        msg_id: String,
+        ticket: u64,
+        ranges: Vec<MediaRange>,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let ranges = ranges.into_iter().map(|r| (r.start, r.len)).collect();
+        Ok(effects(
+            self.inner.stream_media(peer, msg_id, ticket, ranges)?,
+        ))
+    }
+    /// A video's parts covering `ranges`, as a sandbox job takes its file
+    /// (see `media_video_file`): every byte from a segment that
+    /// authenticated. Fails if a range is not here yet.
+    pub fn media_parts(
+        &self,
+        peer: String,
+        msg_id: String,
+        ranges: Vec<MediaRange>,
+    ) -> Result<Vec<u8>, CoreError> {
+        let ranges = ranges.into_iter().map(|r| (r.start, r.len)).collect();
+        let (len, parts) = self.inner.media_parts(peer, msg_id, ranges)?;
+        let parts = parts
+            .into_iter()
+            .map(|(start, bytes)| MediaPart { start, bytes })
+            .collect();
+        media_video_file(len, parts).map_err(|_| CoreError::State {
+            reason: "the parts are too large for the sandbox".into(),
+        })
+    }
+    /// A message's file, opened from the sealed copy on this device. Decode
+    /// it in the media sandbox, never with a platform decoder.
+    pub fn media_content(&self, peer: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
+        Ok(self.inner.media_content(peer, msg_id)?)
+    }
+    /// Allows or revokes one type of media from a friend. Before, nothing of
+    /// theirs is fetched, opened or previewed; allowing fetches what recently
+    /// arrived of that type, video excepted.
+    pub fn set_media_allowed(
+        &self,
+        peer: String,
+        kind: MediaKind,
+        allowed: bool,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.set_media_allowed(
+            peer,
+            kind.into(),
+            allowed,
+            now,
+        )?))
+    }
+    /// The answer to `Effect::Upload`: its status, 0 when it failed.
+    pub fn on_uploaded(&self, job: u64, status: u16, now: i64) -> Vec<Effect> {
+        effects(self.inner.on_uploaded(job, status, now))
+    }
+    /// The answer to `Effect::Download`: its status (0 when it failed or ran
+    /// past `max_bytes`) and the body.
+    pub fn on_downloaded(&self, job: u64, status: u16, body: Vec<u8>) -> Vec<Effect> {
+        effects(self.inner.on_downloaded(job, status, body))
     }
     /// Resends a failed message under its id.
     pub fn retry(&self, msg_id: String, now: i64) -> Vec<Effect> {

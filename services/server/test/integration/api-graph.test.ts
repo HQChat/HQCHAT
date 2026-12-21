@@ -1024,6 +1024,61 @@ test("a report takes any message id the wire format allows, and refuses what it 
   );
 });
 
+test("a report can hand in one sealed file, stored as sent and never read", async () => {
+  const [a, b] = await friends();
+  const hash = await convoId(a.id, b.id);
+  // What the app seals (evidence.rs): magic, version, then bytes only the
+  // operator's key opens. A photo-sized one must get past the body limit.
+  const sealed = Buffer.concat([Buffer.from("HQCR\x01", "latin1"), crypto.randomBytes(2 * 1024 * 1024)]);
+  const res = await call(
+    "POST",
+    "/report",
+    { conversation: hash, peer: b.id, category: "sexual", messageId: "m1", evidence: sealed.toString("base64") },
+    a.token,
+  );
+  assert.equal(res.status, 200, res.text);
+  const row = await q<{ media_evidence: Buffer }>(`SELECT media_evidence FROM reports WHERE id = $1::uuid`, [
+    res.body.id,
+  ]);
+  assert.ok(row.rows[0]?.media_evidence.equals(sealed));
+
+  const plain = await call(
+    "POST",
+    "/report",
+    { conversation: hash, peer: b.id, category: "sexual", evidence: Buffer.from("a photo").toString("base64") },
+    a.token,
+  );
+  assert.equal(plain.status, 400, "only a sealed report is stored");
+  assert.equal(plain.body.error, "INVALID_FIELD");
+});
+
+test("a report can hand in a sealed video up to the video ceiling, and no more", async () => {
+  const [a, b] = await friends();
+  const hash = await convoId(a.id, b.id);
+  const report = (bytes: number) =>
+    call(
+      "POST",
+      "/report",
+      {
+        conversation: hash,
+        peer: b.id,
+        category: "sexual",
+        evidence: Buffer.concat([Buffer.from("HQCR\x01", "latin1"), Buffer.alloc(bytes - 5, 7)]).toString("base64"),
+      },
+      a.token,
+    );
+  // A 64 MiB video sealed: the file, plus header, ciphertext, pointer and tag.
+  const video = await report(64 * 1024 * 1024 + 64 * 1024);
+  assert.equal(video.status, 200, video.text);
+  const row = await q<{ n: number }>(`SELECT length(media_evidence) AS n FROM reports WHERE id = $1::uuid`, [
+    video.body.id,
+  ]);
+  assert.equal(row.rows[0]?.n, 64 * 1024 * 1024 + 64 * 1024);
+
+  const over = await report(64 * 1024 * 1024 + 64 * 1024 + 1);
+  assert.ok(over.status >= 400 && over.status < 500, `${over.status}`);
+});
+
 test("a report is refused for a conversation the caller is not in", async () => {
   // The whole point of deriving the subject from the friendship: an outsider
   // holding the hash — which is derivable by anyone who knows both ids — must

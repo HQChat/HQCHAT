@@ -63,7 +63,8 @@ export async function queue(limit = 100): Promise<number> {
     console.log(
       `    conversation ${r.conversationId.slice(0, 16)}…` +
         (r.messageId ? `  message ${printable(r.messageId.slice(0, 16))}…` : "") +
-        (r.hasFrame ? "  [frame attached]" : ""),
+        (r.hasFrame ? "  [frame attached]" : "") +
+        (r.hasEvidence ? "  [sealed file attached: open it offline with the review tool]" : ""),
     );
     if (r.note) {
       console.log(`    they said:`);

@@ -31,6 +31,20 @@ final class ChatStore: ObservableObject {
     @Published private(set) var clockSkew: Set<String> = []
     /// This profile's client id, once known.
     @Published private(set) var myID: String?
+    /// Decodes, rates and prepares files for this profile's conversations.
+    private(set) lazy var mediaService = MediaService(store: self, neverShow: {
+        UserDefaults.standard.bool(forKey: MediaService.neverShowKey)
+    })
+    /// Files being fetched, here, or failed, by message id; none until asked.
+    @Published private(set) var media: [String: MediaState] = [:]
+
+    /// Where a message's file has got to on this device.
+    enum MediaState: Equatable {
+        case fetching
+        /// Here and checked: read it with `mediaContent`.
+        case ready
+        case failed(MediaFailure)
+    }
 
     let profileID: UUID
     private let engine: Engine?
@@ -51,6 +65,11 @@ final class ChatStore: ObservableObject {
     private var username: String?
     /// Requests already announced; nil until the server's first list.
     private var knownInvites: Set<String>?
+    /// Streams waiting for their parts, by ticket: the message, and who waits.
+    private var streams: [UInt64: (msgID: String, done: CheckedContinuation<Bool, Never>)] = [:]
+    private var nextTicket: UInt64 = 1
+    /// Demo mode's files, by message id: what the engine would hold.
+    private let demoFiles = DemoFiles()
 
     /// Called when the server deleted the account and the core wiped the profile.
     var onAccountDeleted: (() -> Void)?
@@ -86,7 +105,10 @@ final class ChatStore: ObservableObject {
         #endif
         let engine = try Engine(
             config: Config(serverUrl: server.absoluteString, profileId: profileID.uuidString, device: device,
-                           hqnPins: Deployment.hqnKeyPins),
+                           hqnPins: Deployment.hqnKeyPins, mediaUrl: Deployment.mediaURL,
+                           moderationKey: Deployment.moderationKey.flatMap { key in
+                               Data(base64Encoded: key.publicKey).map { ModerationKey(id: key.id, public: $0) }
+                           }),
             vault: vault,
             store: try FileStore(root: root)
         )
@@ -101,6 +123,8 @@ final class ChatStore: ObservableObject {
             baseURL: server,
             http: http,
             connections: connections?(session) ?? PlatformConnections(webSocketSession: session),
+            // Its own session: presigned URLs never meet the API's pinned one.
+            media: URLSessionMediaTransfer(),
             // The store unlocks the engine itself, so it knows it is unlocked;
             // the shell has nothing left to do.
             askToUnlock: { reason in
@@ -250,6 +274,9 @@ final class ChatStore: ObservableObject {
         guard let engine else { return }
         _ = engine.lock()
         isUnlocked = false
+        // The engine dropped its streams with its keys: nothing more will come.
+        finishStreams { _ in true }
+        media = [:]
         conversations = conversations.mapValues { _ in [] }
         // The list's previews are message text too.
         lastMessages = [:]
@@ -326,6 +353,98 @@ final class ChatStore: ObservableObject {
             try await shell.perform { engine, now in try engine.sendText(peer: peer, text: text, now: now) }
         } catch {
             throw Self.appError(error)
+        }
+    }
+
+    // MARK: - Media
+
+    /// Allows or revokes one type of media from a friend. Before, nothing of
+    /// theirs is fetched, opened or previewed.
+    func setMediaAllowed(_ peer: String, _ kind: MediaKind, _ allowed: Bool) async throws {
+        guard let shell else {
+            if let i = contacts.firstIndex(where: { $0.peerID == peer }) {
+                if allowed { contacts[i].mediaAllowed.insert(kind) } else { contacts[i].mediaAllowed.remove(kind) }
+            }
+            return
+        }
+        do {
+            try await shell.perform { engine, now in
+                try engine.setMediaAllowed(peer: peer, kind: kind, allowed: allowed, now: now)
+            }
+        } catch {
+            throw Self.appError(error)
+        }
+        reloadContacts()
+    }
+
+    /// Fetches a message's file; `media[msgID]` follows it.
+    func fetchMedia(_ peer: String, _ msgID: String) async throws {
+        guard let shell else {
+            if demoFiles[msgID] != nil { media[msgID] = .ready }
+            return
+        }
+        if !isUnlocked, !(await unlock(reason: .read)) {
+            throw AppError.keychain("Unlock HQChat to open files.")
+        }
+        media[msgID] = .fetching
+        do {
+            try await shell.perform { engine, _ in try engine.fetchMedia(peer: peer, msgId: msgID) }
+        } catch {
+            media[msgID] = nil
+            throw Self.appError(error)
+        }
+    }
+
+    /// Sends a prepared file (re-encoded, with its blurred preview).
+    func sendFile(_ file: OutgoingFile, to peer: String) async throws {
+        guard let shell else { return demoSendFile(file, to: peer) }
+        if !isUnlocked, !(await unlock(retry: true)) {
+            throw AppError.keychain("Unlock HQChat to send files.")
+        }
+        do {
+            try await shell.perform { engine, now in try engine.sendFile(peer: peer, file: file, now: now) }
+        } catch {
+            throw Self.appError(error)
+        }
+    }
+
+    /// A file that is here, checked: the content the sender sent, still to be
+    /// decoded in the sandbox. Nil while locked or not here.
+    nonisolated func mediaContent(_ peer: String, _ msgID: String) -> Data? {
+        guard let engine else { return demoFiles[msgID] }
+        return try? engine.mediaContent(peer: peer, msgId: msgID)
+    }
+
+    /// Fetches and checks the parts of a video covering `ranges`; true once
+    /// they can be read with `mediaParts`, false if the file failed.
+    func streamMedia(_ peer: String, _ msgID: String, _ ranges: [MediaRange]) async -> Bool {
+        guard let shell else { return false }
+        if !isUnlocked, !(await unlock(reason: .read)) { return false }
+        let ticket = nextTicket
+        nextTicket += 1
+        return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            streams[ticket] = (msgID, done)
+            Task {
+                do {
+                    try await shell.perform { engine, _ in
+                        try engine.streamMedia(peer: peer, msgId: msgID, ticket: ticket, ranges: ranges)
+                    }
+                } catch {
+                    self.streams.removeValue(forKey: ticket)?.done.resume(returning: false)
+                }
+            }
+        }
+    }
+
+    /// The checked parts of a video, laid out as a sandbox job reads them.
+    nonisolated func mediaParts(_ peer: String, _ msgID: String, _ ranges: [MediaRange]) -> Data? {
+        try? engine?.mediaParts(peer: peer, msgId: msgID, ranges: ranges)
+    }
+
+    private func finishStreams(where matches: (String) -> Bool) {
+        for (ticket, stream) in streams where matches(stream.msgID) {
+            streams.removeValue(forKey: ticket)
+            stream.done.resume(returning: false)
         }
     }
 
@@ -556,6 +675,15 @@ final class ChatStore: ObservableObject {
             Log.storage.error("[ChatStore] \(reason)")
         case .tierChanged, .http, .`open`, .write, .close, .timer, .needUnlock:
             break
+        case .upload, .download, .downloadRange:
+            break
+        case let .mediaReady(_, msgId):
+            media[msgId] = .ready
+        case let .mediaFailed(_, msgId, reason):
+            media[msgId] = .failed(reason)
+            finishStreams { $0 == msgId }
+        case let .mediaRangesReady(_, _, ticket):
+            streams.removeValue(forKey: ticket)?.done.resume(returning: true)
         }
         onEffect?(effect)
     }
@@ -698,11 +826,47 @@ final class ChatStore: ObservableObject {
 
     // MARK: - Demo
 
+    /// A file in demo mode, as if a friend had sent it and it had arrived.
+    func demoReceive(_ file: OutgoingFile, from peer: String, at date: Date) {
+        let id = UUID().uuidString
+        demoFiles[id] = file.content
+        let m = ChatMessage(id: id, peer: peer, isOutgoing: false, content: "", timestamp: date,
+                            deliveryStatus: .sent, attachment: Self.summary(file))
+        conversations[peer, default: []].append(m)
+        if let i = contacts.firstIndex(where: { $0.peerID == peer }) { contacts[i].lastMessage = m }
+    }
+
+    private func demoSendFile(_ file: OutgoingFile, to peer: String) {
+        let id = UUID().uuidString
+        demoFiles[id] = file.content
+        let m = ChatMessage(id: id, peer: peer, isOutgoing: true, content: "", timestamp: Date(),
+                            deliveryStatus: .sent, attachment: Self.summary(file))
+        conversations[peer, default: []].append(m)
+        media[id] = .ready
+        if let i = contacts.firstIndex(where: { $0.peerID == peer }) { contacts[i].lastMessage = m }
+    }
+
+    private static func summary(_ f: OutgoingFile) -> MediaSummary {
+        MediaSummary(kind: f.kind, width: f.width, height: f.height, durationMs: f.durationMs,
+                     blobLen: UInt64(f.content.count), preview: f.preview, name: f.name)
+    }
+
     private func demoSend(_ text: String, to peer: String) {
         let m = ChatMessage(id: UUID().uuidString, peer: peer, isOutgoing: true, content: text,
                             timestamp: Date(), deliveryStatus: .sent)
         conversations[peer, default: []].append(m)
         if let i = contacts.firstIndex(where: { $0.peerID == peer }) { contacts[i].lastMessage = m }
+    }
+}
+
+/// Demo mode's files, readable off the main actor as the engine's are.
+private final class DemoFiles: @unchecked Sendable {
+    private let lock = NSLock()
+    private var files: [String: Data] = [:]
+
+    subscript(id: String) -> Data? {
+        get { lock.withLock { files[id] } }
+        set { lock.withLock { files[id] = newValue } }
     }
 }
 

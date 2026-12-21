@@ -5,13 +5,17 @@
 
 package hqchat.app.android
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -21,6 +25,8 @@ import hqchat.app.ui.Account
 import hqchat.app.ui.AccountActions
 import hqchat.app.ui.ChatApp
 import hqchat.app.ui.Onboarding
+import hqchat.core.MediaKind
+import hqchat.core.SafetyTier
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,8 +66,9 @@ class ChatScreensTest {
     private fun launch(
         chat: DemoChat = DemoChat(),
         account: Account = this.account,
+        media: FakeMedia? = null,
     ): DemoChat {
-        rule.setContent { HQChatTheme { ChatApp(chat, account, actions) } }
+        rule.setContent { HQChatTheme { ChatApp(chat, account, actions, media) } }
         return chat
     }
 
@@ -205,6 +212,136 @@ class ChatScreensTest {
         rule.onNodeWithText("sarah_k").performClick()
         rule.onNodeWithText("On my way").performTouchInput { longClick() }
         rule.onNodeWithText("send report").assertDoesNotExist()
+    }
+
+    // Media
+
+    @Test
+    fun aPhotoFromSomeoneNotAllowedIsAnOptInAndNothingIsOpened() {
+        val media = FakeMedia()
+        val chat = launch(media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("opt-in:image").assertIsDisplayed()
+        rule.onNodeWithTag("opt-in:video").assertIsDisplayed()
+        assertTrue(media.opened.isEmpty(), "nothing of theirs is opened before an opt-in")
+        rule.onNodeWithText("allow photos from @milo").performClick()
+        rule.waitUntil { chat.allowed.isNotEmpty() }
+        assertEquals(Triple(DemoChat.MILO, MediaKind.IMAGE, true), chat.allowed.single())
+        rule.onNodeWithTag("picture").assertIsDisplayed()
+        rule.onNodeWithTag("opt-in:video").assertIsDisplayed()
+    }
+
+    @Test
+    fun aFlaggedPictureIsBlurredUntilShowAnyway() {
+        val media = FakeMedia(tier = SafetyTier.SENSITIVE)
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture-blurred").assertIsDisplayed()
+        rule.onNodeWithTag("show-anyway").performClick()
+        rule.onNodeWithTag("picture").assertIsDisplayed()
+        assertTrue(media.shownAnyway(DemoChat.PHOTO_ID))
+    }
+
+    @Test
+    fun anExplicitPictureAsksBeforeItIsShown() {
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia(tier = SafetyTier.EXPLICIT))
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("show-anyway").performClick()
+        rule.onNodeWithTag("picture-blurred").assertIsDisplayed()
+        rule.onNodeWithTag("confirm").performClick()
+        rule.onNodeWithTag("picture").assertIsDisplayed()
+    }
+
+    @Test
+    fun neverShowLeavesNoShowAnyway() {
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia(tier = SafetyTier.SENSITIVE, neverShowSensitive = true))
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture-blurred").assertIsDisplayed()
+        rule.onNodeWithTag("show-anyway").assertDoesNotExist()
+    }
+
+    @Test
+    fun aVideoStreamsOnlyWhenTapped() {
+        val media = FakeMedia()
+        val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("tap-to-load").assertIsDisplayed()
+        assertTrue(media.opened.none { it.first == DemoChat.VIDEO_ID }, "nothing of it before the tap")
+        rule.onNodeWithTag("tap-to-load").performClick()
+        // Opened at once, streaming: no download of the whole file first.
+        rule.waitUntil { media.opened.any { it.first == DemoChat.VIDEO_ID } }
+        rule.onNodeWithTag("video").assertIsDisplayed()
+        assertTrue(chat.fetched.isEmpty())
+        assertTrue(media.played.isEmpty(), "nothing decoded before play")
+    }
+
+    @Test
+    fun aPickedVideoSaysItIsBeingPrepared() {
+        launch(media = FakeMedia(picks = MediaKind.VIDEO))
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithContentDescription("send a photo or video").performClick()
+        rule.onNodeWithText("preparing the video… this can take a minute").assertIsDisplayed()
+    }
+
+    @Test
+    fun aLoadedVideoPlaysInRunsWhenTapped() {
+        val media = FakeMedia()
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("video").assertIsDisplayed()
+        rule.onNodeWithText("▶  0:01").assertIsDisplayed()
+        assertTrue(media.played.isEmpty(), "nothing decoded before the tap")
+        rule.onNodeWithTag("video").performClick()
+        rule.waitUntil(5_000) { synchronized(media.played) { media.played.size == 3 } }
+        assertEquals(listOf(0 to 4, 4 to 4, 8 to 2), synchronized(media.played) { media.played.toList() })
+        // Played through: the poster and its play label are back.
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("▶  0:01").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun theSeekBarPlaysFromThePointPicked() {
+        val media = FakeMedia()
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("seek").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        rule.waitUntil(5_000) { synchronized(media.played) { media.played.size == 2 } }
+        assertEquals(listOf(5 to 4, 9 to 1), synchronized(media.played) { media.played.toList() })
+    }
+
+    @Test
+    fun aFlaggedVideoPlaysBlurredUntilShownAnyway() {
+        val media = FakeMedia(tier = SafetyTier.SENSITIVE)
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("video-blurred").assertIsDisplayed()
+        rule.onNodeWithText("may be sensitive").assertIsDisplayed()
+        rule.onNodeWithTag("show-anyway").performClick()
+        rule.waitUntil { rule.onAllNodesWithTag("video").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(media.opened.contains(DemoChat.VIDEO_ID to true), "opened again, clear")
+    }
+
+    @Test
+    fun aPhotoIsReportedAsThePersonWhenThisBuildCantHandFilesIn() {
+        val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia())
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture").performTouchInput { longClick() }
+        rule.onNodeWithTag("report-file-withheld").assertIsDisplayed()
+        rule.onNodeWithText("illegal content").performClick()
+        rule.onNodeWithText("send report").performClick()
+        rule.waitUntil { chat.reports.isNotEmpty() }
+        assertEquals(null, chat.reports.single().msgId, "no file leaves without the moderation key")
+    }
+
+    @Test
+    fun aPhotoGoesSealedWithTheReportWhenThisBuildCan() {
+        val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE), canReportFiles = true), media = FakeMedia())
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture").performTouchInput { longClick() }
+        rule.onNodeWithTag("report-uploads-file").assertIsDisplayed()
+        rule.onNodeWithText("illegal content").performClick()
+        rule.onNodeWithText("send report").performClick()
+        rule.waitUntil { chat.reports.isNotEmpty() }
+        assertEquals(DemoChat.PHOTO_ID, chat.reports.single().msgId)
     }
 
     @Test
