@@ -250,7 +250,7 @@ final class HQChatUITests: XCTestCase {
     // MARK: - Gestures
 
     /// Swiping a contact's row reveals its own actions and nothing else. The tab
-    /// swipe used to fire on the same drag, so removing someone landed on Settings.
+    /// swipe must not fire on the same drag, or removing someone lands on Settings.
     func testSwipingAContactRowStaysOnContacts() {
         let app = launchDemoApp(tab: "contacts")
         let mike = app.staticTexts["mike99"]

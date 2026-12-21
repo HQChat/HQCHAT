@@ -23,9 +23,9 @@ struct HQScreenHeader: View {
 }
 
 /// The connection as a terminal readout, and the one way into the connection
-/// sheet: a lit dot, a short code and a chevron, on a key. It used to be two
-/// controls — a chip that was only sometimes a button, and an unlabelled
-/// server glyph beside it — and neither looked pressable.
+/// sheet: a lit dot, a short code and a chevron, on a key. One control that is
+/// always a button, not a chip that is only sometimes one with an unlabelled
+/// server glyph beside it.
 struct ConnectionStatusChip: View {
     @ObservedObject var appState: AppState
     /// Opens the connection sheet: the server, the state in words, reconnect.

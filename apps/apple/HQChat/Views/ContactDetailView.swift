@@ -1,7 +1,7 @@
 // One contact's own screen: who they are, whether their key is verified, what
-// they may send, and the ways to end it. Everything here used to live behind a
-// swipe on a list row, a long press, a menu of three dots or an 11 pt status
-// line; now each is a row with a name.
+// they may send, and the ways to end it. Each is a row with a name: none hides
+// behind a swipe on a list row, a long press, a menu of three dots or a status
+// line.
 
 import HQChatCore
 import SwiftUI
@@ -11,7 +11,7 @@ struct ContactDetailView: View {
     let peer: String
     /// Opens the conversation, or goes back to it.
     let onMessage: () -> Void
-    /// The contact is no longer in the list: leave every screen about them.
+    /// The contact has left the list: leave every screen about them.
     let onRemoved: () -> Void
 
     @EnvironmentObject private var chat: ChatStore
