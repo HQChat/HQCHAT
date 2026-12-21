@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use hqchat_protocol::kdf::hkdf_sha256;
 use p256::SecretKey;
@@ -137,12 +137,21 @@ impl KeyVault for SoftwareVault {
 pub struct MemoryStore {
     blobs: Mutex<BTreeMap<String, Vec<u8>>>,
     full: AtomicBool,
+    /// Writes left before the disk fills, plus one; 0 for no limit.
+    room: AtomicU64,
 }
 
 impl MemoryStore {
     /// Refuses every write while `full`, as a full disk would.
     pub fn set_full(&self, full: bool) {
         self.full.store(full, Ordering::SeqCst);
+        self.room.store(0, Ordering::SeqCst);
+    }
+
+    /// Takes `writes` more writes, then refuses every one after, as a disk
+    /// filling up part way through would. `set_full(false)` empties it.
+    pub fn fill_after(&self, writes: u64) {
+        self.room.store(writes.saturating_add(1), Ordering::SeqCst);
     }
 
     /// A copy of every blob, for tests that inspect or tamper with storage.
@@ -161,7 +170,14 @@ impl Store for MemoryStore {
     }
 
     fn put(&self, key: String, value: Vec<u8>) -> Result<(), StoreError> {
-        if self.full.load(Ordering::SeqCst) {
+        let room = self
+            .room
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |r| match r {
+                0 => Some(0),
+                1 => None,
+                r => Some(r.saturating_sub(1)),
+            });
+        if self.full.load(Ordering::SeqCst) || room.is_err() {
             return Err(StoreError::Write("the disk is full".into()));
         }
         self.blobs

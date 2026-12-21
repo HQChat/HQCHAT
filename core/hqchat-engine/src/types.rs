@@ -20,8 +20,8 @@ pub struct Config {
     /// serves is taken on TLS alone; otherwise a key not listed is refused,
     /// and the engine keeps to WSS.
     pub hqn_pins: Vec<String>,
-    /// Where media blobs are read, `https://privatemedia.hqchat.app`: a
-    /// registrable domain of its own. `None` turns fetching off; a file is
+    /// Where media blobs are read, `https://privatemedia.hqchat.app`: a host
+    /// that serves nothing but blobs. `None` turns fetching off; a file is
     /// fetched from here by its id, never from a URL a friend sent.
     pub media_url: Option<String>,
     /// The operator's moderation key, which a reported file is sealed to.

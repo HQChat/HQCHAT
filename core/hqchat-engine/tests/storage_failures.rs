@@ -61,3 +61,35 @@ fn a_message_that_could_not_be_written_opens_when_it_comes_again() {
     settle(&mut [&mut a, &mut b]);
     assert_eq!(texts(&b, &a), ["one", "three", "two"]);
 }
+
+#[test]
+fn a_file_whose_writes_fail_part_way_leaves_nothing_behind() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    send(&mut a, &b, "hi");
+    settle(&mut [&mut a, &mut b]);
+    send(&mut b, &a, "hey");
+    settle(&mut [&mut a, &mut b]);
+
+    let before = a.store.snapshot();
+    let shown = a.engine.history(b.id(), None, 100).unwrap().len();
+    // The blob, then the message, then the upload list.
+    for writes in [0, 1, 2] {
+        a.store.fill_after(writes);
+        assert!(
+            a.engine.send_file(b.id(), support::photo(), a.now).is_err(),
+            "after {writes} writes"
+        );
+        a.store.set_full(false);
+        assert_eq!(a.store.snapshot(), before, "after {writes} writes");
+        assert_eq!(a.engine.history(b.id(), None, 100).unwrap().len(), shown);
+    }
+    let e = a.engine.send_file(b.id(), support::photo(), a.now).unwrap();
+    a.pump(e);
+    assert_eq!(
+        a.engine.history(b.id(), None, 100).unwrap().len(),
+        shown + 1
+    );
+}
