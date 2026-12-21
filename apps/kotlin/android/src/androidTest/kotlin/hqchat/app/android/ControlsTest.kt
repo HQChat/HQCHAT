@@ -5,6 +5,9 @@
 
 package hqchat.app.android
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -110,6 +113,13 @@ class ControlsTest {
     fun everyControlOfTheWelcomeScreenIsBigEnoughToTap() {
         rule.setContent { HQChatTheme { Onboarding(onCreate = {}) } }
         assertControlsAreBigEnough("welcome")
+    }
+
+    /** A phone with its keyboard up leaves about this much room, and the first field takes the keyboard at launch. */
+    @Test
+    fun theWelcomeScreenKeepsItsButtonInSightOverTheKeyboard() {
+        rule.setContent { HQChatTheme { Box(Modifier.requiredHeight(360.dp)) { Onboarding(onCreate = {}) } } }
+        rule.onNodeWithText("new profile").assertIsDisplayed()
     }
 
     @Test
