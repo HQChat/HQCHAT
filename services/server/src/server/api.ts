@@ -41,8 +41,8 @@ const MAX_REPORT_NOTE = 2000;
 const MAX_REPORT_EXCERPT = 4000;
 const MAX_REPORT_FRAME_BYTES = 96 * 1024;
 const MAX_REPORT_MESSAGE_ID_BYTES = 128;
-/** A sealed reported file: 16 MiB at most, plus header, HQC ciphertext, pointer and tag (evidence.rs). */
-const MAX_REPORT_EVIDENCE_BYTES = 16 * 1024 * 1024 + 64 * 1024;
+/** A sealed reported file: 64 MiB at most (a video), plus header, HQC ciphertext, pointer and tag (evidence.rs). */
+const MAX_REPORT_EVIDENCE_BYTES = 64 * 1024 * 1024 + 64 * 1024;
 /** What a sealed report starts with: "HQCR" and its version. */
 const REPORT_EVIDENCE_MAGIC = Buffer.from("HQCR\x01", "latin1");
 /** Only /report takes a body this large, and only after its daily limit. */

@@ -114,10 +114,10 @@ lib.mkIf (cfg.role == "app") {
           '';
         };
 
-        # A report can hand in one sealed file (16 MiB, base64 in JSON); the
+        # A report can hand in one sealed file (64 MiB, base64 in JSON); the
         # server checks its daily limit before it reads the body.
         "= /report" = apiLocation // {
-          extraConfig = apiLocation.extraConfig + "client_max_body_size 24m;\n";
+          extraConfig = apiLocation.extraConfig + "client_max_body_size 90m;\n";
         };
 
         "/" = apiLocation;

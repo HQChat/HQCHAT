@@ -93,6 +93,25 @@ fn an_unknown_type_is_kept_as_it_came() {
 }
 
 #[test]
+fn a_pointer_of_a_later_version_or_kind_is_kept_as_it_came() {
+    let current = Body::Media(pointer()).encode().unwrap();
+    let mut later_version = current.clone();
+    later_version[2] = 2;
+    let mut later_kind = current.clone();
+    later_kind[3] = 200;
+    for bytes in [later_version, later_kind] {
+        let Body::Unsupported { kind, bytes: rest } = Body::decode(&bytes).unwrap() else {
+            panic!("not unsupported");
+        };
+        assert_eq!((kind, rest.as_slice()), (1, &bytes[2..]));
+        assert_eq!(
+            Body::Unsupported { kind, bytes: rest }.encode().unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
 fn malformed_typed_bodies_are_refused() {
     assert!(Body::decode(&[TYPED]).is_err(), "no type");
     assert!(Body::decode(&[TYPED, 0]).is_err(), "reserved");
@@ -117,6 +136,12 @@ fn a_known_type_cannot_be_sent_as_unsupported() {
         };
         assert!(b.encode().is_err(), "type {kind}");
     }
+    let current = Body::Media(pointer()).encode().unwrap();
+    let b = Body::Unsupported {
+        kind: 1,
+        bytes: current[2..].to_vec(),
+    };
+    assert!(b.encode().is_err(), "a pointer this version reads");
 }
 
 #[test]

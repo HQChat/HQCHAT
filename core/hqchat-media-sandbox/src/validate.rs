@@ -41,6 +41,22 @@ impl Limits {
     }
 }
 
+impl Limits {
+    /// Caps for a still someone else sent: at most what HQChat sends,
+    /// [`encode::LONGEST_SIDE`] pixels a side, which is 16 MiB of RGBA. A
+    /// larger picture did not come from an HQChat encoder and is refused from
+    /// its header, before anything is decoded, so a small file cannot make
+    /// the app hold hundreds of megabytes each time it is shown.
+    pub fn received() -> Self {
+        Self {
+            max_width: encode::LONGEST_SIDE,
+            max_height: encode::LONGEST_SIDE,
+            max_output_bytes: 16 * 1024 * 1024,
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for Limits {
     /// Caps for one still: 8192 × 8192 pixels at most, which is 256 MiB of
     /// RGBA, in a 512 MiB address space, for 10 s of CPU and 15 s in all.
@@ -513,5 +529,50 @@ mod tests {
             check(Job::DecodeAudio, &input, &Output::Bytes(odd), &l),
             Err(ValidationError::Audio)
         );
+    }
+
+    #[test]
+    fn received_pictures_are_capped_at_what_hqchat_sends() {
+        let l = Limits::received();
+        let side = u64::from(encode::LONGEST_SIDE);
+        assert_eq!(
+            (l.max_width, l.max_height),
+            (encode::LONGEST_SIDE, encode::LONGEST_SIDE)
+        );
+        assert_eq!(u64::from(l.max_output_bytes), side * side * 4);
+    }
+
+    #[test]
+    fn a_received_picture_wider_than_hqchat_sends_is_refused_before_decoding() {
+        let l = Limits::received();
+        let jpeg = |w: u16, h: u16| {
+            let mut out = Vec::new();
+            let pixels = vec![128u8; usize::from(w) * usize::from(h) * 3];
+            jpeg_encoder::Encoder::new(&mut out, 50)
+                .encode(&pixels, w, h, jpeg_encoder::ColorType::Rgb)
+                .unwrap();
+            out
+        };
+        let at_cap = crate::jpeg::decode(
+            &jpeg(2048, 1),
+            l.max_width,
+            l.max_height,
+            l.max_output_bytes,
+        );
+        assert!(matches!(
+            at_cap,
+            Ok(Output::Image {
+                width: 2048,
+                height: 1,
+                ..
+            })
+        ));
+        for (w, h) in [(2049, 1), (1, 2049), (8192, 8)] {
+            assert_eq!(
+                crate::jpeg::decode(&jpeg(w, h), l.max_width, l.max_height, l.max_output_bytes),
+                Err(crate::frame::JobError::TooLarge),
+                "{w} x {h}"
+            );
+        }
     }
 }

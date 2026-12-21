@@ -133,7 +133,7 @@ final class MediaService: @unchecked Sendable {
     /// by the core, whatever the sender says it is.
     func preview(_ summary: MediaSummary) async -> CGImage? {
         guard !summary.preview.isEmpty,
-              case let .image(w, h, pixels) = try? await run(.decodeJpeg, summary.preview),
+              case let .image(w, h, pixels) = try? await run(.decodeJpeg, summary.preview, limits: mediaReceivedLimits()),
               let blurred = try? safetyBlur(width: w, height: h, rgba: pixels)
         else { return nil }
         return Self.image(w, h, blurred)
@@ -144,7 +144,9 @@ final class MediaService: @unchecked Sendable {
         let wantClear = m.isOutgoing || (clear && !neverShow())
         let key = "\(m.id):\(wantClear)"
         if let cached = lock.withLock({ pictures[key] }) { return cached }
-        guard case let .image(w, h, pixels) = try await run(.decodeJpeg, content) else {
+        // Refused from its header above what HQChat sends: a small file
+        // cannot make the app hold hundreds of megabytes each time it shows.
+        guard case let .image(w, h, pixels) = try await run(.decodeJpeg, content, limits: mediaReceivedLimits()) else {
             throw MediaServiceError.unexpectedOutput
         }
         let tier = m.isOutgoing ? .clear : try classifier().review(width: w, height: h, rgba: pixels).tier

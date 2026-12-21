@@ -7,7 +7,7 @@
 use hqchat_media_sandbox::frame::{self, Confinement};
 use hqchat_media_sandbox::validate::Limits;
 use hqchat_media_sandbox::{
-    Job, JobError, Output, SandboxError, encode, host, text, video, worker,
+    Job, JobError, Output, SandboxError, confine, encode, host, text, video, worker,
 };
 
 /// A job for the worker.
@@ -181,6 +181,20 @@ impl From<SandboxError> for MediaError {
 #[uniffi::export]
 pub fn media_default_limits() -> MediaLimits {
     let l = Limits::default();
+    MediaLimits {
+        max_width: l.max_width,
+        max_height: l.max_height,
+        max_output_bytes: l.max_output_bytes,
+        wall_seconds: l.wall_seconds,
+    }
+}
+
+/// The caps for a picture someone else sent, and its preview: 2048 pixels a
+/// side, which is what HQChat sends, and 16 MiB of output. Anything larger is
+/// refused from its header, before it is decoded.
+#[uniffi::export]
+pub fn media_received_limits() -> MediaLimits {
+    let l = Limits::received();
     MediaLimits {
         max_width: l.max_width,
         max_height: l.max_height,
@@ -482,6 +496,18 @@ pub fn media_run_wasm(
     host::accept(job.into(), &input, &answer, &limits, Confinement::Wasm)
         .map(MediaOutput::from)
         .map_err(MediaError::from)
+}
+
+/// Caps the Android worker's own CPU time, at the most any job may use, and
+/// turns off its core dumps. Call it once in the isolated worker process,
+/// before [`media_worker_respond`]; never in the app's own process. A worker
+/// whose cap could not be set must not run the job.
+#[uniffi::export]
+pub fn media_worker_confine() -> Result<(), MediaError> {
+    let seconds = Limits::video()
+        .cpu_seconds
+        .max(Limits::default().cpu_seconds);
+    confine::cap_cpu(seconds).map_err(|_| MediaError::Worker)
 }
 
 /// Runs in the worker: answers one encoded request. `isolated` is whether

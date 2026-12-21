@@ -9822,6 +9822,18 @@ public func mediaImageInput(width: UInt32, height: UInt32, rgba: Data)throws  ->
 })
 }
 /**
+ * The caps for a picture someone else sent, and its preview: 2048 pixels a
+ * side, which is what HQChat sends, and 16 MiB of output. Anything larger is
+ * refused from its header, before it is decoded.
+ */
+public func mediaReceivedLimits() -> MediaLimits  {
+    return try!  FfiConverterTypeMediaLimits_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_received_limits(uniffiCallStatus
+    )
+})
+}
+/**
  * The encoded request for `job` on `input`.
  */
 public func mediaRequest(job: MediaJob, input: Data, limits: MediaLimits)throws  -> Data  {
@@ -9970,6 +9982,18 @@ public func mediaWasmAvailable() -> Bool  {
 })
 }
 /**
+ * Caps the Android worker's own CPU time, at the most any job may use, and
+ * turns off its core dumps. Call it once in the isolated worker process,
+ * before [`media_worker_respond`]; never in the app's own process. A worker
+ * whose cap could not be set must not run the job.
+ */
+public func mediaWorkerConfine()throws   {try rustCallWithError(FfiConverterTypeMediaError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_media_worker_confine(uniffiCallStatus
+    )
+}
+}
+/**
  * Runs in the worker: answers one encoded request. `isolated` is whether
  * this process is an isolated one (Android's `Process.isIsolated()`); the
  * app refuses answers from any other.
@@ -10044,6 +10068,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_func_media_image_input() != 10783) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_func_media_received_limits() != 39775) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_func_media_request() != 30092) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10078,6 +10105,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_func_media_wasm_available() != 58371) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_media_worker_confine() != 40044) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_func_media_worker_respond() != 15849) {

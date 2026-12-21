@@ -54,6 +54,26 @@ pub fn apply(caps: Caps) -> Result<Confinement, ConfineError> {
     imp::apply(caps)
 }
 
+/// Caps the calling process's CPU time at `seconds` and turns off core
+/// dumps, for a worker that cannot take [`apply`]: an Android isolated
+/// process, whose runtime reserves more address space at start than any
+/// useful memory cap and opens files after it starts. A decoder that spins
+/// past the cap is killed by the kernel (SIGXCPU), whatever the app does.
+#[cfg(unix)]
+pub fn cap_cpu(seconds: u32) -> Result<(), ConfineError> {
+    use rlimit::{Resource, setrlimit};
+
+    let cpu = u64::from(seconds);
+    setrlimit(Resource::CPU, cpu, cpu).map_err(ConfineError::Limit)?;
+    setrlimit(Resource::CORE, 0, 0).map_err(ConfineError::Limit)
+}
+
+/// This platform has no resource limits.
+#[cfg(not(unix))]
+pub fn cap_cpu(_seconds: u32) -> Result<(), ConfineError> {
+    Err(ConfineError::Unsupported)
+}
+
 #[cfg(unix)]
 fn limits(caps: Caps) -> Result<(), ConfineError> {
     use rlimit::{Resource, setrlimit};

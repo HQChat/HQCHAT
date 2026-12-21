@@ -54,6 +54,7 @@ import hqchat.core.mediaVideoDecodeInput
 import hqchat.core.mediaVideoFile
 import hqchat.core.mediaVideoHeadBytes
 import hqchat.core.mediaVideoInfo
+import hqchat.core.mediaReceivedLimits
 import hqchat.core.mediaVideoLimits
 import hqchat.core.mediaVideoRanges
 import hqchat.core.mediaVideoRangesInput
@@ -92,6 +93,9 @@ class AndroidMedia(
 
     /** The same sandbox with the caps of video jobs (larger runs of output, longer deadline). */
     private val videoSandbox = MediaSandbox(app, mediaVideoLimits())
+
+    /** Pictures from others, and previews: refused above what HQChat sends. */
+    private val receivedSandbox = MediaSandbox(app, mediaReceivedLimits())
 
     /** Few workers at once: each is a process of its own. */
     private val workers = Semaphore(2)
@@ -160,7 +164,9 @@ class AndroidMedia(
         val wantClear = message.outgoing || (clear && !neverShow())
         val key = "${message.msgId}:$wantClear"
         pictures.get(key)?.let { return it }
-        val image = run(MediaJob.DECODE_JPEG, content) as? MediaOutput.Image ?: throw IllegalStateException("not a picture")
+        val image =
+            run(MediaJob.DECODE_JPEG, content, receivedSandbox) as? MediaOutput.Image
+                ?: throw IllegalStateException("not a picture")
         val tier = if (message.outgoing) SafetyTier.CLEAR else classifier.review(image.width, image.height, image.pixels).tier
         val blurred = tier != SafetyTier.CLEAR && !wantClear
         val pixels = if (blurred) safetyBlur(image.width, image.height, image.pixels) else image.pixels
@@ -358,7 +364,7 @@ class AndroidMedia(
     override suspend fun preview(summary: MediaSummary): ImageBitmap? =
         withContext(Dispatchers.IO) {
             try {
-                val image = run(MediaJob.DECODE_JPEG, summary.preview) as? MediaOutput.Image ?: return@withContext null
+                val image = run(MediaJob.DECODE_JPEG, summary.preview, receivedSandbox) as? MediaOutput.Image ?: return@withContext null
                 // The sender says it is blurred; the core blurs it again, whatever it is.
                 bitmap(image.width, image.height, safetyBlur(image.width, image.height, image.pixels))
             } catch (e: CancellationException) {

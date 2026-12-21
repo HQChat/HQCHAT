@@ -62,8 +62,10 @@ class MediaSandbox(context: Context, private val limits: MediaLimits = mediaDefa
             val answer = exchange(worker, request, deadline)
             return mediaAcceptIsolated(job, input, answer, limits)
         } finally {
-            // Unbound, the isolated process is killed: also how a worker past
-            // its deadline is stopped.
+            // Unbound, the isolated process has no service left and the
+            // system kills it ("isolated not needed"): also how a worker past
+            // its deadline is stopped. Its CPU cap stops one that spins
+            // before then.
             context.unbindService(connection)
         }
     }
@@ -81,21 +83,27 @@ class MediaSandbox(context: Context, private val limits: MediaLimits = mediaDefa
             requestRead.close()
             answerWrite.close()
         }
+        val requestOut = ParcelFileDescriptor.AutoCloseOutputStream(requestWrite)
+        val answerIn = ParcelFileDescriptor.AutoCloseInputStream(answerRead)
         // Both directions on their own threads: a worker that stops reading
         // or never answers cannot hold the app past the deadline.
         val writing =
             CompletableFuture.runAsync({
                 // A worker that stops early closes the pipe; its answer says why.
-                runCatching { ParcelFileDescriptor.AutoCloseOutputStream(requestWrite).use { it.write(request) } }
+                runCatching { requestOut.use { it.write(request) } }
             }, pipes)
         val reading =
             CompletableFuture.supplyAsync({
-                ParcelFileDescriptor.AutoCloseInputStream(answerRead).use { readAtMost(it, mediaAnswerCap(limits)) }
+                answerIn.use { readAtMost(it, mediaAnswerCap(limits)) }
             }, pipes)
         return try {
             reading.await(deadline)
         } finally {
+            // Past the deadline the threads may still be blocked on the
+            // pipes: closing the streams wakes them, so none outlives the job.
             writing.cancel(true)
+            runCatching { requestOut.close() }
+            runCatching { answerIn.close() }
         }
     }
 

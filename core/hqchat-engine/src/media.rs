@@ -478,8 +478,8 @@ impl Core {
         let bytes = pointer.encode().map_err(protocol)?;
         let msg_id = crate::convo::new_msg_id()?;
         let at = self.stamp(now);
-        self.store
-            .put(self.media_slot(peer, &msg_id)?, sealed.blob)?;
+        let blob_slot = self.media_slot(peer, &msg_id)?;
+        self.store.put(blob_slot.clone(), sealed.blob)?;
         let record = StoredMessage {
             format: persist::MESSAGE_FORMAT,
             msg_id: msg_id.clone(),
@@ -489,9 +489,22 @@ impl Core {
             delivery: Some(persist::delivery_byte(Delivery::Sending)),
             attachment: Some(StoredAttachment::Unsent(bytes)),
         };
-        self.put_message(peer, &record)?;
+        // A write that fails part way undoes the ones before it: no blob
+        // without its message, and no message left "sending" that is not on
+        // the saved upload list, which nothing would ever upload.
+        if let Err(e) = self.put_message(peer, &record) {
+            self.store.delete(blob_slot);
+            return Err(e);
+        }
         self.media.uploads.push((peer.clone(), msg_id.clone()));
-        self.save_uploads()?;
+        if let Err(e) = self.save_uploads() {
+            self.media.uploads.pop();
+            if let Some(names) = self.names.as_ref() {
+                self.store.delete(names.message(peer, at, &msg_id));
+            }
+            self.store.delete(blob_slot);
+            return Err(e);
+        }
         self.emit(Effect::MessageAdded(record.view(peer)));
         self.start_upload(peer, &msg_id);
         Ok(())

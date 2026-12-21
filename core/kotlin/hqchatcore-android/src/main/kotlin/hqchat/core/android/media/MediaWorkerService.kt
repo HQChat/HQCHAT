@@ -10,7 +10,9 @@ import android.content.Intent
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import hqchat.core.MediaException
 import hqchat.core.mediaRequestCap
+import hqchat.core.mediaWorkerConfine
 import hqchat.core.mediaWorkerRespond
 
 class MediaWorkerService : Service() {
@@ -18,6 +20,16 @@ class MediaWorkerService : Service() {
         object : IMediaWorker.Stub() {
             // A oneway call, on a Binder thread of this process only.
             override fun run(request: ParcelFileDescriptor, answer: ParcelFileDescriptor) {
+                // The kernel kills a decoder that spins past the CPU cap. A
+                // worker without the cap answers nothing, which the app takes
+                // as a broken worker.
+                try {
+                    mediaWorkerConfine()
+                } catch (_: MediaException) {
+                    request.close()
+                    answer.close()
+                    return
+                }
                 val bytes =
                     ParcelFileDescriptor.AutoCloseInputStream(request).use {
                         readAtMost(it, mediaRequestCap())

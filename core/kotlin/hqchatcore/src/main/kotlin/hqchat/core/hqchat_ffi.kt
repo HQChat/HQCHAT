@@ -775,6 +775,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_image_input(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_received_limits(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_request(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_request_cap(
@@ -798,6 +800,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hqchat_ffi_checksum_func_media_video_ranges_input(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_wasm_available(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_media_worker_confine(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_worker_respond(
     ): Int
@@ -1125,6 +1129,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_image_input(`width`: Int,`height`: Int,`rgba`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_media_received_limits(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_request(`job`: RustBuffer.ByValue,`input`: RustBuffer.ByValue,`limits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_request_cap(uniffi_out_err: UniffiRustCallStatus, 
@@ -1149,6 +1155,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_wasm_available(uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    external fun uniffi_hqchat_ffi_fn_func_media_worker_confine(uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_hqchat_ffi_fn_func_media_worker_respond(`request`: RustBuffer.ByValue,`isolated`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_safety_blur(`width`: Int,`height`: Int,`rgba`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1295,6 +1303,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_image_input() and 0xFFFF) != 10783) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_received_limits() and 0xFFFF) != 39775) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_request() and 0xFFFF) != 30092) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1329,6 +1340,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_wasm_available() and 0xFFFF) != 58371) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_media_worker_confine() and 0xFFFF) != 40044) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_worker_respond() and 0xFFFF) != 15849) {
@@ -11329,6 +11343,21 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
     
 
         /**
+         * The caps for a picture someone else sent, and its preview: 2048 pixels a
+         * side, which is what HQChat sends, and 16 MiB of output. Anything larger is
+         * refused from its header, before it is decoded.
+         */ fun `mediaReceivedLimits`(): MediaLimits {
+            return FfiConverterTypeMediaLimits.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_received_limits(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
          * The encoded request for `job` on `input`.
          */
     @Throws(MediaException::class) fun `mediaRequest`(`job`: MediaJob, `input`: kotlin.ByteArray, `limits`: MediaLimits): kotlin.ByteArray {
@@ -11515,6 +11544,22 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
 }
     )
     }
+    
+
+        /**
+         * Caps the Android worker's own CPU time, at the most any job may use, and
+         * turns off its core dumps. Call it once in the isolated worker process,
+         * before [`media_worker_respond`]; never in the app's own process. A worker
+         * whose cap could not be set must not run the job.
+         */
+    @Throws(MediaException::class) fun `mediaWorkerConfine`()
+        = 
+    uniffiRustCallWithError(MediaException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_media_worker_confine(
+    
+        _status)
+}
+    
     
 
         /**

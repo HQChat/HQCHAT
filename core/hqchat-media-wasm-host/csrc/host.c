@@ -217,40 +217,44 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
  */
 int hq_media_wasm_run(const uint8_t* request, size_t request_len, uint8_t* answer,
                       size_t answer_cap, size_t* answer_len, uint64_t fuel, uint32_t* detail) {
-  struct w2c_wasi__snapshot__preview1 job;
-  memset(&job, 0, sizeof job);
-  job.request = request;
-  job.request_len = request_len;
-  job.answer = answer;
-  job.answer_cap = answer_cap;
+  /* On the heap: the job changes between the setjmp below and the longjmp
+   * of a trap, and a local that does so is indeterminate after the jump
+   * (C11 7.13.2.1). The pointer itself never changes. */
+  struct w2c_wasi__snapshot__preview1* const job = calloc(1, sizeof *job);
   *answer_len = 0;
   *detail = 0;
+  if (job == NULL) return HQ_NO_MEMORY;
+  job->request = request;
+  job->request_len = request_len;
+  job->answer = answer;
+  job->answer_cap = answer_cap;
 
   wasm_rt_init();
   w2c_media* instance = calloc(1, sizeof *instance);
   if (instance == NULL) {
     wasm_rt_free();
+    free(job);
     return HQ_NO_MEMORY;
   }
-  wasm2c_media_instantiate(instance, &job);
-  job.memory = w2c_media_memory(instance);
+  wasm2c_media_instantiate(instance, job);
+  job->memory = w2c_media_memory(instance);
   *w2c_media_hq_fuel(instance) = fuel;
 
   int result;
   wasm_rt_trap_t trap = wasm_rt_impl_try();
   if (trap == WASM_RT_TRAP_NONE) {
     w2c_media_0x5Fstart(instance);
-    job.exited = 1;
-    job.exit_code = 0;
+    job->exited = 1;
+    job->exit_code = 0;
   }
-  if (job.answer_overflowed) {
+  if (job->answer_overflowed) {
     result = HQ_ANSWER_TOO_LONG;
-  } else if (job.exited && job.exit_code == 0) {
+  } else if (job->exited && job->exit_code == 0) {
     result = HQ_DONE;
-    *answer_len = job.answer_len;
-  } else if (job.exited) {
+    *answer_len = job->answer_len;
+  } else if (job->exited) {
     result = HQ_EXITED;
-    *detail = job.exit_code;
+    *detail = job->exit_code;
   } else {
     result = HQ_TRAPPED;
     *detail = (uint32_t)trap;
@@ -258,5 +262,6 @@ int hq_media_wasm_run(const uint8_t* request, size_t request_len, uint8_t* answe
   wasm2c_media_free(instance);
   free(instance);
   wasm_rt_free();
+  free(job);
   return result;
 }
