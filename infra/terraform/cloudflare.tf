@@ -19,7 +19,11 @@ locals {
   # call) reaches the same origin but never the Worker.
   site_hosts   = concat([local.env.domain], local.env.siteDomains)
   origin_hosts = concat(local.site_hosts, compact([try(local.env.apiHost, "")]))
-  worker_paths = ["/", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate", "/robots.txt", "/sitemap.xml", "/announcement", "/announcement.json", "/announcement/edit", "/android"]
+  worker_paths = [
+    "/", "/security", "/open-source", "/compare", "/faq", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate",
+    "/robots.txt", "/sitemap.xml", "/llms.txt", "/favicon.svg", "/apple-touch-icon.png", "/og.png",
+    "/announcement", "/announcement.json", "/announcement/edit", "/android",
+  ]
 }
 
 # Record names are written in full, as the v5 API returns them, so a plan
