@@ -400,3 +400,41 @@ and a device that already holds several still lists them to get in.
 6. A decorative icon beside text that already says it? `.accessibilityHidden(true)`.
 7. An animation that repeats? Gate it on `accessibilityReduceMotion`.
 8. A new state needs a visible, worded state, not a disabled control.
+
+---
+
+## 10. On Android
+
+The same design, drawn in Compose in `apps/kotlin/ui/src/hqchat/app/ui`
+(`Design.kt`, `Rows.kt`, `Icons.kt`): one product on both phones. The names
+map one to one.
+
+| Here | Compose |
+|---|---|
+| `HQColor`, `HQMetric` | `HQColor`, `HQMetric` |
+| `HQPrimaryButtonStyle` | `PrimaryButton` |
+| `HQSecondaryButtonStyle`, `HQDangerButtonStyle` | `OutlineButton`, `OutlineButton(danger = true)` |
+| `HQCompactButtonStyle` | `InlineAction` (a tint, or none for the neutral key) |
+| `HQIconButton` (`solid`, `bare`) | `IconControl` (`solid`, `bare`); the way back is `BackControl` |
+| `HQTextField` | `LineField` |
+| `HQGroup`, `HQRowDivider`, `HQIconTile` | `Group`, `RowDivider`, `IconTile` |
+| `HQActionRow`, `HQSwitchRow` | `ActionRow`, `SwitchRow` |
+| `hqCard` | `Modifier.card` |
+| `ContactDetailView` | `ContactScreen` |
+
+What differs, and why:
+
+- **48 dp to hit, not 44 pt.** `HQMetric.tap` is Android's own minimum. Every
+  control is drawn that large either way, and `ControlsTest` walks the screens
+  to hold it.
+- **No swipe between tabs and no swipe actions on rows.** The edge swipe is
+  the system's way back, so a drag has one meaning already. Everything a
+  swipe reaches on iOS is a row on the contact's screen.
+- **The conversation header has no search glyph**: the Android app has no
+  search in a conversation yet. The bar is otherwise the same: a green chevron
+  back, the contact (which opens their screen), a green settings glyph that
+  does the same.
+- **Settings are one screen** of groups, with no account and security
+  sub-screens: there is nothing more to put on them yet.
+- **Icons are drawn** (`Icons.kt`, on a 24-unit grid) instead of SF Symbols.
+- **One profile.** There is no profile switching to hide.
