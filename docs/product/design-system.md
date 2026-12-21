@@ -77,7 +77,7 @@ the background bokeh and the cursor blink, hold still under
 | `control` | 50 | secondary and destructive buttons, fields |
 | `compact` | 36 | the drawn height of a button inside a row or card (its hit area is still 44) |
 | `row` | 60 | the smallest row in a group |
-| `gutter` | 16 | screen edge to content |
+| `gutter` | 16 | screen edge to content; headers, bars, cards, bubbles and the composer all start and end on it |
 
 **Every control looks like a control.** A button is a key cap: a fill and an
 outline, never bare text or a bare glyph. An icon-only control sits on a 44×44
@@ -160,7 +160,8 @@ One row, two jobs, selected by `style`:
 | | `.conversation` (Chats) | `.contact` (Contacts) |
 |---|---|---|
 | Second line | last message, `you:` when ours | presence and encryption state |
-| Trailing | arrival stamp and unread badge | invite action, if any |
+| Trailing | arrival stamp, with the unread badge under it | invite action, if any |
+| Chevron | none: the row opens the conversation | yes: the row opens the contact |
 | Key stamp | no | yes, after the name |
 
 The Chats list sorts by recency, the Contacts list by name. An unread badge
@@ -214,10 +215,20 @@ gets green corner brackets and an `in use` mark.
 
 ### Header (`ChatHeader`)
 
-Three controls: a back cap (iOS), the identity block, a search cap. The
-identity block (avatar with presence, handle, status line, chevron) is one
-button that opens the contact screen; the old `⋯` menu is gone, and everything
-it held (verify, photos and videos, report) lives on that screen.
+One smooth bar with no boxes: the bar is the surface, and its controls are
+bright 20 pt glyphs on it (`HQIconButton(bare: true)`), each 44 pt to hit and
+with its ink on the same 16 pt gutter as the bubbles and the composer. Three
+caps in a row read as a row of boxes.
+
+- a green back chevron (iOS)
+- the identity: avatar with presence, handle, status line. It opens the
+  contact screen.
+- a green settings glyph (`slider.horizontal.3`), which opens the same screen
+  and is what says the contact has settings
+- a white search glyph
+
+The old `⋯` menu is gone, and everything it held (verify, photos and videos,
+report) lives on the contact screen.
 
 | Status | Meaning |
 |---|---|
@@ -312,7 +323,7 @@ rather than being logged and dropped.
 | `HQSecondaryButtonStyle` | neutral (`control` fill, `controlBorder` outline) | 50 |
 | `HQDangerButtonStyle` | destructive (`dangerFill`, red outline) | 50 |
 | `HQCompactButtonStyle(look:)` | a button inside a row, card or banner; looks `.primary`, `.neutral`, `.danger`, `.accent(colour)` | 36 drawn, 44 hit |
-| `HQIconButton` | an icon-only control on a square cap; needs a `label` | 44 × 44 |
+| `HQIconButton` | an icon-only control on a square cap, or `bare` (glyph only) inside a bar that is itself the surface; needs a `label` | 44 × 44 |
 | `HQSwitchStyle` / `HQSwitchRow` | on or off; the whole row is the switch | row |
 
 Every style draws its disabled state itself (`controlOff` fill, `textOff`
@@ -330,7 +341,9 @@ cancel action iOS 26 never delivers.
 
 ## 7. Identity
 
-`HQAvatar`: initials on a violet tile, with an optional presence dot.
+`HQAvatar`: initials on a violet tile, with an optional presence dot. In a
+row or a bar it is `flat` (an outline, no halo), so nothing spills over the
+row's edge; the halo stays on the large avatar of a profile card.
 `HQFingerprint.short(_:)`: the key as readable groups, always labelled
 (`key a1b2 c3d4`). `HQLogoMark`, `HQWordmark`: brand marks, onboarding only.
 
@@ -339,12 +352,11 @@ cancel action iOS 26 never delivers.
 ## 8. Navigation
 
 - **Tabs (iOS):** chats · contacts · settings, with badges; swipe left or right
-  moves between them.
+  on a tab's root screen moves between them (`hqTabSwipe`).
 - **Push:** conversation, contact, add-contact, account, security,
   diagnostics. Swipe right leaves any of them from anywhere on the screen.
 - **Sheets:** key verification, server, report, new profile, each with the
-  prompt header and a close cap. The profile switcher is full screen on iOS, a
-  sheet on macOS. On macOS the contact screen is a sheet too.
+  prompt header and a close cap. On macOS the contact screen is a sheet too.
 - **Settings** groups: `you` (account, security), `privacy` (what is never
   sent, crash reports), `help and legal`, `advanced` (diagnostics).
 - **New profile** is three numbered steps on one screen (username, protection,
@@ -353,10 +365,25 @@ cancel action iOS 26 never delivers.
 - **macOS:** a sidebar of friends (or search results) beside the open
   conversation.
 
-`hqSwipeNavigation(onBack:onForward:)` is a simultaneous gesture with
+`hqSwipeNavigation(onBack:onForward:claims:)` is a simultaneous gesture with
 conservative thresholds (≥ 90 pt horizontal, ≤ 55 pt vertical drift, 2:1
-horizontal dominance), so list scrolling and row swipe actions keep short or
-diagonal drags.
+horizontal dominance), so list scrolling keeps short or diagonal drags.
+
+**One drag, one result.** Two rules keep a swipe from doing two things:
+
+- The gesture goes on one screen's own content, never around a `TabView` or a
+  `NavigationStack`. Around those it also hears the screens pushed inside, and
+  a swipe back out of add-contact used to change tab as well.
+- A row with swipe actions claims its drags (`hqClaimsSwipe`, with the
+  screen's `HQSwipeClaims`). Swiping a contact to remove it used to land on
+  Settings.
+
+`UITests` cover both, and that a tab root still swipes to its neighbour.
+
+**Profile switching is hidden** (`Deployment.profileSwitching = false`) until
+it is stable: no "switch profile" in Settings, no profile menu on macOS, no
+second profile from the selection screen. First run still creates one profile,
+and a device that already holds several still lists them to get in.
 
 ---
 

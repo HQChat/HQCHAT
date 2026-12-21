@@ -96,8 +96,9 @@ hqchat:~/chats$ █                    ● SECURE   [▤]
 ```
 
 a terminal prompt naming the screen, a connection chip (`SECURE`, `LINK..`,
-`AUTH..`, `DOWN`, `NO NET`, `ERROR`) and a server-info control. Swipe left or
-right on the content to change tab; swipe right to leave any pushed screen.
+`AUTH..`, `DOWN`, `NO NET`, `ERROR`) that opens the server sheet. Swipe left
+or right on a tab's own screen to change tab; swipe right to leave any pushed
+screen, which goes back one screen and never changes tab.
 
 ### 3.5 Adding someone
 
@@ -116,8 +117,10 @@ you: friend added ◄───────────────────�
 
 Contacts is sectioned: **wants to connect**, **invites you sent**,
 **contacts**, **blocked**, **identities that are gone**. A sent invite can be
-withdrawn; a contact is removed or blocked by swiping its row, with a
-confirmation.
+withdrawn, a received one accepted or declined. Tapping a contact opens its
+screen (`contacts/<name>`): message, verify safety number, rotate keys, reset
+session, photos and videos, report, block, remove. Swiping the row is a
+shortcut to remove and block, with a confirmation, and stays on Contacts.
 
 **An accepted contact can be messaged at once.** The session opens from the
 contact's published keys with the first message, so there is nothing to wait
@@ -141,11 +144,14 @@ app marks the helper with an "AI" badge, from ids pinned in the app.
 
 ### 3.8 The conversation
 
-**Header:** `[<]`, avatar with presence, the handle, and a status line that
-opens key verification: `live·e2e·ok` (verified, green), `live·e2e·unverified`
-(amber, never green), `e2e·on first message`, `e2e·reconnecting`. Then search,
-and a menu with **report**. Banners above it: verify the safety number (an
-empty, unverified conversation), identity gone, blocked.
+**Header:** one bar: a back chevron, the avatar with presence, the handle and
+a status line, then a settings glyph and a search glyph. The name and the
+settings glyph both open the contact's screen, where verification, photos and
+videos, block and report are. Status:
+`live · e2e · verified` (green), `live · e2e · not verified` (amber, never
+green), `e2e · on first message`, `e2e · reconnecting`.
+Banners above it: verify the safety number (an empty, unverified
+conversation), identity gone, blocked.
 
 **Messages:** day separators; square bubbles, outgoing right on faint green,
 incoming left on neutral; under each, the time and for outgoing `sending`,
@@ -168,7 +174,9 @@ plain statement that the message text is uploaded and cannot be verified, and
 
 ### 3.9 Settings
 
-A card with avatar, `@handle`, key fingerprint and `switch profile`. Then:
+A card with avatar, `@handle` and key fingerprint. (`switch profile` is hidden
+while `Deployment.profileSwitching` is off.) Then, in groups (`you`,
+`privacy`, `help and legal`, `advanced`):
 
 - **account**: change username; key fingerprint; reset all data on this device
   (every profile; server accounts survive); delete my account (this profile,
@@ -190,8 +198,9 @@ Friends, keys and history are separate per profile.
 ### 3.11 macOS
 
 A sidebar lists friends, or users matching the search; the selected
-conversation fills the rest. A narrow column shows the active profile with a
-switch button; settings open as a sheet from the toolbar menu.
+conversation fills the rest. A narrow column shows the active profile (its
+switch button is hidden while profile switching is off); settings open as a
+sheet from the toolbar menu.
 
 ---
 
