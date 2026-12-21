@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextInput
@@ -169,7 +170,8 @@ class ChatScreensTest {
     fun verifyingShowsTheSafetyNumberAndMarksTheFriend() {
         val chat = launch()
         rule.onNodeWithText("sarah_k").performClick()
-        rule.onNodeWithContentDescription("verify").performClick()
+        rule.onNodeWithContentDescription("contact settings").performClick()
+        rule.onNodeWithText("verify safety number").performClick()
         rule.onNodeWithText("37462 01948 55120 93841 20476 66013").assertIsDisplayed()
         rule.onNodeWithText("mark as verified").performClick()
         rule.waitUntil { chat.state.value.contacts.first { it.id == DemoChat.SARAH }.verified }
@@ -179,16 +181,18 @@ class ChatScreensTest {
     fun reportingCanAlsoBlock() {
         val chat = launch()
         rule.onNodeWithText("sarah_k").performClick()
-        rule.onNodeWithContentDescription("more").performClick()
-        rule.onNodeWithText("report").performClick()
+        rule.onNodeWithContentDescription("contact settings").performClick()
+        rule.onNodeWithText("report").performScrollTo().performClick()
         rule.onNodeWithText("spam").performClick()
         rule.onNodeWithTag("also-block").performClick()
         rule.onNodeWithText("send report").performClick()
         rule.waitUntil { chat.reports.isNotEmpty() }
         assertEquals(DemoChat.Report(DemoChat.SARAH, "spam", null, true), chat.reports.single())
         assertTrue(chat.state.value.contacts.first { it.id == DemoChat.SARAH }.blocked)
+        // The contact's screen now offers the way back, and the conversation says why nothing can be sent.
+        rule.onNodeWithText("unblock").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithContentDescription("back").performClick()
         rule.onNodeWithTag("blocked-bar").assertIsDisplayed()
-        rule.onNodeWithText("unblock").assertIsDisplayed()
     }
 
     @Test
@@ -348,8 +352,8 @@ class ChatScreensTest {
     fun blockingAsksFirst() {
         val chat = launch()
         rule.onNodeWithText("sarah_k").performClick()
-        rule.onNodeWithContentDescription("more").performClick()
-        rule.onNodeWithText("block").performClick()
+        rule.onNodeWithContentDescription("contact settings").performClick()
+        rule.onNodeWithText("block").performScrollTo().performClick()
         rule.onNodeWithText("Block sarah_k?").assertIsDisplayed()
         rule.onNodeWithText("cancel").performClick()
         assertTrue(!chat.state.value.contacts.first { it.id == DemoChat.SARAH }.blocked)
@@ -384,11 +388,11 @@ class ChatScreensTest {
     fun deletingTheAccountAsksForConfirmation() {
         launch()
         tab("settings")
-        rule.onNodeWithText("delete account").performClick()
+        rule.onNodeWithText("delete account").performScrollTo().performClick()
         rule.onNodeWithText("Delete your account?").assertIsDisplayed()
         rule.onNodeWithText("cancel").performClick()
         assertEquals(0, actions.deleted)
-        rule.onNodeWithText("delete account").performClick()
+        rule.onNodeWithText("delete account").performScrollTo().performClick()
         rule.onNodeWithTag("confirm").performClick()
         rule.waitUntil { actions.deleted == 1 }
     }
@@ -397,7 +401,7 @@ class ChatScreensTest {
     fun erasingAllDataAsksForConfirmation() {
         launch()
         tab("settings")
-        rule.onNodeWithText("erase this device").performClick()
+        rule.onNodeWithText("erase this device").performScrollTo().performClick()
         rule.onNodeWithText("Erase everything on this device?").assertIsDisplayed()
         rule.onNodeWithTag("confirm").performClick()
         assertEquals(1, actions.erased)

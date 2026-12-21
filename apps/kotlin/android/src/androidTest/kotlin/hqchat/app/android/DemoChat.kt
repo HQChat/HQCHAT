@@ -27,6 +27,8 @@ class DemoChat(
     override val canReportFiles: Boolean = false,
     /** Files already here, as if fetched. */
     ready: Set<String> = emptySet(),
+    /** Sarah's conversation ends with a message of ours that was not sent. */
+    failed: Boolean = false,
 ) : Chat {
     data class Report(val peer: String, val category: String, val note: String?, val block: Boolean, val msgId: String? = null)
 
@@ -43,7 +45,7 @@ class DemoChat(
                     message(SARAH, "Are you on site?", outgoing = false),
                     message(SARAH, "On my way", outgoing = true, delivery = Delivery.DELIVERED),
                     message(SARAH, "Standing by 👍", outgoing = false),
-                ),
+                ) + if (failed) listOf(message(SARAH, "Are you there?", outgoing = true, delivery = Delivery.FAILED)) else emptyList(),
             MILO to
                 listOf(
                     file(MILO, PHOTO_ID, MediaKind.IMAGE),
