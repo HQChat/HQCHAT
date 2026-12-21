@@ -41,7 +41,9 @@ struct ChatListView: View {
                 if conversations.isEmpty {
                     HQEmptyState(
                         title: "no conversations yet",
-                        message: "add someone in Contacts to start messaging securely"
+                        message: "add someone by their username to start messaging securely",
+                        actionTitle: "go to contacts",
+                        action: { appState.selectedTab = .contacts }
                     )
                     .frame(maxHeight: .infinity)
                 } else {
@@ -49,10 +51,9 @@ struct ChatListView: View {
                         NavigationLink(value: friend) {
                             ContactRow(friend: friend, style: .conversation)
                         }
-                        .listRowBackground(Color.clear)
-                        .padding(.vertical, 4)
+                        .hqListRow()
                     }
-                    .scrollContentBackground(.hidden)
+                    .hqList()
                     .refreshable { chat.refresh() }
                 }
             }

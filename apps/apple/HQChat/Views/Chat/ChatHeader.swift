@@ -50,92 +50,64 @@ struct ChatBanners: View {
     }
 }
 
-/// The conversation's top bar: back, the contact and its encryption status,
-/// search, the report menu, and (macOS) the profile switcher.
+/// The conversation's top bar: back, the contact (which opens that contact's
+/// screen, where verification, media and blocking live), search, and on macOS
+/// the profile switcher.
 struct ChatHeader: View {
     let friend: Contact
     let profileManager: ProfileManager?
     @Binding var isSearching: Bool
-    let onVerify: () -> Void
-    let onReport: () -> Void
+    /// Opens the contact's screen.
+    let onContact: () -> Void
     let onError: (AppError) -> Void
-    /// Allows or stops a type of media from this contact; nil hides it.
-    var onMedia: ((MediaKind, Bool) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appState: AppState
     @State private var showingProfileSelector = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 9) {
-                #if os(iOS)
-                // The navigation and tab bars are hidden; this is the way back.
-                Button { dismiss() } label: {
-                    Text("[<]")
-                        .font(HQFont.mono(15, weight: .bold))
-                        .foregroundColor(HQColor.green)
-                        .hqTapTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("back to chats")
-                #endif
+        HStack(spacing: 8) {
+            #if os(iOS)
+            // The navigation and tab bars are hidden; this is the way back.
+            HQIconButton(systemName: "chevron.left", label: "back to chats", tint: HQColor.green) { dismiss() }
+            #endif
 
-                HQAvatar(name: friend.username, size: 38, glow: HQColor.purple, isOnline: friend.isOnline)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(friend.username)
-                            .font(HQFont.ui(16, weight: .semibold))
-                            .foregroundColor(HQColor.textPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        if Deployment.isHelper(friend.peerID) {
-                            HelperAIBadge()
+            // Name and status are one button: everything about this person is
+            // behind it, and the chevron says so.
+            Button(action: onContact) {
+                HStack(spacing: 10) {
+                    HQAvatar(name: friend.username, size: 40, glow: HQColor.purple, isOnline: friend.isOnline)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(friend.username)
+                                .font(HQFont.ui(17, weight: .semibold))
+                                .foregroundColor(HQColor.textPrimary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            if Deployment.isHelper(friend.peerID) {
+                                HelperAIMark()
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(HQColor.textSecond)
                         }
+                        SessionStatus(friend: friend)
                     }
-                    SessionStatus(friend: friend, onVerify: onVerify)
+                    Spacer(minLength: 0)
                 }
+                .frame(minHeight: HQMetric.tap)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(HQPressStyle())
             .layoutPriority(1)
+            .accessibilityIdentifier("contact-detail")
+            .accessibilityLabel("\(friend.username), \(SessionStatus.spoken(friend))")
+            .accessibilityHint("opens this contact: verification, photos and videos, block, report")
 
-            Spacer(minLength: 0)
-
-            Button {
+            HQIconButton(systemName: isSearching ? "xmark" : "magnifyingglass",
+                         label: isSearching ? "close search" : "search this conversation") {
                 withAnimation { isSearching.toggle() }
-            } label: {
-                Image(systemName: isSearching ? "xmark" : "magnifyingglass")
-                    .font(.system(size: 15))
-                    .foregroundColor(HQColor.textSecond)
-                    .hqTapTarget()
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isSearching ? "close search" : "search this conversation")
-
-            // Reporting sits in a menu, away from the frequently used controls.
-            Menu {
-                if let onMedia, !friend.isReadOnly {
-                    let photos = friend.mediaAllowed.contains(.image)
-                    let videos = friend.mediaAllowed.contains(.video)
-                    Button { onMedia(.image, !photos) } label: {
-                        Label(photos ? "stop photos from @\(friend.username)" : "allow photos from @\(friend.username)",
-                              systemImage: photos ? "photo.badge.minus" : "photo.badge.plus")
-                    }
-                    Button { onMedia(.video, !videos) } label: {
-                        Label(videos ? "stop videos from @\(friend.username)" : "allow videos from @\(friend.username)",
-                              systemImage: videos ? "video.slash" : "video")
-                    }
-                }
-                Button(role: .destructive, action: onReport) {
-                    Label("report @\(friend.username)", systemImage: "flag")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15))
-                    .foregroundColor(HQColor.textSecond)
-                    .hqTapTarget()
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("more actions for this conversation")
 
             #if os(macOS)
             if let profileManager, !profileManager.profiles.isEmpty {
@@ -147,7 +119,7 @@ struct ChatHeader: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(HQColor.screen.opacity(0.5))
+        .background(HQColor.screen.opacity(0.7))
         .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .bottom)
         .sheet(isPresented: $showingProfileSelector) {
             if let profileManager {
@@ -158,45 +130,55 @@ struct ChatHeader: View {
     }
 }
 
-/// Online state and whether the contact's key is verified; tapping it opens verification.
-private struct SessionStatus: View {
+/// Online state and whether the contact's key is verified, as one line.
+struct SessionStatus: View {
     let friend: Contact
-    let onVerify: () -> Void
 
-    private var presence: String { friend.isOnline ? "live" : "offline" }
+    /// The line, as words: `live · e2e · verified`.
+    static func text(_ friend: Contact) -> String {
+        if friend.isVanished { return "identity gone" }
+        if friend.isBlocked { return "blocked" }
+        guard friend.hasSession else {
+            // Every message is encrypted; an unopened session opens on the first send.
+            return friend.isReadyButUnopened ? "e2e · on first message" : "e2e · reconnecting"
+        }
+        return "\(friend.isOnline ? "live" : "offline") · e2e · \(friend.isKeyVerified ? "verified" : "not verified")"
+    }
+
+    /// The same, for VoiceOver.
+    static func spoken(_ friend: Contact) -> String {
+        if friend.isVanished { return "this identity no longer exists" }
+        if friend.isBlocked { return "blocked" }
+        guard friend.hasSession else {
+            return friend.isReadyButUnopened
+                ? "encryption starts with your first message"
+                : "reconnecting the encrypted session"
+        }
+        return "\(friend.isOnline ? "online" : "offline"), encrypted, "
+            + (friend.isKeyVerified ? "key verified" : "key not verified")
+    }
+
+    /// Never green when unverified: an unverified contact must not look reassuring.
+    static func tint(_ friend: Contact) -> Color {
+        if friend.isVanished || friend.isBlocked { return HQColor.warning }
+        guard friend.hasSession else { return HQColor.textSecond }
+        return friend.isKeyVerified ? HQColor.green : HQColor.warning
+    }
 
     var body: some View {
-        if friend.hasSession {
-            Button(action: onVerify) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(friend.isOnline ? HQColor.green : Color.gray)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: (friend.isOnline ? HQColor.green : .clear).opacity(0.9), radius: 4)
-                    // Never green when unverified: an unverified contact must not look reassuring.
-                    Text("\(presence)·e2e·\(friend.isKeyVerified ? "ok" : "unverified")")
-                        .font(HQFont.mono(11, weight: .medium))
-                        .lineLimit(1)
-                        .foregroundColor(friend.isKeyVerified ? HQColor.green : HQColor.warning)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(friend.username) is \(friend.isOnline ? "online" : "offline"), encrypted, "
-                                + (friend.isKeyVerified ? "key verified" : "key not verified"))
-            .accessibilityHint("opens key verification")
-        } else {
-            HStack(spacing: 5) {
-                Circle().fill(Color.gray).frame(width: 6, height: 6)
-                // Every message is encrypted; an unopened session opens on the first send.
-                Text(friend.isReadyButUnopened ? "e2e·on first message" : "e2e·reconnecting")
-                    .font(HQFont.mono(12, weight: .medium))
-                    .lineLimit(1)
-                    .foregroundColor(HQColor.textMuted)
-            }
-            .accessibilityLabel(friend.isReadyButUnopened
-                ? "encryption starts with your first message to \(friend.username)"
-                : "reconnecting the encrypted session with \(friend.username)")
+        HStack(spacing: 5) {
+            Circle()
+                .fill(friend.isOnline ? HQColor.green : HQColor.textDim)
+                .frame(width: 7, height: 7)
+                .shadow(color: (friend.isOnline ? HQColor.green : .clear).opacity(0.9), radius: 4)
+            Text(Self.text(friend))
+                .font(HQFont.mono(12.5, weight: .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundColor(Self.tint(friend))
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.spoken(friend))
     }
 }
 

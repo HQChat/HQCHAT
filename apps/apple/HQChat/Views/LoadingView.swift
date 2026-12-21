@@ -13,7 +13,7 @@ struct LoadingView: View {
                 .modifier(BlinkModifier())
 
             Text(message)
-                .font(HQFont.ui(14, weight: .medium))
+                .font(HQFont.ui(16, weight: .medium))
                 .foregroundColor(HQColor.textSecond)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

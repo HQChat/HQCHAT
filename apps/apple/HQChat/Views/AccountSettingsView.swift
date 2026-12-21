@@ -52,12 +52,12 @@ struct AccountSettingsView: View {
             HQSubScreenHeader(path: "settings/account") { dismiss() }
             #endif
             ScrollView {
-                VStack(spacing: 22) {
+                VStack(spacing: 24) {
                     usernameCard
                     identityCard
                     dangerZone
                 }
-                .padding()
+                .padding(HQMetric.gutter)
             }
         }
         .background(HQScreenBackground())
@@ -122,8 +122,8 @@ struct AccountSettingsView: View {
                     }
 
                 Text(usernameRejection ?? UsernameRule.hint)
-                    .font(HQFont.mono(12))
-                    .foregroundColor(usernameRejection == nil ? HQColor.textDim : HQColor.warning)
+                    .font(HQFont.mono(13))
+                    .foregroundColor(usernameRejection == nil ? HQColor.textSecond : HQColor.warning)
 
                 HStack(spacing: 10) {
                     Button("cancel") {
@@ -132,25 +132,28 @@ struct AccountSettingsView: View {
                     .buttonStyle(HQSecondaryButtonStyle())
 
                     Button("save") { saveUsername() }
-                        .buttonStyle(HQPrimaryButtonStyle(height: 44))
+                        .buttonStyle(HQPrimaryButtonStyle(height: HQMetric.control))
                         .disabled(!canSaveUsername)
                 }
             } else {
                 HStack {
                     Text(currentUsername.map { "@\($0)" } ?? "not set yet")
-                        .font(HQFont.ui(16, weight: .semibold))
+                        .font(HQFont.ui(19, weight: .semibold))
                         .foregroundColor(currentUsername == nil
                                          ? HQColor.textMuted : HQColor.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                     Spacer()
-                    Button("[change]") {
+                    Button(currentUsername == nil ? "choose" : "change") {
                         draftUsername = currentUsername ?? ""
                         isEditingUsername = true
                     }
-                    .buttonStyle(HQInlineActionStyle())
+                    .buttonStyle(HQCompactButtonStyle(look: .accent(HQColor.green)))
+                    .accessibilityLabel(currentUsername == nil ? "choose a username" : "change username")
                 }
 
                 Text("This is how people find and add you.")
-                    .font(HQFont.ui(12))
+                    .font(HQFont.ui(14))
                     .foregroundColor(HQColor.textMuted)
             }
         }
@@ -165,12 +168,17 @@ struct AccountSettingsView: View {
             if let fingerprint {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("key fingerprint")
-                        .font(HQFont.ui(13))
+                        .font(HQFont.ui(14))
                         .foregroundColor(HQColor.textSecond)
                     Text(fingerprint)
-                        .font(HQFont.mono(13, weight: .medium))
+                        .font(HQFont.mono(17, weight: .medium))
                         .foregroundColor(HQColor.green)
                         .textSelection(.enabled)
+                    Text("Friends see the same characters for you when they verify your key.")
+                        .font(HQFont.ui(14))
+                        .foregroundColor(HQColor.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
                 }
             }
         }
@@ -186,8 +194,9 @@ struct AccountSettingsView: View {
                 Button("reset all data on this device") { showingResetConfirm = true }
                     .buttonStyle(HQDangerButtonStyle())
                 Text("Deletes every profile, key, contact, and message stored here. Your server account survives.")
-                    .font(HQFont.ui(11.5))
+                    .font(HQFont.ui(13.5))
                     .foregroundColor(HQColor.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -206,8 +215,9 @@ struct AccountSettingsView: View {
                 .disabled(isDeletingAccount)
 
                 Text("Removes your account from the server as well as this device.")
-                    .font(HQFont.ui(11.5))
+                    .font(HQFont.ui(13.5))
                     .foregroundColor(HQColor.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .hqCard(padding: 16, accent: HQColor.danger)

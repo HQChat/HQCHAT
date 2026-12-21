@@ -58,45 +58,37 @@ struct KeyVerificationView: View {
     let safetyNumber: String?
     let onMarkVerified: () -> Void
     let onClearVerification: () -> Void
-    var onRotateKeys: () -> Void = {}
-    var onResetSession: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
-    @State private var confirmingReset = false
 
     private var safety: String? {
         friend.hasPinnedKey ? safetyNumber : nil
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            HQSubScreenHeader(path: "contacts/\(friend.username)/verify", closes: true) { dismiss() }
             ScrollView {
                 VStack(spacing: 20) {
                     if friend.isVanished {
                         vanishedNotice
                     }
 
-                    Text("Compare this safety number with **@\(friend.username)** in person or over another trusted channel. If it matches on both devices, your conversation is verified end-to-end.")
-                        .font(.callout)
-                        .foregroundColor(.secondary)
+                    Text("Compare this safety number with **@\(friend.username)**, in person or over another channel you trust. If it is the same on both devices, nobody sits between you.")
+                        .font(HQFont.ui(15))
+                        .foregroundColor(HQColor.textSecond)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     fingerprint
                     verificationControls
-                    rotation
-                    reset
                 }
-                .padding(.vertical)
-            }
-            .navigationTitle("Verify @\(friend.username)")
-            .inlineNavTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
+                .padding(HQMetric.gutter)
+                .padding(.bottom, 20)
             }
         }
-        .sheetSizing()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .hqScreenBackground()
+        .sheetSizing(minWidth: 420, minHeight: 620)
     }
 
     /// The safety number and its QR code, or why there is none yet; then the id.
@@ -104,125 +96,82 @@ struct KeyVerificationView: View {
     private var fingerprint: some View {
         if let safety {
             if let qr = KeyVerification.qrImage(for: safety) {
+                // On white, with a quiet zone, so a camera reads it.
                 qr.resizable().interpolation(.none)
-                    .frame(width: 200, height: 200)
+                    .frame(width: 190, height: 190)
+                    .padding(12)
+                    .background(Color.white)
+                    .accessibilityLabel("safety number as a QR code")
             }
             Text(safety)
-                .font(.system(.title3, design: .monospaced))
+                .font(HQFont.mono(19, weight: .medium))
+                .foregroundColor(HQColor.textPrimary)
                 .multilineTextAlignment(.center)
+                .lineSpacing(5)
                 .textSelection(.enabled)
-                .padding()
                 .frame(maxWidth: .infinity)
-                .background(Color.gray.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.horizontal)
+                .hqCard(padding: 16, accent: HQColor.green)
+                .accessibilityIdentifier("safety-number")
         } else if !friend.hasPinnedKey {
             // The key is fetched after the id and verified against it before pinning.
-            Text("Waiting for @\(friend.username)'s key. It arrives with the next sync, and is checked against their ID before it's used.")
-                .font(.callout)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
+            notice("Waiting for @\(friend.username)'s key. It arrives with the next sync, and is checked against their ID before it's used.")
         } else {
-            Text("Safety number unavailable (no active identity).")
-                .foregroundColor(.secondary)
+            notice("Safety number unavailable (no active identity).")
         }
 
         // The id is a hash of the key: safe to show, and no proof on its own.
         if !friend.peerID.isEmpty {
-            VStack(spacing: 3) {
-                Text("their ID")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+            HQGroup(title: "their id", footer: "the id names their key. it is safe to show, and no proof on its own.") {
                 Text(friend.peerID)
-                    .font(.system(.caption, design: .monospaced))
-                    .multilineTextAlignment(.center)
+                    .font(HQFont.mono(13))
+                    .foregroundColor(HQColor.textOnCard)
+                    .multilineTextAlignment(.leading)
                     .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
             }
-            .padding(.horizontal)
         }
+    }
+
+    private func notice(_ text: String) -> some View {
+        Text(text)
+            .font(HQFont.ui(15))
+            .foregroundColor(HQColor.textOnCard)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+            .hqCard(padding: 16)
     }
 
     @ViewBuilder
     private var verificationControls: some View {
         if friend.isKeyVerified {
-            Label("Verified", systemImage: "checkmark.seal.fill")
-                .foregroundColor(.green)
-            Button("Clear verification", role: .destructive) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.seal.fill").accessibilityHidden(true)
+                Text("verified")
+            }
+            .font(HQFont.ui(17, weight: .bold))
+            .foregroundColor(HQColor.green)
+            .frame(maxWidth: .infinity, minHeight: HQMetric.tap)
+            .hqCard(selected: true, padding: 6)
+
+            Button("clear verification") {
                 onClearVerification(); dismiss()
             }
+            .buttonStyle(HQDangerButtonStyle())
         } else {
             Button {
                 onMarkVerified(); dismiss()
             } label: {
-                Label("Mark as Verified", systemImage: "checkmark.seal")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .padding(.horizontal)
-            .disabled(!friend.hasPinnedKey || friend.isVanished)
-        }
-    }
-
-    /// A live session ratchets from its first message; this asks for a step
-    /// at the next turn (the core never steps twice in a row: two steps that
-    /// cross would fork the session).
-    @ViewBuilder
-    private var rotation: some View {
-        if friend.hasSession, !friend.isVanished {
-            Divider().padding(.horizontal)
-            Text("Forward secrecy active")
-                .font(.footnote)
-                .foregroundColor(.secondary)
-            Button {
-                onRotateKeys(); dismiss()
-            } label: {
-                Label("Rotate keys", systemImage: "arrow.triangle.2.circlepath")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .padding(.horizontal)
-            Text("New keys with your next message, or with the one after their reply.")
-                .font(.footnote)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-        }
-    }
-
-    /// For a conversation that stopped delivering: a new session, which the
-    /// friend must accept on their side.
-    @ViewBuilder
-    private var reset: some View {
-        if friend.hasSession, !friend.isVanished {
-            Button(role: .destructive) {
-                confirmingReset = true
-            } label: {
-                Label("Reset secure session", systemImage: "arrow.counterclockwise")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .padding(.horizontal)
-            .confirmationDialog(
-                "Reset the secure session with @\(friend.username)?",
-                isPresented: $confirmingReset,
-                titleVisibility: .visible
-            ) {
-                Button("Reset", role: .destructive) {
-                    onResetSession(); dismiss()
+                HStack(spacing: 9) {
+                    Image(systemName: "checkmark.seal.fill").accessibilityHidden(true)
+                    Text("the numbers match · mark as verified")
                 }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Only if messages stopped arriving. @\(friend.username) is asked to accept, and your messages they never received go again on the new session.")
             }
-            Text("If messages stopped arriving between you.")
-                .font(.footnote)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
+            .buttonStyle(HQPrimaryButtonStyle())
+            .accessibilityLabel("mark as verified")
+            // No number on screen means nothing was compared, so nothing can be confirmed.
+            .disabled(safety == nil || friend.isVanished)
         }
     }
 
@@ -230,23 +179,20 @@ struct KeyVerificationView: View {
     /// a new key is a new contact: this safety number says nothing about it, and
     /// the new identity must be verified on its own.
     private var vanishedNotice: some View {
-        VStack(spacing: 10) {
-            Label("this identity is gone", systemImage: "exclamationmark.triangle.fill")
-                .font(.headline)
-                .foregroundColor(.orange)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true)
+                Text("this identity is gone")
+            }
+            .font(HQFont.ui(17, weight: .bold))
+            .foregroundColor(HQColor.warning)
             Text("These messages were with an identity that no longer exists. @\(friend.username) now signs in with a different key, which makes them a separate contact — verify that one before writing to it.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
             Text("People re-key by reinstalling, resetting their account, or moving to a new device. If @\(friend.username) did none of those, someone may be using their name.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
         }
-        .padding()
-        .frame(maxWidth: .infinity)
-        .background(Color.orange.opacity(0.12))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.horizontal)
+        .font(HQFont.ui(14))
+        .foregroundColor(HQColor.textOnCard)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .hqCard(padding: 16, accent: HQColor.warning)
     }
 }

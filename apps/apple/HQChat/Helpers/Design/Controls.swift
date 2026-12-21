@@ -1,72 +1,244 @@
-// Button styles, form fields and the day separator.
+// Buttons, icon caps, switches, form fields and the day separator.
+//
+// One rule runs through this file: a control looks like a control. It has a
+// fill and an outline that can be seen at arm's length, it is at least
+// `HQMetric.tap` in both directions, and when it is disabled it says so with
+// its own colours rather than by fading.
 
 import SwiftUI
 
+// MARK: - Button chrome
+
+/// What a button is for, which decides its colours.
+enum HQButtonLook {
+    /// The main action: solid green, dark ink.
+    case primary
+    /// Any other action: a raised grey key.
+    case neutral
+    /// Destructive: dark red fill, red outline.
+    case danger
+    /// An action that belongs to a tinted section (violet for identity, amber
+    /// for a warning): the tint as ink and outline, on a dark wash of itself.
+    case accent(Color)
+}
+
+/// The drawn part of every text button. Reads `isEnabled` itself, which a
+/// `ButtonStyle` cannot.
+private struct HQButtonChrome: View {
+    let label: ButtonStyleConfiguration.Label
+    let look: HQButtonLook
+    let pressed: Bool
+    let height: CGFloat
+    let font: Font
+    /// Stretch to the width offered, or hug the label.
+    let fills: Bool
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var ink: Color {
+        guard isEnabled else { return HQColor.textOff }
+        switch look {
+        case .primary: return HQColor.onGreen
+        case .neutral: return HQColor.textPrimary
+        case .danger: return HQColor.dangerLight
+        case let .accent(tint): return tint
+        }
+    }
+
+    private var fill: AnyShapeStyle {
+        guard isEnabled else { return AnyShapeStyle(HQColor.controlOff) }
+        switch look {
+        case .primary:
+            return AnyShapeStyle(LinearGradient(colors: [HQColor.greenBright, HQColor.green],
+                                                startPoint: .top, endPoint: .bottom))
+        case .neutral: return AnyShapeStyle(HQColor.control)
+        case .danger: return AnyShapeStyle(HQColor.dangerFill)
+        case let .accent(tint): return AnyShapeStyle(tint.opacity(0.16))
+        }
+    }
+
+    private var outline: Color {
+        guard isEnabled else { return Color.white.opacity(0.14) }
+        switch look {
+        case .primary: return HQColor.greenBright
+        case .neutral: return HQColor.controlBorder
+        case .danger: return HQColor.danger
+        case let .accent(tint): return tint.opacity(0.75)
+        }
+    }
+
+    private var glow: Color {
+        if case .primary = look, isEnabled { return HQColor.green.opacity(0.45) }
+        return .clear
+    }
+
+    var body: some View {
+        label
+            .font(font)
+            .foregroundColor(ink)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: fills ? .infinity : nil, minHeight: height)
+            .background(fill)
+            .overlay(Rectangle().stroke(outline, lineWidth: 1))
+            .shadow(color: glow, radius: 10, y: 2)
+            .opacity(pressed ? 0.7 : 1)
+    }
+}
+
 // MARK: - Button styles
 
-/// Solid green-gradient primary button (dark text).
+/// The one main action on a screen: full width, solid green, dark ink.
 struct HQPrimaryButtonStyle: ButtonStyle {
-    var height: CGFloat = 48
+    var height: CGFloat = HQMetric.primary
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(HQFont.ui(15, weight: .bold))
-            .foregroundColor(HQColor.onGreen)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .background(LinearGradient(colors: [HQColor.greenBright, HQColor.greenDeep],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-            .clipShape(Rectangle())
-            .overlay(Rectangle().stroke(HQColor.green.opacity(0.75), lineWidth: 1))
-            .shadow(color: HQColor.green.opacity(0.5), radius: 14, y: 2)
-            .opacity(configuration.isPressed ? 0.8 : 1)
+        HQButtonChrome(label: configuration.label, look: .primary, pressed: configuration.isPressed,
+                       height: height, font: HQFont.ui(16, weight: .bold), fills: true)
+            .contentShape(Rectangle())
     }
 }
 
-/// Outlined neutral button.
+/// A full-width neutral button.
 struct HQSecondaryButtonStyle: ButtonStyle {
-    var tint: Color = HQColor.textPrimary
-    var height: CGFloat = 44
+    var height: CGFloat = HQMetric.control
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(HQFont.mono(13.5, weight: .semibold))
-            .foregroundColor(tint)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .background(Color.white.opacity(0.07))
-            .clipShape(Rectangle())
-            .overlay(Rectangle().stroke(Color.white.opacity(0.28), lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.7 : 1)
+        HQButtonChrome(label: configuration.label, look: .neutral, pressed: configuration.isPressed,
+                       height: height, font: HQFont.ui(15, weight: .semibold), fills: true)
+            .contentShape(Rectangle())
     }
 }
 
-/// Danger button (red). A destructive control has to be *seen* first and
-/// hesitated over second: the old 6%-fill / 30%-border version read as disabled
-/// text on the dark backdrop, so "delete my account" was nearly invisible.
+/// A full-width destructive button. It has to be seen first and hesitated over
+/// second, so it is a filled, outlined key like any other, in red.
 struct HQDangerButtonStyle: ButtonStyle {
-    var height: CGFloat = 44
+    var height: CGFloat = HQMetric.control
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(HQFont.mono(13.5, weight: .bold))
-            .foregroundColor(HQColor.dangerLight)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .background(Color(hex: 0x3a0f0a))
-            .clipShape(Rectangle())
-            .overlay(Rectangle().stroke(HQColor.danger, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.7 : 1)
+        HQButtonChrome(label: configuration.label, look: .danger, pressed: configuration.isPressed,
+                       height: height, font: HQFont.ui(15, weight: .semibold), fills: true)
+            .contentShape(Rectangle())
     }
 }
 
-/// An inline action inside a card — the `[change]` next to your username. Bare
-/// coloured text read as a label, not something you could press.
-struct HQInlineActionStyle: ButtonStyle {
-    var tint: Color = HQColor.green
+/// A button that sits in a row, a card or a banner: `accept`, `decline`,
+/// `change`, `retry`. It draws at `HQMetric.compact` and is hit at
+/// `HQMetric.tap`, so a row of them stays light without any of them being
+/// hard to press.
+struct HQCompactButtonStyle: ButtonStyle {
+    var look: HQButtonLook = .neutral
+    /// Take the width offered, for two actions that share a line.
+    var fills = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(HQFont.mono(12, weight: .bold))
-            .foregroundColor(tint)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(tint.opacity(0.10))
-            .overlay(Rectangle().stroke(tint.opacity(0.55), lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.6 : 1)
+        HQButtonChrome(label: configuration.label, look: look, pressed: configuration.isPressed,
+                       height: HQMetric.compact, font: HQFont.ui(14, weight: .semibold), fills: fills)
+            .frame(minWidth: HQMetric.tap, minHeight: HQMetric.tap)
+            .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Icon cap
+
+/// The square key an icon-only control is drawn on. A bare glyph on the
+/// backdrop read as decoration; on a cap it reads as something to press.
+/// Usable on its own as the label of a `Menu` or a `NavigationLink`.
+struct HQIconCap: View {
+    let systemName: String
+    var tint: Color = HQColor.textPrimary
+    /// A solid green cap, for the control that sends.
+    var solid = false
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundColor(isEnabled ? (solid ? HQColor.onGreen : tint) : HQColor.textOff)
+            .frame(width: HQMetric.tap, height: HQMetric.tap)
+            .background(background)
+            .overlay(Rectangle().stroke(border, lineWidth: 1))
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+    }
+
+    private var background: AnyShapeStyle {
+        guard isEnabled else { return AnyShapeStyle(HQColor.controlOff) }
+        return solid
+            ? AnyShapeStyle(LinearGradient(colors: [HQColor.greenBright, HQColor.green],
+                                           startPoint: .top, endPoint: .bottom))
+            : AnyShapeStyle(HQColor.control)
+    }
+
+    private var border: Color {
+        guard isEnabled else { return Color.white.opacity(0.14) }
+        return solid ? HQColor.greenBright : HQColor.controlBorder
+    }
+}
+
+/// Dims its label while pressed and adds nothing else: for controls that draw
+/// their own chrome (an icon cap, a whole row).
+struct HQPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// An icon-only button on a cap, always named for VoiceOver.
+struct HQIconButton: View {
+    let systemName: String
+    /// What it does, in words.
+    let label: String
+    var tint: Color = HQColor.textPrimary
+    var solid = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HQIconCap(systemName: systemName, tint: tint, solid: solid)
+        }
+        .buttonStyle(HQPressStyle())
+        .accessibilityLabel(label)
+    }
+}
+
+// MARK: - Switch
+
+/// A switch whose whole row is the control: the system one is hit only on its
+/// 31 pt track. Drawn square, like everything else; VoiceOver still meets a
+/// switch.
+struct HQSwitchStyle: ToggleStyle {
+    var tint: Color = HQColor.green
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(alignment: .center, spacing: 14) {
+                configuration.label
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                track(on: configuration.isOn)
+            }
+            .frame(minHeight: HQMetric.tap)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(HQPressStyle())
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+        }
+    }
+
+    private func track(on: Bool) -> some View {
+        ZStack(alignment: on ? .trailing : .leading) {
+            Rectangle()
+                .fill(on ? tint.opacity(0.28) : HQColor.control)
+                .overlay(Rectangle().stroke(on ? tint : HQColor.controlBorder, lineWidth: 1))
+            Rectangle()
+                .fill(on ? tint : HQColor.textSecond)
+                .frame(width: 22, height: 22)
+                .padding(3)
+                .shadow(color: on ? tint.opacity(0.7) : .clear, radius: 5)
+        }
+        .frame(width: 52, height: 28)
+        .animation(.easeOut(duration: 0.14), value: on)
     }
 }
 
@@ -79,9 +251,10 @@ struct HQFieldLabel: View {
     var tint: Color = HQColor.textDim
     var body: some View {
         Text(text.uppercased())
-            .font(HQFont.mono(11, weight: .semibold))
-            .tracking(1.5)
+            .font(HQFont.mono(12, weight: .semibold))
+            .tracking(1.4)
             .foregroundColor(tint)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -106,8 +279,23 @@ extension View {
     }
 }
 
-/// A dark hard-edge text field with an optional leading green accent bar / "@"
-/// prefix, matching the onboarding mockups.
+extension View {
+    /// The box every text input sits in: a raised fill and an outline that
+    /// turns green, and glows, while it has the keyboard.
+    func hqFieldBox(focused: Bool, minHeight: CGFloat = HQMetric.control) -> some View {
+        self
+            .padding(.horizontal, 14)
+            .frame(minHeight: HQFont.scaled(minHeight))
+            .background(HQColor.control.opacity(focused ? 1 : 0.7))
+            .overlay(Rectangle().stroke(focused ? HQColor.green : HQColor.controlBorder,
+                                        lineWidth: focused ? 1.5 : 1))
+            .shadow(color: focused ? HQColor.green.opacity(0.35) : .clear, radius: 6)
+            .animation(.easeOut(duration: 0.16), value: focused)
+    }
+}
+
+/// A text field in the app's box, with a prompt caret and an optional "@"
+/// prefix.
 struct HQTextField: View {
     let placeholder: String
     @Binding var text: String
@@ -121,45 +309,31 @@ struct HQTextField: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            // A caret rather than a rail: the field reads as a line you type on.
+            // The caret marks the line you type on, and lights with the box.
             Text(focused ? "\u{25B8}" : "\u{25B9}")
-                .font(HQFont.mono(13, weight: .bold))
-                .foregroundColor(focused ? HQColor.greenBright : HQColor.textDim)
+                .font(HQFont.mono(14, weight: .bold))
+                .foregroundColor(focused ? HQColor.greenBright : HQColor.textSecond)
                 .padding(.trailing, 8)
-                .shadow(color: focused ? HQColor.green.opacity(0.8) : .clear, radius: 4)
+                .accessibilityHidden(true)
 
             if let prefix {
                 Text(prefix)
-                    .font(monospaced ? HQFont.mono(15) : HQFont.ui(15))
-                    .foregroundColor(HQColor.textFaint)
+                    .font(monospaced ? HQFont.mono(16) : HQFont.ui(16))
+                    .foregroundColor(HQColor.textSecond)
+                    .accessibilityHidden(true)
             }
-            field
-                .font(monospaced ? HQFont.mono(15) : HQFont.ui(15))
+            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundColor(HQColor.textDim))
+                .hqPrivateTextEntry(ascii: ascii)
+                .font(monospaced ? HQFont.mono(16) : HQFont.ui(16))
                 .foregroundColor(HQColor.textPrimary)
                 .textFieldStyle(.plain)
                 .focused($focused)
+                // The whole box takes the tap, not only the line of text.
+                .frame(maxWidth: .infinity, minHeight: HQMetric.tap, alignment: .leading)
         }
-        .padding(.horizontal, 14)
-        // Scales with the text inside it — a fixed 50 clipped its own field at
-        // larger text sizes.
-        .frame(minHeight: HQFont.scaled(50))
-        // Boxed on four sides, every input looked like a disabled panel. One
-        // underline that lights on focus says "type here" and leaves the
-        // surrounding card borders to do their own job.
-        .background(Color.white.opacity(focused ? 0.055 : 0.03))
-        .clipShape(Rectangle())
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(focused ? HQColor.green : Color.white.opacity(0.16))
-                .frame(height: focused ? 1.5 : 1)
-                .shadow(color: focused ? HQColor.green.opacity(0.6) : .clear, radius: 5)
-        }
-        .animation(.easeOut(duration: 0.16), value: focused)
-    }
-
-    private var field: some View {
-        TextField(placeholder, text: $text)
-            .hqPrivateTextEntry(ascii: ascii)
+        .hqFieldBox(focused: focused)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
     }
 }
 
@@ -174,9 +348,9 @@ struct DaySeparator: View {
         HStack(spacing: 10) {
             HQRule()
             Text(text)
-                .font(HQFont.mono(10.5, weight: .semibold))
+                .font(HQFont.mono(12, weight: .semibold))
                 .tracking(1.2)
-                .foregroundColor(HQColor.textMuted)
+                .foregroundColor(HQColor.textSecond)
                 .fixedSize()
             HQRule()
         }
@@ -193,31 +367,46 @@ struct DaySeparator: View {
 struct HQSearchField: View {
     let placeholder: String
     @Binding var text: String
+    /// The glyph at the start: a magnifier, or "@" for a username lookup.
+    var systemImage = "magnifyingglass"
+    /// The ASCII keyboard: for handles.
+    var ascii = false
+
+    @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundColor(HQColor.textMuted)
-            TextField(placeholder, text: $text)
+        HStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(focused ? HQColor.greenBright : HQColor.textSecond)
+                .accessibilityHidden(true)
+            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundColor(HQColor.textDim))
                 .textFieldStyle(.plain)
+                .font(HQFont.ui(16))
                 .foregroundColor(HQColor.textPrimary)
-                .hqPrivateTextEntry()
+                .hqPrivateTextEntry(ascii: ascii)
+                .focused($focused)
+                .frame(maxWidth: .infinity, minHeight: HQMetric.tap, alignment: .leading)
             if !text.isEmpty {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(HQColor.textMuted)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(HQColor.textPrimary)
+                        .frame(width: 28, height: 28)
+                        .background(HQColor.control)
+                        .overlay(Rectangle().stroke(HQColor.controlBorder, lineWidth: 1))
                         .hqTapTarget()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(HQPressStyle())
                 .accessibilityLabel("clear search")
+                // The cap is drawn inside the box's own padding.
+                .padding(.trailing, -10)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(HQColor.fillSoft)
-        .overlay(Rectangle().stroke(Color.white.opacity(0.1), lineWidth: 1))
-        .clipShape(Rectangle())
+        .hqFieldBox(focused: focused)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
     }
 }

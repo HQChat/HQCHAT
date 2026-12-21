@@ -18,71 +18,57 @@ struct ProfileRow: View {
     }()
 
     var body: some View {
-        HStack(spacing: 13) {
-            HQAvatar(name: profile.username, size: 46, glow: isActive ? HQColor.green : HQColor.purple)
+        HStack(spacing: 10) {
+            // The card is the way in: avatar, handle and dates are one button.
+            Button(action: onSelect) {
+                HStack(spacing: 13) {
+                    HQAvatar(name: profile.username, size: 48, glow: isActive ? HQColor.green : HQColor.purple)
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Text("@\(profile.username)")
-                        .font(HQFont.ui(16.5, weight: .semibold))
-                        .foregroundColor(HQColor.textPrimary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("@\(profile.username)")
+                            .font(HQFont.ui(18, weight: .semibold))
+                            .foregroundColor(HQColor.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
 
-                    if isActive {
-                        Image(systemName: "checkmark")
-                            .accessibilityHidden(true)
-                            .font(.system(size: 9, weight: .heavy))
-                            .foregroundColor(HQColor.onGreen)
-                            .frame(width: 16, height: 16)
-                            .background(HQColor.green)
-                            .clipShape(Circle())
-                            .shadow(color: HQColor.green.opacity(0.8), radius: 6)
-                    }
-                }
+                        Text("created \(Self.createdFormat.string(from: profile.createdAt)) · id \(profile.peerID.prefix(5))…")
+                            .font(HQFont.mono(12.5))
+                            .foregroundColor(HQColor.textSecond)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
 
-                Text("created \(Self.createdFormat.string(from: profile.createdAt))")
-                    .font(HQFont.mono(11))
-                    .foregroundColor(HQColor.textDim)
-
-                Text("id \(profile.peerID.prefix(5))…")
-                    .font(HQFont.mono(11))
-                    .foregroundColor(HQColor.textFaint)
-            }
-
-            Spacer()
-
-            HStack(spacing: 8) {
-                if !isActive {
-                    Button {
-                        onSelect()
-                    } label: {
-                        Text("select")
-                            .font(HQFont.ui(13, weight: .semibold))
+                        if isActive {
+                            HStack(spacing: 5) {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .heavy))
+                                    .accessibilityHidden(true)
+                                Text("in use")
+                                    .font(HQFont.mono(12.5, weight: .bold))
+                            }
                             .foregroundColor(HQColor.green)
-                            .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(HQColor.green.opacity(0.08))
-                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(HQColor.green.opacity(0.4), lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                        }
                     }
-                    .buttonStyle(.plain)
+                    Spacer(minLength: 4)
+                    if !isActive {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(HQColor.green)
+                            .accessibilityHidden(true)
+                    }
                 }
+                .frame(minHeight: HQMetric.row)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(HQPressStyle())
+            .disabled(isActive)
+            .accessibilityLabel(isActive ? "@\(profile.username), in use" : "use profile @\(profile.username)")
 
-                Button {
-                    showingDeleteConfirmation = true
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 14))
-                        .foregroundColor(HQColor.danger)
-                        .frame(width: 32, height: 32)
-                        .background(HQColor.danger.opacity(0.06))
-                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(HQColor.danger.opacity(0.28), lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                        .hqTapTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("delete profile @\(profile.username)")
+            HQIconButton(systemName: "trash", label: "delete profile @\(profile.username)",
+                         tint: HQColor.dangerLight) {
+                showingDeleteConfirmation = true
             }
         }
-        .hqCard(selected: isActive, padding: 14)
+        .hqCard(selected: isActive, padding: 12)
         .hqCornerBrackets(HQColor.green, show: isActive)
         .alert("Delete Profile", isPresented: $showingDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}

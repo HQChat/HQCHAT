@@ -71,10 +71,9 @@ struct AddContactView: View {
                         relation: relation(for: user.username),
                         onAdd: { invite(user) }
                     )
-                    .listRowBackground(Color.clear)
-                    .padding(.vertical, 4)
+                    .hqListRow()
                 }
-                .scrollContentBackground(.hidden)
+                .hqList()
             }
         }
         .background(HQScreenBackground())
@@ -88,13 +87,9 @@ struct AddContactView: View {
     }
 
     private var searchField: some View {
-        HStack {
-            Image(systemName: "at").foregroundColor(HQColor.textMuted)
-
-            TextField("username", text: $query)
-                .textFieldStyle(.plain)
-                .foregroundColor(HQColor.textPrimary)
-                .hqPrivateTextEntry(ascii: true)
+        VStack(alignment: .leading, spacing: 8) {
+            HQFieldLabel(text: "their username", tint: HQColor.purpleLight)
+            HQSearchField(placeholder: "username", text: $query, systemImage: "at", ascii: true)
                 // Filtering on input, not just validating on submit: nothing
                 // outside the username alphabet can be typed or pasted here, so
                 // no crafted string ever reaches the lookup.
@@ -103,22 +98,8 @@ struct AddContactView: View {
                     if clean != newValue { query = clean; return }
                     scheduleSearch(clean)
                 }
-
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundColor(HQColor.textMuted)
-                }
-                .buttonStyle(.plain)
-            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(HQColor.fillSoft)
-        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.1), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 4))
-        .padding()
+        .padding(HQMetric.gutter)
     }
 
     /// Debounced lookup. The old screen sent a `get_users` frame on every single

@@ -62,60 +62,62 @@ struct SendSharedView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 Button("discard") {
                     ShareInbox.remove(batch)
                     dismiss()
                 }
+                .buttonStyle(HQCompactButtonStyle(look: .danger))
                 .disabled(sending != nil)
-                .foregroundColor(HQColor.textSecond)
-                Spacer()
+                Spacer(minLength: 4)
                 Text("send \(what) to…")
-                    .font(HQFont.ui(16, weight: .bold))
-                    .foregroundColor(.white)
-                Spacer()
+                    .font(HQFont.ui(17, weight: .bold))
+                    .foregroundColor(HQColor.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 4)
                 Button("later") { dismiss() }
+                    .buttonStyle(HQCompactButtonStyle())
                     .disabled(sending != nil)
-                    .foregroundColor(HQColor.textSecond)
             }
-            .buttonStyle(.plain)
-            .font(HQFont.ui(15))
-            .padding(16)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .bottom)
 
             if let sending {
                 VStack(spacing: 12) {
                     ProgressView().tint(.white)
                     Text("preparing \(min(done + 1, batch.items.count)) of \(batch.items.count) for @\(sending)…")
-                        .font(HQFont.ui(13.5))
-                        .foregroundColor(HQColor.textMuted)
+                        .font(HQFont.ui(15))
+                        .foregroundColor(HQColor.textSecond)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if friends.isEmpty {
                 Text("no friends to send to yet.")
-                    .font(HQFont.ui(13.5))
-                    .foregroundColor(HQColor.textMuted)
+                    .font(HQFont.ui(15))
+                    .foregroundColor(HQColor.textSecond)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(friends) { friend in
                             Button { send(to: friend) } label: {
-                                HStack {
+                                HStack(spacing: 12) {
+                                    HQAvatar(name: friend.username, size: 40, glow: HQColor.purple)
                                     Text("@\(friend.username)")
-                                        .font(HQFont.ui(15, weight: .semibold))
+                                        .font(HQFont.ui(17, weight: .semibold))
                                         .foregroundColor(HQColor.textPrimary)
                                     Spacer()
-                                    Image(systemName: "paperplane")
-                                        .foregroundColor(HQColor.green)
-                                        .accessibilityHidden(true)
+                                    HQIconCap(systemName: "paperplane.fill", solid: true)
                                 }
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 14)
+                                .padding(.horizontal, HQMetric.gutter)
+                                .padding(.vertical, 8)
+                                .frame(minHeight: HQMetric.row)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(HQPressStyle())
                             .accessibilityLabel("send to \(friend.username)")
-                            Divider().overlay(Color.white.opacity(0.06))
+                            HQRowDivider()
                         }
                     }
                 }

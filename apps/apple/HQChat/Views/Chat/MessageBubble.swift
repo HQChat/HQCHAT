@@ -4,12 +4,12 @@ import SwiftUI
 enum HQBubble {
     static func fill(outgoing: Bool) -> AnyShapeStyle {
         outgoing
-        ? AnyShapeStyle(HQColor.green.opacity(0.10))
-        : AnyShapeStyle(Color.white.opacity(0.035))
+        ? AnyShapeStyle(HQColor.green.opacity(0.20))
+        : AnyShapeStyle(Color.white.opacity(0.05))
     }
 
     static func stroke(outgoing: Bool) -> Color {
-        outgoing ? HQColor.green.opacity(0.22) : Color.white.opacity(0.08)
+        outgoing ? HQColor.green.opacity(0.55) : Color.white.opacity(0.18)
     }
 }
 
@@ -39,18 +39,18 @@ struct MessageBubble: View {
     private var deliveryIcon: some View {
         switch message.deliveryStatus {
         case .sending:
-            Image(systemName: "clock").font(.caption2).foregroundColor(HQColor.textDim)
+            Image(systemName: "clock").font(.caption).foregroundColor(HQColor.textSecond)
         case .sent:
-            Image(systemName: "checkmark").font(.caption2).foregroundColor(HQColor.textSecond)
+            Image(systemName: "checkmark").font(.caption).foregroundColor(HQColor.textSecond)
         case .delivered:
-            Image(systemName: "checkmark.circle.fill").font(.caption2).foregroundColor(HQColor.green)
+            Image(systemName: "checkmark.circle.fill").font(.caption).foregroundColor(HQColor.green)
         case .queued:
             Image(systemName: "clock.badge.questionmark")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundColor(HQColor.warning)
         case .failed:
             Image(systemName: "exclamationmark.circle.fill")
-                .font(.caption2)
+                .font(.caption)
                 .foregroundColor(HQColor.danger)
         }
     }
@@ -67,8 +67,8 @@ struct MessageBubble: View {
         } else if message.unsupportedAttachment {
             VStack(alignment: .leading, spacing: 6) {
                 Text("something this version can't show")
-                    .font(HQFont.mono(11.5))
-                    .foregroundColor(HQColor.textMuted)
+                    .font(HQFont.mono(13))
+                    .foregroundColor(HQColor.textSecond)
                 if !message.content.isEmpty { text }
             }
         } else {
@@ -78,11 +78,13 @@ struct MessageBubble: View {
 
     private var text: some View {
         Text(message.content)
-            .font(HQFont.ui(14.5))
+            .font(HQFont.ui(16))
             .foregroundColor(message.isOutgoing ? HQColor.inkOnGreenBubble : HQColor.inkOnGreyBubble)
-            .padding(.horizontal, 13)
+            .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(HQBubble.fill(outgoing: message.isOutgoing))
+            // Solid underneath, so the text is never read through the backdrop.
+            .background(HQColor.surface)
             .clipShape(Rectangle())
             .overlay(
                 Rectangle()
@@ -114,8 +116,8 @@ struct MessageBubble: View {
 
                 HStack(spacing: 4) {
                     Text(message.timestamp, style: .time)
-                        .font(HQFont.mono(10))
-                        .foregroundColor(HQColor.textDim)
+                        .font(HQFont.mono(12))
+                        .foregroundColor(HQColor.textSecond)
                     if message.isOutgoing {
                         deliveryIcon
                     }
@@ -126,19 +128,24 @@ struct MessageBubble: View {
                     : message.timestamp.formatted(date: .omitted, time: .shortened))
 
                 if message.isOutgoing, message.deliveryStatus == .failed, let onRetry {
-                    Button(action: onRetry) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.clockwise")
-                            Text("not sent · tap to retry")
+                    // A key under the bubble: a failed message is the one thing
+                    // in a transcript that needs a press.
+                    HStack(spacing: 8) {
+                        Text("not sent")
+                            .font(HQFont.mono(12.5, weight: .semibold))
+                            .foregroundColor(HQColor.dangerLight)
+                        Button(action: onRetry) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.clockwise")
+                                Text("retry")
+                            }
                         }
-                        .font(HQFont.mono(10, weight: .medium))
-                        .foregroundColor(HQColor.danger)
+                        .buttonStyle(HQCompactButtonStyle(look: .danger))
+                        .accessibilityLabel("retry sending this message")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("retry sending this message")
                 }
             }
-            .frame(maxWidth: 300, alignment: message.isOutgoing ? .trailing : .leading)
+            .frame(maxWidth: 310, alignment: message.isOutgoing ? .trailing : .leading)
             
             if !message.isOutgoing {
                 Spacer()

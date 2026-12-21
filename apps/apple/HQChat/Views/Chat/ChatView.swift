@@ -16,6 +16,8 @@ struct ChatView: View {
     @State private var isSearching = false
     @State private var searchText = ""
     @State private var showingVerification = false
+    /// The contact's own screen is open over the conversation.
+    @State private var showingContact = false
     @State private var reviewingReset = false
     /// What the user asked to report. Nil means no sheet: the target and the
     /// presentation state are one value, so they cannot disagree.
@@ -43,30 +45,35 @@ struct ChatView: View {
             ChatHeader(friend: friend,
                        profileManager: profileManager,
                        isSearching: $isSearching,
-                       onVerify: { showingVerification = true },
-                       onReport: { reportDraft = ReportDraft(excerpt: nil, messageId: nil) },
-                       onError: { appError = $0 },
-                       onMedia: { kind, allowed in run { try await chat.setMediaAllowed(peer, kind, allowed) } })
+                       onContact: { showingContact = true },
+                       onError: { appError = $0 })
             if isSearching {
                 ChatSearchBar(text: $searchText)
             }
             transcript
             if let preparing {
                 Text(preparing == .video ? "preparing the video… this can take a minute" : "preparing the photo…")
-                    .font(HQFont.mono(11.5))
-                    .foregroundColor(HQColor.textDim)
+                    .font(HQFont.mono(13))
+                    .foregroundColor(HQColor.textSecond)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
                     .accessibilityIdentifier("preparing")
             }
             ChatComposer(friend: friend, text: $messageText, isSending: isSending,
                          focused: $composerFocused, onSend: sendMessage,
                          onAttach: preparing == nil ? { picking = true } : nil)
-                .padding(12)
-                .background(HQColor.screen.opacity(0.5))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
+                .background(HQColor.screen.opacity(0.7))
                 .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .top)
         }
         .sheet(isPresented: $showingVerification) { verification }
+        #if os(iOS)
+        .navigationDestination(isPresented: $showingContact) { contactScreen }
+        #else
+        .sheet(isPresented: $showingContact) { contactScreen.frame(minWidth: 440, minHeight: 620) }
+        #endif
         .confirmationDialog(
             "Reset the secure session with @\(friend.username)?",
             isPresented: $reviewingReset,
@@ -142,11 +149,11 @@ struct ChatView: View {
             ScrollView {
                 // No placeholder for an empty conversation; the composer is enough.
                 if !messages.isEmpty {
-                    LazyVStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         if !searchText.isEmpty && displayedMessages.isEmpty {
                             Text("no messages match \"\(searchText)\"")
-                                .font(HQFont.mono(12.5))
-                                .foregroundColor(HQColor.textMuted)
+                                .font(HQFont.mono(14))
+                                .foregroundColor(HQColor.textSecond)
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 40)
                         }
@@ -222,10 +229,19 @@ struct ChatView: View {
             friend: friend,
             safetyNumber: chat.safetyNumber(with: peer),
             onMarkVerified: { run { try await chat.setVerified(peer, true) } },
-            onClearVerification: { run { try await chat.setVerified(peer, false) } },
-            onRotateKeys: { run { try await chat.rotateKeys(peer) } },
-            onResetSession: { run { try await chat.resetSession(peer) } }
+            onClearVerification: { run { try await chat.setVerified(peer, false) } }
         )
+    }
+
+    /// The contact's screen, from the header. "message" there comes back here;
+    /// removing the contact leaves the conversation too.
+    private var contactScreen: some View {
+        ContactDetailView(peer: peer,
+                          onMessage: { showingContact = false },
+                          onRemoved: {
+                              showingContact = false
+                              dismiss()
+                          })
     }
 
     // MARK: Sending

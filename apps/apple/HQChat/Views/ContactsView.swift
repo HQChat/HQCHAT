@@ -31,28 +31,43 @@ struct ContactsView: View {
                 HQScreenHeader(path: "contacts", appState: appState, profileManager: profileManager)
                 if scoped.isEmpty {
                     HQEmptyState(title: "no contacts yet",
-                                 message: "add someone by their username to start messaging securely")
+                                 message: "add someone by their username to start messaging securely",
+                                 actionTitle: "add contact",
+                                 action: { path.append(Route.add) })
                         .frame(maxHeight: .infinity)
                 } else {
                     contactList
                 }
                 // At the bottom, within thumb reach, without pushing the list down.
-                Button { path.append(Route.add) } label: {
-                    HStack(spacing: 8) {
-                        Text("[+]").font(HQFont.mono(14, weight: .heavy))
-                        Text("add contact")
+                if !scoped.isEmpty {
+                    Button { path.append(Route.add) } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: "person.badge.plus").accessibilityHidden(true)
+                            Text("add contact")
+                        }
                     }
+                    .buttonStyle(HQPrimaryButtonStyle())
+                    .accessibilityLabel("add contact")
+                    .padding(.horizontal, HQMetric.gutter)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
                 }
-                .buttonStyle(HQPrimaryButtonStyle(height: 46))
-                .accessibilityLabel("add contact")
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 16)
             }
             .background(HQScreenBackground())
             // The prompt header names the screen.
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: Route.self) { _ in addContact }
+            .navigationDestination(for: Route.self) { route in
+                switch route {
+                case .add:
+                    addContact
+                case let .detail(peer):
+                    ContactDetailView(peer: peer,
+                                      onMessage: { path.append(Route.chat(peer)) },
+                                      onRemoved: { path = NavigationPath() })
+                case let .chat(peer):
+                    ChatView(peer: peer, profileManager: profileManager)
+                }
+            }
             .hqError($appError)
             .alert("Remove contact", isPresented: isPresent($friendToRemove), presenting: friendToRemove) { friend in
                 Button("Cancel", role: .cancel) {}
@@ -76,63 +91,65 @@ struct ContactsView: View {
 
     private var contactList: some View {
         List {
-            section("wants to connect", incoming) { friend in
+            section("wants to connect", incoming, tint: HQColor.purpleLight) { friend in
                 ContactRow(friend: friend, onAccept: { accept(friend) }, onCancel: { cancel(friend) })
             }
-            section("invites you sent", outgoing) { friend in
+            section("invites you sent", outgoing, tint: HQColor.warning) { friend in
                 ContactRow(friend: friend, onCancel: { cancel(friend) })
             }
+            // A contact opens its own screen, where message, verify, block and
+            // remove are rows with names. The swipes stay as shortcuts.
             section("contacts", reachable) { friend in
-                ContactRow(friend: friend)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            friendToRemove = friend
-                        } label: {
-                            Label("Remove", systemImage: "person.crop.circle.badge.minus")
-                        }
-                        Button {
-                            friendToBlock = friend
-                        } label: {
-                            Label("Block", systemImage: "hand.raised")
-                        }
-                        .tint(HQColor.warning)
+                NavigationLink(value: Route.detail(friend.peerID)) {
+                    ContactRow(friend: friend)
+                }
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) {
+                        friendToRemove = friend
+                    } label: {
+                        Label("Remove", systemImage: "person.crop.circle.badge.minus")
                     }
+                    Button {
+                        friendToBlock = friend
+                    } label: {
+                        Label("Block", systemImage: "hand.raised")
+                    }
+                    .tint(HQColor.warning)
+                }
             }
             // The block lives on the server, so it holds across devices and re-invites.
-            section("blocked", blocked) { friend in
-                ContactRow(friend: friend)
-                    .swipeActions(edge: .trailing) {
-                        Button {
-                            run { try await chat.unblock(friend) }
-                        } label: {
-                            Label("Unblock", systemImage: "hand.raised.slash")
-                        }
-                        .tint(HQColor.green)
-                    }
+            section("blocked", blocked, tint: HQColor.warning) { friend in
+                NavigationLink(value: Route.detail(friend.peerID)) {
+                    ContactRow(friend: friend, onUnblock: { run { try await chat.unblock(friend) } })
+                }
             }
             // The person re-keyed; their new identity is a separate contact above.
-            section("identities that are gone", vanished) { friend in
-                ContactRow(friend: friend)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            friendToRemove = friend
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
+            section("identities that are gone", vanished, tint: HQColor.warning) { friend in
+                NavigationLink(value: Route.detail(friend.peerID)) {
+                    ContactRow(friend: friend)
+                }
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) {
+                        friendToRemove = friend
+                    } label: {
+                        Label("Delete", systemImage: "trash")
                     }
+                }
             }
         }
-        .scrollContentBackground(.hidden)
+        .hqList()
         .refreshable { chat.refresh() }
     }
 
     @ViewBuilder
     private func section<Row: View>(_ title: String, _ friends: [Contact],
+                                    tint: Color = HQColor.textSecond,
                                     @ViewBuilder row: @escaping (Contact) -> Row) -> some View {
         if !friends.isEmpty {
-            Section(header: HQFieldLabel(text: title)) {
+            Section(header: HQFieldLabel(text: "\(title) · \(friends.count)", tint: tint)) {
                 ForEach(friends) { friend in
-                    row(friend).listRowBackground(Color.clear)
+                    row(friend)
+                        .hqListRow()
                 }
             }
         }
@@ -146,8 +163,13 @@ struct ContactsView: View {
                        myUsername: profileManager?.currentProfile?.username)
     }
 
-    /// The single navigation destination of this tab.
-    private enum Route: Hashable { case add }
+    /// Where this tab can go: the search, a contact's screen, and from there
+    /// the conversation.
+    private enum Route: Hashable {
+        case add
+        case detail(String)
+        case chat(String)
+    }
 
     // MARK: Actions
 

@@ -31,43 +31,36 @@ struct ProfileSelectionView: View {
             if let onClose {
                 HStack {
                     Spacer()
-                    Button(action: onClose) {
-                        Text("[esc]")
-                            .font(HQFont.mono(13, weight: .bold))
-                            .foregroundColor(HQColor.textSecond)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .overlay(Rectangle().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                            .hqTapTarget()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("close profile switcher")
+                    HQIconButton(systemName: "xmark", label: "close profile switcher", action: onClose)
                 }
             }
 
             if profileManager.profiles.isEmpty {
-                WelcomeHero()
+                ScrollView { WelcomeHero() }
             } else {
                 profileList
             }
 
-            VStack(spacing: 9) {
+            Spacer(minLength: 0)
+
+            VStack(spacing: 10) {
                 protectionNotice
                 Button(action: beginProfileCreation) {
                     HStack(spacing: 9) {
-                        Image(systemName: "plus").font(.system(size: 15, weight: .heavy))
-                        Text("new profile")
+                        Image(systemName: "plus").font(.system(size: 15, weight: .heavy)).accessibilityHidden(true)
+                        Text(profileManager.profiles.isEmpty ? "create your profile" : "new profile")
                     }
                 }
                 .buttonStyle(HQPrimaryButtonStyle())
+                // The words differ on first run; the identifier does not.
+                .accessibilityIdentifier("new profile")
                 // No key can be stored at all in these states; the notice explains why.
                 .disabled(capability.tier == nil)
-                .opacity(capability.tier == nil ? 0.45 : 1)
                 resetButton
             }
-            .padding(.horizontal)
-            .padding(.bottom, 20)
+            .padding(.bottom, 8)
         }
-        .padding()
+        .padding(HQMetric.gutter)
         // Size before painting, so the backdrop fills the whole frame.
         #if os(macOS)
         .frame(width: 500, height: 640)
@@ -116,11 +109,11 @@ struct ProfileSelectionView: View {
                     .font(.system(size: 26))
                     .foregroundColor(.white)
                 Text("each identity carries its own keys, friends, and history")
-                    .font(HQFont.ui(13.5))
-                    .foregroundColor(HQColor.textMuted)
+                    .font(HQFont.ui(15))
+                    .foregroundColor(HQColor.textSecond)
                     .multilineTextAlignment(.center)
             }
-            .padding(.top, 40)
+            .padding(.top, 16)
 
             ScrollView {
                 LazyVStack(spacing: 12) {
@@ -131,9 +124,7 @@ struct ProfileSelectionView: View {
                                    onDelete: { deleteProfile(profile) })
                     }
                 }
-                .padding(.horizontal)
             }
-            .frame(maxHeight: 400)
         }
     }
 
@@ -144,17 +135,16 @@ struct ProfileSelectionView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HQFieldLabel(text: "cannot continue", tint: HQColor.danger)
                 Text(capability.headline)
-                    .font(HQFont.ui(14, weight: .semibold))
+                    .font(HQFont.ui(16, weight: .semibold))
                     .foregroundColor(HQColor.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(capability.remedy)
-                    .font(HQFont.ui(12.5))
-                    .foregroundColor(HQColor.textMuted)
+                    .font(HQFont.ui(14))
+                    .foregroundColor(HQColor.textOnCard)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .hqCard(accent: HQColor.danger)
-            .padding(.horizontal)
         }
     }
 

@@ -24,32 +24,18 @@ struct CreateProfileSheet: View {
         username.isEmpty ? nil : UsernameRule.rejectionReason(username)
     }
 
+    /// The home server field is for people who run their own; it stays folded
+    /// away until asked for, or while it holds something.
+    @State private var showingServer = false
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button("cancel") { onCancel() }
-                    .buttonStyle(.plain)
-                    .font(HQFont.ui(15))
-                    .foregroundColor(HQColor.textSecond)
-                Spacer()
-                Text("new profile")
-                    .font(HQFont.ui(16, weight: .bold))
-                    .foregroundColor(.white)
-                Spacer()
-                Button("create") { onSave() }
-                    .buttonStyle(.plain)
-                    .font(HQFont.ui(15, weight: .semibold))
-                    .foregroundColor(canCreate ? HQColor.green : HQColor.textOff)
-                    .disabled(!canCreate)
-            }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 16)
-            .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .bottom)
+            HQSubScreenHeader(path: "profiles/new", closes: true) { onCancel() }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     // A profile has one name: its username.
-                    HQFieldLabel(text: "username").padding(.bottom, 9)
+                    step(1, "username", done: UsernameRule.isValid(username)).padding(.bottom, 9)
                     HQTextField(placeholder: "handle", text: $username, monospaced: true, prefix: "@", ascii: true)
                         .onChange(of: username) { _, newValue in
                             // Filter as typed, with the same alphabet the server
@@ -60,59 +46,121 @@ struct CreateProfileSheet: View {
                         .onSubmit { if canCreate { onSave() } }
 
                     if let rejection {
-                        Text(rejection)
-                            .font(HQFont.mono(12))
-                            .foregroundColor(HQColor.warning)
-                            .padding(.top, 9).padding(.horizontal, 2)
+                        note(rejection, color: HQColor.warning, mono: true)
                     } else {
-                        Text("how friends find and add you · \(UsernameRule.hint)")
-                            .font(HQFont.ui(12.5)).foregroundColor(HQColor.textDim)
-                            .padding(.top, 9).padding(.horizontal, 2)
+                        note("how friends find and add you · \(UsernameRule.hint)")
                     }
-
-                    HQFieldLabel(text: "home server (optional)").padding(.top, 26).padding(.bottom, 9)
-                    HQTextField(placeholder: "wss://… (leave blank for default)", text: $serverURL, monospaced: true, ascii: true)
-                    Text("the server this profile connects to. friends must share it.")
-                        .font(HQFont.ui(12.5)).foregroundColor(HQColor.textDim)
-                        .padding(.top, 9).padding(.horizontal, 2)
 
                     protectionSection
 
                     agreementSection
 
+                    serverSection
+
                     // Key generation note
-                    HStack(alignment: .top, spacing: 11) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 14))
-                            .foregroundColor(HQColor.purpleLight)
-                            .accessibilityHidden(true)
-                            .frame(width: 30, height: 30)
-                            .background(HQColor.purple.opacity(0.1))
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(HQColor.purple.opacity(0.35), lineWidth: 1))
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    HStack(alignment: .top, spacing: 12) {
+                        HQIconTile(systemName: "lock.fill", tint: HQColor.purpleLight)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("a fresh keypair is forged on-device")
-                                .font(HQFont.ui(13, weight: .semibold))
+                                .font(HQFont.ui(15, weight: .semibold))
                                 .foregroundColor(HQColor.textOnCard)
                             Text("HQC-256 · keys never leave this phone")
-                                .font(HQFont.mono(11.5))
-                                .foregroundColor(HQColor.textMuted)
+                                .font(HQFont.mono(13))
+                                .foregroundColor(HQColor.textSecond)
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(14)
-                    .background(Color.white.opacity(0.02))
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.07), lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .padding(.top, 30)
+                    .hqCard(padding: 14)
+                    .padding(.top, 28)
+                    .accessibilityElement(children: .combine)
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, 26)
+                .padding(.horizontal, HQMetric.gutter)
+                .padding(.top, 20)
+                .padding(.bottom, 24)
             }
+
+            // The action sits at the bottom, under the thumb, as a button that
+            // looks like one. What is still missing is said above it.
+            VStack(spacing: 8) {
+                if let missing {
+                    Text(missing)
+                        .font(HQFont.mono(13))
+                        .foregroundColor(HQColor.textSecond)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button("create profile") { onSave() }
+                    .buttonStyle(HQPrimaryButtonStyle())
+                    .disabled(!canCreate)
+                    .accessibilityIdentifier("create")
+            }
+            .padding(.horizontal, HQMetric.gutter)
+            .padding(.top, 10)
+            .padding(.bottom, 12)
+            .background(HQColor.screen.opacity(0.7))
+            .overlay(Rectangle().fill(HQColor.hairline).frame(height: 1), alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hqScreenBackground()
         .sheetSizing(minHeight: 560)
+        .onAppear { showingServer = !serverURL.isEmpty }
+    }
+
+    /// A numbered section label that ticks itself once answered.
+    private func step(_ number: Int, _ title: String, done: Bool, warns: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            Text(done ? "\u{2713}" : "\(number)")
+                .font(HQFont.mono(12, weight: .bold))
+                .foregroundColor(done ? HQColor.onGreen : HQColor.textPrimary)
+                .frame(width: 22, height: 22)
+                .background(done ? (warns ? HQColor.warning : HQColor.green) : HQColor.control)
+                .overlay(Rectangle().stroke(done ? Color.clear : HQColor.controlBorder, lineWidth: 1))
+                .accessibilityHidden(true)
+            HQFieldLabel(text: title,
+                         tint: done ? (warns ? HQColor.warning : HQColor.green) : HQColor.textSecond)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("step \(number), \(title)\(done ? ", answered" : "")")
+    }
+
+    /// One line of explanation under a field.
+    private func note(_ text: String, color: Color = HQColor.textMuted, mono: Bool = false) -> some View {
+        Text(text)
+            .font(mono ? HQFont.mono(13) : HQFont.ui(14))
+            .foregroundColor(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 9).padding(.horizontal, 2)
+    }
+
+    /// What is still unanswered, in the order it appears; nil when ready.
+    private var missing: String? {
+        var parts: [String] = []
+        if !UsernameRule.isValid(username) { parts.append("a username") }
+        if tier == nil { parts.append("how it unlocks") }
+        if acceptedEula != EulaPrefs.currentVersion { parts.append("the agreement") }
+        return parts.isEmpty ? nil : "still needed: " + parts.joined(separator: " · ")
+    }
+
+    /// Optional, and for people who run their own server: a row that opens the field.
+    @ViewBuilder
+    private var serverSection: some View {
+        if showingServer {
+            HQFieldLabel(text: "home server (optional)", tint: HQColor.textSecond)
+                .padding(.top, 28).padding(.bottom, 9)
+            HQTextField(placeholder: "wss://… (leave blank for default)", text: $serverURL, monospaced: true, ascii: true)
+            note("the server this profile connects to. friends must share it.")
+        } else {
+            Button { showingServer = true } label: {
+                HQNavRow(icon: "server.rack", tint: HQColor.textSecond,
+                         title: "use your own server",
+                         subtitle: "optional · the default is hqchat's",
+                         trailing: .none)
+                    .hqCard(padding: 0)
+            }
+            .buttonStyle(HQPressStyle())
+            .accessibilityLabel("use your own server")
+            .padding(.top, 28)
+        }
     }
 
     /// All three answers are required: a valid handle, a protection tier (nothing
@@ -127,55 +175,68 @@ struct CreateProfileSheet: View {
     /// changes.
     @ViewBuilder
     private var agreementSection: some View {
-        HQFieldLabel(text: "agreement",
-                     tint: acceptedEula == EulaPrefs.currentVersion ? HQColor.green : HQColor.textDim)
-            .padding(.top, 26).padding(.bottom, 9)
+        let agreed = acceptedEula == EulaPrefs.currentVersion
+        step(3, "agreement", done: agreed)
+            .padding(.top, 28).padding(.bottom, 9)
 
         Button {
-            acceptedEula = acceptedEula == EulaPrefs.currentVersion ? "" : EulaPrefs.currentVersion
+            acceptedEula = agreed ? "" : EulaPrefs.currentVersion
         } label: {
-            HStack(alignment: .top, spacing: 11) {
-                Image(systemName: acceptedEula == EulaPrefs.currentVersion
-                      ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 14))
-                    .foregroundColor(acceptedEula == EulaPrefs.currentVersion
-                                     ? HQColor.green : HQColor.textDim)
-                    .accessibilityHidden(true)
-                    .frame(width: 30, height: 30)
+            HStack(alignment: .center, spacing: 12) {
+                checkbox(agreed, tint: HQColor.green)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("i agree to the terms")
-                        .font(HQFont.ui(13.5, weight: .semibold))
+                        .font(HQFont.ui(16, weight: .semibold))
                         .foregroundColor(HQColor.textPrimary)
                     Text("no abuse, no harassment, no illegal content. people who do that get removed.")
-                        .font(HQFont.ui(11.5))
+                        .font(HQFont.ui(13.5))
                         .foregroundColor(HQColor.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, minHeight: HQMetric.row - 24, alignment: .leading)
+            .hqCard(selected: agreed, padding: 12)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .hqTapTarget()
+        .buttonStyle(HQPressStyle())
         .accessibilityLabel("i agree to the terms")
-        .accessibilityAddTraits(acceptedEula == EulaPrefs.currentVersion ? [.isSelected] : [])
+        .accessibilityAddTraits(agreed ? [.isSelected] : [])
 
-        Link("read the full agreement", destination: Deployment.eulaURL)
-            .font(HQFont.ui(12.5))
+        Link(destination: Deployment.eulaURL) {
+            HStack(spacing: 8) {
+                Text("read the full agreement")
+                Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .bold)).accessibilityHidden(true)
+            }
+            .font(HQFont.ui(15, weight: .semibold))
             .foregroundColor(HQColor.purpleLight)
-            .padding(.top, 9).padding(.horizontal, 2)
+            .frame(minHeight: HQMetric.tap)
+            .contentShape(Rectangle())
+        }
+        .padding(.top, 2).padding(.horizontal, 2)
+    }
+
+    /// A square tick box, drawn large enough to read its state at a glance.
+    private func checkbox(_ on: Bool, tint: Color) -> some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 13, weight: .heavy))
+            .foregroundColor(on ? HQColor.onGreen : .clear)
+            .frame(width: 24, height: 24)
+            .background(on ? tint : HQColor.control)
+            .overlay(Rectangle().stroke(on ? tint : HQColor.controlBorder, lineWidth: 1))
+            .accessibilityHidden(true)
     }
 
     /// What unlocks this profile's keys: fixed at creation, so chosen here, with
     /// the weaker option's warning on screen while deciding.
     @ViewBuilder
     private var protectionSection: some View {
-        HQFieldLabel(text: "protection",
-                     tint: tier == nil ? HQColor.textDim
-                         : (tier?.isReduced == true ? HQColor.warning : HQColor.green))
-            .padding(.top, 26).padding(.bottom, 9)
+        step(2, "protection", done: tier != nil, warns: tier?.isReduced == true)
+            .padding(.top, 28).padding(.bottom, 9)
 
         if capability.offersWeakerAlternative {
-            VStack(spacing: 9) {
+            VStack(spacing: 10) {
                 protectionOption(.biometryCurrentSet,
                                  icon: "faceid",
                                  title: "Secure",
@@ -194,11 +255,7 @@ struct CreateProfileSheet: View {
                              selectable: false)
         }
 
-        Text(protectionFootnote)
-            .font(HQFont.ui(12.5))
-            .foregroundColor(tier?.isReduced == true ? HQColor.warning : HQColor.textDim)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 9).padding(.horizontal, 2)
+        note(protectionFootnote, color: tier?.isReduced == true ? HQColor.warning : HQColor.textMuted)
     }
 
     private var protectionFootnote: String {
@@ -222,37 +279,38 @@ struct CreateProfileSheet: View {
         return Button {
             onSelectTier(option)
         } label: {
-            HStack(spacing: 11) {
-                Image(systemName: icon)
-                    .font(.system(size: 14))
-                    .foregroundColor(tint)
-                    .accessibilityHidden(true)
-                    .frame(width: 30, height: 30)
+            HStack(spacing: 12) {
+                HQIconTile(systemName: icon, tint: tint)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(HQFont.ui(13.5, weight: .semibold))
+                        .font(HQFont.ui(16, weight: .semibold))
                         .foregroundColor(HQColor.textPrimary)
                     Text(subtitle)
-                        .font(HQFont.ui(11.5))
+                        .font(HQFont.ui(13.5))
                         .foregroundColor(HQColor.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
                 if selectable {
-                    Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 17))
-                        .foregroundColor(isOn ? tint : HQColor.textOff)
+                    // A radio: one of two, drawn square like every other mark here.
+                    Rectangle()
+                        .fill(isOn ? tint : Color.clear)
+                        .frame(width: 12, height: 12)
+                        .frame(width: 24, height: 24)
+                        .background(HQColor.control)
+                        .overlay(Rectangle().stroke(isOn ? tint : HQColor.controlBorder, lineWidth: 1))
                         .accessibilityHidden(true)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: HQMetric.row - 24, alignment: .leading)
             // The weaker option selects in amber, its warning colour, never green.
             .hqCard(selected: isOn && selectable && !option.isReduced,
-                    cornerRadius: 4, padding: 12,
+                    padding: 12,
                     accent: isOn && option.isReduced ? HQColor.warning : nil)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HQPressStyle())
         // Inert rather than disabled, so an informational row stays readable.
         .allowsHitTesting(selectable)
         .accessibilityAddTraits(isOn ? [.isSelected] : [])

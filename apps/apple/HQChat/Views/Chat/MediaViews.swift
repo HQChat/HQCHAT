@@ -75,25 +75,24 @@ private struct OptInCard: View {
     let allow: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("@\(name) sent a \(MediaWords.label(kind))")
-                .font(HQFont.mono(12, weight: .bold))
+                .font(HQFont.mono(14, weight: .bold))
                 .foregroundColor(HQColor.purpleLight)
-            Text("\(MediaWords.plural(kind).capitalized) from @\(name) are off: nothing of it is downloaded until you allow them. You can stop them again from the menu.")
-                .font(HQFont.ui(12.5))
-                .foregroundColor(HQColor.textMuted)
+            Text("\(MediaWords.plural(kind).capitalized) from @\(name) are off: nothing of it is downloaded until you allow them. You can stop them again from @\(name)'s screen.")
+                .font(HQFont.ui(14))
+                .foregroundColor(HQColor.textSecond)
+                .fixedSize(horizontal: false, vertical: true)
             Button(action: allow) {
                 Text("allow \(MediaWords.plural(kind)) from @\(name)")
-                    .font(HQFont.mono(12, weight: .semibold))
-                    .foregroundColor(HQColor.purpleLight)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HQCompactButtonStyle(look: .accent(HQColor.purpleLight)))
             .accessibilityIdentifier("opt-in:\(MediaWords.label(kind))")
         }
-        .padding(12)
-        .frame(width: 260, alignment: .leading)
-        .background(Color.white.opacity(0.035))
-        .overlay(Rectangle().stroke(HQColor.purpleLight.opacity(0.4), lineWidth: 1))
+        .padding(14)
+        .frame(width: 290, alignment: .leading)
+        .background(HQColor.surface)
+        .overlay(Rectangle().stroke(HQColor.purpleLight.opacity(0.55), lineWidth: 1))
     }
 }
 
@@ -112,14 +111,19 @@ private struct TapToLoad: View {
         }
         Button(action: fetch) {
             ZStack {
-                Color.black.opacity(0.35)
-                Text("▶  \(line)")
-                    .font(HQFont.mono(11.5, weight: .medium))
-                    .foregroundColor(HQColor.textSecond)
+                HQColor.surface
+                VStack(spacing: 10) {
+                    HQIconCap(systemName: state == .fetching ? "arrow.down" : "play.fill", tint: HQColor.green)
+                    Text(line)
+                        .font(HQFont.mono(13, weight: .medium))
+                        .foregroundColor(HQColor.textPrimary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(8)
             }
-            .frame(width: 240)
+            .frame(width: 260)
             .aspectRatio(16 / 9, contentMode: .fit)
-            .overlay(Rectangle().stroke(HQColor.hairline, lineWidth: 1))
+            .overlay(Rectangle().stroke(HQColor.controlBorder, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .disabled(state == .fetching)
@@ -177,12 +181,13 @@ private struct FileView: View {
             VideoView(clip: clip, neverShow: media.neverShowSensitive) { ask(clip.poster.tier) }
         case let .text(text):
             Text(text)
-                .font(HQFont.mono(12))
+                .font(HQFont.mono(13.5))
                 .foregroundColor(HQColor.textPrimary)
                 .lineLimit(40)
                 .padding(12)
-                .frame(width: 280, alignment: .leading)
-                .background(Color.white.opacity(0.035))
+                .frame(width: 290, alignment: .leading)
+                .background(HQColor.surface)
+                .overlay(Rectangle().stroke(HQColor.surfaceBorder, lineWidth: 1))
                 .accessibilityIdentifier("text-file")
         case .notYet:
             Note(text: "\(MediaWords.label(summary.kind)) · this version can't open it yet")
@@ -202,19 +207,23 @@ private struct FileView: View {
         let canRetry: Bool = if case let .failed(reason) = state { reason != .gone } else { false }
         return Button(action: { isVideo ? (retry += 1) : fetch() }) {
             ZStack {
-                Color.white.opacity(0.035)
+                HQColor.surface
                 if let preview {
                     Image(decorative: preview, scale: 1).resizable().scaledToFill()
                 }
-                Text(line)
-                    .font(HQFont.mono(11))
-                    .foregroundColor(HQColor.textSecond)
-                    .padding(6)
-                    .background(Color.black.opacity(0.45))
+                VStack(spacing: 8) {
+                    if canRetry { HQIconCap(systemName: "arrow.clockwise", tint: HQColor.warning) }
+                    Text(line)
+                        .font(HQFont.mono(13))
+                        .foregroundColor(HQColor.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .padding(6)
+                        .background(Color.black.opacity(0.6))
+                }
             }
-            .frame(width: 240, height: 240 / ratio(summary))
+            .frame(width: 260, height: 260 / ratio(summary))
             .clipped()
-            .overlay(Rectangle().stroke(HQColor.hairline, lineWidth: 1))
+            .overlay(Rectangle().stroke(HQColor.surfaceBorder, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .disabled(!canRetry)
@@ -250,7 +259,7 @@ private struct PictureView: View {
             Image(picture.image, scale: 1, label: Text(picture.blurred ? "blurred picture" : "picture"))
                 .resizable()
                 .scaledToFill()
-                .frame(width: 240, height: 240 / ratio(picture.image))
+                .frame(width: 260, height: 260 / ratio(picture.image))
                 .clipped()
             if picture.blurred { Flagged(tier: picture.tier, neverShow: neverShow, showAnyway: showAnyway) }
         }
@@ -269,19 +278,18 @@ private struct Flagged: View {
         let explicit = tier == .explicit
         VStack(spacing: 6) {
             Text(explicit ? "may be explicit" : "may be sensitive")
-                .font(HQFont.mono(12, weight: .bold))
-                .foregroundColor(explicit ? HQColor.danger : HQColor.warning)
+                .font(HQFont.mono(13.5, weight: .bold))
+                .foregroundColor(explicit ? HQColor.dangerLight : HQColor.warning)
             if !neverShow {
                 Button("show anyway", action: showAnyway)
-                    .font(HQFont.mono(12, weight: .semibold))
-                    .foregroundColor(HQColor.textSecond)
-                    .buttonStyle(.plain)
+                    .buttonStyle(HQCompactButtonStyle())
                     .accessibilityIdentifier("show-anyway")
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(10)
-        .background(Color.black.opacity(0.5))
+        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .background(Color.black.opacity(0.7))
     }
 }
 
@@ -309,22 +317,27 @@ private struct VideoView: View {
                 Image(frame ?? clip.poster.image, scale: 1, label: Text(clip.poster.blurred ? "blurred video" : "video"))
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 240, height: 240 / ratio(clip.poster.image))
+                    .frame(width: 260, height: 260 / ratio(clip.poster.image))
                     .clipped()
                 if !playing {
-                    Text(failed ? "couldn't play it safely" : "▶  \(MediaWords.time(from > 0 ? from : clip.durationUs))")
-                        .font(HQFont.mono(11.5, weight: .medium))
-                        .foregroundColor(HQColor.textSecond)
-                        .padding(6)
-                        .background(Color.black.opacity(0.45))
-                        .frame(maxHeight: .infinity)
-                        .accessibilityIdentifier("play")
+                    VStack(spacing: 8) {
+                        if !failed { HQIconCap(systemName: "play.fill", tint: HQColor.green) }
+                        Text(failed ? "couldn't play it safely" : MediaWords.time(from > 0 ? from : clip.durationUs))
+                            .font(HQFont.mono(13, weight: .medium))
+                            .foregroundColor(HQColor.textPrimary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.6))
+                    }
+                    .frame(maxHeight: .infinity)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("play")
                 }
                 if clip.poster.blurred {
                     Flagged(tier: clip.poster.tier, neverShow: neverShow, showAnyway: showAnyway)
                 }
             }
-            .frame(width: 240, height: 240 / ratio(clip.poster.image))
+            .frame(width: 260, height: 260 / ratio(clip.poster.image))
             .contentShape(Rectangle())
             .onTapGesture {
                 if playing { from = at }
@@ -346,7 +359,7 @@ private struct VideoView: View {
                 .accessibilityIdentifier("seek")
             }
         }
-        .frame(width: 240)
+        .frame(width: 260)
         .task(id: "\(playing):\(from)") { await play() }
     }
 
@@ -398,10 +411,11 @@ private struct Note: View {
 
     var body: some View {
         Text(text)
-            .font(HQFont.mono(11.5))
-            .foregroundColor(HQColor.textMuted)
+            .font(HQFont.mono(13))
+            .foregroundColor(HQColor.textSecond)
             .padding(12)
-            .frame(width: 260, alignment: .leading)
-            .background(Color.white.opacity(0.035))
+            .frame(width: 290, alignment: .leading)
+            .background(HQColor.surface)
+            .overlay(Rectangle().stroke(HQColor.surfaceBorder, lineWidth: 1))
     }
 }

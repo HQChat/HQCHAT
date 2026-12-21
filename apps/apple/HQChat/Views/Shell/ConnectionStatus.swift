@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The header every tab root wears: its name, the connection chip, and the
-/// server-info button with its sheet.
+/// The header every tab root wears: its name, and the connection chip with
+/// the sheet it opens.
 struct HQScreenHeader: View {
     let path: String
     @ObservedObject var appState: AppState
@@ -11,10 +11,7 @@ struct HQScreenHeader: View {
 
     var body: some View {
         HQPromptHeader(path: path) {
-            HStack(spacing: 10) {
-                ConnectionStatusChip(appState: appState)
-                ServerInfoButton(appState: appState) { showingServerInfo = true }
-            }
+            ConnectionStatusChip(appState: appState) { showingServerInfo = true }
         }
         .sheet(isPresented: $showingServerInfo) {
             ServerInfoView(
@@ -25,36 +22,43 @@ struct HQScreenHeader: View {
     }
 }
 
-/// The connection state as a terminal readout: a lit dot and a short uppercase
-/// code, for the right-hand side of `HQPromptHeader`. Tapping retries when a
-/// retry can help.
+/// The connection as a terminal readout, and the one way into the connection
+/// sheet: a lit dot, a short code and a chevron, on a key. It used to be two
+/// controls — a chip that was only sometimes a button, and an unlabelled
+/// server glyph beside it — and neither looked pressable.
 struct ConnectionStatusChip: View {
     @ObservedObject var appState: AppState
+    /// Opens the connection sheet: the server, the state in words, reconnect.
+    let onOpen: () -> Void
 
     var body: some View {
         let status = appState.connectionStatus
-        Button {
-            if status.canReconnect { Task { await appState.connectToServer(force: true) } }
-        } label: {
-            HStack(spacing: 5) {
+        Button(action: onOpen) {
+            HStack(spacing: 6) {
                 Circle()
                     .fill(status.indicatorColor)
-                    .frame(width: 6, height: 6)
+                    .frame(width: 7, height: 7)
                     .shadow(color: status.indicatorColor.opacity(0.9), radius: 4)
                 Text(status.terminalCode)
-                    .font(HQFont.mono(10.5, weight: .bold))
+                    .font(HQFont.mono(12, weight: .bold))
                     .tracking(1)
                     .lineLimit(1)
                     .fixedSize()
                     .foregroundColor(status.indicatorColor)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .heavy))
+                    .foregroundColor(HQColor.textSecond)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .overlay(Rectangle().stroke(status.indicatorColor.opacity(0.35), lineWidth: 1))
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32)
+            .background(HQColor.control)
+            .overlay(Rectangle().stroke(status.indicatorColor.opacity(0.6), lineWidth: 1))
+            .frame(minHeight: HQMetric.tap)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(!status.canReconnect)
+        .buttonStyle(HQPressStyle())
+        .accessibilityLabel("connection: \(status.label)")
+        .accessibilityHint("shows the server and lets you reconnect")
         .help(status.label)
         .hqGlitch(on: status)
     }
@@ -107,99 +111,65 @@ extension AppState.ConnectionStatus {
     }
 }
 
-/// A server glyph, green when connected and grey otherwise; opens `ServerInfoView`.
-struct ServerInfoButton: View {
-    @ObservedObject var appState: AppState
-    let action: () -> Void
-
-    private var isConnected: Bool {
-        if case .authenticated = appState.connectionStatus { return true }
-        return false
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "server.rack")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(isConnected ? HQColor.green : HQColor.textMuted)
-        }
-        .buttonStyle(.plain)
-        .help("Server info")
-        .animation(.easeInOut(duration: 0.2), value: isConnected)
-    }
-}
-
-/// Read-only summary of the server this profile is attached to: host, address,
-/// live connection status, and the transport/encryption guarantee. Offers a
-/// manual reconnect when the socket is down.
+/// The connection in words: which server, its state, what protects the link,
+/// and reconnect when that can help.
 struct ServerInfoView: View {
     @ObservedObject var appState: AppState
     let serverURL: URL
     @Environment(\.dismiss) private var dismiss
 
     private var host: String { serverURL.host ?? serverURL.absoluteString }
-    /// wss/https → secure transport.
     private var isSecure: Bool { (serverURL.scheme ?? "").hasSuffix("s") }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    infoRow("Host", host)
-                    infoRow("Address", serverURL.absoluteString)
-                    HStack {
-                        Text("Status").foregroundColor(HQColor.textSecond)
-                        Spacer()
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(appState.connectionStatus.indicatorColor)
-                                .frame(width: 8, height: 8)
-                            Text(appState.connectionStatus.label)
-                                .foregroundColor(HQColor.textPrimary)
-                        }
+        let status = appState.connectionStatus
+        VStack(spacing: 0) {
+            HQSubScreenHeader(path: "server", closes: true) { dismiss() }
+            ScrollView {
+                VStack(spacing: 22) {
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(status.indicatorColor)
+                            .frame(width: 12, height: 12)
+                            .shadow(color: status.indicatorColor.opacity(0.9), radius: 6)
+                        Text(status.label)
+                            .font(HQFont.ui(17, weight: .semibold))
+                            .foregroundColor(HQColor.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
                     }
-                } header: {
-                    Text("Server")
-                } footer: {
-                    Text(isSecure
-                         ? "Transport is TLS-encrypted; messages are end-to-end encrypted with post-quantum HQC keys."
-                         : "⚠︎ This server uses an unencrypted transport.")
-                }
+                    .hqCard(padding: 16, accent: status.indicatorColor)
+                    .accessibilityElement(children: .combine)
 
-                if appState.connectionStatus.canReconnect {
-                    Section {
+                    if status.canReconnect {
                         Button {
                             Task { await appState.connectToServer(force: true) }
                             dismiss()
                         } label: {
-                            Label("Reconnect", systemImage: "arrow.clockwise")
+                            HStack(spacing: 9) {
+                                Image(systemName: "arrow.clockwise").accessibilityHidden(true)
+                                Text("reconnect")
+                            }
                         }
+                        .buttonStyle(HQPrimaryButtonStyle())
+                        .accessibilityLabel("reconnect")
+                    }
+
+                    HQGroup(title: "server",
+                            footer: isSecure
+                                ? "the link is TLS-encrypted; messages are end-to-end encrypted with post-quantum HQC keys, so the server cannot read them."
+                                : "⚠︎ this server uses an unencrypted transport.") {
+                        HQInfoRow(label: "host", value: host)
+                        HQRowDivider()
+                        HQInfoRow(label: "address", value: serverURL.absoluteString)
                     }
                 }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Server Info")
-            .inlineNavTitle()
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+                .padding(HQMetric.gutter)
             }
         }
-        .sheetSizing()
-    }
-
-    @ViewBuilder
-    private func infoRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label).foregroundColor(HQColor.textSecond)
-            Spacer()
-            Text(value)
-                .font(HQFont.mono(13))
-                .foregroundColor(HQColor.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .hqScreenBackground()
+        .sheetSizing(minWidth: 420, minHeight: 420)
     }
 }
 
