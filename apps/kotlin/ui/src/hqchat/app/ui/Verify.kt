@@ -4,13 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -22,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -29,7 +32,11 @@ import androidx.compose.ui.unit.sp
 import hqchat.app.Chat
 import kotlinx.coroutines.launch
 
-/** The safety number both phones show; matching, the friend is marked verified. */
+/**
+ * The safety number both phones show; matching, the friend is marked verified.
+ * Resetting the session is on the contact's screen, with the rest of what can
+ * be done about them.
+ */
 @Composable
 fun VerifyScreen(
     chat: Chat,
@@ -43,14 +50,14 @@ fun VerifyScreen(
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
 
-    Header("$name/verify", back = back)
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Header("contacts/$name/verify", back = back)
+    Column(Modifier.fillMaxWidth().padding(HQMetric.gutter), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             "Compare this number with the one on $name's phone, in person or on a call you trust. If they match, no one is in the middle.",
-            style = ui(14.sp, color = HQColor.textOnCard),
+            style = ui(15.sp, color = HQColor.textOnCard),
         )
         if (number == null) {
-            Text("No key from $name yet: they need to finish setting up.", style = mono(12.sp, color = HQColor.textMuted))
+            Text("No key from $name yet: they need to finish setting up.", style = mono(13.sp, color = HQColor.textMuted))
             return@Column
         }
         FieldLabel("safety number", tint = HQColor.purpleLight)
@@ -61,40 +68,20 @@ fun VerifyScreen(
             textAlign = TextAlign.Center,
         )
         val verified = contact?.verified == true
-        if (verified) Text("✓ verified", style = mono(13.sp, FontWeight.Bold, HQColor.green))
-        ErrorText(error)
+        if (verified) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.check, contentDescription = null, Modifier.size(16.dp), tint = HQColor.green)
+                Text("verified", style = mono(14.sp, FontWeight.Bold, HQColor.green))
+            }
+        }
+        ErrorText(error, inset = 0.dp)
         val toggle = {
             scope.launch { error = runCatching { chat.setVerified(peer, !verified) }.exceptionOrNull()?.message }
         }
         if (verified) {
             OutlineButton("mark as not verified", { toggle() })
         } else {
-            PrimaryButton("mark as verified", { toggle() })
-        }
-        if (contact != null && !contact.readOnly) {
-            var confirming by remember { mutableStateOf(false) }
-            OutlineButton("reset secure session", { confirming = true }, Modifier.testTag("reset-session"), danger = true)
-            Text("If messages stopped arriving between you.", style = mono(11.5.sp, color = HQColor.textMuted))
-            if (confirming) {
-                AlertDialog(
-                    onDismissRequest = { confirming = false },
-                    containerColor = HQColor.menu,
-                    title = { Text("Reset the secure session with $name?", style = ui(18.sp, FontWeight.SemiBold, HQColor.textPrimary)) },
-                    text = { Text("Only if messages stopped arriving. $name is asked to accept, and your messages they never received go again on the new session.") },
-                    confirmButton = {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlineButton("cancel", { confirming = false }, Modifier.weight(1f))
-                            OutlineButton("reset", {
-                                confirming = false
-                                scope.launch {
-                                    error = runCatching { chat.resetSession(peer) }.exceptionOrNull()?.message
-                                    if (error == null) back()
-                                }
-                            }, Modifier.weight(1f).testTag("reset-confirm"), danger = true)
-                        }
-                    },
-                )
-            }
+            PrimaryButton("mark as verified", { toggle() }, icon = Icons.check)
         }
     }
 }
@@ -147,17 +134,18 @@ fun ReportDialog(
                 } else {
                     Text("The report goes to HQChat's moderators with $name's username. Your messages stay encrypted.")
                 }
+                // Each a row as tall as a button: the row is the choice, not its 20 dp ring.
                 for (c in CATEGORIES) {
-                    Row(Modifier.fillMaxWidth().selectable(selected = c == category, onClick = { category = c }), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = c == category, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = HQColor.green))
-                        Text(c, Modifier.padding(start = 8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = HQMetric.tap).selectable(selected = c == category, role = Role.RadioButton, onClick = { category = c }),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = c == category, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = HQColor.green, unselectedColor = HQColor.textSecond))
+                        Text(c, Modifier.padding(start = 10.dp), style = ui(16.sp, color = HQColor.textPrimary))
                     }
                 }
                 OutlinedTextField(note, { note = it.take(500) }, Modifier.fillMaxWidth(), label = { Text("note (optional)") }, maxLines = 3)
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("also block $name", Modifier.weight(1f))
-                    Switch(checked = block, onCheckedChange = { block = it }, modifier = Modifier.testTag("also-block"))
-                }
+                SwitchRow("also block $name", block, { block = it }, Modifier.padding(top = 8.dp).testTag("also-block"), inset = 0.dp)
             }
         },
         confirmButton = {

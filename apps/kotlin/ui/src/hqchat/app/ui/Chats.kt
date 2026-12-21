@@ -9,19 +9,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,13 +34,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,7 +70,7 @@ fun ChatListScreen(
         return
     }
     val now = System.currentTimeMillis()
-    LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
+    LazyColumn(contentPadding = PaddingValues(horizontal = HQMetric.gutter, vertical = 10.dp)) {
         items(friends, key = { it.id }) { c ->
             ContactRow(
                 c,
@@ -88,14 +88,18 @@ fun ChatListScreen(
                     preview,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = ui(13.sp, color = if (c.unread > 0u) HQColor.textSecond else HQColor.textMuted),
+                    style = ui(14.sp, color = if (c.unread > 0u) HQColor.textPrimary else HQColor.textMuted),
                 )
             }
         }
     }
 }
 
-/** A person in a list (ContactRows.swift): avatar, name, a line under it, and the row's actions. */
+/**
+ * A person in a list (ContactRows.swift), on the list's solid surface with a
+ * hairline under it: avatar, name and time, a line under them with the unread
+ * count at its end, and the row's own actions.
+ */
 @Composable
 fun ContactRow(
     c: Contact,
@@ -105,26 +109,35 @@ fun ContactRow(
     detail: @Composable () -> Unit = { ContactLine(c) },
 ) {
     Row(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 9.dp),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = HQMetric.row)
+            .background(HQColor.surface)
+            .drawBehind { drawRect(HQColor.hairline, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) }
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Avatar(c.username, 44.dp, online = c.online)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(c.username, Modifier.weight(1f, fill = false), style = ui(16.sp, FontWeight.SemiBold, HQColor.textPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (c.verified) Text("✓", style = mono(12.sp, FontWeight.Bold, HQColor.green))
-                Spacer(Modifier.weight(1f))
-                if (stamp != null) Text(stamp, style = mono(10.5.sp, color = HQColor.textDim))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The name takes the row; the time ends on the row's edge, over the unread count.
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(c.username, Modifier.weight(1f, fill = false), style = ui(16.sp, FontWeight.SemiBold, HQColor.textPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (c.verified) Icon(Icons.check, contentDescription = "verified", Modifier.size(14.dp), tint = HQColor.green)
+                }
+                if (stamp != null) Text(stamp, style = mono(12.sp, color = HQColor.textDim))
             }
-            detail()
-        }
-        if (c.unread > 0u) {
-            Text(
-                c.unread.toString(),
-                Modifier.background(HQColor.greenBright).padding(horizontal = 6.dp, vertical = 3.dp),
-                style = mono(11.sp, FontWeight.Bold, HQColor.onGreen),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { detail() }
+                // Under the time, so the names and the lines under them end on one edge.
+                if (c.unread > 0u) {
+                    Box(Modifier.sizeIn(minWidth = 22.dp, minHeight = 22.dp).background(HQColor.greenBright).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                        Text(c.unread.toString(), style = mono(12.sp, FontWeight.Bold, HQColor.onGreen))
+                    }
+                }
+            }
         }
         trailing()
     }
@@ -142,7 +155,24 @@ fun ContactLine(c: Contact) {
             c.online -> HQColor.green
             else -> HQColor.textMuted
         }
-    Text(line, style = mono(11.5.sp, color = color), maxLines = 1)
+    Text(line, style = mono(12.sp, color = color), maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/**
+ * A friend's line under their name in the conversation: where they are, then
+ * whether their key was compared. Amber as a whole until it is: never green
+ * while unverified.
+ */
+@Composable
+private fun SessionLine(c: Contact) {
+    val friend = c.kind == Contact.Kind.FRIEND && !c.readOnly && c.hasKey
+    if (!friend) return ContactLine(c)
+    Text(
+        Presentation.contactLine(c) + if (c.verified) " · verified" else " · not verified",
+        style = mono(12.sp, color = if (c.verified) HQColor.green else HQColor.warning),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -150,7 +180,8 @@ fun ConversationScreen(
     chat: Chat,
     peer: String,
     back: () -> Unit,
-    verify: () -> Unit,
+    /** Opens this contact's screen: verification, what they may send, block, report, remove. */
+    person: () -> Unit,
     /** The platform's media; none on a build that can't open or send files. */
     media: MediaSupport? = null,
 ) {
@@ -158,11 +189,8 @@ fun ConversationScreen(
     val contact = state.contacts.firstOrNull { it.id == peer }
     val messages = state.conversations[peer].orEmpty()
     val scope = rememberCoroutineScope()
-    var menu by remember { mutableStateOf(false) }
-    var reporting by remember { mutableStateOf(false) }
     // A message of theirs, long-pressed: reported with its text.
     var reportingMsg by remember { mutableStateOf<String?>(null) }
-    var blocking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val name = contact?.username ?: peer.take(8)
 
@@ -171,48 +199,34 @@ fun ConversationScreen(
         chat.markRead(peer)
     }
 
+    // One smooth bar, no boxes: the bar is the surface and its controls are
+    // bright glyphs on it, each HQMetric.tap to hit. A bare glyph is centred in
+    // its target, so the bar's own inset is small: the glyphs' ink, not their
+    // targets, lands on the gutter the bubbles and the composer share.
     Row(
-        Modifier.fillMaxWidth().background(HQColor.screen.copy(alpha = 0.5f)).padding(horizontal = 6.dp, vertical = 6.dp).testTag("prompt:$name"),
+        Modifier.fillMaxWidth().background(HQColor.screen.copy(alpha = 0.7f)).padding(horizontal = 4.dp, vertical = 6.dp).testTag("prompt:$name"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        BackControl(back)
-        Avatar(name, 38.dp, online = contact?.online)
-        Column(Modifier.weight(1f).padding(start = 3.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(name, style = ui(16.sp, FontWeight.SemiBold, HQColor.textPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                if (contact != null) ContactLine(contact)
-                if (contact?.verified == true) Text("· verified", style = mono(11.5.sp, color = HQColor.green))
+        BackControl(back, bare = true)
+        // The name and the status open this person's screen; the green settings
+        // glyph after them says so, and does the same.
+        Row(
+            Modifier
+                .weight(1f)
+                .heightIn(min = HQMetric.tap)
+                .clickable(role = Role.Button, onClickLabel = "open this contact", onClick = person)
+                .testTag("contact-detail"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Avatar(name, 38.dp, online = contact?.online)
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(name, style = ui(17.sp, FontWeight.SemiBold, HQColor.textPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (contact != null) SessionLine(contact)
             }
         }
-        Glyph("✓", "verify", verify)
-        Box {
-            Glyph("⋯", "more", { menu = true })
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (media != null && contact != null && !contact.readOnly) {
-                    val photosOn = MediaKind.IMAGE in contact.mediaAllowed
-                    DropdownMenuItem(text = { Text(if (photosOn) "stop photos from @$name" else "allow photos from @$name") }, onClick = {
-                        menu = false
-                        scope.launch { runCatching { chat.setMediaAllowed(peer, MediaKind.IMAGE, !photosOn) }.onFailure { error = it.message } }
-                    })
-                }
-                DropdownMenuItem(text = { Text("report") }, onClick = {
-                    menu = false
-                    reporting = true
-                })
-                if (contact?.blocked == true) {
-                    DropdownMenuItem(text = { Text("unblock") }, onClick = {
-                        menu = false
-                        scope.launch { runCatching { chat.unblock(peer) }.onFailure { error = it.message } }
-                    })
-                } else {
-                    DropdownMenuItem(text = { Text("block") }, onClick = {
-                        menu = false
-                        blocking = true
-                    })
-                }
-            }
-        }
+        IconControl(Icons.settings, "contact settings", person, tint = HQColor.green, bare = true)
     }
     Rule(color = HQColor.hairline)
 
@@ -222,11 +236,11 @@ fun ConversationScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(Icons.lock, contentDescription = null, Modifier.size(30.dp), tint = HQColor.textDim)
-            Text("unlock to read your messages", style = ui(15.sp, FontWeight.SemiBold, HQColor.textPrimary))
-            if (state.unlockDeclined) Text("you declined the unlock", style = mono(11.5.sp, color = HQColor.textMuted))
-            state.unlockFailed?.let { Text(it, Modifier.testTag("unlock-failed"), style = mono(11.5.sp, color = HQColor.dangerLight)) }
-            PrimaryButton("unlock", { scope.launch { chat.unlock() } }, Modifier.padding(top = 4.dp).width(240.dp))
+            Icon(Icons.lock, contentDescription = null, Modifier.size(30.dp), tint = HQColor.textSecond)
+            Text("unlock to read your messages", style = ui(17.sp, FontWeight.SemiBold, HQColor.textPrimary))
+            if (state.unlockDeclined) Text("you declined the unlock", style = mono(13.sp, color = HQColor.textMuted))
+            state.unlockFailed?.let { Text(it, Modifier.testTag("unlock-failed"), style = mono(13.sp, color = HQColor.dangerLight)) }
+            PrimaryButton("unlock", { scope.launch { chat.unlock() } }, Modifier.padding(top = 4.dp).width(260.dp), icon = Icons.lock)
         }
         return
     }
@@ -234,12 +248,12 @@ fun ConversationScreen(
     val list = rememberLazyListState()
     LaunchedEffect(messages.size) { if (messages.isNotEmpty()) list.animateScrollToItem(messages.size - 1) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = HQMetric.gutter, vertical = 12.dp)) {
             items(messages, key = { it.msgId }) { m ->
                 Bubble(m, retry = { scope.launch { chat.retry(m.msgId) } }, report = if (m.outgoing) null else ({ reportingMsg = m.msgId })) {
                     when (val a = m.attachment) {
                         null -> Unit
-                        is Attachment.Unsupported -> Text("something this version can't show", style = mono(11.5.sp, color = HQColor.textMuted))
+                        is Attachment.Unsupported -> Text("something this version can't show", style = mono(12.sp, color = HQColor.textMuted))
                         is Attachment.Media ->
                             MediaBlock(
                                 m,
@@ -256,20 +270,20 @@ fun ConversationScreen(
         }
         ErrorText(error)
         if (peer in state.clockSkew) {
-            Column(Modifier.padding(12.dp).card(HQColor.warning).testTag("clock-skew"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("check this device's clock", style = mono(12.sp, FontWeight.Bold, HQColor.warning))
+            Column(Modifier.padding(horizontal = HQMetric.gutter, vertical = 6.dp).card(HQColor.warning).testTag("clock-skew"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("check this device's clock", style = mono(13.sp, FontWeight.Bold, HQColor.warning))
                 Text(
                     "@$name's keys for this week don't match the date and time set here, so nothing could be sent. Set the clock to automatic, then try again.",
-                    style = ui(12.5.sp, color = HQColor.textMuted),
+                    style = ui(13.sp, color = HQColor.textOnCard),
                 )
             }
         }
         if (peer in state.resetRequests) {
-            Column(Modifier.padding(12.dp).card(HQColor.warning).testTag("reset-request"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("@$name asks to reset your secure session", style = mono(12.sp, FontWeight.Bold, HQColor.warning))
+            Column(Modifier.padding(horizontal = HQMetric.gutter, vertical = 6.dp).card(HQColor.warning).testTag("reset-request"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("@$name asks to reset your secure session", style = mono(13.sp, FontWeight.Bold, HQColor.warning))
                 Text(
                     "Accept if messages stopped arriving between you. If you didn't expect this, compare safety numbers first: someone holding @$name's key could ask too.",
-                    style = ui(12.5.sp, color = HQColor.textMuted),
+                    style = ui(13.sp, color = HQColor.textOnCard),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     InlineAction("accept", { scope.launch { runCatching { chat.acceptReset(peer) }.onFailure { error = it.message } } }, tint = HQColor.green)
@@ -279,17 +293,17 @@ fun ConversationScreen(
         }
         when {
             contact?.blocked == true ->
-                Row(Modifier.padding(12.dp).card(HQColor.warning).testTag("blocked-bar"), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(horizontal = HQMetric.gutter, vertical = 6.dp).card(HQColor.warning).testTag("blocked-bar"), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("blocked", style = mono(12.sp, FontWeight.Bold, HQColor.warning))
-                        Text("nothing can be sent to @$name, and they can't add you again.", style = ui(12.5.sp, color = HQColor.textMuted))
+                        Text("blocked", style = mono(13.sp, FontWeight.Bold, HQColor.warning))
+                        Text("nothing can be sent to @$name, and they can't add you again.", style = ui(13.sp, color = HQColor.textOnCard))
                     }
                     InlineAction("unblock", { scope.launch { runCatching { chat.unblock(peer) }.onFailure { error = it.message } } }, tint = HQColor.warning)
                 }
             contact?.vanished == true ->
-                Column(Modifier.padding(12.dp).card(HQColor.warning)) {
-                    Text("you can't reply to this identity", style = mono(12.sp, FontWeight.Bold, HQColor.warning))
-                    Text("@$name signs in with a different key now, which makes them a separate contact.", style = ui(12.5.sp, color = HQColor.textMuted))
+                Column(Modifier.padding(horizontal = HQMetric.gutter, vertical = 6.dp).card(HQColor.warning)) {
+                    Text("you can't reply to this identity", style = mono(13.sp, FontWeight.Bold, HQColor.warning))
+                    Text("@$name signs in with a different key now, which makes them a separate contact.", style = ui(13.sp, color = HQColor.textOnCard))
                 }
             else -> {
                 var preparing by remember { mutableStateOf<MediaKind?>(null) }
@@ -309,8 +323,8 @@ fun ConversationScreen(
                 when (preparing) {
                     null -> {}
                     // Software AV1 on the phone: about as long as the video, or more.
-                    MediaKind.VIDEO -> Text("preparing the video… this can take a minute", Modifier.padding(horizontal = 16.dp).testTag("preparing"), style = mono(11.5.sp, color = HQColor.textDim))
-                    else -> Text("preparing the photo…", Modifier.padding(horizontal = 16.dp).testTag("preparing"), style = mono(11.5.sp, color = HQColor.textDim))
+                    MediaKind.VIDEO -> Text("preparing the video… this can take a minute", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
+                    else -> Text("preparing the photo…", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
                 }
                 Composer(
                     attach =
@@ -329,15 +343,12 @@ fun ConversationScreen(
         }
     }
 
-    if (reporting || reportingMsg != null) {
+    if (reportingMsg != null) {
         val reported = messages.firstOrNull { it.msgId == reportingMsg }
         val file = (reported?.attachment as? Attachment.Media)?.summary?.kind
         // A file goes only sealed to the moderation key; a build without it reports the person instead.
         val msgId = reportingMsg?.takeIf { file == null || chat.canReportFiles }
-        val close = {
-            reporting = false
-            reportingMsg = null
-        }
+        val close = { reportingMsg = null }
         ReportDialog(
             name,
             uploadsText = msgId != null && file == null,
@@ -348,18 +359,6 @@ fun ConversationScreen(
             close()
             scope.launch { runCatching { chat.report(peer, category, note, msgId, alsoBlock) }.onFailure { error = it.message } }
         }
-    }
-    if (blocking) {
-        Confirm(
-            title = "Block $name?",
-            text = "They can't message you or see you online. You can unblock them later.",
-            action = "block",
-            onConfirm = {
-                blocking = false
-                scope.launch { runCatching { chat.block(peer) }.onFailure { error = it.message } }
-            },
-            onDismiss = { blocking = false },
-        )
     }
 }
 
@@ -381,29 +380,26 @@ private fun Bubble(
                 m.text,
                 Modifier
                     .then(pressToReport)
-                    .background(if (m.outgoing) HQColor.green.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.035f))
-                    .border(1.dp, if (m.outgoing) HQColor.green.copy(alpha = 0.22f) else HQColor.hairline)
-                    .padding(horizontal = 13.dp, vertical = 10.dp),
-                style = ui(14.5.sp, color = if (m.outgoing) HQColor.inkOnGreenBubble else HQColor.inkOnGreyBubble),
+                    .background(HQColor.surface)
+                    .background(if (m.outgoing) HQColor.green.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f))
+                    .border(1.dp, if (m.outgoing) HQColor.green.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.18f))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                style = ui(16.sp, color = if (m.outgoing) HQColor.inkOnGreenBubble else HQColor.inkOnGreyBubble),
             )
             val (status, color) =
                 when (m.delivery) {
-                    null -> null to HQColor.textDim
-                    Delivery.SENDING -> "sending" to HQColor.textDim
+                    null -> null to HQColor.textSecond
+                    Delivery.SENDING -> "sending" to HQColor.textSecond
                     Delivery.QUEUED -> "queued" to HQColor.warning
                     Delivery.SENT -> "sent" to HQColor.textSecond
                     Delivery.DELIVERED -> "delivered" to HQColor.green
-                    Delivery.FAILED -> "not sent · tap to retry" to HQColor.danger
+                    Delivery.FAILED -> "not sent" to HQColor.dangerLight
                 }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(time.lowercase(), style = mono(10.sp, color = HQColor.textDim))
-                if (status != null) {
-                    Text(
-                        status,
-                        if (m.delivery == Delivery.FAILED) Modifier.clickable(onClick = retry) else Modifier,
-                        style = mono(10.sp, FontWeight.Medium, color),
-                    )
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(time.lowercase(), style = mono(12.sp, color = HQColor.textSecond))
+                if (status != null) Text(status, style = mono(12.sp, FontWeight.Medium, color))
+                // A key, not a word to aim at.
+                if (m.delivery == Delivery.FAILED) InlineAction("retry", retry, tint = HQColor.dangerLight)
             }
         }
     }
@@ -422,13 +418,9 @@ private fun Composer(
         text = ""
         scope.launch { if (!send(out) && text.isEmpty()) text = out }
     }
-    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (attach != null) {
-            Box(
-                Modifier.size(48.dp).border(1.dp, HQColor.hairline).clickable(role = Role.Button, onClick = attach).semantics { contentDescription = "send a photo or video" },
-                contentAlignment = Alignment.Center,
-            ) { Text("+", style = ui(22.sp, FontWeight.Medium, HQColor.textSecond)) }
-        }
+    // Three keys of one height, on the gutter the bubbles are on.
+    Row(Modifier.fillMaxWidth().padding(horizontal = HQMetric.gutter, vertical = 10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (attach != null) IconControl(Icons.photo, "send a photo or video", attach)
         LineField(
             value = text,
             onValueChange = { text = it },
@@ -437,16 +429,8 @@ private fun Composer(
             singleLine = false,
             maxLines = 5,
             caret = ">",
+            minHeight = HQMetric.tap,
         )
-        val enabled = text.isNotBlank()
-        Box(
-            Modifier
-                .size(48.dp)
-                .alpha(if (enabled) 1f else 0.45f)
-                .background(Brush.linearGradient(listOf(HQColor.greenBright, HQColor.greenDeep)))
-                .clickable(enabled = enabled, role = Role.Button) { go() }
-                .semantics { contentDescription = "send" },
-            contentAlignment = Alignment.Center,
-        ) { Text("↑", style = ui(20.sp, FontWeight.Bold, HQColor.onGreen)) }
+        IconControl(Icons.send, "send", { go() }, solid = true, enabled = text.isNotBlank())
     }
 }
