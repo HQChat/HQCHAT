@@ -50,6 +50,7 @@ const FILES = [
   "/og.png",
   "/fonts/inter.woff2",
   "/fonts/mono.woff2",
+  "/live.js",
   "/shots/chats.webp",
   "/shots/conversation.webp",
   "/shots/contact.webp",
@@ -109,7 +110,9 @@ test("widening form-action did not loosen anything else", async () => {
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /base-uri 'none'/);
   assert.match(csp, /frame-ancestors 'none'/);
-  assert.doesNotMatch(csp, /script-src/, "no script-src: this site runs no JavaScript");
+  // One script of this site's own (test/live.test.mjs), and nowhere for it to send anything.
+  assert.match(csp, /script-src 'self'(;|$)/);
+  assert.doesNotMatch(csp, /connect-src|unsafe-eval|script-src[^;]*(unsafe-inline|https?:)/);
 });
 
 /**
@@ -238,18 +241,17 @@ test("no page offers to sell anything", async () => {
 test("nothing on the page needs a network fetch the CSP would block", async () => {
   for (const path of ROUTES) {
     const body = await (await get(path)).text();
-    // The site runs no JavaScript, and this is the assertion that keeps it that
-    // way. It is NOT a ban on the <script> element: a
-    // `type="application/ld+json"` block is a data block — the parser never
-    // hands it to an engine, CSP does not gate it, and it is the only
-    // machine-readable way to state that this page is about a free iOS app.
-    // Every OTHER script tag, typed or not, is the thing being forbidden.
+    // Two script elements are permitted. A `type="application/ld+json"` block
+    // is a data block: the parser never hands it to an engine, CSP does not
+    // gate it, and it is the only machine-readable way to state that this page
+    // is about a free iOS app. The other is the front page's drawing script,
+    // /live.js, on the front page alone. Every OTHER script tag is forbidden.
     for (const tag of body.match(/<script\b[^>]*>/gi) ?? []) {
-      assert.equal(
-        tag,
+      const allowed = [
         '<script type="application/ld+json">',
-        `${path}: the only permitted script element is the ld+json data block`,
-      );
+        ...(path === "/" ? ['<script src="/live.js" defer>'] : []),
+      ];
+      assert.ok(allowed.includes(tag), `${path}: ${tag} is not a permitted script element`);
     }
     assert.doesNotMatch(body, /<link[^>]+stylesheet/i, `${path}: stylesheets must be inlined`);
     assert.doesNotMatch(body, /src="https?:/i, `${path}: no remote assets`);

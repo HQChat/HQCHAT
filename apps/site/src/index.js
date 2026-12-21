@@ -11,12 +11,13 @@
  * told otherwise. See `CANONICAL_HOST` below for what this Worker does with a
  * request that arrives on any other name.
  *
- * One Cloudflare Worker, no build step, no executable JavaScript, no external
- * assets. Styles are inlined because the CSP is `default-src 'none'`, and
- * nothing is fetched from another host: a page whose entire argument is "we
- * took the careful option" does not call a font service. The only <script>
- * elements are
- * `type="application/ld+json"` DATA BLOCKS: the HTML parser hands them to
+ * One Cloudflare Worker, no build step, no external assets. Styles are inlined
+ * because the CSP is `default-src 'none'`, and nothing is fetched from another
+ * host: a page whose entire argument is "we took the careful option" does not
+ * call a font service. One script runs, on the front page only: /live.js
+ * (LIVE_JS below), which draws and can reach nothing. Every other <script>
+ * element is a
+ * `type="application/ld+json"` DATA BLOCK: the HTML parser hands them to
  * nobody, they are never executed, and CSP does not gate them. They exist
  * because structured data is the only machine-readable way to tell a search
  * engine that the thing being described is a free app with a store listing and
@@ -49,6 +50,7 @@
  *   /llms.txt     the site summarised for a language model
  *   /favicon.svg, /apple-touch-icon.png, /og.png   the icon and the social card
  *   /fonts/inter.woff2, /fonts/mono.woff2          the two typefaces
+ *   /live.js                                       the front page's drawing script
  *   /shots/{chats,conversation,contact}.webp       the app's screens
  *
  * The visual system is a port of the apps' design tokens
@@ -230,6 +232,8 @@ const CHECKOUT_ORIGIN = "https://checkout.stripe.com";
 const CSP = [
   "default-src 'none'",
   "style-src 'unsafe-inline'",
+  // One script, /live.js, from this host. Nothing else in the policy lets it reach the network.
+  "script-src 'self'",
   "img-src 'self' data:",
   "font-src 'self'",
   `form-action 'self' ${CHECKOUT_ORIGIN}`,
@@ -300,7 +304,7 @@ body > *{position:relative; z-index:1}
 @keyframes blink{50%{opacity:0}}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
-  .cursor{animation:none}
+  .cursor,.online i,.pv *{animation:none}
   *{transition:none !important}
 }
 
@@ -516,16 +520,86 @@ ul.bare{list-style:none; padding-left:0}
 ul.bare li{padding-left:24px; position:relative}
 ul.bare li::before{content:"—"; position:absolute; left:0; color:var(--green)}
 
-/* ── hero: the claim on the left, the app on the right ──────────────────── */
-.hero{display:grid; grid-template-columns:minmax(0,1fr) auto; gap:48px; align-items:center;
-  padding:56px 0 24px}
-.hero h1{font-size:clamp(36px,4.4vw,52px)}
-.hero .lede{margin:26px 0 0; max-width:46ch}
+/* ── hero: the claim over a field of bits (/live.js draws it; without it, the ground) ── */
+.bar{position:relative; z-index:2}
+.hero{position:relative; padding:76px 0 64px; min-height:min(740px,calc(100vh - 80px))}
+#field{position:absolute; z-index:0; top:-96px; left:calc(50% - 50vw); width:100vw; height:calc(100% + 150px);
+  pointer-events:none; opacity:0; transition:opacity 1.4s ease-out;
+  -webkit-mask-image:linear-gradient(transparent, #000 16%, #000 78%, transparent);
+  mask-image:linear-gradient(transparent, #000 16%, #000 78%, transparent)}
+#field.on{opacity:1}
+.hero-copy{position:relative; z-index:1; max-width:660px}
+.hero h1{font-size:clamp(38px,5vw,66px); line-height:1.03; color:#8b8e9a}
+.hero h1 em{color:#fff}
+.hero .lede{margin:28px 0 0; max-width:46ch}
 .hero .cap{padding:0 18px; font-size:14.5px}
 .hero .note{margin:20px 0 0}
 .online{margin:14px 0 0}
 .online i{display:inline-block; width:7px; height:7px; border-radius:50%; margin:0 8px 1px 0;
-  background:var(--green-bright); box-shadow:0 0 8px rgba(27,214,118,.9)}
+  background:var(--green-bright); box-shadow:0 0 8px rgba(27,214,118,.9); animation:beat 2.4s ease-in-out infinite}
+@keyframes beat{50%{opacity:.35}}
+.hud{display:flex; flex-wrap:wrap; width:max-content; max-width:100%; margin:30px 0 0; padding:0;
+  background:rgba(7,8,9,.78); border:1px solid var(--surface-border)}
+.hud div{padding:11px 18px 12px; border-left:1px solid var(--hairline)}
+.hud div:first-child{border-left:0}
+.hud dt{font-family:var(--mono); font-size:11.5px; font-weight:600; color:var(--text-faint)}
+.hud dd{margin:3px 0 0; font-family:var(--mono); font-size:14px; font-weight:700; color:#fff}
+/* The front page carries its colour in the field, so its ground is nearly black. */
+body.home::before{background:
+  radial-gradient(ellipse 46% 60% at 4% 0%, rgba(22,196,110,.09), transparent 62%),
+  linear-gradient(rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px,
+  linear-gradient(90deg, rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px}
+
+/* ── the trace: one message, step by step, beside the screen it came from ── */
+.wire{display:grid; grid-template-columns:auto minmax(0,1fr); gap:64px; align-items:center}
+.trace{background:var(--screen); border:1px solid var(--surface-border); font-family:var(--mono);
+  font-size:13.5px; line-height:1.5; box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.trace-bar,.trace-wire{display:flex; justify-content:space-between; gap:16px; margin:0; max-width:none; padding:12px 20px;
+  font-size:12.5px; color:var(--text-faint); white-space:nowrap; overflow:hidden}
+.trace-bar{border-bottom:1px solid var(--hairline)}
+.trace-bar b{color:var(--green-bright)} .trace-bar i{font-style:normal; color:var(--purple-light)}
+.trace-wire{border-top:1px solid var(--hairline); justify-content:flex-start}
+.trace-wire span{flex:none}
+.trace-wire code{flex:1 1 0; min-width:0; color:var(--purple-pale); font-size:12.5px; overflow:hidden; text-overflow:clip}
+.trace ol{list-style:none; margin:0; max-width:none; padding:16px 20px}
+.trace ol + ol{border-top:1px solid var(--hairline)}
+.trace li{display:grid; grid-template-columns:72px minmax(0,1fr); gap:14px; padding:6px 0}
+.trace .k{color:var(--text-faint)}
+.trace .v{color:var(--text-primary); overflow-wrap:anywhere}
+.trace small{display:block; font-size:12px; color:var(--text-faint)}
+.trace li.ok .v{color:var(--green-bright)}
+/* Once the script plays it: one scene at a time, a line at a time, in a box that does not jump. */
+.trace.run ol{min-height:322px}
+.trace.run ol + ol{border-top:0}
+.trace.run li{opacity:0; transform:translateY(5px)}
+.trace.run li.on{opacity:1; transform:none; transition:opacity .25s, transform .25s}
+.trace.run [data-v="said"]::after{content:""; display:inline-block; width:.55em; height:1em; margin-left:2px;
+  vertical-align:-.15em; background:var(--green-bright); animation:blink 1.1s steps(1) infinite}
+
+/* ── the protocol, drawn: three figures that move ── */
+.proto{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
+.proto figure{margin:0; background:var(--surface); border:1px solid var(--surface-border)}
+.proto figcaption{padding:20px 22px 24px; font-size:15.5px; color:var(--text-on-card)}
+.proto figcaption b{display:block; margin:0 0 8px; font-size:17px; color:#fff}
+.pv{display:block; width:100%; height:auto; background:var(--screen); border-bottom:1px solid var(--hairline)}
+.pv path{fill:none; stroke:rgba(255,255,255,.26); stroke-width:1.5}
+.pv .lane{stroke:rgba(255,255,255,.1); stroke-dasharray:2 6}
+.pv .flow{stroke:#fff; stroke-dasharray:3 9; animation:flow 1.1s linear infinite}
+.pv rect,.pv circle{fill:#12131a; stroke:rgba(255,255,255,.5); stroke-width:1.5}
+.pv .ticks rect{stroke:rgba(255,255,255,.28); fill:none}
+.pv .hot{fill:var(--green-bright); stroke:var(--green-bright)}
+.pv .pulse{fill:none; stroke:var(--green-bright); animation:pulse 2.2s ease-out infinite; transform-origin:256px 95px}
+.pv text{font-family:var(--mono); font-size:10.5px; font-weight:600; fill:var(--text-faint)}
+.pv .lit4{animation:lit4 4.8s steps(1) infinite}
+.pv .lit8{animation:lit8 8s steps(1) infinite}
+.pv .d1{animation-delay:1.2s} .pv .d2{animation-delay:2.4s} .pv .d3{animation-delay:3.6s}
+.pv .leaves .d1{animation-delay:1s} .pv .leaves .d2{animation-delay:2s} .pv .leaves .d3{animation-delay:3s}
+.pv .leaves .d4{animation-delay:4s} .pv .leaves .d5{animation-delay:5s} .pv .leaves .d6{animation-delay:6s}
+.pv .leaves .d7{animation-delay:7s}
+@keyframes flow{to{stroke-dashoffset:-12}}
+@keyframes pulse{0%{transform:scale(.5); opacity:.9} 100%{transform:scale(1.25); opacity:0}}
+@keyframes lit4{0%{fill:var(--green-bright); stroke:var(--green-bright)} 25%{fill:#12131a; stroke:rgba(255,255,255,.5)}}
+@keyframes lit8{0%{fill:var(--green-bright); stroke:var(--green-bright)} 12.5%{fill:#12131a; stroke:rgba(255,255,255,.5)}}
 
 /* The app's real screens, in the artwork's phone frame. */
 .phones{display:flex; align-items:flex-start; gap:22px}
@@ -611,7 +685,10 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
 
 @media (max-width:1000px){
   .feats{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .hero{grid-template-columns:1fr; gap:48px; padding-top:36px}
+  .hero{padding:36px 0 40px; min-height:0}
+  .wire{grid-template-columns:minmax(0,1fr); gap:40px; justify-items:center}
+  .wire .trace{width:100%; min-width:0}
+  .proto{grid-template-columns:1fr; max-width:560px}
   .phones{justify-content:center}
   .vows{grid-template-columns:1fr}
   .grid.shot{grid-template-columns:1fr; gap:44px}
@@ -630,8 +707,16 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
   .phone{width:calc(50% - 6px); max-width:230px; border-radius:26px; padding:4px}
   .phone img{border-radius:22px}
   .phones .phone + .phone{margin-top:36px}
-  .solo .phone{width:260px; max-width:none; border-radius:34px; padding:6px}
-  .solo .phone img{border-radius:28px}
+  .solo .phone,.wire .phone{width:260px; max-width:none; border-radius:34px; padding:6px}
+  .solo .phone img,.wire .phone img{border-radius:28px}
+  .hud{width:100%; display:grid; grid-template-columns:1fr 1fr}
+  .hud div:nth-child(odd){border-left:0}
+  .hud div:nth-child(n+3){border-top:1px solid var(--hairline)}
+  .trace{font-size:12.5px}
+  .trace ol,.trace-bar,.trace-wire{padding-left:14px; padding-right:14px}
+  .trace li{grid-template-columns:60px minmax(0,1fr); gap:8px}
+  .trace-bar span + span{display:none}
+  .trace.run ol{min-height:372px}
   .grid,.grid.flip,.grid.even,.qa{grid-template-columns:1fr}
   .qa{gap:30px}
   .group > li{grid-template-columns:1fr; padding:22px 20px}
@@ -884,7 +969,7 @@ ${
 <meta name="twitter:description" content="${attr(desc)}">
 <meta name="twitter:image" content="${OG_IMAGE_URL}">
 ${structured ? `${structured}\n` : ""}<style>${CSS}</style>
-</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${FOOTER}</main></body></html>`;
+</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${FOOTER}${path === "" ? LIVE_TAG : ""}</main></body></html>`;
 };
 
 const FOOTER = `<footer>
@@ -1221,6 +1306,225 @@ const LIMITS = `
  * when the server is slow, down or says something odd, the page goes out
  * without the line rather than late or wrong.
  */
+/**
+ * The front page's one script. It draws the field behind the hero (WebGL: rings
+ * of bits that shift like the rows of a quasi-cyclic code) and plays the trace
+ * in the "wire" section line by line. It requests nothing and stores nothing:
+ * the policy gives it no `connect-src`, and test/live.test.mjs reads it for
+ * anything that would. Without it the page is whole: the ground stays as it is
+ * and the trace is printed in full.
+ */
+const LIVE_TAG = '<script src="/live.js" defer></script>';
+const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front page. It draws; it
+   requests nothing, stores nothing and reads nothing about the visitor. */
+(function () {
+  "use strict";
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ── the field: a tunnel of bit rings, each one shifting like a row of a quasi-cyclic code ── */
+  var RINGS = 52, CELLS = 72, GAP = 0.25;
+  var VERT = [
+    "attribute vec4 a;",
+    "uniform float t,dpr,aspect,side,up,zoom,lo,hi;",
+    "uniform vec2 tilt;",
+    "varying vec4 c; varying float f;",
+    "float h(float x){return fract(sin(x*127.1)*43758.5453);}",
+    "void main(){",
+    " float k=a.x,i=a.y,hk=h(k+3.7);",
+    /* Each ring turns a whole number of cells at a time, like a row of the code being shifted. */
+    " float dir=hk<0.5?-1.0:1.0;",
+    " float u=t*(0.14+0.18*h(k*1.9))+hk*7.0;",
+    " float sh=(floor(u)+smoothstep(0.72,1.0,fract(u)))*dir*(1.0+floor(h(k*5.3)*3.0));",
+    " float th=6.2831853*(i+sh)/" + CELLS + ".0;",
+    /* The rings come towards the eye and start again at the far end. */
+    " float len=" + RINGS + ".0*" + GAP + ";",
+    " float d=0.55+mod(k*" + GAP + "-t*0.22,len);",
+    " vec2 bend=vec2(sin(d*0.21+t*0.11),cos(d*0.16+t*0.08))*0.045*d;",
+    " vec3 p=vec3(cos(th)+bend.x,sin(th)+bend.y,-d);",
+    " float ry=tilt.x,rx=tilt.y;",
+    " p=vec3(p.x*cos(ry)+p.z*sin(ry),p.y,-p.x*sin(ry)+p.z*cos(ry));",
+    " p=vec3(p.x,p.y*cos(rx)-p.z*sin(rx),p.y*sin(rx)+p.z*cos(rx));",
+    " float w=zoom/-p.z;",
+    " vec2 s=vec2(p.x*w/aspect+side,p.y*w+up);",
+    " gl_Position=vec4(s,0.0,1.0);",
+    " float depth=clamp(d/len,0.0,1.0);",
+    " float al=mix(1.0,0.3,depth)*(a.z>0.5?1.0:0.55);",
+    " al*=smoothstep(0.55,1.3,d)*smoothstep(1.0,0.86,depth);",
+    " vec3 col=vec3(0.93,0.95,0.97);",
+    " if(a.w>1.5)col=vec3(0.67,0.46,1.0);else if(a.w>0.5)col=vec3(0.11,0.88,0.48);",
+    " if(a.w>0.5)al=min(1.0,al*2.0*(0.7+0.3*sin(t*2.2+k*1.3+i)));",
+    " al*=mix(lo,hi,smoothstep(-0.12,0.5,s.x));",
+    " gl_PointSize=dpr*clamp(7.3*zoom/d,1.5,13.0);",
+    " c=vec4(col*al,al); f=max(a.z,step(0.5,a.w));",
+    "}"
+  ].join("\n");
+  var FRAG = [
+    "precision mediump float;",
+    "varying vec4 c; varying float f;",
+    "void main(){",
+    " vec2 q=abs(gl_PointCoord-0.5); float d=max(q.x,q.y);",
+    " float m=f>0.5?step(d,0.4):step(d,0.4)*step(0.24,d);",
+    " gl_FragColor=c*m;",
+    "}"
+  ].join("\n");
+
+  function field(canvas) {
+    var gl = canvas.getContext("webgl", { alpha: true, antialias: false, powerPreference: "low-power" });
+    if (!gl) return;
+    function shader(type, src) {
+      var s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    }
+    var vs = shader(gl.VERTEX_SHADER, VERT), fs = shader(gl.FRAGMENT_SHADER, FRAG);
+    if (!vs || !fs) return;
+    var prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+    gl.useProgram(prog);
+
+    /* One point per cell: ring, cell, bit, colour. The bits come from a fixed seed, so the picture is the same for everyone. */
+    var seed = 0x9e3779b9;
+    function rnd() {
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      return (seed >>> 0) / 4294967296;
+    }
+    var data = new Float32Array(RINGS * CELLS * 4), n = 0;
+    for (var k = 0; k < RINGS; k++) {
+      for (var i = 0; i < CELLS; i++) {
+        var r = rnd();
+        data[n++] = k;
+        data[n++] = i;
+        data[n++] = rnd() < 0.5 ? 1 : 0;
+        data[n++] = r > 0.99 ? 2 : r > 0.955 ? 1 : 0;
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    var loc = gl.getAttribLocation(prog, "a");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 0, 0);
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.clearColor(0, 0, 0, 0);
+    var U = {};
+    ["t", "dpr", "aspect", "side", "up", "zoom", "lo", "hi", "tilt"].forEach(function (name) {
+      U[name] = gl.getUniformLocation(prog, name);
+    });
+
+    var dpr = 1, wide = true, tx = 0, ty = 0, cx = 0, cy = 0, seen = true, raf = 0;
+    function fit() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var w = canvas.clientWidth, h = canvas.clientHeight;
+      canvas.width = Math.max(1, Math.round(w * dpr));
+      canvas.height = Math.max(1, Math.round(h * dpr));
+      wide = w >= 900;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform1f(U.dpr, dpr);
+      gl.uniform1f(U.aspect, w / h);
+      /* Beside the words on a wide screen; behind them, dimmed by the page, on a narrow one. */
+      gl.uniform1f(U.side, wide ? 0.46 : 0.5);
+      gl.uniform1f(U.up, wide ? 0.16 : 0.52);
+      gl.uniform1f(U.zoom, wide ? 1.3 : 0.6);
+      gl.uniform1f(U.lo, wide ? 0.1 : 0.4);
+      gl.uniform1f(U.hi, wide ? 1 : 0.4);
+    }
+    function draw(ms) {
+      cx += (tx - cx) * 0.05;
+      cy += (ty - cy) * 0.05;
+      gl.uniform1f(U.t, ms / 1000);
+      gl.uniform2f(U.tilt, cx, cy);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.POINTS, 0, RINGS * CELLS);
+    }
+    function loop(ms) {
+      draw(ms);
+      raf = seen && !document.hidden ? requestAnimationFrame(loop) : 0;
+    }
+    function wake() {
+      if (!raf && !still && seen && !document.hidden) raf = requestAnimationFrame(loop);
+    }
+    fit();
+    canvas.className = "on";
+    if (still) { draw(41000); return; }
+    window.addEventListener("resize", function () { fit(); if (!raf) draw(performance.now()); });
+    window.addEventListener("pointermove", function (e) {
+      tx = (e.clientX / window.innerWidth - 0.5) * 0.12;
+      ty = (e.clientY / window.innerHeight - 0.5) * -0.08;
+    }, { passive: true });
+    document.addEventListener("visibilitychange", wake);
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (entries) {
+        seen = entries[0].isIntersecting;
+        wake();
+      }).observe(canvas);
+    }
+    wake();
+  }
+
+  /* ── the trace: what the app does with one message, replayed line by line ── */
+  var SAID = ["Hey! Did the post-quantum keys sync ok?", "Yep, handshake went through, fully encrypted", "Sent you the build too", "Got it, opening it now"];
+  function hex(count) {
+    var bytes = new Uint8Array(count), out = [];
+    window.crypto.getRandomValues(bytes);
+    for (var i = 0; i < count; i++) out.push((bytes[i] < 16 ? "0" : "") + bytes[i].toString(16));
+    return out.join(" ");
+  }
+  function trace(root) {
+    var scenes = root.querySelectorAll("[data-scene]");
+    var wire = root.querySelector("[data-wire]");
+    var count = 6, turn = 0, shown = true, timer = 0;
+    function set(scene, name, value) {
+      var el = scene.querySelector('[data-v="' + name + '"]');
+      if (el) el.textContent = value;
+    }
+    function type(el, text, done) {
+      var i = 0;
+      el.textContent = "";
+      (function next() {
+        el.textContent = text.slice(0, ++i);
+        timer = setTimeout(i < text.length ? next : done, 34);
+      })();
+    }
+    function play() {
+      var scene = scenes[turn % scenes.length], lines = scene.querySelectorAll("li"), i = 0;
+      for (var s = 0; s < scenes.length; s++) scenes[s].hidden = scenes[s] !== scene;
+      for (var l = 0; l < lines.length; l++) lines[l].className = "";
+      var said = SAID[(turn >> 1) % SAID.length];
+      count = scene.hasAttribute("data-step") ? 0 : count + 1;
+      set(scene, "n", String(count));
+      set(scene, "len", String(new TextEncoder().encode(said).length));
+      function reveal() {
+        if (i >= lines.length) { turn++; timer = setTimeout(play, 2600); return; }
+        var line = lines[i++], typed = line.querySelector('[data-v="said"]');
+        line.className = "on";
+        if (typed) type(typed, said, function () { timer = setTimeout(reveal, 420); });
+        else timer = setTimeout(reveal, 620);
+      }
+      reveal();
+    }
+    root.className += " run";
+    setInterval(function () {
+      if (shown && wire && !document.hidden) wire.textContent = hex(26);
+    }, 110);
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (entries) {
+        shown = entries[0].isIntersecting;
+        if (shown && !timer) play();
+      }, { threshold: 0.25 }).observe(root);
+    } else play();
+  }
+
+  var canvas = document.getElementById("field");
+  if (canvas) field(canvas);
+  var log = document.getElementById("trace");
+  if (log && !still) trace(log);
+})();`;
+
 const ONLINE_SLOT = "<!--online-->";
 const ONLINE_TIMEOUT_MS = 1500;
 const ONLINE_CACHE_S = 60;
@@ -1452,8 +1756,9 @@ const homePage = shell(
   },
   `
 <section class="hero">
-  <div>
-    <h1>The open-source messenger with <em>post-quantum encryption</em> and <i>no phone number</i></h1>
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div class="hero-copy">
+    <h1>The open-source messenger with <em>post-quantum encryption</em> and <em>no phone number</em></h1>
     <p class="lede">hqChat is a free app for private one-to-one conversations. Messages, photos and
     videos are end-to-end encrypted, you sign up with a username and nothing else, and all of the
     code is on GitHub.</p>
@@ -1464,12 +1769,47 @@ const homePage = shell(
     <p class="note">free, for iPhone and iPad with iOS ${APP_MIN_IOS} or later. android is coming to
     google play.</p>
     ${ONLINE_SLOT}
-  </div>
-  <div class="phones">
-    ${shot("chats", "The hqChat chat list: four conversations, each one end-to-end encrypted.", true)}
-    ${shot("conversation", "An hqChat conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.", true)}
+    <dl class="hud">
+      <div><dt>key agreement</dt><dd>HQC-256</dd></div>
+      <div><dt>messages</dt><dd>AES-256-GCM</dd></div>
+      <div><dt>sign-up</dt><dd>a username</dd></div>
+      <div><dt>price</dt><dd>free</dd></div>
+    </dl>
   </div>
 </section>
+
+${block(
+  "wire",
+  "What leaves your phone",
+  `
+  <div class="wire">
+    ${shot("conversation", "An hqChat conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
+    <div class="trace" id="trace">
+      <p class="trace-bar"><span><b>hqchat</b>:<i>~/wire</i>$ tail -f</span><span>a replay, nobody's traffic</span></p>
+      <ol data-scene>
+        <li><span class="k">you</span><span class="v"><span data-v="said">Hey! Did the post-quantum keys sync ok?</span></span></li>
+        <li><span class="k">pad</span><span class="v"><span data-v="len">39</span> B → 256 B <small>the length hides in a 256-byte class</small></span></li>
+        <li><span class="k">key</span><span class="v">mk = HKDF(ck, "hqchat/v2/msg") <small>message <span data-v="n">7</span> on this chain; a key is used once</small></span></li>
+        <li><span class="k">seal</span><span class="v">AES-256-GCM · iv 12 B · tag 16 B</span></li>
+        <li><span class="k">frame</span><span class="v">HQCE v4 · msg · about 390 B <small>the header is authenticated with it</small></span></li>
+        <li><span class="k">send</span><span class="v">→ server <small>it passes on bytes it has no key for</small></span></li>
+        <li class="ok"><span class="k">receipt</span><span class="v">← delivered</span></li>
+      </ol>
+      <ol data-scene data-step>
+        <li><span class="k">turn</span><span class="v">your turn to step <small>their step arrived, and this chain carried 32 messages or lived 15 minutes</small></span></li>
+        <li><span class="k">keygen</span><span class="v">HQC-256 key pair · public key 7,237 B</span></li>
+        <li><span class="k">encaps</span><span class="v">to their newest key → 14,421 B · secret 32 B</span></li>
+        <li><span class="k">root</span><span class="v">root′ = HKDF(root ‖ ss, "hqchat/v2/root")</span></li>
+        <li><span class="k">frame</span><span class="v">HQCE v4 · msg · about 21.7 kB more <small>the new key rides along until they confirm it</small></span></li>
+        <li class="ok"><span class="k">chain</span><span class="v">new chain, message <span data-v="n">0</span> <small>keys copied from this phone before the step open nothing after it</small></span></li>
+      </ol>
+      <p class="trace-wire"><span>on the wire</span><code data-wire>9f 3a c1 07 e2 5b 88 d4 16 a9 3c f0 72 0e b5 41 dd 68 2a 97 c3 1f 84 e6 5d 0b</code></p>
+    </div>
+  </div>
+  <p class="more"><a href="/crypto">the whole protocol, byte by byte</a></p>`,
+  "On the left, what you see. On the right, what the app does with each message before it goes, " +
+    "with the protocol's real names and sizes.",
+)}
 
 ${block(
   "about",
@@ -1592,6 +1932,55 @@ ${block(
     </div>
   </div>`,
   "Encrypted on your phone, opened on theirs, and nowhere in between.",
+)}
+
+${block(
+  "protocol",
+  "How a conversation is keyed",
+  `
+  <div class="proto">
+    <figure>
+      <svg class="pv" viewBox="0 0 320 190" role="img" aria-label="Three keys feed one root key">
+        <path class="flow" d="M64 40 C150 40 170 95 236 95"/><path class="flow" d="M64 95 H236"/><path class="flow" d="M64 150 C150 150 170 95 236 95"/>
+        <rect x="24" y="24" width="40" height="32"/><rect x="24" y="79" width="40" height="32"/><rect x="24" y="134" width="40" height="32"/>
+        <text x="74" y="30">identity</text><text x="74" y="85">this week</text><text x="74" y="172">one-time</text>
+        <circle class="pulse" cx="256" cy="95" r="20"/><circle class="hot" cx="256" cy="95" r="9"/>
+        <text x="240" y="134">root</text>
+      </svg>
+      <figcaption><b>Three keys open a conversation</b>Your phone encapsulates to their identity
+      key, to this week's key and to a one-time key when the server has one left. The secrets are
+      hashed into the first one you share.</figcaption>
+    </figure>
+    <figure>
+      <svg class="pv" viewBox="0 0 320 190" role="img" aria-label="Keys replaced at each turn of the conversation">
+        <path d="M24 60 H296 M24 130 H296" class="lane"/>
+        <path d="M60 60 L130 130 L200 60 L270 130"/>
+        <circle class="lit4" cx="60" cy="60" r="10"/><circle class="lit4 d1" cx="130" cy="130" r="10"/>
+        <circle class="lit4 d2" cx="200" cy="60" r="10"/><circle class="lit4 d3" cx="270" cy="130" r="10"/>
+        <text x="24" y="44">you</text><text x="24" y="158">them</text>
+        <g class="ticks"><rect x="82" y="56" width="8" height="8"/><rect x="98" y="56" width="8" height="8"/><rect x="152" y="126" width="8" height="8"/><rect x="168" y="126" width="8" height="8"/><rect x="222" y="56" width="8" height="8"/><rect x="238" y="56" width="8" height="8"/></g>
+      </svg>
+      <figcaption><b>New keys at every turn</b>As the conversation goes back and forth, each side
+      makes a new HQC key pair and the keys move on. Earlier messages stay closed, and a stolen
+      key stops working after the next exchange.</figcaption>
+    </figure>
+    <figure>
+      <svg class="pv" viewBox="0 0 320 190" role="img" aria-label="A tree of weekly keys under one root">
+        <path d="M160 34 L88 78 M160 34 L232 78 M88 78 L52 122 M88 78 L124 122 M232 78 L196 122 M232 78 L268 122"/>
+        <path d="M52 122 L34 158 M52 122 L70 158 M124 122 L106 158 M124 122 L142 158 M196 122 L178 158 M196 122 L214 158 M268 122 L250 158 M268 122 L286 158"/>
+        <circle class="hot" cx="160" cy="34" r="9"/><circle cx="88" cy="78" r="6"/><circle cx="232" cy="78" r="6"/>
+        <circle cx="52" cy="122" r="5"/><circle cx="124" cy="122" r="5"/><circle cx="196" cy="122" r="5"/><circle cx="268" cy="122" r="5"/>
+        <g class="leaves"><rect class="lit8" x="28" y="152" width="12" height="12"/><rect class="lit8 d1" x="64" y="152" width="12" height="12"/><rect class="lit8 d2" x="100" y="152" width="12" height="12"/><rect class="lit8 d3" x="136" y="152" width="12" height="12"/><rect class="lit8 d4" x="172" y="152" width="12" height="12"/><rect class="lit8 d5" x="208" y="152" width="12" height="12"/><rect class="lit8 d6" x="244" y="152" width="12" height="12"/><rect class="lit8 d7" x="280" y="152" width="12" height="12"/></g>
+        <text x="176" y="30">your id</text><text x="28" y="182">one key a week, 512 weeks</text>
+      </svg>
+      <figcaption><b>512 weekly keys, fixed on day one</b>HQC cannot sign, so nothing could vouch
+      for a key later. Your id commits to ten years of weekly keys up front, and the server can
+      only hand out the one that was promised.</figcaption>
+    </figure>
+  </div>
+  <p class="more"><a href="/crypto">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
+  "In a conversation, every key agreement is an HQC-256 encapsulation. There is no Diffie-Hellman to fall back on, " +
+    "so each of these had to be built another way.",
 )}
 
 ${block(
@@ -3635,6 +4024,14 @@ export default {
         return respondImage(TOUCH_ICON_PNG, "image/png");
       case "/og.png":
         return respondImage(OG_PNG, "image/png");
+      case "/live.js":
+        return new Response(LIVE_JS, {
+          headers: {
+            ...HEADERS,
+            "content-type": "text/javascript; charset=utf-8",
+            "cache-control": "public, max-age=300",
+          },
+        });
       case "/fonts/inter.woff2":
         return respondImage(INTER_WOFF2, "font/woff2");
       case "/fonts/mono.woff2":

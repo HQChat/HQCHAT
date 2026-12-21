@@ -263,14 +263,14 @@ test("the app's screens are real images, sized, described, and not all loaded at
   }
   const home = await text("/");
   const shots = [...home.matchAll(/<img src="\/shots\/[a-z]+\.webp"[^>]*>/g)].map((m) => m[0]);
-  assert.equal(shots.length, 3);
+  assert.equal(shots.length, 2);
   for (const img of shots) {
     // Width and height keep the page from jumping when the image arrives.
     assert.match(img, /width="570" height="1240"/);
     assert.match(img, /alt="[^"]{30,}"/, "a screen needs a description");
   }
-  // The two at the top load first; the one further down waits until it is near.
-  assert.equal(shots.filter((img) => img.includes('loading="lazy"')).length, 1);
+  // Both sit below the first screen, so neither is fetched until it is near.
+  assert.equal(shots.filter((img) => img.includes('loading="lazy"')).length, 2);
 });
 
 test("llms.txt summarises the site for a language model, and links what it summarises", async () => {

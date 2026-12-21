@@ -22,7 +22,7 @@ locals {
   worker_paths = [
     "/", "/security", "/open-source", "/compare", "/faq", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate",
     "/robots.txt", "/sitemap.xml", "/llms.txt", "/favicon.svg", "/apple-touch-icon.png", "/og.png",
-    "/fonts/inter.woff2", "/fonts/mono.woff2",
+    "/fonts/inter.woff2", "/fonts/mono.woff2", "/live.js",
     "/shots/chats.webp", "/shots/conversation.webp", "/shots/contact.webp",
     "/announcement", "/announcement.json", "/announcement/edit", "/android", "/report-abuse",
   ]
