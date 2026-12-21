@@ -19,7 +19,13 @@ locals {
   # call) reaches the same origin but never the Worker.
   site_hosts   = concat([local.env.domain], local.env.siteDomains)
   origin_hosts = concat(local.site_hosts, compact([try(local.env.apiHost, "")]))
-  worker_paths = ["/", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate", "/robots.txt", "/sitemap.xml", "/announcement", "/announcement.json", "/announcement/edit", "/android"]
+  worker_paths = [
+    "/", "/security", "/open-source", "/compare", "/faq", "/crypto", "/privacy", "/terms", "/eula", "/support", "/donate",
+    "/robots.txt", "/sitemap.xml", "/llms.txt", "/favicon.svg", "/apple-touch-icon.png", "/og.png",
+    "/fonts/inter.woff2", "/fonts/mono.woff2",
+    "/shots/chats.webp", "/shots/conversation.webp", "/shots/contact.webp",
+    "/announcement", "/announcement.json", "/announcement/edit", "/android", "/report-abuse",
+  ]
 }
 
 # Record names are written in full, as the v5 API returns them, so a plan
@@ -156,8 +162,8 @@ resource "cloudflare_ruleset" "rate_limit" {
   }]
 }
 
-# The current announcement (/announcement, /announcement.json) and the editor's
-# wrong-password counters.
+# The current announcement (/announcement, /announcement.json), the editor's
+# wrong-password counters, and the report form's counters.
 resource "cloudflare_workers_kv_namespace" "announcements" {
   count      = local.env.cloudflare.site ? 1 : 0
   account_id = local.env.cloudflare.accountId
@@ -165,6 +171,14 @@ resource "cloudflare_workers_kv_namespace" "announcements" {
 }
 
 # Exact paths only: the same host serves the API, and a glob would route it to the Worker.
+# Signs the token the report form carries (/report-abuse), so a form that was
+# never served, or served to another address, is refused.
+resource "random_password" "report_form_key" {
+  count   = local.env.cloudflare.site ? 1 : 0
+  length  = 48
+  special = false
+}
+
 resource "cloudflare_workers_script" "site" {
   count              = local.env.cloudflare.site ? 1 : 0
   account_id         = local.env.cloudflare.accountId
@@ -187,6 +201,29 @@ resource "cloudflare_workers_script" "site" {
         name = "ONLINE_URL"
         text = "https://${try(local.env.apiHost, local.env.domain)}/usage/online"
       },
+      {
+        type = "secret_text"
+        name = "REPORT_FORM_KEY"
+        text = random_password.report_form_key[0].result
+      },
+    ],
+    # The report form (/report-abuse) sends its email through Resend. Without
+    # the key the form says it is off; the rest of the site is unchanged.
+    var.resend_api_key == "" ? [] : [
+      {
+        type = "secret_text"
+        name = "RESEND_API_KEY"
+        text = var.resend_api_key
+      },
+    ],
+    # Where reports go and the address they come from, when the environment
+    # names them (cloudflare.reportTo, cloudflare.reportFrom); otherwise the
+    # Worker uses the site's contact address and reports@ on the site's host.
+    [
+      for name, text in {
+        REPORT_TO   = try(local.env.cloudflare.reportTo, "")
+        REPORT_FROM = try(local.env.cloudflare.reportFrom, "")
+      } : { type = "plain_text", name = name, text = text } if text != ""
     ],
     # Without the hash the editor answers 503; the page and feed still work.
     var.announce_password_hash == "" ? [] : [

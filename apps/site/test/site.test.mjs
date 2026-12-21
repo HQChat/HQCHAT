@@ -24,16 +24,43 @@ const ORIGIN = "https://hqchat.app";
 // redirects".
 const OTHER_ORIGIN = "https://hqchat.example";
 const get = (path) => worker.fetch(new Request(`${ORIGIN}${path}`));
-const ROUTES = ["/", "/crypto", "/donate", "/privacy", "/terms", "/eula", "/support"];
+// Every indexable page, in the order the sitemap lists them.
+const ROUTES = [
+  "/",
+  "/security",
+  "/open-source",
+  "/compare",
+  "/faq",
+  "/crypto",
+  "/donate",
+  "/support",
+  "/privacy",
+  "/terms",
+  "/eula",
+];
 // Routed to the Worker, and answered by it, but NOT HTML — so every assertion
 // below that reads a document has to skip them, and the edge cross-check has to
 // not. Keeping them in a second list is what makes both of those automatic.
-const FILES = ["/robots.txt", "/sitemap.xml"];
+const FILES = [
+  "/robots.txt",
+  "/sitemap.xml",
+  "/llms.txt",
+  "/favicon.svg",
+  "/apple-touch-icon.png",
+  "/og.png",
+  "/fonts/inter.woff2",
+  "/fonts/mono.woff2",
+  "/shots/chats.webp",
+  "/shots/conversation.webp",
+  "/shots/contact.webp",
+];
 // The announcement: a page and its editor (noindex, out of the sitemap, since
 // what they say changes), and the feed the apps read. Tested on their own below.
 const ANNOUNCE = ["/announcement", "/announcement.json", "/announcement/edit"];
 // The Android preview for friends (noindex, unlisted): test/android.test.mjs.
 const ANDROID = ["/android"];
+// The report form (noindex, out of the sitemap): test/report.test.mjs.
+const REPORT = ["/report-abuse"];
 // The listing the site now links at. Written out once here, on purpose: these
 // tests are the only thing standing between a typo'd store id and a launch
 // announcement that links to somebody else's app.
@@ -46,7 +73,7 @@ test("every routed path answers 200 with HTML", async () => {
     assert.match(res.headers.get("content-type"), /text\/html/);
     const body = await res.text();
     assert.match(body, /^<!doctype html>/, `${path} should be a full document`);
-    assert.match(body, /<title>[^<]+· hqchat<\/title>/, `${path} needs a title`);
+    assert.match(body, /<title>[^<]*hqChat[^<]*<\/title>/, `${path} needs a title that names hqChat`);
   }
 });
 
@@ -242,19 +269,20 @@ test("the copy does not re-introduce claims that are not true", async () => {
       /zero.knowledge/i,
       `${path}: the server knows the graph, usernames and timing — do not say zero-knowledge`,
     );
-    // The old site's landing copy read "end-to-end encrypted messages & calls".
-    // Calls, photos and voice notes were cut from v0; the words may appear only
-    // where the page says they are missing, never in a claim.
+    // The app sends text, photos and videos between two people. It has no
+    // calls, no voice notes and no groups; the words may appear only where a
+    // page says they are missing, never in a claim.
     assert.doesNotMatch(
       body,
       /encrypted[^<.]{0,60}\bcalls\b/i,
-      `${path}: calls are cut from v0 — do not advertise them`,
+      `${path}: there are no calls, so do not advertise them`,
     );
-    assert.doesNotMatch(body, /photos,? and (voice|video)/i, `${path}: photos and voice notes are cut from v0`);
+    assert.doesNotMatch(body, /(photos|videos),? and voice/i, `${path}: there are no voice notes`);
   }
   const home = await (await get("/")).text();
-  assert.match(home, /no calls, photos or voice notes/i, "the v0 scope disclaimer must stay on the front page");
+  assert.match(home, /no group chats, no calls and no voice notes/i, "the front page must say what the app lacks");
   assert.match(home, /not a hybrid/i, "the pure-HQC caveat must stay on the front page");
+  assert.match(home, /no independent audit/i, "the front page must say the app is unaudited");
 });
 
 /** The exact paths Terraform routes to the Worker (infra/terraform/cloudflare.tf). */
@@ -277,7 +305,7 @@ function workerPaths() {
 test("every routed page is also routed AT THE EDGE", async () => {
   const routed = workerPaths();
   assert.ok(routed.length > 0, "worker_paths did not parse");
-  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID]) {
+  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT]) {
     assert.ok(
       routed.includes(path),
       `${path} answers 200 here but is not in worker_paths — it would reach the API instead`,
@@ -287,7 +315,7 @@ test("every routed page is also routed AT THE EDGE", async () => {
   // Worker that the Worker does not serve is a 404 the edge could have avoided.
   for (const path of routed) {
     assert.ok(
-      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID].includes(path),
+      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT].includes(path),
       `worker_paths routes ${path}, which this Worker 404s`,
     );
   }
@@ -422,7 +450,7 @@ test("the ratchet numbers on the page are the ones in the code", async () => {
   const intervalMin = num("RATCHET_MIN_STEP_INTERVAL_MS") / 60_000;
   assert.ok(maxMessages > 0 && intervalMin > 0, "could not read the RATCHET_* constants");
 
-  for (const path of ["/", "/crypto"]) {
+  for (const path of ["/crypto"]) {
     const body = await (await get(path)).text();
     assert.match(
       body,
@@ -510,7 +538,7 @@ test("the copy names client ids where the server stores ids", async () => {
 
 /** The broker keeps an offline session two hours and 1000 messages (EMQX's defaults). */
 test("the copy states how long the broker holds undelivered messages", async () => {
-  for (const path of ["/", "/privacy"]) {
+  for (const path of ["/security", "/privacy"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -597,8 +625,12 @@ test("the social card mirrors the page, rather than inventing a second one", asy
     assert.equal(meta(body, "og:description"), desc, `${path}: og:description drifted`);
     assert.equal(meta(body, "twitter:title"), title, `${path}: twitter:title drifted`);
     assert.equal(meta(body, "twitter:description"), desc, `${path}: twitter:description drifted`);
-    assert.equal(meta(body, "og:site_name"), "hqchat");
-    assert.equal(meta(body, "twitter:card"), "summary");
+    assert.equal(meta(body, "og:site_name"), "hqChat");
+    // A link shared anywhere shows the card image, at its absolute address.
+    assert.equal(meta(body, "twitter:card"), "summary_large_image");
+    assert.equal(meta(body, "og:image"), `${ORIGIN}/og.png`, `${path}: og:image must be absolute`);
+    assert.equal(meta(body, "twitter:image"), `${ORIGIN}/og.png`);
+    assert.ok(meta(body, "og:image:alt"), `${path}: the card image needs a description`);
   }
 });
 
@@ -657,14 +689,16 @@ test("the sitemap lists exactly the pages this Worker serves", async () => {
   // /supporters is a real public page, and it is NOT this Worker's to list: it
   // needs the database and is served from the origin.
   assert.doesNotMatch(body, /supporters/, "the sitemap must not claim origin-served pages");
-  // Absent on purpose — see the comment on SITEMAP_XML. A constant lastmod
-  // stamped across every page is a freshness claim that is false for six of
-  // them, and a sitemap caught lying about dates is discounted wholesale.
-  assert.doesNotMatch(
-    body,
-    /lastmod|changefreq|priority/,
-    "no lastmod: there is no per-page modification date to put in it",
-  );
+  // Each page states its own date. One per page, a real day, and never in the
+  // future: a sitemap caught lying about dates is discounted wholesale.
+  const days = [...body.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((m) => m[1]);
+  assert.equal(days.length, locs.length, "every page carries its own lastmod");
+  const today = new Date().toISOString().slice(0, 10);
+  for (const day of days) {
+    assert.match(day, /^\d{4}-\d{2}-\d{2}$/, `${day} is not a date`);
+    assert.ok(day <= today, `${day} is in the future`);
+  }
+  assert.doesNotMatch(body, /changefreq|priority/, "crawlers ignore both");
 });
 
 test("the sitemap and robots.txt are not swallowed by the HTML router", async () => {
@@ -724,12 +758,18 @@ test("the structured data is on the home page, parses, and overstates nothing", 
   const blocks = (body) =>
     [...body.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
 
+  // Every block on every page parses (`blocks` throws otherwise), and only the
+  // home page describes the application, or the site describes eleven apps.
   for (const path of ROUTES.filter((p) => p !== "/")) {
     const body = await (await get(path)).text();
-    assert.equal(
-      blocks(body).length,
-      0,
-      `${path}: the app markup belongs on the home page alone, or it describes seven apps`,
+    const found = blocks(body);
+    assert.ok(
+      found.some((b) => b["@type"] === "BreadcrumbList"),
+      `${path}: a sub-page says where it sits under the home page`,
+    );
+    assert.ok(
+      !JSON.stringify(found).includes("MobileApplication"),
+      `${path}: the app markup belongs on the home page alone`,
     );
   }
 

@@ -1,0 +1,337 @@
+/**
+ * What a search engine, a link preview and a language model get from the site.
+ *
+ * site.test.mjs holds the copy to the truth; these hold the pages to the
+ * things that decide whether anyone finds them: a title and a heading that say
+ * what the app is, an outline a crawler can follow, an image for a shared
+ * link, structured data that matches the visible text, and a summary for AI
+ * assistants.
+ */
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import worker from "../src/index.js";
+
+const ORIGIN = "https://hqchat.app";
+const REPO_URL = "https://github.com/HQChat/HQCHAT";
+const get = (path) => worker.fetch(new Request(`${ORIGIN}${path}`));
+const text = async (path) => (await get(path)).text();
+const PAGES = [
+  "/",
+  "/security",
+  "/open-source",
+  "/compare",
+  "/faq",
+  "/crypto",
+  "/donate",
+  "/support",
+  "/privacy",
+  "/terms",
+  "/eula",
+];
+
+/** The text of some markup. Tags are removed until none is left, so removing one cannot leave another behind. */
+function strip(markup) {
+  let text = markup;
+  let before;
+  do {
+    before = text;
+    text = text.replace(/<[^>]+>/g, "");
+  } while (text !== before);
+  return text.replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+}
+const headings = (body) =>
+  [...body.matchAll(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/g)].map((m) => ({ level: Number(m[1]), text: strip(m[2]) }));
+const meta = (body, name) => body.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)"`))?.[1];
+const ldBlocks = (body) =>
+  [...body.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+
+test("the home page says what hqChat is, in the title, the heading and the description", async () => {
+  const body = await text("/");
+  const title = body.match(/<title>([^<]+)<\/title>/)[1];
+  const h1 = headings(body).find((h) => h.level === 1).text;
+  const desc = meta(body, "description");
+  // The words people search for, in the three places a result is built from.
+  for (const [where, value] of [
+    ["title", title],
+    ["h1", h1],
+  ]) {
+    assert.match(value, /open-source/i, `the ${where} must say open-source`);
+    assert.match(value, /post-quantum/i, `the ${where} must say post-quantum`);
+    assert.match(value, /messenger/i, `the ${where} must say messenger`);
+    assert.match(value, /no phone number/i, `the ${where} must say no phone number`);
+  }
+  assert.match(title, /^hqChat\b/, "the title leads with the name");
+  assert.match(desc, /hqChat/);
+  assert.match(desc, /end-to-end encrypted/i);
+  assert.match(desc, /free/i);
+});
+
+test("titles and descriptions fit a search result", async () => {
+  for (const path of PAGES) {
+    const body = await text(path);
+    const title = body.match(/<title>([^<]+)<\/title>/)[1];
+    const desc = meta(body, "description");
+    assert.ok(title.length <= 60, `${path}: the title is ${title.length} characters and would be cut`);
+    assert.ok(desc.length >= 70 && desc.length <= 160, `${path}: the description is ${desc.length} characters`);
+  }
+});
+
+test("every page has an outline: one h1, then sections, with no skipped level", async () => {
+  for (const path of PAGES) {
+    const found = headings(await text(path));
+    assert.equal(found[0]?.level, 1, `${path}: the first heading must be the h1`);
+    assert.ok(found.filter((h) => h.level === 2).length >= 2, `${path}: a page needs sections a crawler can see`);
+    let last = 1;
+    for (const h of found) {
+      assert.ok(h.level <= last + 1, `${path}: "${h.text}" jumps from h${last} to h${h.level}`);
+      last = h.level;
+    }
+  }
+});
+
+test("the home page explains the project, the app, the promises and the code", async () => {
+  const found = headings(await text("/"))
+    .filter((h) => h.level === 2)
+    .map((h) => h.text);
+  for (const section of [
+    "What hqChat is",
+    "What the app does",
+    "Three promises",
+    "How it protects you",
+    "Open source, on GitHub",
+    "Common questions",
+    "Get hqChat",
+  ]) {
+    assert.ok(found.includes(section), `the home page lost its "${section}" section`);
+  }
+});
+
+test("the three promises are the three that were made", async () => {
+  const body = await text("/");
+  const section = body.slice(body.indexOf('id="promises"'), body.indexOf('id="protection"'));
+  const vows = headings(section)
+    .filter((h) => h.level === 3)
+    .map((h) => h.text);
+  assert.deepEqual(vows, ["hqChat stays free", "No phone number, no email, no tracking", "The code stays public"]);
+  assert.match(section, /no ads, no in-app purchases and no paid tier/i);
+  assert.match(section, /never ask for a phone number or an email address/i);
+  assert.match(section, /never sell your\s+data/i);
+  assert.match(section, /stays open source under AGPL-3\.0/i);
+  // A promise is dated, so it can be held.
+  assert.match(section, /promised on \d{1,2} \w+ \d{4}/);
+});
+
+test("the repository is one click from every page, and prominent on the home page", async () => {
+  for (const path of PAGES) {
+    const body = await text(path);
+    const bar = body.slice(body.indexOf('<header class="bar">'), body.indexOf("</header>"));
+    assert.ok(bar.includes(`href="${REPO_URL}"`), `${path}: the header must link the repository`);
+  }
+  const home = await text("/");
+  const hero = home.slice(home.indexOf('<section class="hero">'), home.indexOf("</section>"));
+  assert.ok(hero.includes(`href="${REPO_URL}"`), "the hero must link the repository");
+});
+
+test("open source is said with its limit: the apps are readable, not redistributable", async () => {
+  // LICENSING.md: the server, core and infrastructure are AGPL-3.0; the apps are
+  // PolyForm Strict. Wherever a page calls the project open source, it says
+  // what that covers.
+  const home = await text("/");
+  const section = home.slice(home.indexOf('id="open-source"'), home.indexOf('id="questions"'));
+  assert.match(section, /AGPL-3\.0/);
+  assert.match(section, /does not allow redistributing the apps/i);
+
+  const page = await text("/open-source");
+  assert.match(page, /AGPL-3\.0/);
+  assert.match(page, /PolyForm Strict 1\.0\.0/);
+  assert.match(page, /no\s+redistribution/i);
+  for (const path of PAGES) {
+    assert.doesNotMatch(
+      await text(path),
+      /(apps?|clients?) (is|are) (fully )?open[- ]source/i,
+      `${path}: the apps are published, not open source`,
+    );
+  }
+});
+
+test("the FAQ's structured data is the FAQ on the page", async () => {
+  const body = await text("/faq");
+  const faq = ldBlocks(body).find((b) => b["@type"] === "FAQPage");
+  assert.ok(faq, "the FAQ page must carry FAQPage structured data");
+  const shown = headings(body)
+    .filter((h) => h.level === 3)
+    .map((h) => h.text);
+  assert.ok(faq.mainEntity.length >= 15, "the FAQ should answer the questions people ask");
+  assert.deepEqual(
+    faq.mainEntity.map((q) => q.name),
+    shown,
+    "every question in the structured data is a question on the page, in order",
+  );
+  const visible = strip(body);
+  for (const q of faq.mainEntity) {
+    assert.equal(q.acceptedAnswer["@type"], "Answer");
+    assert.doesNotMatch(q.acceptedAnswer.text, /<|&[a-z]+;/, `"${q.name}": the answer text must be plain`);
+    assert.ok(visible.includes(q.acceptedAnswer.text), `"${q.name}": the answer is not the one on the page`);
+  }
+});
+
+test("the home page's structured data names the app, its author and its source", async () => {
+  const [data] = ldBlocks(await text("/"));
+  const types = data["@graph"].map((n) => n["@type"]);
+  assert.deepEqual(types, ["WebSite", "Person", "MobileApplication", "SoftwareSourceCode"]);
+  const app = data["@graph"][2];
+  assert.ok(
+    app.sameAs.some((url) => url === REPO_URL),
+    "the app is tied to its repository",
+  );
+  assert.equal(app.image, `${ORIGIN}/og.png`);
+  const code = data["@graph"][3];
+  assert.equal(code.codeRepository, REPO_URL);
+  assert.match(code.license, /agpl-3\.0/);
+});
+
+test("the card image, the icon and the touch icon are real images", async () => {
+  const png = [0x89, 0x50, 0x4e, 0x47];
+  for (const path of ["/og.png", "/apple-touch-icon.png"]) {
+    const res = await get(path);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "image/png");
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.deepEqual([...bytes.slice(0, 4)], png, `${path} is not a PNG`);
+    // Width and height sit at bytes 16 to 23 of a PNG.
+    const view = new DataView(bytes.buffer);
+    const size = [view.getUint32(16), view.getUint32(20)];
+    assert.deepEqual(size, path === "/og.png" ? [1200, 630] : [180, 180], `${path} has the wrong size`);
+  }
+  const icon = await get("/favicon.svg");
+  assert.match(icon.headers.get("content-type"), /^image\/svg\+xml/);
+  assert.match(await icon.text(), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+
+  for (const path of PAGES) {
+    const body = await text(path);
+    assert.match(body, /<link rel="icon" href="\/favicon\.svg" type="image\/svg\+xml">/, `${path}: no icon`);
+    assert.match(body, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png">/, `${path}: no touch icon`);
+  }
+  // The CSP admits the site's own images and no other host.
+  const csp = (await get("/")).headers.get("content-security-policy");
+  assert.match(csp, /img-src 'self' data:(;|$)/);
+});
+
+test("the logo is in every header: the app's icon and the wordmark, linking home", async () => {
+  for (const path of PAGES) {
+    const body = await text(path);
+    const bar = body.slice(body.indexOf('<header class="bar">'), body.indexOf("</header>"));
+    assert.match(
+      bar,
+      /<a class="logo" href="\/" aria-label="hqChat home"><img src="\/apple-touch-icon\.png" width="38" height="38" alt=""><span class="word">hq<b>chat<\/b><\/span><\/a>/,
+      `${path}: the header lost the logo`,
+    );
+  }
+});
+
+test("the fonts are served from this host, and nothing else is admitted", async () => {
+  for (const path of ["/fonts/inter.woff2", "/fonts/mono.woff2"]) {
+    const res = await get(path);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "font/woff2");
+    assert.match(res.headers.get("cache-control"), /max-age=\d+/);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.equal(String.fromCharCode(...bytes.slice(0, 4)), "wOF2", `${path} is not a WOFF2 font`);
+    // A whole family would be megabytes; these are cut down to Latin.
+    assert.ok(bytes.length < 80_000, `${path} is ${bytes.length} bytes: subset it`);
+  }
+  const home = await text("/");
+  assert.match(home, /@font-face\{font-family:"Inter"; src:url\(\/fonts\/inter\.woff2\) format\("woff2"\)/);
+  assert.match(home, /@font-face\{font-family:"JetBrains Mono"; src:url\(\/fonts\/mono\.woff2\) format\("woff2"\)/);
+  assert.match(home, /font-display:swap/, "text must show before the font arrives");
+  assert.doesNotMatch(home, /fonts\.googleapis|fonts\.gstatic|use\.typekit/, "no font service");
+  const csp = (await get("/")).headers.get("content-security-policy");
+  assert.match(csp, /font-src 'self'(;|$)/);
+});
+
+test("the app's screens are real images, sized, described, and not all loaded at once", async () => {
+  for (const name of ["chats", "conversation", "contact"]) {
+    const res = await get(`/shots/${name}.webp`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "image/webp");
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const tag = (from) => String.fromCharCode(...bytes.slice(from, from + 4));
+    assert.deepEqual([tag(0), tag(8)], ["RIFF", "WEBP"], `${name} is not a WebP image`);
+    assert.ok(bytes.length < 60_000, `${name} is ${bytes.length} bytes: a phone on mobile data pays for it`);
+  }
+  const home = await text("/");
+  const shots = [...home.matchAll(/<img src="\/shots\/[a-z]+\.webp"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(shots.length, 3);
+  for (const img of shots) {
+    // Width and height keep the page from jumping when the image arrives.
+    assert.match(img, /width="570" height="1240"/);
+    assert.match(img, /alt="[^"]{30,}"/, "a screen needs a description");
+  }
+  // The two at the top load first; the one further down waits until it is near.
+  assert.equal(shots.filter((img) => img.includes('loading="lazy"')).length, 1);
+});
+
+test("llms.txt summarises the site for a language model, and links what it summarises", async () => {
+  const res = await get("/llms.txt");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /^text\/plain/);
+  const body = await res.text();
+  assert.match(body, /^# hqChat\n\n> /, "the convention: a title, then a one-paragraph summary");
+  for (const path of ["/", "/security", "/crypto", "/open-source", "/compare", "/faq", "/privacy"]) {
+    assert.ok(body.includes(`(${ORIGIN}${path})`), `llms.txt must link ${path}`);
+  }
+  assert.ok(body.includes(`(${REPO_URL})`), "llms.txt must link the repository");
+  // The unflattering facts are in it too: an answer built from this file must
+  // not be more favourable than the site.
+  assert.match(body, /no independent security audit/i);
+  assert.match(body, /Not a hybrid/i);
+  assert.match(body, /PolyForm Strict/);
+  assert.doesNotMatch(body, /<[a-z]/i, "markdown, not markup");
+});
+
+test("robots.txt turns no crawler away from the pages", async () => {
+  const body = await text("/robots.txt");
+  const agents = [...body.matchAll(/^User-agent: (.+)$/gm)].map((m) => m[1]);
+  assert.deepEqual(agents, ["*"], "one policy for every crawler, search and AI alike");
+  assert.match(body, /^Allow: \/$/m);
+  for (const path of PAGES.slice(1)) {
+    assert.doesNotMatch(body, new RegExp(`^Disallow: ${path}$`, "m"), `${path} must stay crawlable`);
+  }
+});
+
+test("pages may be cached briefly; the announcement editor and the 404 never", async () => {
+  for (const path of PAGES) {
+    assert.equal((await get(path)).headers.get("cache-control"), "public, max-age=300", path);
+  }
+  for (const path of ["/announcement/edit", "/nope"]) {
+    const cache = (await get(path)).headers.get("cache-control");
+    assert.ok(cache === null || /no-store/.test(cache), `${path} must not be cached, got ${cache}`);
+  }
+});
+
+test("pages link each other: nothing indexable is reachable only from the sitemap", async () => {
+  const linked = new Set();
+  for (const path of PAGES) {
+    for (const m of (await text(path)).matchAll(/href="(\/[a-z-]*)"/g)) linked.add(m[1]);
+  }
+  for (const path of PAGES) assert.ok(linked.has(path), `no page links to ${path}`);
+  // The Android preview is for invited testers until the Play listing exists.
+  assert.ok(!linked.has("/android"), "the Android preview stays unlisted");
+});
+
+test("the comparison names where hqChat is weaker", async () => {
+  const body = await text("/compare");
+  for (const product of ["Signal", "WhatsApp", "Telegram", "iMessage", "SimpleX"]) {
+    assert.match(body, new RegExp(`<th>${product}</th>`), `${product} is missing from the table`);
+  }
+  const row = (label) => body.match(new RegExp(`<th scope="row">${label}</th>\\s*<td[^>]*>([^<]+)</td>`))?.[1];
+  assert.equal(row("Group chats"), "no");
+  assert.equal(row("Voice and video calls"), "no");
+  assert.equal(row("Independent security audit"), "no");
+  assert.match(row("Post-quantum key agreement"), /alone/, "the table must say HQC-256 is not a hybrid");
+  assert.match(body, /When another messenger is the better choice/);
+  // What it says of other products is dated, and corrections are asked for.
+  assert.match(body, /as we understand each product in \w+ \d{4}/);
+});

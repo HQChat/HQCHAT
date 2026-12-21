@@ -218,6 +218,8 @@ jobs:
       TF_VAR_image_name: ${{ needs.build.outputs.image_name }}
       # The site's /announcement/edit password, as a hash; unset, editing is off.
       TF_VAR_announce_password_hash: ${{ secrets.ANNOUNCE_PASSWORD_HASH }}
+      # The Resend key the site's report form sends email with; unset, the form is off.
+      TF_VAR_resend_api_key: ${{ secrets.RESEND_API_KEY }}
       ALLOW_REPLACE: ${{ inputs.allow_replace }}
       AGE_IDENTITY_APP: ${{ secrets.AGE_IDENTITY_APP }}
       AGE_IDENTITY_MQTT: ${{ secrets.AGE_IDENTITY_MQTT }}
