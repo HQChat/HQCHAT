@@ -5,7 +5,7 @@ for when to use it. Pairs with [user-journey.md](user-journey.md) (what a person
 does).
 
 Source of truth: `apps/apple/HQChat/Helpers/Design/` (tokens, backdrop,
-headers, identity marks, motion, controls, sheets) and
+headers, rows, identity marks, motion, controls, sheets) and
 `HQChat/Helpers/StatusPresentation.swift` (state surfaces). None of it touches
 app logic.
 
@@ -27,15 +27,25 @@ first.
 | `purple` / `purpleLight` | `#7b2ff7` / `#a06bff` | identity, contacts |
 | `warning` | `#ffb23b` | pending, unverified, caution |
 | `danger` / `dangerLight` | `#ff5a3c` / `#ff8a72` | destructive, failed |
-| `textPrimary` → `textFaint` | `#eef0f3` → `#83858f` | the text ramp |
+| `textPrimary` → `textFaint` | `#eef0f3` → `#9092a0` | the text ramp |
 | `onGreen` | `#06140c` | ink on a green fill |
-| `textOnCard`, `textOff` | `#cdcfd6`, `#4a4b52` | card body, disabled label |
+| `textOnCard`, `textOff` | `#cdcfd6`, `#8a8c96` | card body, disabled label |
 | `inkOnGreenBubble` / `inkOnGreyBubble` | `#eafff4` / `#dfe1e8` | message text |
-| `hairline`, `fillSoft` | white 8% / 4% | borders, faint fills |
+| `hairline`, `fillSoft` | white 10% / 4% | dividers, faint fills |
+| `surface` / `surfaceBorder` | `#15161c` / white 12% | cards, list rows, bubbles: solid, so the backdrop's scanlines never run under text |
+| `control` / `controlBorder` | `#22242d` / white 34% | the fill and outline of a neutral control |
+| `controlOff` | `#1a1b21` | a disabled control's fill |
+| `dangerFill` | `#3a0f0a` | a destructive control's fill |
 
-**Contrast rule.** Every text token clears WCAG AA (4.5:1) on `bgTop` and on
-the standard card fill. `purple` measures 3.22 and stays a border or fill
-colour, never text.
+**Contrast rule.** Every text token clears 6:1 on `surface` (the faintest,
+`textFaint`, measures 6.1), and a disabled label (`textOff` on `controlOff`)
+still clears 5:1: a control that is off must stay readable. `purple` measures
+3.22 and stays a border or fill colour, never text; `purpleLight` on a
+`control` fill is 4.4, so small violet text goes on `surface`, not on a
+control.
+
+**Size rule.** Nothing the app draws is smaller than 12 pt; body text is 15 to
+17, a row title 17, a control label 15 or 16.
 
 ### Type — `HQFont`
 
@@ -58,10 +68,25 @@ pills); corner brackets mark a selected card. The two perpetual animations,
 the background bokeh and the cursor blink, hold still under
 `accessibilityReduceMotion`.
 
-### Hit targets — `.hqTapTarget(_:)`
+### Sizes — `HQMetric`
 
-Grows a control's hit area to 44×44 without growing its artwork. Every
-icon-only control uses it.
+| Token | Value | Use |
+|---|---|---|
+| `tap` | 44 | the smallest hit area of anything tappable |
+| `primary` | 52 | the main action of a screen |
+| `control` | 50 | secondary and destructive buttons, fields |
+| `compact` | 36 | the drawn height of a button inside a row or card (its hit area is still 44) |
+| `row` | 60 | the smallest row in a group |
+| `gutter` | 16 | screen edge to content |
+
+**Every control looks like a control.** A button is a key cap: a fill and an
+outline, never bare text or a bare glyph. An icon-only control sits on a 44×44
+square cap (`HQIconButton`). A setting that is on or off is a row that is
+wholly the switch (`HQSwitchRow`). `UITests/testEveryControlIsBigEnoughToTap`
+walks every screen and fails on any button under 44×44.
+
+`.hqTapTarget(_:)` still exists for the rare control drawn outside these
+styles.
 
 ### Voice
 
@@ -78,28 +103,30 @@ share sheets, permission prompts), per Apple's HIG.
 The top bar of the three tab roots.
 
 ```
-hqchat:~/chats$ █                     ● SECURE   [▤]
+hqchat:~/chats$ █                          [● SECURE ⌄]
 ```
 
-`HQScreenHeader` is the app-level wrapper: the prompt, a connection chip and
-the server-info control with its sheet. **Props:** `path` (the screen name),
-`trailing` (status content).
+`HQScreenHeader` is the app-level wrapper: the prompt and the connection chip.
+**Props:** `path` (the screen name).
 
 ### `HQSubScreenHeader`
 
-The same prompt one segment deeper, with a `[<]` back control, on every pushed
-screen: `contacts/add`, `settings/account`, `settings/security`,
-`settings/diagnostics`.
+The same prompt one segment deeper, with a back cap (`‹`) on every pushed
+screen (`contacts/add`, `contacts/<name>`, `settings/account`,
+`settings/security`, `settings/diagnostics`) and a close cap (`×`,
+`closes: true`) on every sheet (`contacts/<name>/verify`, `server`, `report`,
+`profiles/new`).
 
-**Rule:** pushed screens wear this; **sheets keep system chrome**, because a
-modal is a system surface.
+**Rule:** pushed screens and sheets both wear this. Only alerts, share sheets
+and permission prompts keep system chrome.
 
 ### `ConnectionStatusChip`
 
 The connection as a terminal readout, a lit dot and a short code: `SECURE`,
-`LINK..`, `AUTH..`, `DOWN`, `NO NET`, `ERROR`. Tappable only when a retry can
-help. macOS shows the same states as a round `ConnectionStatusButton` in the
-toolbar.
+`LINK..`, `AUTH..`, `DOWN`, `NO NET`, `ERROR`. It is always a button: it opens
+the server sheet, which shows the state in words, the host, and **reconnect**
+when a retry can help. macOS shows the same states as a round
+`ConnectionStatusButton` in the toolbar.
 
 ### `HQRule`
 
@@ -107,8 +134,20 @@ The dashed separator used instead of `Divider`.
 
 ### `HQSearchField`
 
-A search box with a clear button: the conversation search and the macOS
-sidebar search.
+A boxed search field with a clear cap: the conversation search, add-contact
+(with an `@` glyph, ASCII only) and the macOS sidebar search.
+
+### Groups and rows (`Design/Rows.swift`)
+
+`HQGroup` is a titled card of rows with an optional footer. Inside it:
+`HQNavRow` (icon tile, title, subtitle, chevron or external-link mark),
+`HQActionRow` (the same, as a button), `HQInfoRow` (label and value),
+`HQSwitchRow` (title, subtitle, square switch; the whole row toggles) and
+`HQRowDivider`. Settings, the contact screen, the server sheet and the report
+sheet are built from these.
+
+`hqList()` and `hqListRow()` give a `List` the same look: square rows on
+`surface`, inset by the gutter, with their own hairline.
 
 ---
 
@@ -127,9 +166,28 @@ One row, two jobs, selected by `style`:
 The Chats list sorts by recency, the Contacts list by name. An unread badge
 appears only where tapping opens the conversation.
 
-**States:** invite sent (amber, withdraw) · wants to connect (violet, accept) ·
-accepted (presence and e2e) · unread (badge, brighter preview) · blocked ·
-identity gone.
+**States:** invite sent (amber, **withdraw**) · wants to connect (violet,
+**decline** and **accept** on a line of their own, each half the row wide) ·
+accepted (presence and e2e) · unread (badge, brighter preview) · blocked
+(**unblock**) · identity gone.
+
+In Contacts, tapping an accepted, blocked or vanished row opens the contact
+screen. Swipe actions stay as shortcuts; nothing is reachable only by a swipe.
+
+### `ContactDetailView`
+
+`contacts/<name>`: everything about one person, on one screen, reached from a
+Contacts row or from the conversation header.
+
+- identity card: avatar, `@handle`, the session status, the key id
+- **message** (primary), or **read the conversation** when nothing can be sent
+- `encryption`: the status in words, **verify safety number**, **rotate keys**,
+  **reset secure session**
+- `photos and videos`: two `HQSwitchRow`s
+- `helper`: AI replies, when the contact is the bot
+- `actions`: **report**, **block** / **unblock**, **remove contact**
+
+Destructive rows confirm through one alert.
 
 ### `UserSearchRow`
 
@@ -138,7 +196,7 @@ A search result in add-contact. The trailing control follows
 
 | Relation | Shows | Tappable |
 |---|---|---|
-| `.none` | add button | yes |
+| `.none` | green **add** key cap | yes |
 | `.added` | green ✓ `added` | no |
 | `.invited` | `invited` (amber) | no |
 | `.awaitingYou` | `wants to connect` (violet) | no |
@@ -146,8 +204,9 @@ A search result in add-contact. The trailing control follows
 
 ### `ProfileRow`
 
-An identity in the selector: avatar, `@handle`, creation date, key stamp;
-select and delete. The active profile gets green corner brackets.
+An identity in the selector: avatar, `@handle`, creation date, key stamp. The
+card is the select button; delete is a red cap beside it. The active profile
+gets green corner brackets and an `in use` mark.
 
 ---
 
@@ -155,26 +214,30 @@ select and delete. The active profile gets green corner brackets.
 
 ### Header (`ChatHeader`)
 
-Back (iOS), avatar with presence, the handle, and a status line that is also
-the way into key verification:
+Three controls: a back cap (iOS), the identity block, a search cap. The
+identity block (avatar with presence, handle, status line, chevron) is one
+button that opens the contact screen; the old `⋯` menu is gone, and everything
+it held (verify, photos and videos, report) lives on that screen.
 
 | Status | Meaning |
 |---|---|
-| `live·e2e·ok` (green) | a session exists and the safety number was verified |
-| `live·e2e·unverified` (amber) | a session exists, not verified; never green |
-| `e2e·on first message` | ready; sending opens the session |
-| `e2e·reconnecting` | no session yet, and not ready |
+| `live · e2e · verified` (green) | a session exists and the safety number was verified |
+| `live · e2e · not verified` (amber) | a session exists, not verified; never green |
+| `e2e · on first message` | ready; sending opens the session |
+| `e2e · reconnecting` | no session yet, and not ready |
+| `blocked`, `identity gone` | nothing can be sent |
 
-Then search, and a menu with **report**. Above it, `ChatBanners`: verify the
-safety number (an empty, unverified conversation), identity gone, blocked.
+Above it, `ChatBanners`: verify the safety number (an empty, unverified
+conversation), identity gone, blocked.
 
 ### `MessageBubble`
 
-Square-cornered, direction by fill: outgoing green 10% on the right, incoming
-white 3.5% on the left, each with a 1 pt border (`HQBubble.fill` / `.stroke`).
+Square-cornered, 16 pt text, direction by fill: outgoing green 20% on the
+right, incoming white 5% on the left, both over solid `surface`, each with a
+1 pt border (`HQBubble.fill` / `.stroke`).
 Below it: the time and, for outgoing, `sending` (clock), `sent` (check),
 `queued` (amber clock: they were offline), `delivered` (filled green check) or
-`failed` (red, tap to retry). VoiceOver reads the pair as one phrase ("20:48, sent"). A long press on
+`failed` (red `not sent`, with a **retry** key cap). VoiceOver reads the pair as one phrase ("20:48, sent"). A long press on
 an incoming bubble offers **report**.
 
 ### `DaySeparator`
@@ -185,19 +248,24 @@ an incoming bubble offers **report**.
 ### `ChatComposer`
 
 ```
->  type a message…                                   [send]
+[▧]  [ >  type a message…                    ]  [➤]
 ```
 
-The field grows to five lines; send is disabled while empty or sending. A
-vanished or blocked contact gets a read-only notice in its place, saying why
-nothing can be sent. There is no "setting up" state: the session opens with the
-first message.
+An attach cap, a boxed field that grows to five lines, and a solid green send
+cap, disabled while empty or sending. A vanished or blocked contact gets a
+read-only notice in its place, saying why nothing can be sent. There is no
+"setting up" state: the session opens with the first message.
+
+Media in the transcript follows the same rule as every control: the opt-in
+card carries a violet key cap (**allow photos from @name**), a withheld or
+flagged item a **show anyway** cap, and tap-to-load and play show an icon cap.
 
 ### `ReportSheet`
 
 The message being reported (or a description of a conversation report), a
-category, an optional note, a plain statement of what will be uploaded, and
-"also block", checked by default.
+category chosen from rows with square radio marks, an optional note, a plain
+statement of what will be uploaded, and "also block", checked by default. The
+red **send report** button stays at the bottom of the sheet.
 
 ---
 
@@ -207,7 +275,7 @@ category, an optional note, a plain statement of what will be uploaded, and
 
 A full-width strip for a condition with an action. Kinds: `.offline`,
 `.reconnecting`, `.warning`, `.error`. It always carries a verb ("verify",
-"choose", "retry").
+"choose", "retry"), drawn as a key cap in the banner's tint.
 
 **Rule: place a banner by its scope.** Session-wide status (offline,
 reconnecting, "@name is taken") is rendered once by `ConnectionBanner` and
@@ -221,7 +289,8 @@ A banner at the root cannot touch a shell's navigation, which is why
 ### `HQEmptyState`
 
 Icon, lowercase title, one specific sentence saying what would put something
-there (seven uses). **An empty conversation gets nothing**: the composer is
+there, and where a next step exists, a button that takes it ("go to contacts",
+"add contact"). **An empty conversation gets nothing**: the composer is
 enough.
 
 ### `LoadingView`
@@ -239,14 +308,20 @@ rather than being logged and dropped.
 
 | Style | Use | Height |
 |---|---|---|
-| `HQPrimaryButtonStyle` | the one main action on a screen | 48 |
-| `HQSecondaryButtonStyle` | outlined neutral | 44 |
-| `HQDangerButtonStyle` | destructive (dark red fill, red border) | 44 |
-| `HQInlineActionStyle` | `[change]` inside a card | inline |
+| `HQPrimaryButtonStyle` | the one main action on a screen (green fill) | 52 |
+| `HQSecondaryButtonStyle` | neutral (`control` fill, `controlBorder` outline) | 50 |
+| `HQDangerButtonStyle` | destructive (`dangerFill`, red outline) | 50 |
+| `HQCompactButtonStyle(look:)` | a button inside a row, card or banner; looks `.primary`, `.neutral`, `.danger`, `.accent(colour)` | 36 drawn, 44 hit |
+| `HQIconButton` | an icon-only control on a square cap; needs a `label` | 44 × 44 |
+| `HQSwitchStyle` / `HQSwitchRow` | on or off; the whole row is the switch | row |
 
-`HQTextField`: caret, optional `@` prefix, an underline that lights green on
-focus, height scaling with the text. `HQFieldLabel`: uppercase mono section
-label, tinted with its section's accent.
+Every style draws its disabled state itself (`controlOff` fill, `textOff`
+label), so a control that cannot be used still reads as a control.
+
+`HQTextField`: a boxed field with a caret and an optional `@` prefix; the
+outline lights green on focus (`hqFieldBox`), and the height scales with the
+text. `HQFieldLabel`: uppercase mono section label, tinted with its section's
+accent.
 
 Destructive actions confirm through `alert`, not `confirmationDialog`, whose
 cancel action iOS 26 never delivers.
@@ -265,10 +340,16 @@ cancel action iOS 26 never delivers.
 
 - **Tabs (iOS):** chats · contacts · settings, with badges; swipe left or right
   moves between them.
-- **Push:** conversation, add-contact, account, security, diagnostics. Swipe
-  right leaves any of them from anywhere on the screen.
-- **Sheets:** key verification, server info, report, new profile. The profile
-  switcher is full screen on iOS, a sheet on macOS.
+- **Push:** conversation, contact, add-contact, account, security,
+  diagnostics. Swipe right leaves any of them from anywhere on the screen.
+- **Sheets:** key verification, server, report, new profile, each with the
+  prompt header and a close cap. The profile switcher is full screen on iOS, a
+  sheet on macOS. On macOS the contact screen is a sheet too.
+- **Settings** groups: `you` (account, security), `privacy` (what is never
+  sent, crash reports), `help and legal`, `advanced` (diagnostics).
+- **New profile** is three numbered steps on one screen (username, protection,
+  agreement); the bottom bar says what is still needed until **create
+  profile** can be pressed.
 - **macOS:** a sidebar of friends (or search results) beside the open
   conversation.
 
@@ -285,7 +366,10 @@ diagonal drags.
    a sibling (`ContactRow`'s two styles exist for this reason).
 2. Colour from `HQColor`, type from `HQFont`. No literals.
 3. Lowercase if the app draws it; sentence case only on system surfaces.
-4. Icon-only? `.accessibilityLabel` and `.hqTapTarget()`, both.
-5. A decorative icon beside text that already says it? `.accessibilityHidden(true)`.
-6. An animation that repeats? Gate it on `accessibilityReduceMotion`.
-7. A new state needs a visible, worded state, not a disabled control.
+4. A control? One of the styles in section 6: a fill, an outline, 44 pt to hit.
+   Icon-only is `HQIconButton`, which requires its label.
+5. An action must be reachable by a visible control; a swipe, a long press or
+   a menu may only be a shortcut to it.
+6. A decorative icon beside text that already says it? `.accessibilityHidden(true)`.
+7. An animation that repeats? Gate it on `accessibilityReduceMotion`.
+8. A new state needs a visible, worded state, not a disabled control.
