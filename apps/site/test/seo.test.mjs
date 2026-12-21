@@ -31,12 +31,16 @@ const PAGES = [
   "/eula",
 ];
 
-const strip = (markup) =>
-  markup
-    .replace(/<[^>]+>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/\s+/g, " ")
-    .trim();
+/** The text of some markup. Tags are removed until none is left, so removing one cannot leave another behind. */
+function strip(markup) {
+  let text = markup;
+  let before;
+  do {
+    before = text;
+    text = text.replace(/<[^>]+>/g, "");
+  } while (text !== before);
+  return text.replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+}
 const headings = (body) =>
   [...body.matchAll(/<h([1-6])[^>]*>([\s\S]*?)<\/h\1>/g)].map((m) => ({ level: Number(m[1]), text: strip(m[2]) }));
 const meta = (body, name) => body.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)"`))?.[1];
@@ -178,7 +182,10 @@ test("the home page's structured data names the app, its author and its source",
   const types = data["@graph"].map((n) => n["@type"]);
   assert.deepEqual(types, ["WebSite", "Person", "MobileApplication", "SoftwareSourceCode"]);
   const app = data["@graph"][2];
-  assert.ok(app.sameAs.includes(REPO_URL), "the app is tied to its repository");
+  assert.ok(
+    app.sameAs.some((url) => url === REPO_URL),
+    "the app is tied to its repository",
+  );
   assert.equal(app.image, `${ORIGIN}/og.png`);
   const code = data["@graph"][3];
   assert.equal(code.codeRepository, REPO_URL);
