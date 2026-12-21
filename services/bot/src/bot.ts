@@ -62,6 +62,17 @@ const STATE_DIR = process.env.BOT_STATE_DIR || path.join(process.cwd(), ".bot");
 const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || "support@example.com";
 /** How often a welcome that failed is sent again. */
 const GREET_RETRY_MS = 15_000;
+/**
+ * A welcome the broker took but the friend has not confirmed goes again after
+ * this, then after twice as long each time, up to RESEND_MAX_MS: the broker
+ * takes a frame for a conversation topic the new account's app has not
+ * subscribed to yet, and drops it. The friend keeps one copy of the same
+ * message and confirms each.
+ */
+export const RESEND_FIRST_MS = 20_000;
+const RESEND_MAX_MS = 60 * 60_000;
+/** A welcome unconfirmed this long is let go: the account never came online. */
+export const RESEND_GIVE_UP_MS = 2 * 24 * 60 * 60_000;
 const AI_DAILY_LIMIT = positive(process.env.BOT_AI_DAILY_LIMIT) ?? 2000;
 /** Longer messages are refused, not cut: a cut question gets a wrong answer. */
 export const AI_MAX_INPUT = 4000;
@@ -112,6 +123,8 @@ export class Bot {
    * and never go again.
    */
   private readonly early = new Map<string, string>();
+  /** Welcomes the broker took, by message id, until the friend confirms one. */
+  private readonly unconfirmed = new Map<string, { since: number; wait: number; next: number }>();
   private sending = false;
   private claimed = false;
   /** The conversation with the AI, per friend: memory only, never written to disk. */
@@ -127,6 +140,7 @@ export class Bot {
     private readonly username = USERNAME,
     retryMs = GREET_RETRY_MS,
     private readonly ai?: BotAi,
+    private readonly now: () => number = Date.now,
   ) {
     setInterval(() => this.retryGreetings(), retryMs).unref();
     client.onMessage((m) => this.answer(m.peer, m.text));
@@ -263,30 +277,55 @@ export class Bot {
   /**
    * The server befriends a new account before its app publishes prekeys, so
    * the first welcome usually fails: the same message goes again until the
-   * broker takes it. A friend whose welcome could not even be written gets a
-   * new one.
+   * broker takes it, and then, less and less often, until the friend confirms
+   * it. A friend whose welcome could not even be written gets a new one.
    */
   retryGreetings(): void {
+    const now = this.now();
     for (const msgId of this.failed) {
       this.failed.delete(msgId);
-      this.client.run(() => this.client.engine.retry(msgId, Date.now()));
+      this.client.run(() => this.client.engine.retry(msgId, now));
+    }
+    for (const [msgId, u] of this.unconfirmed) {
+      if (now < u.next) continue;
+      if (now - u.since >= RESEND_GIVE_UP_MS) {
+        this.settle(msgId);
+        continue;
+      }
+      u.wait = Math.min(u.wait * 2, RESEND_MAX_MS);
+      u.next = now + u.wait;
+      this.client.run(() => this.client.engine.retry(msgId, now));
     }
     this.greetFriends();
   }
 
-  /** A welcome the broker took counts; a failed one waits for retryGreetings. */
+  /**
+   * The friend's receipt counts; a failed welcome waits for retryGreetings,
+   * and one the broker took is sent again by it until the receipt comes.
+   */
   private settleGreeting(msgId: string, state: string): void {
     const id = this.greeting.get(msgId);
     if (!id) {
       if (this.sending) this.early.set(msgId, state);
       return;
     }
-    if (state === "failed") this.failed.add(msgId);
-    else if (state === "sent" || state === "queued" || state === "delivered") {
-      this.greeting.delete(msgId);
-      this.failed.delete(msgId);
-      this.greeted.add(id);
+    if (state === "failed") {
+      this.failed.add(msgId);
+    } else if (state === "delivered") {
+      this.settle(msgId);
+    } else if ((state === "sent" || state === "queued") && !this.unconfirmed.has(msgId)) {
+      const now = this.now();
+      this.unconfirmed.set(msgId, { since: now, wait: RESEND_FIRST_MS, next: now + RESEND_FIRST_MS });
     }
+  }
+
+  /** Done with a welcome: its friend counts as greeted. */
+  private settle(msgId: string): void {
+    const id = this.greeting.get(msgId);
+    this.greeting.delete(msgId);
+    this.failed.delete(msgId);
+    this.unconfirmed.delete(msgId);
+    if (id) this.greeted.add(id);
   }
 }
 
