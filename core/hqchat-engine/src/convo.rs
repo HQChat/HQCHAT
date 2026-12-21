@@ -606,7 +606,16 @@ impl Core {
         let Some(record) = self.peers.get(&peer).and_then(|p| p.pinned.clone()) else {
             return self.fail_outbox(&peer);
         };
-        let medium = a.body.get("medium").filter(|_| a.ok()).and_then(|m| {
+        if !a.ok() {
+            // A 429 here is the claimant's hourly claims used up.
+            self.drop_frame(format!(
+                "the prekey claim for {} was refused ({})",
+                topics::short(&peer),
+                a.status
+            ));
+            return self.fail_outbox(&peer);
+        }
+        let medium = a.body.get("medium").and_then(|m| {
             let index = u32::try_from(m.get("index")?.as_u64()?).ok()?;
             let pk = hex::decode(m.get("prekey")?.as_str()?).ok()?;
             let path = m

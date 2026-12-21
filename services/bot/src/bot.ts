@@ -60,7 +60,14 @@ const MQTT_URL = process.env.MQTT_URL || "ws://127.0.0.1:8083/mqtt";
 const USERNAME = process.env.BOT_USERNAME || "helper";
 const STATE_DIR = process.env.BOT_STATE_DIR || path.join(process.cwd(), ".bot");
 const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || "support@example.com";
-/** How often a welcome that failed is sent again. */
+/**
+ * How often the bot looks for welcomes to send again. A failed one goes at
+ * the next look, then after twice as long each time, up to RESEND_MAX_MS:
+ * each try claims the friend's prekeys, and the server allows the bot
+ * PREKEY_CLAIMS_PER_HOUR claims. An account that never published any, at a
+ * steady 15 s, would use them all up within the hour and stop every other
+ * welcome.
+ */
 const GREET_RETRY_MS = 15_000;
 /**
  * A welcome the broker took but the friend has not confirmed goes again after
@@ -71,7 +78,7 @@ const GREET_RETRY_MS = 15_000;
  */
 export const RESEND_FIRST_MS = 20_000;
 const RESEND_MAX_MS = 60 * 60_000;
-/** A welcome unconfirmed this long is let go: the account never came online. */
+/** A welcome failed or unconfirmed this long is let go: the account never came online. */
 export const RESEND_GIVE_UP_MS = 2 * 24 * 60 * 60_000;
 const AI_DAILY_LIMIT = positive(process.env.BOT_AI_DAILY_LIMIT) ?? 2000;
 /** Longer messages are refused, not cut: a cut question gets a wrong answer. */
@@ -116,6 +123,8 @@ export class Bot {
   private readonly greeting = new Map<string, string>();
   /** Welcomes the core marked failed, by message id, waiting to be sent again. */
   private readonly failed = new Set<string>();
+  /** When each welcome that has failed may go again: kept across its tries. */
+  private readonly backoff = new Map<string, { since: number; wait: number; next: number }>();
   /**
    * Statuses the core reported while a welcome was being sent: `send` hands
    * out a message's effects before it returns the message's id, so a welcome
@@ -284,7 +293,17 @@ export class Bot {
   retryGreetings(): void {
     const now = this.now();
     for (const msgId of this.failed) {
+      const b = this.backoff.get(msgId);
+      if (b && now < b.next) continue;
+      if (b && now - b.since >= RESEND_GIVE_UP_MS) {
+        this.settle(msgId);
+        continue;
+      }
       this.failed.delete(msgId);
+      if (b) {
+        b.next = now + b.wait;
+        b.wait = Math.min(b.wait * 2, RESEND_MAX_MS);
+      }
       this.client.run(() => this.client.engine.retry(msgId, now));
     }
     for (const [msgId, u] of this.unconfirmed) {
@@ -314,6 +333,10 @@ export class Bot {
     if (state !== "sending") logger.info(`[bot] welcome ${msgId.slice(0, 8)} ${state}`);
     if (state === "failed") {
       this.failed.add(msgId);
+      if (!this.backoff.has(msgId)) {
+        const now = this.now();
+        this.backoff.set(msgId, { since: now, wait: GREET_RETRY_MS * 2, next: now });
+      }
     } else if (state === "delivered") {
       this.settle(msgId);
     } else if ((state === "sent" || state === "queued") && !this.unconfirmed.has(msgId)) {
@@ -328,6 +351,7 @@ export class Bot {
     this.greeting.delete(msgId);
     this.failed.delete(msgId);
     this.unconfirmed.delete(msgId);
+    this.backoff.delete(msgId);
     if (id) this.greeted.add(id);
   }
 }
