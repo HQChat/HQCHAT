@@ -105,6 +105,14 @@ export class Bot {
   private readonly greeting = new Map<string, string>();
   /** Welcomes the core marked failed, by message id, waiting to be sent again. */
   private readonly failed = new Set<string>();
+  /**
+   * Statuses the core reported while a welcome was being sent: `send` hands
+   * out a message's effects before it returns the message's id, so a welcome
+   * that fails at once would otherwise never count as failed, stay in flight
+   * and never go again.
+   */
+  private readonly early = new Map<string, string>();
+  private sending = false;
   private claimed = false;
   /** The conversation with the AI, per friend: memory only, never written to disk. */
   private readonly memory = new Map<string, Anthropic.MessageParam[]>();
@@ -236,10 +244,18 @@ export class Bot {
     const pending = new Set(this.greeting.values());
     for (const friend of this.client.engine.friends()) {
       if (this.greeted.has(friend.id) || pending.has(friend.id)) continue;
+      this.sending = true;
       try {
-        this.greeting.set(this.client.send(friend.id, WELCOME(friend.username || "there", !!this.ai)), friend.id);
+        const msgId = this.client.send(friend.id, WELCOME(friend.username || "there", !!this.ai));
+        this.greeting.set(msgId, friend.id);
+        const state = this.early.get(msgId);
+        if (state) this.settleGreeting(msgId, state);
       } catch (e) {
+        // Not in flight: the next retryGreetings sends a new one.
         logger.warn(`[bot] could not greet ${friend.id.slice(0, 12)}…: ${(e as Error).message}`);
+      } finally {
+        this.sending = false;
+        this.early.clear();
       }
     }
   }
@@ -247,19 +263,24 @@ export class Bot {
   /**
    * The server befriends a new account before its app publishes prekeys, so
    * the first welcome usually fails: the same message goes again until the
-   * broker takes it.
+   * broker takes it. A friend whose welcome could not even be written gets a
+   * new one.
    */
   retryGreetings(): void {
     for (const msgId of this.failed) {
       this.failed.delete(msgId);
       this.client.run(() => this.client.engine.retry(msgId, Date.now()));
     }
+    this.greetFriends();
   }
 
   /** A welcome the broker took counts; a failed one waits for retryGreetings. */
   private settleGreeting(msgId: string, state: string): void {
     const id = this.greeting.get(msgId);
-    if (!id) return;
+    if (!id) {
+      if (this.sending) this.early.set(msgId, state);
+      return;
+    }
     if (state === "failed") this.failed.add(msgId);
     else if (state === "sent" || state === "queued" || state === "delivered") {
       this.greeting.delete(msgId);
