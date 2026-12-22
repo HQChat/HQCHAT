@@ -21,11 +21,13 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import hqchat.app.AppError
 import hqchat.app.Contact
 import hqchat.app.ui.Account
 import hqchat.app.ui.AccountActions
 import hqchat.app.ui.ChatApp
 import hqchat.app.ui.Onboarding
+import hqchat.core.Action
 import hqchat.core.MediaKind
 import hqchat.core.SafetyTier
 import org.junit.Rule
@@ -59,6 +61,14 @@ class ChatScreensTest {
         override fun lock() {
             locked++
         }
+
+        val chosen = mutableListOf<String>()
+        var refusal: AppError? = null
+
+        override suspend fun chooseUsername(name: String) {
+            refusal?.let { throw it }
+            chosen += name
+        }
     }
 
     private val actions = Actions()
@@ -74,6 +84,40 @@ class ChatScreensTest {
     }
 
     private fun tab(name: String) = rule.onNodeWithTag("tab:$name").performClick()
+
+    // A username comes first
+
+    private val nameless = account.copy(username = null, needsUsername = true)
+
+    @Test
+    fun aProfileWithNoUsernameIsAskedForOneBeforeAnythingElse() {
+        launch(account = nameless.copy(usernameRejected = "me"))
+        rule.onNodeWithTag("choose-username").assertIsDisplayed()
+        rule.onNodeWithText("@me isn't available").assertIsDisplayed()
+        rule.onNodeWithTag("tab:chats").assertDoesNotExist()
+        rule.onNodeWithText("sarah_k").assertDoesNotExist()
+        rule.onNodeWithText("claim username").assertIsNotEnabled()
+    }
+
+    @Test
+    fun theUsernamePickedIsClaimed() {
+        launch(account = nameless)
+        rule.onNodeWithText("choose a username").assertIsDisplayed()
+        rule.onNodeWithTag("username").performTextInput("new_name")
+        rule.onNodeWithText("claim username").performClick()
+        rule.waitUntil { actions.chosen == listOf("new_name") }
+    }
+
+    @Test
+    fun aPickTheServerRefusesSaysWhyAndIsAskedAgain() {
+        actions.refusal = AppError.of(Action.SET_USERNAME, 409u, "USERNAME_TAKEN")
+        launch(account = nameless)
+        rule.onNodeWithTag("username").performTextInput("sarah_k")
+        rule.onNodeWithText("claim username").performClick()
+        rule.onNodeWithText("That username is already taken. Try another.").assertIsDisplayed()
+        rule.onNodeWithTag("choose-username").assertIsDisplayed()
+        assertTrue(actions.chosen.isEmpty())
+    }
 
     // Chats
 

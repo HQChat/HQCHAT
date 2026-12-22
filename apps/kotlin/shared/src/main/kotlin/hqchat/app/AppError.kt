@@ -15,9 +15,15 @@ class AppError(
 ) : Exception(message) {
     enum class Kind { NETWORK, SERVER, LOCKED, VALIDATION, CRYPTO, STORAGE, OTHER }
 
-    val isUsernameTaken: Boolean get() = code == "USERNAME_TAKEN"
+    /** The server will never give the username asked for (taken, reserved, malformed): another has to be picked. */
+    val isUsernameRefused: Boolean get() = code in USERNAME_REFUSALS
+
+    /** The server did nothing because this account holds no username. */
+    val isUsernameRequired: Boolean get() = code == "USERNAME_REQUIRED"
 
     companion object {
+        private val USERNAME_REFUSALS = setOf("USERNAME_TAKEN", "USERNAME_RESERVED", "INVALID_USERNAME")
+
         val unreachable = AppError(Kind.NETWORK, "Can't reach the server. Check your connection and try again.")
         val noAnswer = AppError(Kind.NETWORK, "The server didn't answer. Try again.")
         val locked = AppError(Kind.LOCKED, "Unlock HQChat to do that.")
@@ -33,6 +39,9 @@ class AppError(
                 when (code) {
                     "USER_NOT_FOUND", "NOT_FOUND" -> "No account with that username."
                     "USERNAME_TAKEN" -> "That username is already taken. Try another."
+                    "USERNAME_RESERVED" -> "That username is reserved. Try another."
+                    "INVALID_USERNAME" -> "That username isn't allowed. Try another."
+                    "USERNAME_REQUIRED" -> "Choose a username first."
                     "ALREADY_FRIENDS" -> "You're already connected."
                     "SELF_INVITE" -> "You can't invite yourself."
                     "FRIEND_LIMIT" -> "The contact limit has been reached."
