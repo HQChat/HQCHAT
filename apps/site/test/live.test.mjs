@@ -150,6 +150,6 @@ test("the replay leaves time to read a frame, and the reader can hold it", async
   const home = await text("/");
   const seconds = (rule) => Number(home.match(rule)[1]);
   assert.ok(seconds(/\.lane\.out \.pkt\{opacity:1; animation:fly-out ([\d.]+)s/) >= 2.5);
-  assert.ok(seconds(/\.pv \.flow\{[^}]*animation:flow ([\d.]+)s/) >= 2);
+  assert.ok(seconds(/\.pv \.run\{[^}]*animation:run ([\d.]+)s/) >= 2);
   assert.ok(seconds(/\.pv \.lit4\{animation:lit4 ([\d.]+)s/) >= 10);
 });

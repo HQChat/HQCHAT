@@ -39,6 +39,7 @@
  *   /faq          questions and answers, with FAQPage structured data
  *   /crypto       forwards to /security#protocol, where the protocol write-up lives
  *   /donate       what it costs, and the ask
+ *   /download     forwards to the store for the visitor's device
  *   /privacy      privacy policy   (App Store requires a public privacy URL)
  *   /terms        terms of service
  *   /eula         the custom EULA given to App Store Connect
@@ -199,11 +200,27 @@ const OG_IMAGE_ALT = "hqChat: the open-source messenger with post-quantum encryp
  * than precise — an exact number here would go stale within a billing cycle and
  * be worse for being wrong. Update them when the bill changes.
  */
+/* The providers' own marks, from Simple Icons 16.41.0 (CC0). Each is its owner's trademark, shown
+ * small and in one colour to say whose service a line pays for, or where a link leads. */
+const MARKS = {
+  digitalocean:
+    "M12.04 0C5.408-.02.005 5.37.005 11.992h4.638c0-4.923 4.882-8.731 10.064-6.855a6.95 6.95 0 014.147 4.148c1.889 5.177-1.924 10.055-6.84 10.064v-4.61H7.391v4.623h4.61V24c7.86 0 13.967-7.588 11.397-15.83-1.115-3.59-3.985-6.446-7.575-7.575A12.8 12.8 0 0012.039 0zM7.39 19.362H3.828v3.564H7.39zm-3.563 0v-2.978H.85v2.978z",
+  cloudflare:
+    "M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727",
+  apple:
+    "M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701",
+  sentry:
+    "M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z",
+  github:
+    "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12",
+};
+const brand = (name) => `<svg class="brand" viewBox="0 0 24 24" aria-hidden="true"><path d="${MARKS[name]}"/></svg>`;
+
 const COSTS = [
   {
     zone: "DigitalOcean",
     does: "the servers",
-    hue: "sky",
+    mark: "digitalocean",
     items: [
       { icon: "server", what: "production", note: "droplet, London", usd: 18 },
       { icon: "server", what: "pre-prod", note: "droplet", usd: 18 },
@@ -213,7 +230,7 @@ const COSTS = [
   {
     zone: "Cloudflare",
     does: "the edge",
-    hue: "amber",
+    mark: "cloudflare",
     items: [
       { icon: "globe", what: "DNS", note: "the address book", usd: 0 },
       { icon: "bolt", what: "Worker", note: "serves this page", usd: 0 },
@@ -223,19 +240,18 @@ const COSTS = [
   {
     zone: "Apple",
     does: "the apps",
-    hue: "white",
+    mark: "apple",
     items: [{ icon: "app", what: "Developer Program", note: "$99 a year", usd: 8 }],
   },
   {
     zone: "Domain",
     does: "the name",
-    hue: "rose",
     items: [{ icon: "window", what: "hqchat.app", note: "registration", usd: 1 }],
   },
   {
     zone: "Sentry",
     does: "the alarms",
-    hue: "violet",
+    mark: "sentry",
     items: [{ icon: "pulse", what: "crash reports", note: "reporting", usd: 0 }],
   },
 ];
@@ -262,8 +278,8 @@ const COST_ICONS = {
 const costTag = (usd, cls = "tag") => `<span class="${cls}${usd ? "" : " zero"}">$${usd}</span>`;
 const COST_MAP = `<div class="bill">${COSTS.map(
   (zone) => `
-  <div class="zone z-${zone.hue}" style="--n:${zone.items.length}">
-    <b class="zname">${zone.zone}</b>
+  <div class="zone" style="--n:${zone.items.length}">
+    <p class="zname">${zone.mark ? brand(zone.mark) : ""}<b>${zone.zone}</b></p>
     <ul>${zone.items
       .map(
         (item) =>
@@ -280,7 +296,7 @@ const COST_MAP = `<div class="bill">${COSTS.map(
   .join(", ")}">${COSTS.filter(zoneCost)
   .map(
     (zone) =>
-      `<i class="z-${zone.hue}" style="flex:${zoneCost(zone)}">${zoneCost(zone) * 4 >= COSTS_SUM ? `${zone.zone} $${zoneCost(zone)}` : ""}</i>`,
+      `<i style="flex:${zoneCost(zone)}">${zoneCost(zone) * 4 >= COSTS_SUM ? `${zone.zone} $${zoneCost(zone)}` : ""}</i>`,
   )
   .join("")}</div>`;
 
@@ -339,7 +355,7 @@ const CSS = `
   font-weight:100 800; font-style:normal; font-display:swap}
 :root{
   --amber:#ffc24d; --sky:#63c8ff; --rose:#ff8095;
-  --r-s:8px; --r-m:12px; --r-l:18px;
+  --r-s:3px; --r-m:4px; --r-l:6px;
   --bg:#08090c; --screen:#070809; --panel:#0b0c10;
   --surface:#12131a; --surface-border:rgba(255,255,255,.10);
   --control:#22242d; --control-border:rgba(255,255,255,.34); --control-off:#16171d;
@@ -380,7 +396,7 @@ body > *{position:relative; z-index:1}
 @keyframes blink{50%{opacity:0}}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
-  .cursor,.online i,.pv *,.pkt,.tag,.led,.kc{animation:none}
+  .cursor,.online i,.pv *,.pkt,.led,.kc{animation:none}
   *{transition:none !important}
 }
 
@@ -625,7 +641,7 @@ body.home::before{background:
 .hues{display:flex; flex-wrap:wrap; gap:8px 20px; margin:0 0 18px; max-width:none; font-family:var(--mono);
   font-size:12.5px; color:var(--text-second)}
 .hues span{display:flex; align-items:center; gap:8px}
-.hues i{width:11px; height:11px; border-radius:4px; background:var(--c)}
+.hues i{width:9px; height:9px; background:var(--c)}
 
 /* ── the wire view: two phones, the server between them, and every frame of one exchange ── */
 .wire{display:grid; grid-template-columns:auto minmax(0,1fr); gap:64px; align-items:center}
@@ -638,26 +654,28 @@ body.home::before{background:
 .trace-wire{border-top:1px solid var(--hairline)}
 .trace-wire span{flex:none}
 .trace-wire code{flex:1 1 0; min-width:0; color:var(--purple-pale); font-size:12.5px; overflow:hidden}
-/* The lane: the three machines on a rail, and one packet crossing it. */
+/* The lane: the three machines on a rail of cells, and one packet of cells crossing it a cell at a time. */
 .lane{position:relative; display:grid; grid-template-columns:repeat(3,1fr); padding:24px 0 18px;
   border-bottom:1px solid var(--hairline); text-align:center}
-.lane::before{content:""; position:absolute; left:16.67%; right:16.67%; top:46px;
-  border-top:2px dotted rgba(255,255,255,.24)}
+.lane::before{content:""; position:absolute; left:16.67%; right:16.67%; top:46px; height:2px;
+  background:repeating-linear-gradient(90deg,rgba(255,255,255,.36) 0 2px,transparent 2px 8px)}
 .node b{display:block; font-size:12.5px; font-weight:700; color:#fff}
 .node small{display:block; font-size:11.5px; color:var(--text-faint)}
-.dev{position:relative; z-index:1; display:block; margin:0 auto 10px; background:var(--surface);
-  border:1.5px solid rgba(255,255,255,.6)}
-.dev.ph{width:28px; height:46px; border-radius:9px}
-.dev.sv{width:46px; height:32px; margin:7px auto 17px; border-radius:8px}
-.dev.sv::before{content:""; position:absolute; left:0; right:0; top:14px; border-top:1.5px solid rgba(255,255,255,.6)}
+.dev{position:relative; z-index:1; display:block; margin:0 auto 10px; background:var(--screen);
+  border:1.5px solid rgba(255,255,255,.7)}
+.dev.ph{width:28px; height:46px}
+.dev.ph::after{content:""; position:absolute; left:9px; right:9px; bottom:5px; border-top:1.5px solid rgba(255,255,255,.7)}
+.dev.sv{width:46px; height:32px; margin:7px auto 17px}
+.dev.sv::before{content:""; position:absolute; left:0; right:0; top:14px; border-top:1.5px solid rgba(255,255,255,.7)}
 .keys{display:flex; flex-wrap:wrap; justify-content:center; gap:4px; margin-top:7px}
 .kc{font-style:normal; font-size:10.5px; font-weight:700; padding:1px 6px; color:var(--c);
-  border:1px solid var(--hairline); border-color:color-mix(in srgb,var(--c) 45%,transparent); border-radius:6px}
+  border:1px solid var(--hairline); border-color:color-mix(in srgb,var(--c) 45%,transparent); border-radius:2px}
 .kc.id{--c:var(--amber)} .kc.root,.kc.ck{--c:var(--sky)} .kc.mk{--c:var(--green-bright)}
-.pkt{position:absolute; z-index:2; top:40px; left:16.67%; width:var(--pw,18px); height:14px;
-  margin-left:calc(var(--pw,18px) / -2); border-radius:7px; background:var(--c,var(--green-bright));
-  box-shadow:0 0 18px var(--c,var(--green-bright)); animation:shuttle 10s ease-in-out infinite}
-.s1{--pw:14px} .s2{--pw:18px} .s3{--pw:28px} .s4{--pw:42px} .s5{--pw:62px}
+.pkt{position:absolute; z-index:2; top:44px; left:16.67%; width:var(--pw,14px); height:6px;
+  margin-left:calc(var(--pw,14px) / -2);
+  background:repeating-linear-gradient(90deg,var(--c,var(--green-bright)) 0 6px,transparent 6px 8px);
+  animation:shuttle 10s steps(60) infinite}
+.s1{--pw:6px} .s2{--pw:14px} .s3{--pw:30px} .s4{--pw:46px} .s5{--pw:62px}
 @keyframes shuttle{0%,8%{left:16.67%} 42%,58%{left:83.33%} 92%,100%{left:16.67%}}
 @keyframes fly-out{from{left:16.67%} to{left:83.33%}}
 @keyframes fly-in{from{left:83.33%} to{left:16.67%}}
@@ -670,8 +688,8 @@ body.home::before{background:
   border:1px solid var(--surface-border)}
 .ctl .pl,.trace.held .ctl .pz{display:none} .trace.held .ctl .pl{display:inline}
 .dots{flex:1 1 0; min-width:0; display:flex; justify-content:flex-end; gap:5px}
-.dots i{flex:0 1 20px; height:5px; border-radius:3px; background:rgba(255,255,255,.14)}
-.dots i.was{background:rgba(255,255,255,.42)} .dots i.on{background:var(--green-bright)}
+.dots i{flex:0 0 7px; height:7px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.4)}
+.dots i.was{background:rgba(255,255,255,.5); box-shadow:none} .dots i.on{background:var(--green-bright); box-shadow:none}
 /* The frames: a line each, with its parts in order. */
 .frames{list-style:none; margin:0; max-width:none; padding:10px 20px 14px}
 .frames li{padding:10px 0}
@@ -681,7 +699,7 @@ body.home::before{background:
 .fl b{font-weight:700; color:#fff}
 .fl .sz{margin-left:auto; color:var(--text-faint)}
 .fbar{display:flex; flex-wrap:wrap; gap:4px; margin:9px 0 0}
-.fbar i,.fleg i{font-style:normal; border:1px solid rgba(255,255,255,.4); border-radius:6px}
+.fbar i,.fleg i{font-style:normal; border:1px solid rgba(255,255,255,.4); border-radius:2px}
 .fbar i{flex:1 1 auto; padding:4px 9px; font-size:11.5px; font-weight:600; white-space:nowrap; color:var(--text-primary)}
 .fbar .id,.fleg .id{border-color:var(--amber); color:var(--amber); background:rgba(255,194,77,.1)}
 .fbar .pub,.fleg .pub{border-color:var(--purple-light); color:var(--purple-pale); background:rgba(160,107,255,.12)}
@@ -691,55 +709,52 @@ body.home::before{background:
 .pv.mini{flex:none; width:108px; background:none; border:0}
 .trace.sheet{margin:22px 0; box-shadow:none}
 .trace.sheet .fnote small{max-width:76ch}
-/* ── the bill: a perimeter per provider, a tile per service, its monthly cost on top ── */
+/* ── the bill: a perimeter per provider under its mark, a tile per service, its monthly cost on top ── */
+.brand{flex:none; width:1em; height:1em; fill:currentColor}
+.cap .brand{width:18px; height:18px}
 .bill{display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:36px 12px; margin:30px 0 0;
   font-family:var(--mono)}
 .card .bill{grid-template-columns:repeat(3,minmax(0,1fr))}
 .card{--zone-ground:var(--surface)}
-.zone{--z:#eef0f3; position:relative; grid-column:span var(--n); min-width:0; padding:30px 6px 26px;
-  border:1.5px dashed rgba(255,255,255,.3); border-color:color-mix(in srgb,var(--z) 55%,transparent);
-  border-radius:20px}
-.z-sky{--z:var(--sky)} .z-amber{--z:var(--amber)} .z-rose{--z:var(--rose)} .z-violet{--z:var(--purple-light)}
-.zname,.zsum{position:absolute; left:50%; transform:translateX(-50%); white-space:nowrap}
-.zname{top:-12px; padding:0 11px; border-radius:12px; background:var(--z); color:var(--on-green);
-  font-size:12px; font-weight:700; line-height:23px}
-.zsum{bottom:-12px; display:flex; align-items:center; gap:7px; margin:0; max-width:none; padding:0 8px;
-  background:var(--zone-ground,var(--bg)); font-size:11.5px; line-height:22px; color:var(--text-faint)}
-.tag,.sub{padding:0 9px; border-radius:11px; font-size:12.5px; font-weight:700; line-height:22px;
-  background:var(--green-bright); color:var(--on-green)}
-.tag.zero,.sub.zero{background:var(--screen); color:var(--text-second); box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
+.zone{position:relative; grid-column:span var(--n); min-width:0; padding:30px 6px 24px;
+  border:1px dashed rgba(255,255,255,.32); border-radius:var(--r-m)}
+.zname,.zsum{position:absolute; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:7px;
+  margin:0; max-width:none; padding:0 8px; background:var(--zone-ground,var(--bg)); line-height:22px; white-space:nowrap}
+.zname{top:-12px; font-size:12.5px; font-weight:700; color:#fff}
+.zname .brand{width:15px; height:15px}
+.zsum{bottom:-12px; font-size:11.5px; color:var(--text-faint)}
+.tag,.sub{padding:0 7px; border-radius:2px; font-size:12.5px; font-weight:700; line-height:20px;
+  color:var(--green-bright); background:var(--screen); box-shadow:inset 0 0 0 1px var(--green-bright)}
+.tag.zero,.sub.zero{color:var(--text-faint); box-shadow:inset 0 0 0 1px rgba(255,255,255,.26)}
 .zone ul{list-style:none; display:grid; grid-template-columns:repeat(var(--n),minmax(0,1fr)); gap:4px; margin:0;
   max-width:none; padding:0}
 .zone li{min-width:0; padding:0 4px; display:flex; flex-direction:column; align-items:center; text-align:center}
-.tag{position:relative; z-index:1; margin-bottom:-8px; animation:bob 3.6s ease-in-out infinite}
-.zone li:nth-child(2) .tag{animation-delay:.6s} .zone li:nth-child(3) .tag{animation-delay:1.2s}
-.ico{width:56px; height:56px; padding:14px; border:1.5px solid rgba(255,255,255,.55);
-  border-color:color-mix(in srgb,var(--z) 70%,transparent); border-radius:18px; background:var(--screen);
-  background:color-mix(in srgb,var(--z) 12%,var(--screen)); color:var(--z); fill:none; stroke:currentColor;
-  stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round}
-.ico .led{stroke:var(--green-bright); stroke-width:2.8; animation:beat 1.8s ease-in-out infinite}
+.tag{position:relative; z-index:1; margin-bottom:-7px}
+.ico{width:48px; height:48px; padding:12px; border:1px solid rgba(255,255,255,.42); border-radius:2px;
+  background:var(--screen); color:#fff; fill:none; stroke:currentColor; stroke-width:1.4}
+.ico .led{stroke:var(--green-bright); stroke-width:2.6; stroke-linecap:square; animation:beat 1.8s steps(2) infinite}
 .zone li b{margin-top:9px; font-size:12px; font-weight:700; line-height:1.35; color:#fff}
 .zone li small{font-size:11px; line-height:1.45; color:var(--text-faint)}
-.meter{display:flex; gap:4px; height:28px; margin:36px 0 12px; font-family:var(--mono); font-size:11.5px; font-weight:700}
-.meter i{min-width:6px; overflow:hidden; border-radius:9px; background:var(--z,#eef0f3); color:var(--on-green);
-  font-style:normal; line-height:28px; white-space:nowrap; text-indent:11px}
-@keyframes bob{50%{transform:translateY(-3px)}}
+.meter{display:flex; gap:3px; height:24px; margin:34px 0 12px; font-family:var(--mono); font-size:11.5px; font-weight:700}
+.meter i{min-width:5px; overflow:hidden; background:#eef0f3; color:var(--on-green); font-style:normal;
+  line-height:24px; white-space:nowrap; text-indent:10px}
+.meter i:nth-child(2){opacity:.6} .meter i:nth-child(3){opacity:.35}
 @media (max-width:900px){.bill{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .proto{margin:26px 0}
 .block > .proto,.doc + .proto{margin:40px 0 0}
 .fleg{flex-wrap:wrap; gap:6px 18px; border-top:1px solid var(--hairline); white-space:normal}
 .fleg span{display:flex; align-items:center; gap:7px}
-.fleg i{width:11px; height:11px; border-radius:4px}
+.fleg i{width:10px; height:10px; border-radius:0}
 /* Once the script plays it: one frame open, the ones before it folded to a line. */
 .trace.run .frames{min-height:340px}
 .trace.run .frames li{display:none; border:0; padding:5px 0}
 .trace.run .frames li.was{display:block; opacity:.5}
 .trace.run .frames li.was .fbar,.trace.run .frames li.was .fnote{display:none}
-.trace.run .frames li.on{display:block; padding:9px 0 4px; animation:rise .7s ease-out}
+.trace.run .frames li.on{display:block; padding:9px 0 4px; animation:rise .6s steps(4)}
 @keyframes rise{from{opacity:0; transform:translateY(6px)}}
 .trace.run .pkt{animation:none; opacity:0}
-.trace.run .lane.out .pkt{opacity:1; animation:fly-out 3s cubic-bezier(.45,0,.25,1) both}
-.trace.run .lane.in .pkt{opacity:1; animation:fly-in 3s cubic-bezier(.45,0,.25,1) both}
+.trace.run .lane.out .pkt{opacity:1; animation:fly-out 3s steps(32) both}
+.trace.run .lane.in .pkt{opacity:1; animation:fly-in 3s steps(32) both}
 .trace.run .lane.k-id .kc.id,.trace.run .lane.k-root .kc.root,.trace.run .lane.k-root .kc.ck,
 .trace.run .lane.k-msg .kc.mk{animation:key-new 5s steps(1)}
 
@@ -749,47 +764,48 @@ body.home::before{background:
   border-radius:var(--r-l)}
 .proto figcaption{padding:20px 22px 24px; font-size:15.5px; color:var(--text-on-card)}
 .proto figcaption b{display:block; margin:0 0 8px; font-size:17px; color:#fff}
+/* Drawn the way the field on the front page is: square cells, hollow for a 0 and filled for a 1,
+   and every line a row of cells. Nothing glides; motion goes a cell at a time. */
 .pv{--c:initial; display:block; width:100%; height:auto; background:var(--screen); border-bottom:1px solid var(--hairline)}
-.pv path{fill:none; stroke:rgba(255,255,255,.3); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round}
-.pv .rail{stroke:rgba(255,255,255,.18); stroke-dasharray:1 7}
-.pv .flow{stroke:#fff; stroke-dasharray:3 9; animation:flow 2.8s linear infinite}
-.pv rect,.pv circle{fill:#12131a; stroke:rgba(255,255,255,.5); stroke-width:1.5}
+.pv path{fill:none; stroke:rgba(255,255,255,.38); stroke-width:2; stroke-dasharray:2 5}
+.pv .rail{stroke:rgba(255,255,255,.18); stroke-dasharray:2 8}
+.pv .flow{stroke:#fff; stroke-opacity:.4}
+.pv .run{stroke:#fff; stroke-dasharray:2 68; animation:run 4.2s steps(10) infinite}
+.pv rect{fill:#0b0c10; stroke:rgba(255,255,255,.55); stroke-width:1.5}
 .pv path[class*="c-"]{stroke:var(--c)}
-.pv rect[class*="c-"],.pv circle[class*="c-"]{stroke:var(--c); fill:color-mix(in srgb,var(--c) 18%,#0b0c10)}
+.pv rect[class*="c-"]{stroke:var(--c); fill:color-mix(in srgb,var(--c) 18%,#0b0c10)}
 .pv .ticks rect{stroke:var(--green-bright); stroke-width:1.2; fill:rgba(27,214,118,.22)}
-.pv rect.hot,.pv circle.hot{fill:var(--c,var(--green-bright)); stroke:var(--c,var(--green-bright))}
-.pv circle.pulse{fill:none; stroke:var(--c,var(--green-bright)); transform-box:fill-box; transform-origin:center;
-  animation:pulse 4s ease-out infinite}
+.pv rect.hot{fill:var(--c,var(--green-bright)); stroke:var(--c,var(--green-bright))}
+.pv rect.pulse{fill:none; stroke:var(--c,var(--green-bright)); transform-box:fill-box; transform-origin:center;
+  animation:pulse 4s steps(6) infinite}
 .pv text{font-family:var(--mono); font-size:10.5px; font-weight:600; fill:var(--text-faint)}
 .pv text[class*="c-"]{fill:var(--c)}
 .pv .lit4{animation:lit4 12s steps(1) infinite}
 .pv .d1{animation-delay:3s} .pv .d2{animation-delay:6s} .pv .d3{animation-delay:9s}
-.pv .b0{stroke:rgba(255,255,255,.16); stroke-width:1}
-.pv .b1{fill:#e9ebef; stroke:#e9ebef; stroke-width:1.4}
-.pv .b1.v{fill:var(--purple-light); stroke:var(--purple-light)}
-.pv .b1.am{fill:var(--amber); stroke:var(--amber)}
-.pv .b1.ro{fill:var(--rose); stroke:var(--rose)}
+.pv .b0{stroke:rgba(255,255,255,.2); stroke-width:1; stroke-dasharray:none}
+.pv .b1{fill:#e9ebef; stroke:none}
+.pv .b1.v{fill:var(--purple-light)} .pv .b1.am{fill:var(--amber)} .pv .b1.ro{fill:var(--rose)}
 .pv rect.bad{fill:var(--rose); stroke:none}
 .pv rect.fix{fill:var(--green-bright); stroke:none; animation:mend 8s steps(1) infinite}
-.pv .rule{stroke:rgba(255,255,255,.3); stroke-width:1}
-.pv .tw{animation:tw 4.5s ease-in-out infinite}
+.pv .rule{stroke:rgba(255,255,255,.3); stroke-width:1; stroke-dasharray:none}
+.pv .tw{animation:tw 4.5s steps(2) infinite}
 .pv .shift{animation:shift 36s steps(30) infinite}
-.pv .up{stroke:var(--green-bright); animation:climb 6s ease-in-out infinite}
-.pv rect.sib,.pv circle.sib{fill:rgba(160,107,255,.22); stroke:var(--purple-light)}
+.pv .up{stroke:var(--green-bright); animation:climb 6s steps(2) infinite}
+.pv rect.sib{fill:rgba(160,107,255,.22); stroke:var(--purple-light)}
 .pv .ag{stroke:var(--green-bright)} .pv .pf{stroke:var(--purple-light)}
 .pv .no{fill:none; stroke:rgba(255,255,255,.3)}
 .pv .broken{fill:none; stroke:var(--rose); stroke-dasharray:3 3}
-.pv .fly{animation:relay 9s ease-in-out infinite}
+.pv .fly{animation:relay 9s steps(13) infinite}
 .pv text.w{fill:var(--text-primary)} .pv text.g{fill:var(--green-bright)} .pv text.v{fill:var(--purple-light)}
 .pv text.ink{fill:var(--on-green); font-weight:700}
 .pv .ty{animation:typed 16s steps(1) infinite backwards}
-@keyframes tw{50%{opacity:.35}}
+@keyframes tw{50%{opacity:.3}}
 @keyframes mend{0%{fill:var(--rose)} 30%{fill:var(--green-bright)}}
 @keyframes shift{to{transform:translateX(-240px)}}
-@keyframes climb{0%,100%{stroke-opacity:.35} 20%{stroke-opacity:1}}
+@keyframes climb{0%,100%{stroke-opacity:.4} 50%{stroke-opacity:1}}
 @keyframes relay{0%,6%{transform:translateX(0)} 44%,56%{transform:translateX(90px)} 94%,100%{transform:translateX(182px)}}
 @keyframes typed{0%{opacity:0} 4%{opacity:1} 94%{opacity:0}}
-@keyframes flow{to{stroke-dashoffset:-12}}
+@keyframes run{to{stroke-dashoffset:-70}}
 @keyframes pulse{0%{transform:scale(.5); opacity:.9} 100%{transform:scale(1.25); opacity:0}}
 @keyframes lit4{
   0%{fill:var(--c,var(--green-bright)); stroke:var(--c,var(--green-bright))}
@@ -1063,15 +1079,18 @@ const FEATURES = [
  * test/figures.test.mjs holds them to docs/architecture/e2ee-protocol.md and
  * to the vendored HQC parameters, so a figure cannot drift from the code.
  */
-/** Rounds every rectangle that does not state its own corner: a quarter of its short side, at most 7. */
-const soften = (svg) =>
-  svg.replace(
-    /<rect (?![^>]*\brx=)([^>]*?)width="([\d.]+)" height="([\d.]+)"/g,
-    (_, before, w, h) =>
-      `<rect ${before}width="${w}" height="${h}" rx="${Math.min(7, Math.max(1.5, Math.min(Number(w), Number(h)) / 4))}"`,
-  );
+/**
+ * A figure. Each flowing line gets a second path over it: one lit cell that
+ * runs along the dim ones, the way a bit travels round a ring of the field.
+ */
 const fig = (label, body, height = 190) =>
-  `<svg class="pv" viewBox="0 0 320 ${height}" role="img" aria-label="${label}">${soften(body)}</svg>`;
+  `<svg class="pv" viewBox="0 0 320 ${height}" role="img" aria-label="${label}">${body.replace(
+    /<path class="flow([^"]*)" d="([^"]+)"\/>/g,
+    (flow, cls, d) => `${flow}<path class="run${cls}" d="${d}"/>`,
+  )}</svg>`;
+/** A square cell centred on a point: hollow unless its class fills it. */
+const cell = (cx, cy, half, cls = "") =>
+  `<rect${cls ? ` class="${cls}"` : ""} x="${Math.round((cx - half) * 10) / 10}" y="${Math.round((cy - half) * 10) / 10}" width="${2 * half}" height="${2 * half}"/>`;
 /** What the colours of the figures stand for. */
 const HUES = `<p class="hues"><span class="c-id"><i></i>identity</span><span class="c-pub"><i></i>public key material</span><span class="c-root"><i></i>root and chain keys</span><span class="c-msg"><i></i>message keys, sealed content</span><span class="c-bad"><i></i>noise, or an attacker</span></p>`;
 const figure = (svg, title, text) => `<figure>${svg}<figcaption><b>${title}</b>${text}</figcaption></figure>`;
@@ -1094,14 +1113,8 @@ const ROW_W = ROW * PITCH - (PITCH - CELL);
 
 /** One row of bit cells as two paths: the zeros outlined, the ones filled. A 2 leaves the cell empty. */
 function bitRow(bits, x, y, cls = "") {
-  /* Drawn a little inside its cell: the stroke's round join brings it back out, with soft corners. */
-  const side = CELL - 1.4;
   const cells = (want) =>
-    bits
-      .map((bit, i) =>
-        bit === want ? `M${(x + i * PITCH + 0.7).toFixed(1)} ${(y + 0.7).toFixed(1)}h${side}v${side}h-${side}z` : "",
-      )
-      .join("");
+    bits.map((bit, i) => (bit === want ? `M${x + i * PITCH} ${y}h${CELL}v${CELL}h-${CELL}z` : "")).join("");
   return `<path class="b0" d="${cells(0)}"/><path class="b1${cls ? ` ${cls}` : ""}" d="${cells(1)}"/>`;
 }
 const bitCell = (i, y, cls, delay = 0) =>
@@ -1129,7 +1142,7 @@ const FIG_HQC_KEY = fig(
   `<text class="c-id" x="14" y="32">x</text>${bitRow(sparseRow(4, 21), ROW_X, 26, "am")}
 <text class="c-id" x="14" y="50">y</text>${bitRow(sparseRow(11, 26), ROW_X, 44, "am")}
 <text class="c-id" x="${ROW_X}" y="68">secret: ${HQC_KEY_ONES} ones in ${HQC_N} bits, each</text>
-<text x="14" y="96">h</text><clipPath id="hqc-h"><rect rx="0" x="${ROW_X}" y="88" width="${ROW_W}" height="${CELL + 2}"/></clipPath>
+<text x="14" y="96">h</text><clipPath id="hqc-h"><rect x="${ROW_X}" y="88" width="${ROW_W}" height="${CELL + 2}"/></clipPath>
 <g clip-path="url(#hqc-h)"><g class="shift">${bitRow(TOY_H, ROW_X, 90)}${bitRow(TOY_H, ROW_X + ROW * PITCH, 90)}</g></g>
 <text x="${ROW_X}" y="114">public; h·y sums turned copies of h</text>
 <text class="c-pub" x="14" y="146">s</text>${bitRow(bitsOf(21, ROW, 0.5), ROW_X, 140, "v")}
@@ -1161,14 +1174,14 @@ const FIG_HQC_OPEN = fig(
     26,
   )}${TOY_SLIPS.map((i) => bitCell(i, 26, "bad")).join("")}
 <text x="${ROW_X}" y="50">the code, with many bits wrong</text>
-<path d="M176 58V78m-4 -6l4 6l4 -6"/><text x="188" y="72">decode</text>
+<path d="M176 58V72"/><text x="173" y="81">v</text><text x="188" y="72">decode</text>
 <text x="10" y="96">code</text>${bitRow(
     TOY_CODE.map((bit, i) => (TOY_NOISE[i] ? 2 : bit)),
     ROW_X,
     90,
   )}${TOY_SLIPS.map((i, k) => bitCell(i, 90, "fix", k * 0.6)).join("")}
 <text x="${ROW_X}" y="114">Reed-Muller, then Reed-Solomon</text>
-<path d="M176 122V142m-4 -6l4 6l4 -6"/>
+<path d="M176 122V136"/><text x="173" y="145">v</text>
 <rect class="hot c-root" x="112" y="148" width="128" height="26"/><text class="ink" x="131" y="165">32-byte secret</text>`,
 );
 
@@ -1200,10 +1213,7 @@ function tree(levels, lit, { x0 = 20, x1 = 300, y0 = 26, y1 = 146, leaf = 10, do
     for (let i = 0; i < 2 ** level; i++) {
       const [x, y] = at(level, i);
       const cls = level === 0 ? "hot c-id" : onPath(level, i) ? "hot" : onPath(level, i ^ 1) ? "sib" : "";
-      nodes +=
-        level === levels
-          ? `<rect${cls ? ` class="${cls}"` : ""} x="${x - leaf / 2}" y="${y - leaf / 2}" width="${leaf}" height="${leaf}"/>`
-          : `<circle${cls ? ` class="${cls}"` : ""} cx="${x}" cy="${y}" r="${level === 0 ? root : dot}"/>`;
+      nodes += cell(x, y, level === levels ? leaf / 2 : level === 0 ? root : dot, cls);
     }
   }
   return edges + nodes;
@@ -1227,19 +1237,18 @@ const FIG_TREE_PROOF = fig(
 
 const FIG_THREE = fig(
   "Three keys feed one root key",
-  `<path class="flow c-id" d="M64 40C150 40 170 95 236 95"/><path class="flow c-pub" d="M64 95H236"/><path class="flow c-pub" d="M64 150C150 150 170 95 236 95"/>
+  `<path class="flow c-id" d="M64 40H200V88H236"/><path class="flow c-pub" d="M64 95H236"/><path class="flow c-pub" d="M64 150H200V102H236"/>
 <rect class="c-id" x="24" y="24" width="40" height="32"/><rect class="c-pub" x="24" y="79" width="40" height="32"/><rect class="c-pub" x="24" y="134" width="40" height="32"/>
 <text class="c-id" x="74" y="30">identity</text><text class="c-pub" x="74" y="85">this week</text><text class="c-pub" x="74" y="172">one-time</text>
-<circle class="pulse c-root" cx="256" cy="95" r="20"/><circle class="hot c-root" cx="256" cy="95" r="9"/>
-<text class="c-root" x="240" y="134">root</text>`,
+${cell(256, 95, 20, "pulse c-root")}${cell(256, 95, 10, "hot c-root")}
+<text class="c-root" x="244" y="134">root</text>`,
 );
 
 const FIG_TURNS = fig(
   "Keys replaced at each turn of the conversation",
   `<path d="M24 60H296M24 130H296" class="rail"/>
 <path d="M60 60L130 130L200 60L270 130"/>
-<circle class="lit4 c-root" cx="60" cy="60" r="10"/><circle class="lit4 d1 c-root" cx="130" cy="130" r="10"/>
-<circle class="lit4 d2 c-root" cx="200" cy="60" r="10"/><circle class="lit4 d3 c-root" cx="270" cy="130" r="10"/>
+${cell(60, 60, 10, "lit4 c-root")}${cell(130, 130, 10, "lit4 d1 c-root")}${cell(200, 60, 10, "lit4 d2 c-root")}${cell(270, 130, 10, "lit4 d3 c-root")}
 <text x="24" y="44">you</text><text x="24" y="158">them</text>
 <g class="ticks"><rect x="82" y="56" width="8" height="8"/><rect x="98" y="56" width="8" height="8"/><rect x="152" y="126" width="8" height="8"/><rect x="168" y="126" width="8" height="8"/><rect x="222" y="56" width="8" height="8"/><rect x="238" y="56" width="8" height="8"/></g>`,
 );
@@ -1249,31 +1258,31 @@ const FIG_CHAIN = fig(
   `<path class="flow c-root" d="M68 51H104M148 51H184M228 51H264"/><path d="M46 64V110M126 64V110M206 64V110"/>
 <rect class="c-root" x="24" y="38" width="44" height="26"/><rect class="c-root" x="104" y="38" width="44" height="26"/><rect class="c-root" x="184" y="38" width="44" height="26"/>
 <text class="w" x="36" y="55">ck</text><text class="w" x="114" y="55">ck′</text><text class="w" x="192" y="55">ck″</text><text x="270" y="55">…</text>
-<circle class="lit4 c-msg" cx="46" cy="120" r="10"/><circle class="lit4 d1 c-msg" cx="126" cy="120" r="10"/><circle class="lit4 d2 c-msg" cx="206" cy="120" r="10"/>
+${cell(46, 120, 10, "lit4 c-msg")}${cell(126, 120, 10, "lit4 d1 c-msg")}${cell(206, 120, 10, "lit4 d2 c-msg")}
 <text class="c-root" x="24" y="28">chain key</text><text class="c-msg" x="24" y="158">message keys: one each, used once</text>`,
 );
 
 const FIG_HEAL = fig(
   "A step mixes the old root with a fresh shared secret into a new root",
-  `<path class="flow c-root" d="M88 54C150 54 170 95 232 95"/><path class="flow c-pub" d="M88 136C150 136 170 95 232 95"/>
+  `<path class="flow c-root" d="M88 54H200V88H232"/><path class="flow c-pub" d="M88 136H200V102H232"/>
 <rect class="c-root" x="24" y="38" width="64" height="32"/><rect class="c-pub" x="24" y="120" width="64" height="32"/>
 <text class="w" x="40" y="58">root</text><text class="w" x="46" y="140">ss</text>
 <text class="c-pub" x="24" y="170">ss: from a fresh encapsulation</text>
-<circle class="pulse c-root" cx="254" cy="95" r="20"/><circle class="hot c-root" cx="254" cy="95" r="9"/>
-<text class="c-root" x="236" y="134">root′</text>`,
+${cell(254, 95, 20, "pulse c-root")}${cell(254, 95, 10, "hot c-root")}
+<text class="c-root" x="240" y="134">root′</text>`,
 );
 
 const FIG_PROOF = fig(
   "Opening a conversation: an init, a challenge back, and a proof",
   `<path d="M30 22V172M290 22V172" class="rail"/>
 <text x="18" y="14">you</text><text x="270" y="14">them</text>
-<path class="flow c-pub" d="M30 50H290"/><path class="c-pub" d="M290 50l-7 -4m7 4l-7 4"/><text class="c-pub" x="44" y="42">init: three ciphertexts</text>
-<path class="flow c-id" d="M290 98H30"/><path class="c-id" d="M30 98l7 -4m-7 4l7 4"/><text class="c-id" x="44" y="90">challenge: one, to your key</text>
-<path class="flow c-id" d="M30 146H290"/><path class="c-id" d="M290 146l-7 -4m7 4l-7 4"/><text class="c-id" x="44" y="138">proof: tied to this init</text>`,
+<path class="flow c-pub" d="M30 50H282"/><text class="c-pub" x="283" y="53.5">&gt;</text><text class="c-pub" x="44" y="42">init: three ciphertexts</text>
+<path class="flow c-id" d="M290 98H38"/><text class="c-id" x="31" y="101.5">&lt;</text><text class="c-id" x="44" y="90">challenge: one, to your key</text>
+<path class="flow c-id" d="M30 146H282"/><text class="c-id" x="283" y="149.5">&gt;</text><text class="c-id" x="44" y="138">proof: tied to this init</text>`,
 );
 
 /* Devices, for the figures about who holds what. */
-const phoneAt = (x, y) => `<rect x="${x}" y="${y}" width="28" height="48" rx="5"/><path d="M${x + 10} ${y + 41}h8"/>`;
+const phoneAt = (x, y) => `<rect x="${x}" y="${y}" width="28" height="48"/><path d="M${x + 10} ${y + 41}h8"/>`;
 const serverAt = (x, y) =>
   `<rect x="${x}" y="${y}" width="36" height="15"/><rect x="${x}" y="${y + 19}" width="36" height="15"/>` +
   `<path d="M${x + 6} ${y + 7.5}h6M${x + 6} ${y + 26.5}h6"/>`;
@@ -1313,7 +1322,7 @@ ${boxAt(16, 102, 140, "apps/apple/", "pf")}${boxAt(164, 102, 140, "apps/kotlin/"
 
 const FIG_CORE = fig(
   "One Rust core feeds the iPhone app, the Android app and the server",
-  `<path class="flow" d="M112 95C160 95 150 39 200 39"/><path class="flow" d="M112 95H200"/><path class="flow" d="M112 95C160 95 150 151 200 151"/>
+  `<path class="flow" d="M112 95H156V39H200"/><path class="flow" d="M112 95H200"/><path class="flow" d="M112 95H156V151H200"/>
 <rect class="hot" x="16" y="78" width="96" height="34"/><text class="ink" x="28" y="99">core/  Rust</text>
 ${boxAt(200, 24, 104, "iPhone, iPad", "")}${boxAt(200, 80, 104, "Android", "")}${boxAt(200, 136, 104, "server", "")}`,
 );
@@ -1489,8 +1498,10 @@ const frameBar = (parts) =>
 const FRAME_LEGEND = `<p class="fleg">${Object.entries(FRAME_PART)
   .map(([cls, label]) => `<span><i class="${cls}"></i>${label}</span>`)
   .join("")}</p>`;
-const MINI_TREE = `<svg class="pv mini" viewBox="0 0 120 54" role="img" aria-label="Week 14's key and its path to the root of their id">${soften(
-  tree(3, 5, { x0: 4, x1: 116, y0: 8, y1: 46, leaf: 6, dot: 3, root: 4 }),
+const MINI_TREE = `<svg class="pv mini" viewBox="0 0 120 54" role="img" aria-label="Week 14's key and its path to the root of their id">${tree(
+  3,
+  5,
+  { x0: 4, x1: 116, y0: 8, y1: 46, leaf: 6, dot: 3, root: 4 },
 )}</svg>`;
 
 const frameItem = (
@@ -1526,6 +1537,13 @@ const WIRE_VIEW = `<div class="trace" id="trace">
       ${FRAME_LEGEND}
       <p class="trace-wire"><span>on the wire</span><code data-wire>9f 3a c1 07 e2 5b 88 d4 16 a9 3c f0 72 0e b5 41 dd 68 2a 97 c3 1f 84 e6 5d 0b</code></p>
     </div>`;
+
+/**
+ * The two things a visitor does first: get the app for the device in hand, or
+ * read the code. /download picks the store, so the button says only what it does.
+ */
+const FIRST_CAPS = `<a class="cap go" href="/download" rel="nofollow" aria-label="download ${APP_STORE_NAME} for this device">download</a>
+      <a class="cap" href="${ORG_URL}">${brand("github")}source code</a>`;
 
 /** The facts a visitor wants before reading anything, as a strip. */
 const HUD = `<dl class="hud">
@@ -1572,6 +1590,9 @@ const HOME_LD = ld({
         "encrypted with post-quantum HQC-256 key agreement, and no phone number or email address.",
       applicationCategory: "SocialNetworkingApplication",
       applicationSubCategory: "Encrypted messenger",
+      keywords:
+        "post-quantum messenger, quantum-resistant encryption, end-to-end encrypted chat, private messaging, " +
+        "no phone number, open source, HQC-256, forward secrecy",
       operatingSystem: `iOS ${APP_MIN_IOS} or later`,
       url: `${SITE_ORIGIN}/`,
       image: OG_IMAGE_URL,
@@ -2463,8 +2484,7 @@ const homePage = shell(
     videos are end-to-end encrypted, you sign up with a username and nothing else, and all of the
     code is on GitHub.</p>
     <div class="caps">
-      <a class="cap go" href="${DOWNLOAD_URL}">get ${APP_STORE_NAME} on the app store</a>
-      <a class="cap" href="${ORG_URL}">the code on github</a>
+      ${FIRST_CAPS}
     </div>
     <p class="note">free, for iPhone and iPad with iOS ${APP_MIN_IOS} or later. android is coming to
     google play.</p>
@@ -2494,7 +2514,9 @@ ${block(
     <div>
       <p>hqChat is a messenger for conversations that should stay between two people. There is
       no phone number to hand over, no address book to upload and no profile to fill in: you
-      pick a username, your phone makes a key pair, and that key is your identity.</p>
+      pick a username, your phone makes a key pair, and that key is your identity. In the words
+      people search with, it is a secure, end-to-end encrypted chat app for private messaging
+      without a phone number or an email address.</p>
       <p>It is built and run by one independent developer, Martin Rougeron, with no company, no
       investor and no advertiser behind it. It started as a question: can a whole messenger,
       from the key exchange up to the apps, be built on post-quantum cryptography alone and be
@@ -2589,8 +2611,9 @@ ${block(
           person's. The server passes along ciphertext it has no key for.</p></li>
         <li><h3>Post-quantum from the first message</h3>
           <p>Keys are agreed with HQC-256, an algorithm NIST selected for standardisation, so a
-          recording of today's traffic is not something a future quantum computer can open. The
-          keys keep changing as you talk, which limits what one stolen key can reveal.</p></li>
+          recording of today's traffic is not something a future quantum computer can open. That
+          is post-quantum encryption, also called quantum-resistant or quantum-safe encryption.
+          The keys keep changing as you talk, which limits what one stolen key can reveal.</p></li>
         <li><h3>The server knows little, and we say what</h3>
           <p>It sees your username, who your contacts are, and when data moves. It never sees
           what you write.</p></li>
@@ -2646,6 +2669,8 @@ ${block(
       use them, change them, run your own.</p>
       <p>The apps' source is published so anyone can read it, build it and compare it with what
       we say; its licence does not allow redistributing the apps.</p>
+      <p>For an encrypted messenger that is the point of open source: the end-to-end encryption
+      is code you can read, and the server is one you can self-host.</p>
       <div class="caps"><a class="cap" href="${ORG_URL}">HQChat/HQCHAT on github</a></div>
       <p class="more"><a href="/open-source">what is in the repository, and its licences</a></p>
     </div>
@@ -2709,7 +2734,7 @@ ${block(
 const securityPageOf = (protocol) =>
   shell(
     {
-      title: "How hqChat protects your messages",
+      title: "hqChat security: post-quantum end-to-end encryption",
       path: "security",
       desc:
         "What hqChat encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
@@ -2744,7 +2769,8 @@ ${block(
   "end-to-end",
   "Encrypted on your device, opened on theirs",
   `
-  <p>hqChat is end-to-end encrypted. Every message, photo and video is encrypted on your device
+  <p>hqChat is end-to-end encrypted (E2EE) by default, in every conversation, with nothing to
+  switch on. Every message, photo and video is encrypted on your device
   with AES-256-GCM, under a key that exists only on your device and on your contact's. The
   server in the middle relays ciphertext. It holds no key that opens it, and never has.</p>
   <p>Notifications carry no content either: the push service is told that something arrived,
@@ -2760,8 +2786,10 @@ ${block(
   such computer exists today, but encrypted traffic can be recorded now and decrypted when one
   does. That is the “harvest now, decrypt later” problem, and it matters for anything that
   should still be private in ten or twenty years.</p>
-  <p>hqChat agrees on every key with <strong>HQC-256</strong>, a post-quantum
-  key-encapsulation mechanism built on error-correcting codes. NIST selected HQC for
+  <p>Post-quantum cryptography, also called quantum-resistant or quantum-safe cryptography, is
+  the answer: mathematics that neither today's computers nor a quantum computer is known to
+  break. hqChat agrees on every key with <strong>HQC-256</strong>, a post-quantum
+  key-encapsulation mechanism (KEM) from code-based cryptography, built on error-correcting codes. NIST selected HQC for
   standardisation in March 2025, and hqChat uses its strongest parameter set.</p>
   ${NOT_HYBRID}`,
 )}
@@ -2775,7 +2803,9 @@ ${block(
   further along a chain and then discarded, which gives <strong>forward secrecy</strong>: a key
   stolen today does not open yesterday's messages.</p>
   <p>The two devices also run a fresh HQC-256 exchange as the conversation goes on, which gives
-  <strong>post-compromise security</strong>: a conversation heals after a key has leaked.</p>`,
+  <strong>post-compromise security</strong>: a conversation heals after a key has leaked.
+  Cryptographers call this design a double ratchet; hqChat's is a post-quantum ratchet, turned
+  by HQC-256 where others use Diffie-Hellman.</p>`,
 )}
 
 ${block(
@@ -2852,7 +2882,7 @@ ${protocol}${getBand()}
  */
 const openSourcePage = shell(
   {
-    title: "hqChat is open source on GitHub",
+    title: "hqChat: open-source encrypted messenger on GitHub",
     path: "open-source",
     desc:
       "All of hqChat's code is in one public GitHub repository: an AGPL-3.0 server and Rust " +
@@ -2872,6 +2902,9 @@ const openSourcePage = shell(
   <h1>hqChat is open source, in one public repository</h1>
   <p class="lede">A private messenger asks for trust it cannot earn with words. So all of the
   code is public: the apps, the server, the cryptography and the infrastructure.</p>
+  <p class="lede">That makes hqChat an open-source encrypted messenger in the plain sense: the
+  post-quantum end-to-end encryption is Rust code you can read on GitHub, the apps build from
+  source, and the server is free software you can self-host.</p>
   <div class="caps">
     <a class="cap go" href="${ORG_URL}">HQChat/HQCHAT on github</a>
     <a class="cap" href="${ORG_URL}/issues">report an issue</a>
@@ -3005,6 +3038,9 @@ const comparePage = shell(
   <h1>hqChat compared with other messengers</h1>
   <p class="lede">This page is here to help you choose, including when the right choice is not
   hqChat. For many people it will not be: it is young, small and one-to-one only.</p>
+  <p class="lede">If you are looking for a Signal alternative or a WhatsApp alternative, these
+  are the things worth weighing in any secure messaging app: sign-up without a phone number,
+  end-to-end encryption by default, post-quantum key exchange, and open-source code.</p>
 </div>
 
 ${figs(
@@ -3119,7 +3155,7 @@ ${block(
  */
 const faqPage = shell(
   {
-    title: "hqChat questions and answers",
+    title: "hqChat FAQ: privacy, encryption and open source",
     path: "faq",
     desc:
       "Answers about hqChat: is it free, do you need a phone number, what post-quantum " +
@@ -3135,7 +3171,9 @@ const faqPage = shell(
   },
   `<div class="doc faq">
   <h1>hqChat questions and answers</h1>
-  <p class="lede">Short answers. Where a subject has its own page, the answer links to it.</p>
+  <p class="lede">Short answers about hqChat, the post-quantum encrypted messenger: privacy,
+  end-to-end encryption, the open-source code, and what the app does and does not do. Where a
+  subject has its own page, the answer links to it.</p>
   ${HUD}
   ${FAQ.map(
     (group) =>
@@ -3145,8 +3183,7 @@ const faqPage = shell(
   <p>Write to <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>, or see
   <a href="/support">support</a>.</p>
   <div class="caps">
-    <a class="cap go" href="${DOWNLOAD_URL}">get ${APP_STORE_NAME} on the app store</a>
-    <a class="cap" href="${ORG_URL}">the code on github</a>
+    ${FIRST_CAPS}
   </div>
 </div>`,
 );
@@ -3167,6 +3204,7 @@ const LLMS_TXT = `# hqChat
 - Price: free. No ads, no in-app purchases, no paid tier. Donations unlock nothing.
 - Sign-up: a username only. No phone number, no email address, no contact upload.
 - Encryption: end-to-end. Key agreement is HQC-256 (a post-quantum key-encapsulation mechanism selected by NIST for standardisation in March 2025), messages are AES-256-GCM, with a ratchet for forward secrecy and post-compromise security.
+- Also described as: a post-quantum (quantum-resistant, quantum-safe) messenger; an end-to-end encrypted (E2EE) chat app; private messaging without a phone number; an open-source secure messaging app.
 - Not a hybrid: the message layer uses HQC-256 alone, with no classical algorithm beside it.
 - Features: one-to-one text, photos and videos; safety numbers and QR code verification; Face ID or passcode lock; block and report; an optional @helper account whose AI replies (Claude Haiku, by Anthropic) are off until the user turns them on.
 - Not available: group chats, voice and video calls, voice notes, read receipts, several devices per account.
@@ -3883,6 +3921,9 @@ const supportPage = shell(
   `<div class="doc">
   <h1>support</h1>
   <p class="updated">happy to help.</p>
+  <p>Help with hqChat, the private, end-to-end encrypted messenger for iPhone and iPad: how to
+  reach a person, report abuse, keep your identity through a reinstall, delete your account or
+  stop a donation.</p>
 
   <h2>contact</h2>
   <p>Email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and we will get back to you.</p>
@@ -3929,7 +3970,7 @@ const supportPage = shell(
  */
 const donatePage = shell(
   {
-    title: "Donate to hqChat",
+    title: "Donate to hqChat, a free open-source messenger",
     path: "donate",
     desc:
       "hqchat is free for everyone and sells nothing. Here is the itemised hosting bill it " +
@@ -3945,6 +3986,8 @@ ${sec(
   ratchet, the broker authorization, the infrastructure, the apps. It is a demonstration of
   what I can build, and it is also a real product that really works, which is the only kind of
   demonstration worth anything.</p>
+  <p>A donation keeps a free, open-source, private messenger online: no ads, no investors and
+  no tracking, with the servers and the hosting bill below paid by one person.</p>
 
   <div class="grid">
     <div class="card acc"><i></i>
@@ -4089,6 +4132,7 @@ Allow: /
 # Not pages. /donate/checkout is POST-only and mints a Stripe session; the rest
 # is the API on the same host. Crawling any of them costs someone money or
 # produces a 405, and indexes nothing either way.
+Disallow: /download
 Disallow: /donate/checkout
 Disallow: /donate/thanks
 Disallow: /donate/cancelled
@@ -4733,6 +4777,26 @@ function movedTo(path) {
   });
 }
 
+/**
+ * "Download", for the device that asked: an iPhone, iPad or Mac goes to the App
+ * Store, an Android phone to the Android page, and anything else to the list of
+ * platforms on the front page. Decided here from the User-Agent because no page
+ * runs a script that could decide it. Temporary and never cached: the answer
+ * depends on who asks, and the Android address changes when the Play listing opens.
+ */
+function downloadFor(request) {
+  const agent = request.headers.get("user-agent") ?? "";
+  const to = /Android/i.test(agent)
+    ? "/android"
+    : /iPhone|iPad|iPod|Macintosh|Mac OS X/i.test(agent)
+      ? DOWNLOAD_URL
+      : "/#get";
+  return new Response(null, {
+    status: 302,
+    headers: { ...HEADERS, location: to, "cache-control": "no-store", vary: "user-agent", "x-robots-tag": "noindex" },
+  });
+}
+
 function redirectToCanonical(url) {
   return new Response(null, {
     status: 301,
@@ -4780,6 +4844,8 @@ export default {
         return page(supportPage);
       case "/android":
         return page(androidPage);
+      case "/download":
+        return downloadFor(request);
       case "/robots.txt":
         return respondText(ROBOTS_TXT, "text/plain");
       case "/sitemap.xml":

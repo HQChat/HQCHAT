@@ -334,3 +334,31 @@ test("the comparison names where hqChat is weaker", async () => {
   // What it says of other products is dated, and corrections are asked for.
   assert.match(body, /as we understand each product in \w+ \d{4}/);
 });
+
+test("each page says what it is in the words people search with", async () => {
+  // One natural sentence a page, in its own voice. A rewrite that drops the
+  // phrase drops the page from the searches that would have found it.
+  const said = {
+    "/": [/end-to-end encrypted chat app/, /without a phone number/, /quantum-resistant or quantum-safe encryption/],
+    "/security": [
+      /end-to-end encrypted \(E2EE\)/,
+      /quantum-resistant or quantum-safe cryptography/,
+      /code-based cryptography/,
+      /forward secrecy/,
+      /harvest now, decrypt later/,
+      /double ratchet/,
+    ],
+    "/open-source": [/open-source encrypted messenger/, /self-host/],
+    "/compare": [/Signal alternative/, /WhatsApp alternative/, /secure messaging app/],
+    "/faq": [/post-quantum encrypted messenger/],
+    "/donate": [/free, open-source, private messenger/],
+    "/support": [/end-to-end encrypted messenger for iPhone and iPad/],
+  };
+  for (const [path, phrases] of Object.entries(said)) {
+    const body = (await text(path)).replace(/\s+/g, " ");
+    const main = body.slice(body.indexOf("<main"));
+    for (const phrase of phrases) assert.match(main, phrase, `${path} must say ${phrase}`);
+  }
+  // And machines that read llms.txt get the same vocabulary.
+  assert.match(await text("/llms.txt"), /quantum-resistant, quantum-safe/);
+});

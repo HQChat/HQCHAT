@@ -59,7 +59,7 @@ test("no label runs past the edge of its figure", async () => {
 test("the figures stop for a visitor who asked for less motion", async () => {
   const home = await text("/");
   const calm = home.slice(home.indexOf("@media (prefers-reduced-motion:reduce)"));
-  assert.match(calm.slice(0, 260), /\.pv \*,\.pkt,\.tag,\.led,\.kc\{animation:none\}/);
+  assert.match(calm.slice(0, 260), /\.pv \*,\.pkt,\.led,\.kc\{animation:none\}/);
 });
 
 test("HQC-256 in the pictures is HQC-256 in the source", async () => {
@@ -124,13 +124,22 @@ test("the comparison's pictures say what its table says", async () => {
   }
 });
 
-test("the bill is drawn as it adds up", async () => {
+test("the bill is drawn as it adds up, under the providers' marks", async () => {
   for (const path of ["/", "/donate"]) {
     const body = await text(path);
-    const zones = [...body.matchAll(/<div class="zone z-[a-z]+" style="--n:(\d)">([\s\S]*?)<\/p>/g)];
+    const zones = [...body.matchAll(/<div class="zone" style="--n:(\d)">([\s\S]*?)<\/p>\s*<\/div>/g)];
+    const named = zones.map((m) =>
+      m[2].match(/<p class="zname">(<svg class="brand"[^>]*><path d="[^"]+"\/><\/svg>)?<b>([^<]+)<\/b>/),
+    );
     assert.deepEqual(
-      zones.map((m) => m[2].match(/<b class="zname">([^<]+)<\/b>/)[1]),
+      named.map((m) => m[2]),
       ["DigitalOcean", "Cloudflare", "Apple", "Domain", "Sentry"],
+      path,
+    );
+    // A company's perimeter opens with its mark beside its name; the domain is nobody's brand.
+    assert.deepEqual(
+      named.map((m) => Boolean(m[1])),
+      [true, true, true, false, true],
       path,
     );
     let total = 0;
@@ -157,6 +166,9 @@ test("the bill is drawn as it adds up", async () => {
       total,
       path,
     );
+    // One colour: a mark takes the text's, and the only green is a cost that is not zero.
+    assert.match(body, /\.brand\{[^}]*fill:currentColor\}/);
+    assert.doesNotMatch(body, /class="zone z-|\.z-(sky|amber|white|rose|violet)/, path);
   }
 });
 
@@ -203,14 +215,27 @@ test("a colour means the same thing in every figure", async () => {
   }
 });
 
-test("no figure is cut square", async () => {
+test("every figure is drawn in cells, as the field on the front page is", async () => {
   for (const path of Object.keys(FIGURES)) {
     for (const svg of figuresOf(await text(path))) {
-      for (const [rect] of svg.matchAll(/<rect [^>]*>/g)) assert.match(rect, / rx="[\d.]+"/, `${path}: ${rect}`);
+      // Square cells and nothing rounder: no discs, no softened corners.
+      assert.doesNotMatch(svg, /<circle|<ellipse/, path);
+      for (const [rect] of svg.matchAll(/<rect [^>]*>/g)) assert.doesNotMatch(rect, / rx=/, `${path}: ${rect}`);
+      // A line that carries something has a lit cell running along it.
+      const flows = [...svg.matchAll(/<path class="flow[^"]*" d="([^"]+)"\/>/g)].map((m) => m[1]);
+      const runs = [...svg.matchAll(/<path class="run[^"]*" d="([^"]+)"\/>/g)].map((m) => m[1]);
+      assert.deepEqual(runs, flows, path);
     }
   }
   const home = await text("/");
-  assert.match(home, /\.proto figure\{[^}]*border-radius:var\(--r-l\)/);
-  assert.match(home, /\.trace\{[^}]*border-radius:var\(--r-l\)/);
-  assert.match(home, /\.pv path\{[^}]*stroke-linecap:round; stroke-linejoin:round\}/);
+  // Every line is a row of cells.
+  assert.match(home, /\.pv path\{[^}]*stroke-width:2; stroke-dasharray:2 5\}/);
+  assert.doesNotMatch(home, /stroke-linecap:round|stroke-linejoin:round/);
+  // Nothing glides: each moving part of a figure, and the packet, goes a cell at a time.
+  const moving = [...home.matchAll(/\.(?:pv|pkt|trace\.run \.lane)[^{}]*\{[^}]*animation:([^;}]+)/g)].map((m) => m[1]);
+  assert.ok(moving.length >= 10, "the figures move");
+  for (const animation of moving) assert.match(animation, /steps\(\d+\)|^none$/, animation);
+  // The frames around them are eased by a few pixels, no more.
+  const [, small, medium, large] = home.match(/--r-s:(\d+)px; --r-m:(\d+)px; --r-l:(\d+)px/).map(Number);
+  assert.ok(small <= medium && medium <= large && large <= 6, "corners stay close to square");
 });

@@ -40,6 +40,8 @@ const ROUTES = [
 // Pages that became part of another page: the old address answers 301 to the
 // new one, so it stays routed to the Worker and out of every list of documents.
 const MOVED = { "/crypto": "/security#protocol" };
+// "Download": a redirect chosen by the visitor's device, so not a document either.
+const DOWNLOAD = ["/download"];
 // Routed to the Worker, and answered by it, but NOT HTML — so every assertion
 // below that reads a document has to skip them, and the edge cross-check has to
 // not. Keeping them in a second list is what makes both of those automatic.
@@ -309,7 +311,7 @@ function workerPaths() {
 test("every routed page is also routed AT THE EDGE", async () => {
   const routed = workerPaths();
   assert.ok(routed.length > 0, "worker_paths did not parse");
-  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT, ...Object.keys(MOVED)]) {
+  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT, ...Object.keys(MOVED), ...DOWNLOAD]) {
     assert.ok(
       routed.includes(path),
       `${path} answers 200 here but is not in worker_paths — it would reach the API instead`,
@@ -319,7 +321,7 @@ test("every routed page is also routed AT THE EDGE", async () => {
   // Worker that the Worker does not serve is a 404 the edge could have avoided.
   for (const path of routed) {
     assert.ok(
-      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT, ...Object.keys(MOVED)].includes(path),
+      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT, ...Object.keys(MOVED), ...DOWNLOAD].includes(path),
       `worker_paths routes ${path}, which this Worker 404s`,
     );
   }
@@ -1004,4 +1006,42 @@ test("a page that moved forwards to where it went, for good", async () => {
     const sitemap = await (await get("/sitemap.xml")).text();
     assert.ok(!sitemap.includes(`${ORIGIN}${from}<`), `the sitemap lists ${from}`);
   }
+});
+
+test("download leads to the store for the device that asked", async () => {
+  const from = (agent) =>
+    worker.fetch(new Request(`${ORIGIN}/download`, { headers: agent ? { "user-agent": agent } : {} }));
+  const devices = {
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Version/18.5 Mobile/15E148 Safari/604.1":
+      APP_STORE_URL,
+    "Mozilla/5.0 (iPad; CPU OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Version/18.5 Mobile/15E148 Safari/604.1":
+      APP_STORE_URL,
+    // An iPad asking for the desktop site, and a Mac, say Macintosh.
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.5 Safari/605.1.15": APP_STORE_URL,
+    "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36": "/android",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36": "/#get",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0": "/#get",
+    "": "/#get",
+  };
+  for (const [agent, to] of Object.entries(devices)) {
+    const res = await from(agent);
+    assert.equal(res.status, 302, "the answer depends on who asks, so it is never permanent");
+    assert.equal(res.headers.get("location"), to, agent || "no user agent");
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.equal(res.headers.get("vary"), "user-agent");
+  }
+  // Each place it can lead exists.
+  assert.equal((await get("/android")).status, 200);
+  assert.ok((await (await get("/")).text()).includes('id="get"'));
+  // The hero's button is this link, and it says what it does without naming a store.
+  const home = await (await get("/")).text();
+  const hero = home.slice(home.indexOf('<section class="hero">'), home.indexOf("</section>"));
+  assert.match(hero, /<a class="cap go" href="\/download" rel="nofollow" aria-label="[^"]+">download<\/a>/);
+  // Beside it, the repository, under GitHub's mark.
+  assert.match(
+    hero,
+    /<a class="cap" href="https:\/\/github\.com\/HQChat\/HQCHAT"><svg class="brand"[^>]*><path d="[^"]+"\/><\/svg>source code<\/a>/,
+  );
+  // A crawler has nothing to find behind it.
+  assert.match(await (await get("/robots.txt")).text(), /^Disallow: \/download$/m);
 });
