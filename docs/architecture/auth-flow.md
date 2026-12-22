@@ -123,7 +123,15 @@ ones `BOT_ID` and `SIM_SEEDS` derive.
 
 `POST /auth/refresh` (bearer) registers a new signing key without a new KEM
 challenge, so it costs no biometric prompt. The client refreshes when less than
-two minutes remain. A 401 on the bearer means a full sign-in. `POST
+two minutes remain. A 401 on the bearer means a full sign-in, on any request
+that carried it, not only the refresh: a client that only chats makes no REST
+request for hours, so its bearer lapses while its signing key and its link
+live on, and it learns of that from the first request it does make (an upload
+slot, a friend request). The core then gives the session up, signs in again
+and sends that request once more under the new bearer; a request made while
+the sign-in is under way waits for it. A 401 within a minute of the sign-in,
+or to a request already sent again, is the server's answer and reaches the
+caller. `POST
 /auth/logout` (bearer) ends that session, or with `everywhere: true` every
 session and signing key of the account, and disconnects it. No response that
 carries a token is cached (`cache-control: no-store`).

@@ -61,6 +61,32 @@ pub(crate) enum Pending {
     },
 }
 
+/// The largest body kept to send a request again. An account action is a few
+/// hundred bytes; a report that hands in a file is not held twice in memory,
+/// so on a lapsed session it fails once and goes on the user's next try.
+const REPLAY_BODY_MAX: usize = 64 * 1024;
+
+/// A request under way: what its answer is for and, when it carried a
+/// session, what it takes to send it once more should that session have
+/// lapsed.
+#[derive(Debug)]
+pub(crate) struct Sent {
+    pub pending: Pending,
+    pub replay: Option<Replay>,
+}
+
+/// A session request, as it is sent again under a new session.
+#[derive(Debug)]
+pub(crate) struct Replay {
+    pub method: Method,
+    pub path: String,
+    pub body: Vec<u8>,
+    /// Which session it carried (`Auth::session`).
+    pub session: u64,
+    /// Sent again already: one more refusal is the server's answer.
+    pub again: bool,
+}
+
 /// An answer: the status and the body parsed as JSON (`Null` when not JSON).
 pub(crate) struct Answer {
     pub status: u16,
@@ -87,7 +113,9 @@ impl Answer {
 }
 
 impl Core {
-    /// Emits a request and remembers what it is for.
+    /// Emits a request and remembers what it is for. A session request made
+    /// while a sign-in is under way waits for the session instead of going
+    /// out without one.
     pub fn request(
         &mut self,
         method: Method,
@@ -96,15 +124,62 @@ impl Core {
         with_session: bool,
         pending: Pending,
     ) {
-        self.http_next = self.http_next.wrapping_add(1);
-        let req = self.http_next;
-        self.http_pending.insert(req, pending);
         let authorization = if with_session {
             self.auth.token.clone()
         } else {
             None
         };
         let body = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
+        // `/auth/refresh` answers a lapsed session itself (`on_auth_refresh`).
+        let replayable = with_session
+            && !matches!(pending, Pending::AuthRefresh { .. })
+            && body.len() <= REPLAY_BODY_MAX;
+        if !replayable {
+            return self.send(pending, None, method, path, authorization, body);
+        }
+        let replay = Replay {
+            method,
+            path: path.to_owned(),
+            body,
+            session: self.auth.session,
+            again: false,
+        };
+        if authorization.is_none() {
+            if self.auth.in_flight && self.auth.can_wait() {
+                return self.auth.waiting.push((pending, replay));
+            }
+            // No session and none on its way: sent as it is, and the
+            // server's refusal goes to the request's own handler.
+            return self.send(pending, None, method, path, None, replay.body);
+        }
+        let body = replay.body.clone();
+        self.send(pending, Some(replay), method, path, authorization, body);
+    }
+
+    /// Sends a kept request again, under the session held now.
+    pub(crate) fn send_again(&mut self, pending: Pending, replay: Replay) {
+        let (method, path, body) = (replay.method, replay.path.clone(), replay.body.clone());
+        let replay = Replay {
+            session: self.auth.session,
+            again: true,
+            ..replay
+        };
+        let authorization = self.auth.token.clone();
+        self.send(pending, Some(replay), method, &path, authorization, body);
+    }
+
+    fn send(
+        &mut self,
+        pending: Pending,
+        replay: Option<Replay>,
+        method: Method,
+        path: &str,
+        authorization: Option<String>,
+        body: Vec<u8>,
+    ) {
+        self.http_next = self.http_next.wrapping_add(1);
+        let req = self.http_next;
+        self.http_pending.insert(req, Sent { pending, replay });
         self.emit(Effect::Http {
             req,
             method,
@@ -114,15 +189,27 @@ impl Core {
         });
     }
 
-    /// Routes the answer to request `req`; an unknown id is ignored.
+    /// Routes the answer to request `req`; an unknown id is ignored. A 401
+    /// to a request that carried a session is first read as a lapsed session
+    /// (`session_refused`).
     pub fn on_http(&mut self, req: u64, status: u16, body: &[u8], now: i64) {
-        let Some(pending) = self.http_pending.remove(&req) else {
+        let Some(Sent { pending, replay }) = self.http_pending.remove(&req) else {
             return;
         };
         let answer = Answer {
             status,
             body: serde_json::from_slice(body).unwrap_or(Value::Null),
         };
+        match replay {
+            Some(replay) if answer.status == 401 => {
+                self.session_refused(pending, replay, answer, now);
+            }
+            _ => self.route(pending, answer, now),
+        }
+    }
+
+    /// Hands an answer to what its request was for.
+    pub(crate) fn route(&mut self, pending: Pending, answer: Answer, now: i64) {
         match pending {
             Pending::AuthInit => self.on_auth_init(answer, now),
             Pending::AuthVerify { signing } => self.on_auth_verify(answer, signing, now),

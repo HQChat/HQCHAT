@@ -117,6 +117,8 @@ pub struct FakeServer {
     pub log: Vec<(Method, String)>,
     /// Refuse `/auth/refresh` as if the session lapsed.
     pub expire_sessions: bool,
+    /// Refuses every session request, whatever token it carries.
+    pub refuse_sessions: bool,
     /// (from, to) invites waiting for an answer.
     pub invites: Vec<(String, String)>,
     /// Friendships by the sorted pair of ids.
@@ -243,7 +245,16 @@ impl FakeServer {
     }
 
     fn session(&self, authorization: &Option<String>) -> Option<String> {
+        if self.refuse_sessions {
+            return None;
+        }
         self.tokens.get(authorization.as_ref()?).cloned()
+    }
+
+    /// Ends every session, as the server does an hour after a session's
+    /// last request; the signing keys and the links stay.
+    pub fn lapse_sessions(&mut self) {
+        self.tokens.clear();
     }
 
     fn grant(&mut self, id: &str, body: &Value) -> Value {
@@ -785,6 +796,36 @@ impl Client {
             .outbox
             .iter()
             .any(|(p, _, _)| *p == self.profile)
+    }
+
+    /// Answers the first request in `effects` and puts what the engine does
+    /// with the answer in its place, carrying none of it out yet.
+    pub fn pump_one_http(&mut self, effects: &mut Vec<Effect>) {
+        let Some(at) = effects
+            .iter()
+            .position(|e| matches!(e, Effect::Http { .. }))
+        else {
+            return;
+        };
+        let Effect::Http {
+            req,
+            method,
+            path,
+            authorization,
+            body,
+        } = effects.remove(at)
+        else {
+            return;
+        };
+        let now = self.now;
+        let (status, reply) =
+            self.server
+                .borrow_mut()
+                .http(method, &path, &authorization, &body, now);
+        let more = self
+            .engine
+            .on_http(req, status, reply.to_string().into_bytes(), now);
+        effects.extend(more);
     }
 
     /// Plays the shell: carries out every effect, answers requests, moves

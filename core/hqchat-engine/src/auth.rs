@@ -8,15 +8,23 @@ use base64::engine::general_purpose::STANDARD;
 use hqchat_protocol::mqtt_proof::{self, SigningKey};
 use hqchat_protocol::prekey_schedule::PROTOCOL_REVISION;
 use hqchat_protocol::{OsEntropy, PeerId, auth_proof};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::core::Core;
 use crate::effect::{Action, ConnState, Effect, Method, UnlockReason};
-use crate::http::{Answer, Pending};
+use crate::http::{Answer, Pending, Replay};
 use crate::types::{CoreError, Device, PushToken};
 
 /// A signing key with less than this left is refreshed rather than used.
 pub(crate) const KEY_REFRESH_MARGIN_MS: i64 = 120_000;
+
+/// A session refused this soon after it was granted did not lapse from
+/// idleness (the server ends one an hour after its last request): a new
+/// sign-in would be refused the same way, so the refusal stands.
+const SESSION_RENEW_MIN_AGE_MS: i64 = 60_000;
+
+/// How many session requests wait for a sign-in; more go out as they are.
+const WAITING_MAX: usize = 64;
 
 /// The session and the MQTT credentials, in memory only.
 #[derive(Debug, Default)]
@@ -29,6 +37,13 @@ pub(crate) struct Auth {
     /// Server clock minus device clock, in milliseconds.
     pub clock_offset_ms: i64,
     pub in_flight: bool,
+    /// Counts the sessions granted, so a request knows which one it carried.
+    pub session: u64,
+    /// When the session held now was granted, on the device clock.
+    pub session_at: i64,
+    /// Session requests to send once signed in: refused on a lapsed
+    /// session, or made while the sign-in was under way.
+    pub waiting: Vec<(Pending, Replay)>,
 }
 
 impl Auth {
@@ -41,6 +56,21 @@ impl Auth {
         self.token.is_some()
             && self.signing.is_some()
             && self.key_expires_at.saturating_sub(now) > KEY_REFRESH_MARGIN_MS
+    }
+
+    /// Forgets the session and its signing key, for a full sign-in. The
+    /// server clock, the count of sessions and the requests waiting stay.
+    pub fn lapse(&mut self) {
+        self.token = None;
+        self.signing = None;
+        self.key_id = None;
+        self.key_expires_at = 0;
+        self.in_flight = false;
+    }
+
+    /// Whether one more request may wait for the sign-in.
+    pub fn can_wait(&self) -> bool {
+        self.waiting.len() < WAITING_MAX
     }
 }
 
@@ -148,6 +178,8 @@ impl Core {
             return self.auth_failed(&a, now);
         }
         self.auth.token = Some(token);
+        self.auth.session = self.auth.session.wrapping_add(1);
+        self.auth.session_at = now;
         self.adopt(&a, signing, now);
     }
 
@@ -169,10 +201,7 @@ impl Core {
     pub fn on_auth_refresh(&mut self, a: Answer, signing: SigningKey, now: i64) {
         if a.status == 401 {
             // The session lapsed: a full sign-in.
-            self.auth = Auth {
-                clock_offset_ms: self.auth.clock_offset_ms,
-                ..Default::default()
-            };
+            self.auth.lapse();
             return self.ensure_signed_in(now);
         }
         self.adopt(&a, signing, now);
@@ -212,11 +241,54 @@ impl Core {
         if a.status == 0 || a.status == 429 || a.status >= 500 {
             self.retry_later(now);
         }
+        // What waited for this sign-in has no session to go on.
+        for (pending, _) in std::mem::take(&mut self.auth.waiting) {
+            let refused = Answer {
+                status: 401,
+                body: Value::Null,
+            };
+            self.route(pending, refused, now);
+        }
+    }
+
+    /// A request that carried a session came back 401. The server ends a
+    /// session an hour after its last request, while the signing key, and
+    /// with it the link, lives for twelve: a client that only chats holds a
+    /// dead session and does not know it. So the session is given up, the
+    /// client signs in again, and the request is sent once more under the
+    /// new session. A refusal of a session just granted, or of a request
+    /// already sent again, is the server's answer and goes to the handler.
+    pub(crate) fn session_refused(
+        &mut self,
+        pending: Pending,
+        replay: Replay,
+        answer: Answer,
+        now: i64,
+    ) {
+        let held = self.auth.token.is_some() && replay.session == self.auth.session;
+        let young = now.saturating_sub(self.auth.session_at) < SESSION_RENEW_MIN_AGE_MS;
+        if replay.again || (held && young) || !self.auth.can_wait() {
+            return self.route(pending, answer, now);
+        }
+        if held {
+            self.auth.lapse();
+        }
+        if self.auth.token.is_some() {
+            // It rode an older session and a newer one is here already.
+            return self.send_again(pending, replay);
+        }
+        self.auth.waiting.push((pending, replay));
+        self.ensure_signed_in(now);
     }
 
     /// What follows a sign-in or refresh: the directory, the prekeys and
     /// the connection.
     pub fn on_signed_in(&mut self, now: i64) {
+        for (pending, replay) in std::mem::take(&mut self.auth.waiting) {
+            self.send_again(pending, replay);
+        }
+        // A file handed in while there was no session starts now.
+        self.pump_uploads();
         self.sync_directory();
         self.ensure_prekeys(now);
         self.connect(now);
