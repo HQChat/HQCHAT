@@ -376,7 +376,12 @@ test("each page says what it is in the words people search with", async () => {
 
 test("every page says when it last changed: in view, in its structured data and in the sitemap", async () => {
   const sitemap = await text("/sitemap.xml");
-  const days = new Map([...sitemap.matchAll(/<loc>https:\/\/hqchat\.app([^<]*)<\/loc><lastmod>([^<]+)<\/lastmod>/g)].map((m) => [m[1], m[2]]));
+  const days = new Map(
+    [...sitemap.matchAll(/<loc>https:\/\/hqchat\.app([^<]*)<\/loc><lastmod>([^<]+)<\/lastmod>/g)].map((m) => [
+      m[1],
+      m[2],
+    ]),
+  );
   assert.deepEqual([...days.keys()].sort(), [...PAGES].sort(), "the sitemap lists the indexable pages, and only them");
   for (const path of PAGES) {
     const body = await text(path);
@@ -451,12 +456,26 @@ test("the post-quantum page teaches the subject and keeps hqChat's limits in it"
   assert.doesNotMatch(main, /quantum-proof|military-grade|zero-knowledge|no metadata|audited by/i);
   // What it says of other messengers is what the comparison says.
   const compare = (await text("/compare")).replace(/\s+/g, " ");
-  for (const [product, claim] of [["Signal", "yes, hybrid"], ["iMessage", "yes, hybrid"], ["SimpleX", "yes, hybrid"], ["WhatsApp", "not announced"], ["Telegram", "no"]]) {
+  for (const [product, claim] of [
+    ["Signal", "yes, hybrid"],
+    ["iMessage", "yes, hybrid"],
+    ["SimpleX", "yes, hybrid"],
+    ["WhatsApp", "not announced"],
+    ["Telegram", "no"],
+  ]) {
     assert.match(body, new RegExp(`<th scope="row">${product}</th><td>${claim}</td>`), `${product}: ${claim}`);
   }
-  assert.match(compare, /yes, HQC-256 alone<\/td><td>yes, hybrid<\/td><td>not announced<\/td><td class="no">no<\/td>\s*<td>yes, hybrid<\/td><td>yes, hybrid<\/td>/);
+  assert.match(
+    compare,
+    /yes, HQC-256 alone<\/td><td>yes, hybrid<\/td><td>not announced<\/td><td class="no">no<\/td>\s*<td>yes, hybrid<\/td><td>yes, hybrid<\/td>/,
+  );
   // Its questions are the questions in its structured data.
   const faq = ldBlocks(body).find((block) => block["@type"] === "FAQPage");
-  const shown = headings(body).filter((h) => h.level === 3).map((h) => h.text);
-  assert.deepEqual(faq.mainEntity.map((q) => q.name), shown);
+  const shown = headings(body)
+    .filter((h) => h.level === 3)
+    .map((h) => h.text);
+  assert.deepEqual(
+    faq.mainEntity.map((q) => q.name),
+    shown,
+  );
 });

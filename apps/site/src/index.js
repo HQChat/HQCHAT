@@ -1087,8 +1087,18 @@ const SITEMAP = [
 
 const CHANGED = new Map(SITEMAP);
 const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];
 /** "2026-12-22" as "22 December 2026". */
 const longDate = (day) => {
@@ -1096,8 +1106,7 @@ const longDate = (day) => {
   return `${date} ${MONTHS[month - 1]} ${year}`;
 };
 /** The line at the foot of a page that says when it last changed. */
-const stamp = (day) =>
-  `<p class="stamp">this page last changed on <time datetime="${day}">${longDate(day)}</time></p>`;
+const stamp = (day) => `<p class="stamp">this page last changed on <time datetime="${day}">${longDate(day)}</time></p>`;
 
 const AUTHOR_ID = `${SITE_ORIGIN}/#author`;
 const WEBSITE_ID = `${SITE_ORIGIN}/#website`;
@@ -2195,15 +2204,22 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
       var s = gl.createShader(type);
       gl.shaderSource(s, src);
       gl.compileShader(s);
-      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+      gl.attachShader(prog, s);
     }
-    var vs = shader(gl.VERTEX_SHADER, VERT), fs = shader(gl.FRAGMENT_SHADER, FRAG);
-    if (!vs || !fs) return;
     var prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
+    shader(gl.VERTEX_SHADER, VERT);
+    shader(gl.FRAGMENT_SHADER, FRAG);
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+    /* Asking whether the program linked makes the page wait for the compiler. Where the browser
+       can say when it is done, ask that instead, a frame at a time, and keep the page free. */
+    var par = gl.getExtension("KHR_parallel_shader_compile");
+    function linked() {
+      if (par && !gl.getProgramParameter(prog, par.COMPLETION_STATUS_KHR)) return requestAnimationFrame(linked);
+      if (gl.getProgramParameter(prog, gl.LINK_STATUS)) run();
+    }
+    requestAnimationFrame(linked);
+
+    function run() {
     gl.useProgram(prog);
 
     /* One point per cell: ring, cell, bit, colour. The bits come from a fixed seed, so the picture is the same for everyone. */
@@ -2284,6 +2300,7 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
       }).observe(canvas);
     }
     wake();
+    }
   }
 
   /* ── the wire view: open one frame at a time, and send its packet across ── */
