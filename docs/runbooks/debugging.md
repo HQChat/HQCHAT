@@ -125,6 +125,35 @@ the same failure for a thousand users is one fingerprint.
 An expected, self-resolving condition is not an error: a peer without prekeys
 yet, a reconnect that will succeed, a retried poll are `warn` or `debug`.
 
+## 8. A photo or file is not sent
+
+Text travels over the broker; a file goes to the media bucket first. The app
+asks `POST /media/upload` for a slot, PUTs the sealed blob straight to R2 with
+the slot's signed URL, and only then sends the message that points at it. The
+receiver reads the blob from the media domain and deletes it.
+
+```bash
+hqcat-ops check-media
+```
+
+It does the same with one small blob of random bytes, against the real
+bucket, and deletes it: a slot from the server's own signing code, the PUT,
+the read back (whole and by range), then that the slot takes no second write
+and no other bytes. Each line says R2's own answer. Run it after any
+deployment that touches media: the tests know R2 only as it was last seen.
+
+- **The upload is refused with `403 SignatureDoesNotMatch`** → the signed URL
+  is not one R2 accepts. That was production on 2026-12-22: the URL signed the
+  body's hash where R2 expects `UNSIGNED-PAYLOAD`, and no file was ever sent.
+- **`403 AccessDenied`** → the bucket's token: its permission or its resource
+  (`infra/terraform/media.tf`).
+- **The check passes and files still fail** → the slot request itself. Look
+  for `POST /media/upload` in the Cloudflare logs: `401` is a session the app
+  did not renew, `429` the daily quota, `503` media off on this deployment.
+
+R2 does not count a request it refuses for its signature: an empty bucket with
+no `PutObject` in R2's own analytics means refused uploads, not no uploads.
+
 ## Quick table
 
 | What you see | Where to look |
@@ -135,3 +164,4 @@ yet, a reconnect that will succeed, a retried poll are `warn` or `debug`.
 | No push while backgrounded, ever | APNs unconfigured: `check-push` (§4) |
 | No push while backgrounded, sometimes | presence stuck online (§4) |
 | Arrives but shows nothing | a dropped frame (§6) |
+| Text arrives, photos stay "not sent" | the media bucket or the slot: `check-media` (§8) |
