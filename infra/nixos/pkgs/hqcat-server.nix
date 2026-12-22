@@ -12,6 +12,7 @@ callPackage ./hqcat-workspace.nix {
     noise-gw-keys = "scripts/noise-gw-keys.ts";
     reports = "scripts/reports.ts";
     check-push = "scripts/check-push.ts";
+    check-media = "scripts/check-media.ts";
     usage = "scripts/usage.ts";
     admin = "src/admin/main.ts";
   };

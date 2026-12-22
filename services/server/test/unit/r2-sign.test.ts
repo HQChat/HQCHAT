@@ -2,8 +2,10 @@
 // examples, then the upload URL the media route hands out.
 
 import assert from "node:assert/strict";
+import * as crypto from "node:crypto";
 import { test } from "node:test";
 import { authorizationHeaders, presignUrl, uploadRequest } from "../../src/server/r2";
+import { FakeR2 } from "../helpers/fake-r2";
 
 const AWS_EXAMPLE = {
   host: "examplebucket.s3.amazonaws.com",
@@ -22,7 +24,6 @@ test("a presigned URL matches the AWS example", () => {
       method: "GET",
       path: "/test.txt",
       headers: {},
-      payloadHash: "UNSIGNED-PAYLOAD",
       expiresSeconds: 86400,
     }),
   );
@@ -93,4 +94,45 @@ test("a different length, hash or key gives a different signature", () => {
   assert.notEqual(sig({ ...base, size: 4243 }), s);
   assert.notEqual(sig({ ...base, sha256: "ac".repeat(32) }), s);
   assert.notEqual(sig({ ...base, key: "ce".repeat(32) }), s);
+});
+
+// What the production bucket answered on 2026-12-22, kept as a fake R2: an
+// upload URL that signs the body's hash as its payload line was refused there
+// (403 SignatureDoesNotMatch), and no file could be sent.
+const BODY = crypto.randomBytes(4096);
+const slotFor = (body: Buffer, key = crypto.randomBytes(32).toString("hex")) =>
+  uploadRequest(R2, {
+    key,
+    size: body.length,
+    sha256: crypto.createHash("sha256").update(body).digest("hex"),
+    expiresSeconds: 900,
+    now: new Date(),
+  });
+
+test("R2 takes the upload URL with the slot's headers and its blob", async () => {
+  const r2 = new FakeR2(R2.secretAccessKey, "https://media.example");
+  const up = slotFor(BODY);
+  const put = await r2.send({ method: "PUT", url: up.url, headers: up.headers, body: BODY });
+  assert.equal(put.status, 200, put.code);
+  assert.equal(r2.objects.size, 1);
+});
+
+test("R2 refuses other bytes, another length, a missing header and a second write", async () => {
+  const r2 = new FakeR2(R2.secretAccessKey, "https://media.example");
+  const up = slotFor(BODY);
+  const send = (headers: Record<string, string>, body: Buffer) =>
+    r2.send({ method: "PUT", url: up.url, headers, body });
+
+  assert.equal((await send(up.headers, crypto.randomBytes(BODY.length))).code, "XAmzContentSHA256Mismatch");
+  const longer = crypto.randomBytes(BODY.length + 1);
+  assert.equal(
+    (await send({ ...up.headers, "content-length": String(longer.length) }, longer)).code,
+    "SignatureDoesNotMatch",
+  );
+  const { "if-none-match": _, ...unconditional } = up.headers;
+  assert.equal((await send(unconditional, BODY)).code, "SignatureDoesNotMatch");
+  assert.equal(r2.objects.size, 0);
+
+  assert.equal((await send(up.headers, BODY)).status, 200);
+  assert.equal((await send(up.headers, BODY)).code, "PreconditionFailed");
 });

@@ -23,7 +23,7 @@ interface Signing {
   secretAccessKey: string;
   /** Lowercase names; `host` is added. */
   headers: Record<string, string>;
-  /** Hex SHA-256 of the body, or `UNSIGNED-PAYLOAD`. */
+  /** Hex SHA-256 of the body. */
   payloadHash: string;
   now: Date;
 }
@@ -31,6 +31,8 @@ interface Signing {
 const SERVICE = "s3";
 /** R2 has one region. */
 const R2_REGION = "auto";
+/** What a presigned URL's signature holds where the body's hash would be. */
+const UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD";
 
 const hmac = (key: crypto.BinaryLike, data: string) => crypto.createHmac("sha256", key).update(data).digest();
 const sha256Hex = (data: string) => crypto.createHash("sha256").update(data).digest("hex");
@@ -71,8 +73,16 @@ function sign(s: Signing, query: Record<string, string>, amzDate: string, day: s
   return { signature, signedHeaders, canonicalQuery, scope };
 }
 
-/** A URL that authorizes one request, with exactly these headers, until it expires. */
-export function presignUrl(s: Signing & { expiresSeconds: number }): string {
+/**
+ * A URL that authorizes one request, with exactly these headers, until it
+ * expires. Its signature never covers the body. R2 takes the payload line of
+ * a presigned request from the query, or else the literal `UNSIGNED-PAYLOAD`,
+ * and never from a header: a body hash signed in its place is refused with
+ * 403 SignatureDoesNotMatch (seen against the production bucket, 2026-12-22;
+ * `hqcat-ops check-media` asks R2 again). A body is bound by signing an
+ * `x-amz-content-sha256` header instead, as `uploadRequest` does.
+ */
+export function presignUrl(s: Omit<Signing, "payloadHash"> & { expiresSeconds: number }): string {
   const { amzDate, day } = stamps(s.now);
   const names = Object.keys({ ...s.headers, host: s.host }).sort();
   const query: Record<string, string> = {
@@ -82,7 +92,7 @@ export function presignUrl(s: Signing & { expiresSeconds: number }): string {
     "X-Amz-Expires": String(s.expiresSeconds),
     "X-Amz-SignedHeaders": names.join(";"),
   };
-  const { signature, canonicalQuery } = sign(s, query, amzDate, day);
+  const { signature, canonicalQuery } = sign({ ...s, payloadHash: UNSIGNED_PAYLOAD }, query, amzDate, day);
   return `https://${s.host}${s.path}?${canonicalQuery}&X-Amz-Signature=${signature}`;
 }
 
@@ -114,8 +124,10 @@ export interface UploadRequest {
 }
 
 /**
- * A presigned PUT for one blob. It fixes the exact length and the body's
- * SHA-256, so R2 refuses any other bytes; `If-None-Match: *` makes it
+ * A presigned PUT for one blob. The length and the body's SHA-256 are signed
+ * headers: R2 checks the bytes it receives against `x-amz-content-sha256`
+ * (400 XAmzContentSHA256Mismatch), so it refuses any other bytes, and another
+ * length no longer matches the signature. `If-None-Match: *` makes it
  * create-only, so the URL cannot overwrite the blob once written. The
  * metadata is what the public media domain serves back: never sniffed as a
  * page, always a download, and kept in no cache: the blob is deleted once
@@ -140,7 +152,6 @@ export function uploadRequest(
     accessKeyId: config.accessKeyId,
     secretAccessKey: config.secretAccessKey,
     headers,
-    payloadHash: o.sha256,
     expiresSeconds: o.expiresSeconds,
     now: o.now,
   });
