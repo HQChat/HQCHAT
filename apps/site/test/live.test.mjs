@@ -63,6 +63,20 @@ test("the script draws and does nothing else", async () => {
   assert.match(body, /visibilitychange/);
 });
 
+test("the field is drawn off the page's thread, by this same script and no other", async () => {
+  const body = await text("/live.js");
+  // The one worker the script starts is itself: nothing new to serve, to cache or to allow.
+  assert.deepEqual(body.match(/new Worker\([^)]*\)/g), ['new Worker("/live.js")']);
+  assert.doesNotMatch(body, /importScripts|SharedWorker|serviceWorker|Blob\(/);
+  // The policy has no worker-src, so a worker falls under script-src: this host only.
+  const csp = (await get("/")).headers.get("content-security-policy");
+  assert.match(csp, /script-src 'self'(;|$)/);
+  assert.doesNotMatch(csp, /worker-src|child-src/);
+  // A browser that cannot hand its canvas to a worker draws it in the page as before.
+  assert.match(body, /transferControlToOffscreen/);
+  assert.match(body, /function here\(\)/);
+});
+
 test("the script is on the front page and on no other", async () => {
   assert.match(await text("/"), /<script src="\/live\.js" defer><\/script>/);
   for (const path of ["/security", "/faq", "/privacy", "/donate", "/report-abuse", "/android", "/nope"]) {

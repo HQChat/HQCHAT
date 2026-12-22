@@ -2148,7 +2148,8 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
    requests nothing, stores nothing and reads nothing about the visitor. */
 (function () {
   "use strict";
-  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /* This file runs twice: in the page, and in a worker the page starts to draw the field. */
+  var inPage = typeof document !== "undefined";
 
   /* ── the field: a tunnel of bit rings, each one shifting like a row of a quasi-cyclic code ── */
   var RINGS = 52, CELLS = 72, GAP = 0.25;
@@ -2197,9 +2198,11 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     "}"
   ].join("\n");
 
-  function field(canvas) {
+  /* The field draws on the canvas it is given and is told the rest: its size, the tilt, whether
+     anyone is looking. It reads nothing from the page, so it can run in a worker. */
+  function field(canvas, still) {
     var gl = canvas.getContext("webgl", { alpha: true, antialias: false, powerPreference: "low-power" });
-    if (!gl) return;
+    if (!gl) return null;
     function shader(type, src) {
       var s = gl.createShader(type);
       gl.shaderSource(s, src);
@@ -2210,8 +2213,8 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     shader(gl.VERTEX_SHADER, VERT);
     shader(gl.FRAGMENT_SHADER, FRAG);
     gl.linkProgram(prog);
-    /* Asking whether the program linked makes the page wait for the compiler. Where the browser
-       can say when it is done, ask that instead, a frame at a time, and keep the page free. */
+    /* Asking whether the program linked makes the caller wait for the compiler. Where the browser
+       can say when it is done, ask that instead, a frame at a time. */
     var par = gl.getExtension("KHR_parallel_shader_compile");
     function linked() {
       if (par && !gl.getProgramParameter(prog, par.COMPLETION_STATUS_KHR)) return requestAnimationFrame(linked);
@@ -2219,9 +2222,9 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     }
     requestAnimationFrame(linked);
 
+    var U = {}, size = null, ready = false, tx = 0, ty = 0, cx = 0, cy = 0, seen = true, raf = 0;
     function run() {
     gl.useProgram(prog);
-
     /* One point per cell: ring, cell, bit, colour. The bits come from a fixed seed, so the picture is the same for everyone. */
     var seed = 0x9e3779b9;
     function rnd() {
@@ -2247,18 +2250,19 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.clearColor(0, 0, 0, 0);
-    var U = {};
     ["t", "dpr", "aspect", "side", "up", "zoom", "lo", "hi", "tilt"].forEach(function (name) {
       U[name] = gl.getUniformLocation(prog, name);
     });
 
-    var dpr = 1, wide = true, tx = 0, ty = 0, cx = 0, cy = 0, seen = true, raf = 0;
+    ready = true;
+    fit();
+    wake();
+    }
     function fit() {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      var w = canvas.clientWidth, h = canvas.clientHeight;
+      if (!ready || !size) return;
+      var w = size[0], h = size[1], dpr = size[2], wide = w >= 900;
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
-      wide = w >= 900;
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform1f(U.dpr, dpr);
       gl.uniform1f(U.aspect, w / h);
@@ -2268,6 +2272,9 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
       gl.uniform1f(U.zoom, wide ? 1.3 : 0.6);
       gl.uniform1f(U.lo, wide ? 0.1 : 0.4);
       gl.uniform1f(U.hi, wide ? 1 : 0.4);
+      /* With motion turned down, one frame and no more. */
+      if (still) draw(41000);
+      else if (!raf) draw(performance.now());
     }
     function draw(ms) {
       cx += (tx - cx) * 0.05;
@@ -2279,28 +2286,83 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     }
     function loop(ms) {
       draw(ms);
-      raf = seen && !document.hidden ? requestAnimationFrame(loop) : 0;
+      raf = seen ? requestAnimationFrame(loop) : 0;
     }
     function wake() {
-      if (!raf && !still && seen && !document.hidden) raf = requestAnimationFrame(loop);
+      if (ready && !raf && !still && seen) raf = requestAnimationFrame(loop);
     }
-    fit();
-    canvas.className = "on";
-    if (still) { draw(41000); return; }
-    window.addEventListener("resize", function () { fit(); if (!raf) draw(performance.now()); });
-    window.addEventListener("pointermove", function (e) {
-      tx = (e.clientX / window.innerWidth - 0.5) * 0.12;
-      ty = (e.clientY / window.innerHeight - 0.5) * -0.08;
-    }, { passive: true });
-    document.addEventListener("visibilitychange", wake);
-    if ("IntersectionObserver" in window) {
-      new IntersectionObserver(function (entries) {
-        seen = entries[0].isIntersecting;
-        wake();
-      }).observe(canvas);
+    return {
+      fit: function (w, h, dpr) { size = [w, h, dpr]; fit(); },
+      tilt: function (x, y) { tx = x; ty = y; },
+      look: function (on) { seen = on; wake(); }
+    };
+  }
+
+  /* In the worker: say whether this browser can draw WebGL here (asked on a scratch canvas,
+     before the page hands over the real one, which it could not take back), then draw. */
+  if (!inPage) {
+    var drawn = null;
+    self.onmessage = function (e) {
+      var m = e.data, ok = false;
+      if (m === "can") {
+        try {
+          var g = new OffscreenCanvas(1, 1).getContext("webgl");
+          ok = !!g && typeof requestAnimationFrame === "function";
+          if (g && g.getExtension("WEBGL_lose_context")) g.getExtension("WEBGL_lose_context").loseContext();
+        } catch (x) {}
+        self.postMessage(ok);
+      } else if (m.canvas) drawn = field(m.canvas, m.still);
+      else if (drawn) drawn[m[0]](m[1], m[2], m[3]);
+    };
+    return;
+  }
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* In the page: start the field in a worker where the browser allows, so that building the
+     picture never holds the page; draw it here where it does not. Either way the page only
+     measures the canvas and passes on what the visitor does. */
+  function start(canvas) {
+    var tell = null, shown = true, w = null;
+    function size() {
+      tell("fit", canvas.clientWidth, canvas.clientHeight, Math.min(window.devicePixelRatio || 1, 2));
     }
-    wake();
+    function look() { tell("look", shown && !document.hidden); }
+    function wire() {
+      size();
+      canvas.className = "on";
+      window.addEventListener("resize", size);
+      if (still) return;
+      window.addEventListener("pointermove", function (e) {
+        tell("tilt", (e.clientX / window.innerWidth - 0.5) * 0.12, (e.clientY / window.innerHeight - 0.5) * -0.08);
+      }, { passive: true });
+      document.addEventListener("visibilitychange", look);
+      if ("IntersectionObserver" in window) {
+        new IntersectionObserver(function (entries) {
+          shown = entries[0].isIntersecting;
+          look();
+        }).observe(canvas);
+      }
     }
+    function here() {
+      var f = field(canvas, still);
+      if (!f) return;
+      tell = function (name, a, b, c) { f[name](a, b, c); };
+      wire();
+    }
+    try {
+      if (canvas.transferControlToOffscreen) w = new Worker("/live.js");
+    } catch (x) {}
+    if (!w) return here();
+    w.onerror = function () { if (!tell) here(); };
+    w.onmessage = function (e) {
+      if (tell) return;
+      if (!e.data) { w.terminate(); return here(); }
+      var off = canvas.transferControlToOffscreen();
+      w.postMessage({ canvas: off, still: still }, [off]);
+      tell = function (name, a, b, c) { w.postMessage([name, a, b, c]); };
+      wire();
+    };
+    w.postMessage("can");
   }
 
   /* ── the wire view: open one frame at a time, and send its packet across ── */
@@ -2361,7 +2423,7 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
   }
 
   var canvas = document.getElementById("field");
-  if (canvas) field(canvas);
+  if (canvas) start(canvas);
   var log = document.getElementById("trace");
   if (log && !still) trace(log);
 })();`;
