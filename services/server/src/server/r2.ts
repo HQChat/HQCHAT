@@ -127,7 +127,7 @@ export interface UploadRequest {
  * A presigned PUT for one blob. The length and the body's SHA-256 are signed
  * headers: R2 checks the bytes it receives against `x-amz-content-sha256`
  * (400 XAmzContentSHA256Mismatch), so it refuses any other bytes, and another
- * length no longer matches the signature. `If-None-Match: *` makes it
+ * length does not match the signature. `If-None-Match: *` makes it
  * create-only, so the URL cannot overwrite the blob once written. The
  * metadata is what the public media domain serves back: never sniffed as a
  * page, always a download, and kept in no cache: the blob is deleted once
