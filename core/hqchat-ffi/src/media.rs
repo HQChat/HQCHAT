@@ -37,6 +37,10 @@ pub enum MediaJob {
     /// A span of a video's sound, from [`media_audio_input`], to 16-bit PCM:
     /// read the answer with [`media_audio`].
     DecodeAudio,
+    /// A whole video file, as [`media_video_file`] gives it from one part,
+    /// checked before the platform's player reads it: read the answer's
+    /// bytes with [`media_video_info`].
+    CheckVideo,
 }
 
 impl From<MediaJob> for Job {
@@ -51,6 +55,7 @@ impl From<MediaJob> for Job {
             MediaJob::VideoKeyframes => Job::VideoKeyframes,
             MediaJob::VideoRanges => Job::VideoRanges,
             MediaJob::DecodeAudio => Job::DecodeAudio,
+            MediaJob::CheckVideo => Job::CheckVideo,
         }
     }
 }
@@ -560,6 +565,32 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_whole_h264_video_is_checked_through_an_isolated_worker() {
+        const CLIP: &[u8] = include_bytes!("../../hqchat-media-sandbox/tests/fixtures/h264.mp4");
+        let limits = media_video_limits();
+        let go = |file: &[u8]| {
+            let input = media_video_file(
+                file.len() as u64,
+                vec![MediaPart {
+                    start: 0,
+                    bytes: file.to_vec(),
+                }],
+            )
+            .unwrap();
+            let request = media_request(MediaJob::CheckVideo, input.clone(), limits).unwrap();
+            let answer = media_worker_respond(request, true);
+            media_accept_isolated(MediaJob::CheckVideo, input, answer, limits)
+        };
+        let Ok(MediaOutput::Bytes { bytes }) = go(CLIP) else {
+            panic!("not checked")
+        };
+        let info = media_video_info(bytes).unwrap();
+        assert_eq!((info.width, info.height, info.frames), (96, 64, 10));
+        assert_eq!(info.duration_us, 1_000_000);
+        assert!(go(&CLIP[..CLIP.len() - 1]).is_err());
     }
 
     #[test]

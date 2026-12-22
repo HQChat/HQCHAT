@@ -92,6 +92,23 @@ mod linux {
     }
 
     #[test]
+    fn the_real_worker_checks_a_whole_video_under_confinement() {
+        use hqchat_media_sandbox::sparse::whole;
+        use hqchat_media_sandbox::video::VideoInfo;
+        let _serial = serial();
+        let sandbox = Sandbox::new(worker(), Limits::video());
+        let clip = whole(include_bytes!("fixtures/h264.mp4"));
+        let Output::Bytes(info) = sandbox.run(Job::CheckVideo, &clip).unwrap() else {
+            panic!("not checked")
+        };
+        let info = VideoInfo::from_bytes(&info).unwrap();
+        assert_eq!((info.width, info.height, info.frames), (96, 64, 10));
+        assert_eq!((info.audio_rate, info.audio_channels), (48_000, 1));
+        let text = whole(include_bytes!("fixtures/h264-text-track.mp4"));
+        assert!(sandbox.run(Job::CheckVideo, &text).is_err());
+    }
+
+    #[test]
     fn the_real_worker_plays_a_video_under_confinement() {
         use hqchat_media_sandbox::sparse::whole;
         use hqchat_media_sandbox::video::{self, Want};

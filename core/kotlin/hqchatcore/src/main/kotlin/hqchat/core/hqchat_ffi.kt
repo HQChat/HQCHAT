@@ -9258,7 +9258,13 @@ enum class MediaJob {
      * A span of a video's sound, from [`media_audio_input`], to 16-bit PCM:
      * read the answer with [`media_audio`].
      */
-    DECODE_AUDIO;
+    DECODE_AUDIO,
+    /**
+     * A whole video file, as [`media_video_file`] gives it from one part,
+     * checked before the platform's player reads it: read the answer's
+     * bytes with [`media_video_info`].
+     */
+    CHECK_VIDEO;
 
     
 
