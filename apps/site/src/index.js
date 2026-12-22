@@ -209,6 +209,8 @@ const COSTS = [
   ["Sentry — crash reporting", "$0"],
 ];
 const COSTS_TOTAL = "about $60 a month";
+/** The largest line, in dollars: the scale of the bars under each line. */
+const COSTS_MAX = Math.max(...COSTS.map(([, amount]) => Number(amount.slice(1))));
 
 /**
  * Where Stripe Checkout lives, and why this constant exists on a page that
@@ -304,7 +306,7 @@ body > *{position:relative; z-index:1}
 @keyframes blink{50%{opacity:0}}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
-  .cursor,.online i,.pv *{animation:none}
+  .cursor,.online i,.pv *,.pkt{animation:none}
   *{transition:none !important}
 }
 
@@ -550,31 +552,75 @@ body.home::before{background:
   linear-gradient(rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px,
   linear-gradient(90deg, rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px}
 
-/* ── the trace: one message, step by step, beside the screen it came from ── */
+/* ── the wire view: two phones, the server between them, and every frame of one exchange ── */
 .wire{display:grid; grid-template-columns:auto minmax(0,1fr); gap:64px; align-items:center}
 .trace{background:var(--screen); border:1px solid var(--surface-border); font-family:var(--mono);
   font-size:13.5px; line-height:1.5; box-shadow:0 30px 80px rgba(0,0,0,.6)}
-.trace-bar,.trace-wire{display:flex; justify-content:space-between; gap:16px; margin:0; max-width:none; padding:12px 20px;
+.trace-bar,.trace-wire,.fleg{display:flex; gap:16px; margin:0; max-width:none; padding:12px 20px;
   font-size:12.5px; color:var(--text-faint); white-space:nowrap; overflow:hidden}
-.trace-bar{border-bottom:1px solid var(--hairline)}
+.trace-bar{justify-content:space-between; border-bottom:1px solid var(--hairline)}
 .trace-bar b{color:var(--green-bright)} .trace-bar i{font-style:normal; color:var(--purple-light)}
-.trace-wire{border-top:1px solid var(--hairline); justify-content:flex-start}
+.trace-wire{border-top:1px solid var(--hairline)}
 .trace-wire span{flex:none}
-.trace-wire code{flex:1 1 0; min-width:0; color:var(--purple-pale); font-size:12.5px; overflow:hidden; text-overflow:clip}
-.trace ol{list-style:none; margin:0; max-width:none; padding:16px 20px}
-.trace ol + ol{border-top:1px solid var(--hairline)}
-.trace li{display:grid; grid-template-columns:72px minmax(0,1fr); gap:14px; padding:6px 0}
-.trace .k{color:var(--text-faint)}
-.trace .v{color:var(--text-primary); overflow-wrap:anywhere}
-.trace small{display:block; font-size:12px; color:var(--text-faint)}
-.trace li.ok .v{color:var(--green-bright)}
-/* Once the script plays it: one scene at a time, a line at a time, in a box that does not jump. */
-.trace.run ol{min-height:322px}
-.trace.run ol + ol{border-top:0}
-.trace.run li{opacity:0; transform:translateY(5px)}
-.trace.run li.on{opacity:1; transform:none; transition:opacity .25s, transform .25s}
-.trace.run [data-v="said"]::after{content:""; display:inline-block; width:.55em; height:1em; margin-left:2px;
-  vertical-align:-.15em; background:var(--green-bright); animation:blink 1.1s steps(1) infinite}
+.trace-wire code{flex:1 1 0; min-width:0; color:var(--purple-pale); font-size:12.5px; overflow:hidden}
+/* The lane: the three machines on a rail, and one packet crossing it. */
+.lane{position:relative; display:grid; grid-template-columns:repeat(3,1fr); padding:22px 0 18px;
+  border-bottom:1px solid var(--hairline); text-align:center}
+.lane::before{content:""; position:absolute; left:16.67%; right:16.67%; top:44px;
+  border-top:1px dashed rgba(255,255,255,.22)}
+.node b{display:block; font-size:12.5px; font-weight:700; color:#fff}
+.node small{display:block; font-size:11.5px; color:var(--text-faint)}
+.dev{position:relative; z-index:1; display:block; margin:0 auto 10px; background:var(--surface);
+  border:1.5px solid rgba(255,255,255,.6)}
+.dev.ph{width:26px; height:44px; border-radius:6px}
+.dev.sv{width:44px; height:30px; margin:7px auto 17px; border-radius:3px}
+.dev.sv::before{content:""; position:absolute; left:0; right:0; top:13px; border-top:1.5px solid rgba(255,255,255,.6)}
+.keys{display:flex; justify-content:center; gap:4px; margin-top:5px}
+.kc{font-style:normal; font-size:10.5px; font-weight:600; padding:1px 5px; color:var(--text-faint);
+  border:1px solid var(--hairline)}
+.pkt{position:absolute; z-index:2; top:38px; left:16.67%; width:var(--pw,18px); height:12px;
+  margin-left:calc(var(--pw,18px) / -2); background:var(--green-bright); border-left:4px solid #fff;
+  animation:shuttle 5s ease-in-out infinite}
+.s1{--pw:10px} .s2{--pw:16px} .s3{--pw:26px} .s4{--pw:42px} .s5{--pw:66px}
+@keyframes shuttle{0%,8%{left:16.67%} 42%,58%{left:83.33%} 92%,100%{left:16.67%}}
+@keyframes fly-out{from{left:16.67%} to{left:83.33%}}
+@keyframes fly-in{from{left:83.33%} to{left:16.67%}}
+@keyframes key-new{0%,70%{color:var(--on-green); background:var(--green-bright); border-color:var(--green-bright)}}
+/* The frames: a line each, with its parts in order. */
+.frames{list-style:none; margin:0; max-width:none; padding:10px 20px 14px}
+.frames li{padding:10px 0}
+.frames li + li{border-top:1px solid var(--hairline)}
+.fl{display:flex; align-items:baseline; gap:12px; color:var(--text-primary)}
+.fl .dir{color:var(--green-bright); font-weight:700}
+.fl b{font-weight:700; color:#fff}
+.fl .sz{margin-left:auto; color:var(--text-faint)}
+.fbar{display:flex; flex-wrap:wrap; gap:3px; margin:9px 0 0}
+.fbar i,.fleg i{font-style:normal; border:1px solid rgba(255,255,255,.4)}
+.fbar i{flex:1 1 auto; padding:3px 8px; font-size:11.5px; font-weight:600; white-space:nowrap; color:var(--text-primary)}
+.fbar .pub,.fleg .pub{border-color:var(--purple-light); color:var(--purple-pale)}
+.fbar .enc,.fleg .enc{border-color:var(--green-bright); background:var(--green-bright); color:var(--on-green)}
+.fnote{display:flex; align-items:flex-start; gap:14px; margin:9px 0 0}
+.fnote small{font-size:12px; line-height:1.55; color:var(--text-faint)}
+.pv.mini{flex:none; width:108px; background:none; border:0}
+.trace.sheet{margin:22px 0; box-shadow:none}
+.trace.sheet .fnote small{max-width:76ch}
+.costs .share{display:block; height:4px; margin-top:7px; background:var(--green-bright)}
+.proto{margin:26px 0}
+.block > .proto,.doc + .proto{margin:40px 0 0}
+.fleg{flex-wrap:wrap; gap:6px 18px; border-top:1px solid var(--hairline); white-space:normal}
+.fleg span{display:flex; align-items:center; gap:7px}
+.fleg i{width:10px; height:10px}
+/* Once the script plays it: one frame open, the ones before it folded to a line. */
+.trace.run .frames{min-height:340px}
+.trace.run .frames li{display:none; border:0; padding:5px 0}
+.trace.run .frames li.was{display:block; opacity:.55}
+.trace.run .frames li.was .fbar,.trace.run .frames li.was .fnote{display:none}
+.trace.run .frames li.on{display:block; padding:9px 0 4px; animation:rise .3s ease-out}
+@keyframes rise{from{opacity:0; transform:translateY(6px)}}
+.trace.run .pkt{animation:none; opacity:0}
+.trace.run .lane.out .pkt{opacity:1; animation:fly-out 1.5s cubic-bezier(.5,0,.3,1) both}
+.trace.run .lane.in .pkt{opacity:1; animation:fly-in 1.5s cubic-bezier(.5,0,.3,1) both}
+.trace.run .lane.k-root .kc.root,.trace.run .lane.k-root .kc.ck,.trace.run .lane.k-msg .kc.mk{animation:key-new 2.2s steps(1)}
 
 /* ── the protocol, drawn: three figures that move ── */
 .proto{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
@@ -596,6 +642,29 @@ body.home::before{background:
 .pv .leaves .d1{animation-delay:1s} .pv .leaves .d2{animation-delay:2s} .pv .leaves .d3{animation-delay:3s}
 .pv .leaves .d4{animation-delay:4s} .pv .leaves .d5{animation-delay:5s} .pv .leaves .d6{animation-delay:6s}
 .pv .leaves .d7{animation-delay:7s}
+.pv .b0{stroke:rgba(255,255,255,.16); stroke-width:1}
+.pv .b1{fill:#e9ebef; stroke:none}
+.pv .b1.v,.pv .bad{fill:var(--purple-light); stroke:none}
+.pv .b1.g,.pv .fix{fill:var(--green-bright); stroke:none}
+.pv .rule{stroke:rgba(255,255,255,.3); stroke-width:1}
+.pv .tw{animation:tw 2.4s ease-in-out infinite}
+.pv .fix{animation:mend 3.2s steps(1) infinite}
+.pv .shift{animation:shift 12s steps(30) infinite}
+.pv .up{stroke:var(--green-bright); animation:climb 2.7s ease-in-out infinite}
+.pv .sib{fill:var(--surface); stroke:var(--purple-light)}
+.pv .ag{stroke:var(--green-bright)} .pv .pf{stroke:var(--purple-light)}
+.pv .no{fill:none; stroke:rgba(255,255,255,.3)}
+.pv .broken{fill:none; stroke:var(--purple-light); stroke-dasharray:3 3}
+.pv .fly{animation:relay 4.4s ease-in-out infinite}
+.pv text.w{fill:var(--text-primary)} .pv text.g{fill:var(--green-bright)} .pv text.v{fill:var(--purple-light)}
+.pv text.ink{fill:var(--on-green); font-weight:700}
+.pv .ty{animation:typed 9s steps(1) infinite backwards}
+@keyframes tw{50%{opacity:.35}}
+@keyframes mend{0%{fill:var(--purple-light)} 30%{fill:var(--green-bright)}}
+@keyframes shift{to{transform:translateX(-240px)}}
+@keyframes climb{0%,100%{stroke-opacity:.35} 20%{stroke-opacity:1}}
+@keyframes relay{0%,6%{transform:translateX(0)} 44%,56%{transform:translateX(90px)} 94%,100%{transform:translateX(182px)}}
+@keyframes typed{0%{opacity:0} 4%{opacity:1} 92%{opacity:0}}
 @keyframes flow{to{stroke-dashoffset:-12}}
 @keyframes pulse{0%{transform:scale(.5); opacity:.9} 100%{transform:scale(1.25); opacity:0}}
 @keyframes lit4{0%{fill:var(--green-bright); stroke:var(--green-bright)} 25%{fill:#12131a; stroke:rgba(255,255,255,.5)}}
@@ -713,10 +782,11 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
   .hud div:nth-child(odd){border-left:0}
   .hud div:nth-child(n+3){border-top:1px solid var(--hairline)}
   .trace{font-size:12.5px}
-  .trace ol,.trace-bar,.trace-wire{padding-left:14px; padding-right:14px}
-  .trace li{grid-template-columns:60px minmax(0,1fr); gap:8px}
+  .frames,.trace-bar,.trace-wire,.fleg{padding-left:14px; padding-right:14px}
   .trace-bar span + span{display:none}
-  .trace.run ol{min-height:372px}
+  .kc{padding:1px 3px; font-size:9.5px}
+  .keys{gap:2px}
+  .trace.run .frames{min-height:470px}
   .grid,.grid.flip,.grid.even,.qa{grid-template-columns:1fr}
   .qa{gap:30px}
   .group > li{grid-template-columns:1fr; padding:22px 20px}
@@ -847,6 +917,472 @@ const FEATURES = [
  * `softwareVersion` (it changes with every release and nothing here would
  * notice).
  */
+/* ── Figures ─────────────────────────────────────────────────────────────────
+ * The pictures the pages explain themselves with: small SVG drawings that move
+ * with CSS alone, so they run on every page without a script and stop for
+ * reduced motion. Each is drawn on a 320-wide grid and sits in a card with its
+ * caption (`figs`); a phone shows the same drawing at the same size.
+ *
+ * Every number in them is the protocol's or HQC-256's own.
+ * test/figures.test.mjs holds them to docs/architecture/e2ee-protocol.md and
+ * to the vendored HQC parameters, so a figure cannot drift from the code.
+ */
+const fig = (label, body, height = 190) =>
+  `<svg class="pv" viewBox="0 0 320 ${height}" role="img" aria-label="${label}">${body}</svg>`;
+const figure = (svg, title, text) => `<figure>${svg}<figcaption><b>${title}</b>${text}</figcaption></figure>`;
+const figs = (...items) => `<div class="proto">${items.join("")}</div>`;
+
+/** A fixed stream of bits, so a figure is the same picture on every load. */
+function bitsOf(seed, count, share) {
+  let state = seed >>> 0;
+  return Array.from({ length: count }, () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296 < share ? 1 : 0;
+  });
+}
+
+const ROW = 30;
+const ROW_X = 56;
+const PITCH = 8;
+const CELL = 6;
+const ROW_W = ROW * PITCH - (PITCH - CELL);
+
+/** One row of bit cells as two paths: the zeros outlined, the ones filled. A 2 leaves the cell empty. */
+function bitRow(bits, x, y, cls = "") {
+  const cells = (want) =>
+    bits.map((bit, i) => (bit === want ? `M${x + i * PITCH} ${y}h${CELL}v${CELL}h-${CELL}z` : "")).join("");
+  return `<path class="b0" d="${cells(0)}"/><path class="b1${cls ? ` ${cls}` : ""}" d="${cells(1)}"/>`;
+}
+const bitCell = (i, y, cls, delay = 0) =>
+  `<rect class="${cls}" x="${ROW_X + i * PITCH}" y="${y}" width="${CELL}" height="${CELL}"${
+    delay ? ` style="animation-delay:${delay}s"` : ""
+  }/>`;
+const sparseRow = (...ones) => Array.from({ length: ROW }, (_, i) => (ones.includes(i) ? 1 : 0));
+
+/* HQC-256, from native/hqc/upstream/src/ref/hqc-5/parameters.h. */
+const HQC_N = "57,637";
+const HQC_CODE_BITS = "57,600";
+const HQC_KEY_ONES = 132;
+const HQC_SEAL_ONES = 150;
+const HQC_PK = "7,237 B";
+const HQC_CT = "14,421 B";
+
+/* A toy code for the drawings: each bit written three times, so a wrong cell is outvoted. */
+const TOY_CODE = Array.from({ length: ROW }, (_, i) => (i % 6 < 3 ? 1 : 0));
+const TOY_NOISE = sparseRow(1, 5, 7, 10, 14, 16, 20, 23, 25, 28);
+const TOY_SLIPS = TOY_NOISE.flatMap((bit, i) => (bit ? [i] : []));
+const TOY_H = bitsOf(7, ROW, 0.5);
+
+const FIG_HQC_KEY = fig(
+  "An HQC key: two secret rows that are almost all zeros, a random public row, and their scrambled sum",
+  `<text x="14" y="32">x</text>${bitRow(sparseRow(4, 21), ROW_X, 26, "v")}
+<text x="14" y="50">y</text>${bitRow(sparseRow(11, 26), ROW_X, 44, "v")}
+<text x="${ROW_X}" y="68">secret: ${HQC_KEY_ONES} ones in ${HQC_N} bits, each</text>
+<text x="14" y="96">h</text><clipPath id="hqc-h"><rect x="${ROW_X}" y="88" width="${ROW_W}" height="${CELL + 2}"/></clipPath>
+<g clip-path="url(#hqc-h)"><g class="shift">${bitRow(TOY_H, ROW_X, 90)}${bitRow(TOY_H, ROW_X + ROW * PITCH, 90)}</g></g>
+<text x="${ROW_X}" y="114">public; h·y sums turned copies of h</text>
+<text x="14" y="146">s</text>${bitRow(bitsOf(21, ROW, 0.5), ROW_X, 140, "g")}
+<text x="${ROW_X}" y="164">s = x + h·y   public, looks random</text>`,
+);
+
+const FIG_HQC_SEAL = fig(
+  "Sealing with HQC: a codeword plus heavy noise gives a row that looks random",
+  `<text x="10" y="32">code</text>${bitRow(TOY_CODE, ROW_X, 26)}
+<text x="10" y="52">noise</text>${bitRow(TOY_NOISE, ROW_X, 46, "v tw")}
+<path class="rule" d="M${ROW_X} 62H${ROW_X + ROW_W}"/>
+<text x="10" y="78">v</text>${bitRow(
+    TOY_CODE.map((bit, i) => bit ^ TOY_NOISE[i]),
+    ROW_X,
+    72,
+  )}
+<text x="10" y="100">u</text>${bitRow(bitsOf(5, ROW, 0.5), ROW_X, 94)}
+<text x="${ROW_X}" y="124">v = code + s·r2 + e</text>
+<text x="${ROW_X}" y="140">u = r1 + h·r2</text>
+<text x="${ROW_X}" y="166">sent: u, v and a salt, ${HQC_CT}</text>`,
+);
+
+const FIG_HQC_OPEN = fig(
+  "Opening with HQC: subtracting leaves the codeword with many wrong bits, and the decoder corrects them",
+  `<text x="10" y="32">v−u·y</text>${bitRow(
+    TOY_CODE.map((bit, i) => (TOY_NOISE[i] ? 2 : bit)),
+    ROW_X,
+    26,
+  )}${TOY_SLIPS.map((i) => bitCell(i, 26, "bad")).join("")}
+<text x="${ROW_X}" y="50">the code, with many bits wrong</text>
+<path d="M176 58V78m-4 -6l4 6l4 -6"/><text x="188" y="72">decode</text>
+<text x="10" y="96">code</text>${bitRow(
+    TOY_CODE.map((bit, i) => (TOY_NOISE[i] ? 2 : bit)),
+    ROW_X,
+    90,
+  )}${TOY_SLIPS.map((i, k) => bitCell(i, 90, "fix", k * 0.25)).join("")}
+<text x="${ROW_X}" y="114">Reed-Muller, then Reed-Solomon</text>
+<path d="M176 122V142m-4 -6l4 6l4 -6"/>
+<rect class="hot" x="112" y="148" width="128" height="26"/><text class="ink" x="131" y="165">32-byte secret</text>`,
+);
+
+/**
+ * A binary hash tree with one leaf's path to the root lit and the siblings
+ * along it marked: those siblings are the proof. `lit` is the leaf's index.
+ */
+function tree(levels, lit, { x0 = 20, x1 = 300, y0 = 26, y1 = 146, leaf = 10, dot = 5, root = 8 } = {}) {
+  const at = (level, i) => [
+    Math.round((x0 + ((x1 - x0) * (i + 0.5)) / 2 ** level) * 10) / 10,
+    Math.round((y0 + ((y1 - y0) * level) / levels) * 10) / 10,
+  ];
+  const onPath = (level, i) => lit >> (levels - level) === i;
+  let edges = "";
+  let nodes = "";
+  for (let level = 0; level < levels; level++) {
+    for (let i = 0; i < 2 ** level; i++) {
+      for (const child of [2 * i, 2 * i + 1]) {
+        const [ax, ay] = at(level, i);
+        const [bx, by] = at(level + 1, child);
+        const up = onPath(level + 1, child)
+          ? ` class="up" style="animation-delay:${((levels - level - 1) * 0.3).toFixed(1)}s"`
+          : "";
+        edges += `<path${up} d="M${ax} ${ay}L${bx} ${by}"/>`;
+      }
+    }
+  }
+  for (let level = 0; level <= levels; level++) {
+    for (let i = 0; i < 2 ** level; i++) {
+      const [x, y] = at(level, i);
+      const cls = onPath(level, i) ? "hot" : level > 0 && onPath(level, i ^ 1) ? "sib" : "";
+      nodes +=
+        level === levels
+          ? `<rect${cls ? ` class="${cls}"` : ""} x="${x - leaf / 2}" y="${y - leaf / 2}" width="${leaf}" height="${leaf}"/>`
+          : `<circle${cls ? ` class="${cls}"` : ""} cx="${x}" cy="${y}" r="${level === 0 ? root : dot}"/>`;
+    }
+  }
+  return edges + nodes;
+}
+
+const FIG_TREE = fig(
+  "A hash tree: one weekly key, its path to the root inside your id, and the hashes that prove it",
+  `${tree(3, 5, { y0: 32, y1: 138 })}<text x="176" y="30">root, inside your id</text>
+<text x="20" y="174">one key a week, 512 weeks</text>`,
+);
+
+const FIG_TREE_PROOF = fig(
+  "The prekey tree: 512 weekly keys under one root, with one key's nine-hash proof marked",
+  `${tree(4, 9, { x0: 12, x1: 308, y0: 24, y1: 132, leaf: 8, dot: 4, root: 7 })}
+<text x="176" y="22">prekeyRoot</text>
+<rect class="hot" x="12" y="150" width="8" height="8"/><text x="26" y="158">this week's key and its path</text>
+<rect class="sib" x="12" y="166" width="8" height="8"/><text x="26" y="174">the proof: 9 hashes, 288 B</text>
+<text x="12" y="194">512 leaves, depth 9; 16 drawn</text>`,
+  204,
+);
+
+const FIG_THREE = fig(
+  "Three keys feed one root key",
+  `<path class="flow" d="M64 40C150 40 170 95 236 95"/><path class="flow" d="M64 95H236"/><path class="flow" d="M64 150C150 150 170 95 236 95"/>
+<rect x="24" y="24" width="40" height="32"/><rect x="24" y="79" width="40" height="32"/><rect x="24" y="134" width="40" height="32"/>
+<text x="74" y="30">identity</text><text x="74" y="85">this week</text><text x="74" y="172">one-time</text>
+<circle class="pulse" cx="256" cy="95" r="20"/><circle class="hot" cx="256" cy="95" r="9"/>
+<text x="240" y="134">root</text>`,
+);
+
+const FIG_TURNS = fig(
+  "Keys replaced at each turn of the conversation",
+  `<path d="M24 60H296M24 130H296" class="lane"/>
+<path d="M60 60L130 130L200 60L270 130"/>
+<circle class="lit4" cx="60" cy="60" r="10"/><circle class="lit4 d1" cx="130" cy="130" r="10"/>
+<circle class="lit4 d2" cx="200" cy="60" r="10"/><circle class="lit4 d3" cx="270" cy="130" r="10"/>
+<text x="24" y="44">you</text><text x="24" y="158">them</text>
+<g class="ticks"><rect x="82" y="56" width="8" height="8"/><rect x="98" y="56" width="8" height="8"/><rect x="152" y="126" width="8" height="8"/><rect x="168" y="126" width="8" height="8"/><rect x="222" y="56" width="8" height="8"/><rect x="238" y="56" width="8" height="8"/></g>`,
+);
+
+const FIG_CHAIN = fig(
+  "A chain key moves forward one step per message, and each step gives a key that is used once",
+  `<path class="flow" d="M68 51H104M148 51H184M228 51H264"/><path d="M46 64V110M126 64V110M206 64V110"/>
+<rect x="24" y="38" width="44" height="26"/><rect x="104" y="38" width="44" height="26"/><rect x="184" y="38" width="44" height="26"/>
+<text x="36" y="55">ck</text><text x="114" y="55">ck′</text><text x="192" y="55">ck″</text><text x="270" y="55">…</text>
+<circle class="lit4" cx="46" cy="120" r="10"/><circle class="lit4 d1" cx="126" cy="120" r="10"/><circle class="lit4 d2" cx="206" cy="120" r="10"/>
+<text x="24" y="28">chain key</text><text x="24" y="158">message keys: one each, used once</text>`,
+);
+
+const FIG_HEAL = fig(
+  "A step mixes the old root with a fresh shared secret into a new root",
+  `<path class="flow" d="M88 54C150 54 170 95 232 95"/><path class="flow" d="M88 136C150 136 170 95 232 95"/>
+<rect x="24" y="38" width="64" height="32"/><rect x="24" y="120" width="64" height="32"/>
+<text x="40" y="58">root</text><text x="46" y="140">ss</text>
+<text x="24" y="170">ss: from a fresh encapsulation</text>
+<circle class="pulse" cx="254" cy="95" r="20"/><circle class="hot" cx="254" cy="95" r="9"/>
+<text x="236" y="134">root′</text>`,
+);
+
+const FIG_PROOF = fig(
+  "Opening a conversation: an init, a challenge back, and a proof",
+  `<path d="M30 22V172M290 22V172" class="lane"/>
+<text x="18" y="14">you</text><text x="270" y="14">them</text>
+<path class="flow" d="M30 50H290"/><path d="M290 50l-7 -4m7 4l-7 4"/><text x="44" y="42">init: three ciphertexts</text>
+<path class="flow" d="M290 98H30"/><path d="M30 98l7 -4m-7 4l7 4"/><text x="44" y="90">challenge: one, to your key</text>
+<path class="flow" d="M30 146H290"/><path d="M290 146l-7 -4m7 4l-7 4"/><text x="44" y="138">proof: tied to this init</text>`,
+);
+
+/* Devices, for the figures about who holds what. */
+const phoneAt = (x, y) => `<rect x="${x}" y="${y}" width="28" height="48" rx="5"/><path d="M${x + 10} ${y + 41}h8"/>`;
+const serverAt = (x, y) =>
+  `<rect x="${x}" y="${y}" width="36" height="15"/><rect x="${x}" y="${y + 19}" width="36" height="15"/>` +
+  `<path d="M${x + 6} ${y + 7.5}h6M${x + 6} ${y + 26.5}h6"/>`;
+
+const FIG_RELAY = fig(
+  "A sealed message goes from your phone through the server to their phone; only the phones hold a key",
+  `<path class="lane" d="M58 64H142M178 64H262"/>
+${phoneAt(30, 40)}${serverAt(142, 47)}${phoneAt(262, 40)}
+<rect class="hot fly" x="62" y="58" width="16" height="12"/>
+<text x="34" y="108">you</text><text x="142" y="108">server</text><text x="262" y="108">them</text>
+<text class="g" x="34" y="126">key</text><text x="142" y="126">no key</text><text class="g" x="262" y="126">key</text>
+<text x="30" y="164">it passes on what it cannot open</text>`,
+);
+
+const FIG_HARVEST = fig(
+  "Traffic recorded today and attacked later: a classical key exchange opens, HQC-256 is built to stay closed",
+  `<text x="20" y="22">recorded today</text><text x="150" y="22">a quantum computer, later</text>
+<text x="20" y="50">classical exchange</text>
+<rect class="hot" x="20" y="58" width="16" height="12"/><path class="flow" d="M46 64H252"/><rect class="broken" x="262" y="58" width="16" height="12"/>
+<text class="v" x="244" y="88">opened</text>
+<text x="20" y="116">HQC-256</text>
+<rect class="hot" x="20" y="124" width="16" height="12"/><path class="flow" d="M46 130H252"/><rect class="hot" x="262" y="124" width="16" height="12"/>
+<text class="g" x="184" y="154">built to stay closed</text>`,
+);
+
+const boxAt = (x, y, w, label, cls) =>
+  `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="30"/><text class="w" x="${x + 9}" y="${y + 19}">${label}</text>`;
+
+const FIG_REPO = fig(
+  "The repository's folders, coloured by licence: six under AGPL-3.0, the two app folders under PolyForm Strict",
+  `${boxAt(16, 16, 80, "core/", "ag")}${boxAt(104, 16, 100, "native/hqc/", "ag")}${boxAt(212, 16, 92, "services/", "ag")}
+${boxAt(16, 54, 80, "infra/", "ag")}${boxAt(104, 54, 100, "apps/site/", "ag")}${boxAt(212, 54, 92, "docs/", "ag")}
+${boxAt(16, 102, 140, "apps/apple/", "pf")}${boxAt(164, 102, 140, "apps/kotlin/", "pf")}
+<rect class="ag" x="16" y="150" width="8" height="8"/><text x="30" y="158">AGPL-3.0: open source</text>
+<rect class="pf" x="16" y="168" width="8" height="8"/><text x="30" y="176">PolyForm Strict: read and build</text>`,
+);
+
+const FIG_CORE = fig(
+  "One Rust core feeds the iPhone app, the Android app and the server",
+  `<path class="flow" d="M112 95C160 95 150 39 200 39"/><path class="flow" d="M112 95H200"/><path class="flow" d="M112 95C160 95 150 151 200 151"/>
+<rect class="hot" x="16" y="78" width="96" height="34"/><text class="ink" x="28" y="99">core/  Rust</text>
+${boxAt(200, 24, 104, "iPhone, iPad", "")}${boxAt(200, 80, 104, "Android", "")}${boxAt(200, 136, 104, "server", "")}`,
+);
+
+const typed = (y, text, delay, cls = "w") =>
+  `<text class="${cls} ty" x="16" y="${y}" style="animation-delay:${delay}s">${text}</text>`;
+const FIG_BUILD = fig(
+  "A terminal: clone the repository, enter the pinned environment, run the build and its tests",
+  `${typed(34, "$ git clone github.com/HQChat/HQCHAT", 0)}
+${typed(62, "$ cd HQCHAT &amp;&amp; nix develop", 1.2)}
+${typed(90, "$ bash apps/apple/verify.sh", 2.4)}
+${typed(124, "builds, suites, UI tests: passed", 3.8, "g")}
+${typed(158, "then run the app you built", 5, "")}`,
+);
+
+/** A two-column list drawn as a figure: a name, and what is true of it. The first row is hqChat's. */
+const listFig = (label, rows) =>
+  fig(
+    label,
+    `<rect class="ag" x="10" y="12" width="300" height="26"/>${rows
+      .map(
+        ([name, value, cls], i) =>
+          `<text class="${i === 0 ? "w" : ""}" x="20" y="${30 + i * 27}">${name}</text>` +
+          `<text class="${cls ?? ""}" x="118" y="${30 + i * 27}">${value}</text>`,
+      )
+      .join("")}`,
+  );
+
+const FIG_SIGNUP = listFig("What each messenger asks for at sign-up; hqChat asks for a username", [
+  ["hqChat", "a username", "g"],
+  ["SimpleX", "nothing"],
+  ["iMessage", "an Apple Account"],
+  ["Signal", "a phone number"],
+  ["WhatsApp", "a phone number"],
+  ["Telegram", "a phone number"],
+]);
+
+const FIG_PQ = listFig("Post-quantum key agreement in each messenger; hqChat uses HQC-256 alone", [
+  ["hqChat", "HQC-256 alone", "g"],
+  ["Signal", "hybrid"],
+  ["iMessage", "hybrid"],
+  ["SimpleX", "hybrid"],
+  ["WhatsApp", "not announced"],
+  ["Telegram", "no"],
+]);
+
+const mark = (x, y, has, label) =>
+  `<rect class="${has ? "hot" : "no"}" x="${x}" y="${y - 9}" width="10" height="10"/><text class="${has ? "w" : ""}" x="${x + 18}" y="${y}">${label}</text>`;
+const FIG_HAS = fig(
+  "What hqChat has and what it does not: one-to-one chats, photos and your own server; no groups, calls or audit",
+  `<text x="20" y="26">it has</text><text x="172" y="26">it does not</text>
+<path class="rule" d="M20 36H300"/>
+${mark(20, 66, true, "one-to-one chats")}${mark(172, 66, false, "group chats")}
+${mark(20, 102, true, "photos, videos")}${mark(172, 102, false, "calls")}
+${mark(20, 138, true, "your own server")}${mark(172, 138, false, "an outside audit")}`,
+);
+
+/* ── The wire view: every frame of one exchange, between the two phones ──────
+ * The front page's "tail -f". Each entry is one frame as the spec lays it out:
+ * its direction, its kind, its size, and its parts in order, marked as header
+ * (readable by the server, authenticated), public key material, or sealed.
+ * /live.js plays the entries one at a time and sends a packet across the lane
+ * for each; without it they are all listed, which is the same content.
+ */
+const FRAME_PART = { h: "header: the server reads it", pub: "public key material", enc: "sealed" };
+const FRAMES = [
+  {
+    dir: "out",
+    kind: "init",
+    size: "58 kB",
+    weight: 5,
+    key: "root",
+    parts: [
+      ["h", "header 96 B"],
+      ["pub", "your record 7,277 B"],
+      ["pub", `ctId ${HQC_CT}`],
+      ["pub", `ctMt ${HQC_CT}`],
+      ["pub", `ctOt ${HQC_CT}`],
+      ["pub", `rk ${HQC_PK}`],
+      ["enc", "text, padded to 256 B"],
+    ],
+    note:
+      "Three encapsulations open the conversation: to their identity key, to week 14 of their 512 weekly keys, " +
+      "and to a one-time key. Your phone checked that weekly key against their id first.",
+    tree: true,
+  },
+  {
+    dir: "in",
+    kind: "challenge",
+    size: "14.5 kB",
+    weight: 4,
+    key: "",
+    parts: [
+      ["h", "HQCH header 102 B"],
+      ["pub", `ciphertext ${HQC_CT}`],
+    ],
+    note: "Their phone asks yours to prove it holds your identity key, before it trusts the init.",
+  },
+  {
+    dir: "out",
+    kind: "proof",
+    size: "134 B",
+    weight: 1,
+    key: "",
+    parts: [
+      ["h", "HQCH header 102 B"],
+      ["pub", "proof 32 B"],
+    ],
+    note: "Bound to this exact init, so it cannot vouch for a forged one.",
+  },
+  {
+    dir: "in",
+    kind: "receipt",
+    size: "130 B",
+    weight: 1,
+    key: "msg",
+    parts: [
+      ["h", "header"],
+      ["enc", "iv 12 B"],
+      ["enc", "tag 16 B"],
+    ],
+    note: "Delivered. A receipt is sealed like a message, with nothing inside.",
+  },
+  {
+    dir: "out",
+    kind: "msg",
+    size: "390 B",
+    weight: 2,
+    key: "msg",
+    parts: [
+      ["h", "header"],
+      ["enc", "iv 12 B"],
+      ["enc", "tag 16 B"],
+      ["enc", "text, padded to 256 B"],
+    ],
+    note: 'mk = HKDF(ck, "hqchat/v2/msg"). One key, one message.',
+  },
+  {
+    dir: "in",
+    kind: "msg + step",
+    size: "22 kB",
+    weight: 4,
+    key: "root",
+    parts: [
+      ["h", "header"],
+      ["pub", `rk ${HQC_PK}`],
+      ["pub", `kemCt ${HQC_CT}`],
+      ["enc", "text, padded to 256 B"],
+    ],
+    note:
+      'Their turn to step: a new key pair and a fresh encapsulation, about 21.7 kB more. root′ = HKDF(root ‖ ss, "hqchat/v2/root"), ' +
+      "and keys copied from their phone before the step open nothing after it.",
+  },
+  {
+    dir: "out",
+    kind: "receipt",
+    size: "130 B",
+    weight: 1,
+    key: "msg",
+    parts: [
+      ["h", "header"],
+      ["enc", "iv 12 B"],
+      ["enc", "tag 16 B"],
+    ],
+    note: "Sealed with the first key of the new chain.",
+  },
+];
+
+const frameBar = (parts) =>
+  `<div class="fbar">${parts.map(([cls, label]) => `<i class="${cls}">${label}</i>`).join("")}</div>`;
+const FRAME_LEGEND = `<p class="fleg">${Object.entries(FRAME_PART)
+  .map(([cls, label]) => `<span><i class="${cls}"></i>${label}</span>`)
+  .join("")}</p>`;
+const MINI_TREE = `<svg class="pv mini" viewBox="0 0 120 54" role="img" aria-label="Week 14's key and its path to the root of their id">${tree(
+  3,
+  5,
+  { x0: 4, x1: 116, y0: 8, y1: 46, leaf: 6, dot: 3, root: 4 },
+)}</svg>`;
+
+const frameItem = (frame) => `<li data-fly="${frame.dir} s${frame.weight}${frame.key ? ` k-${frame.key}` : ""}">
+          <div class="fl"><span class="dir">${frame.dir === "out" ? "→" : "←"}</span><b>${frame.kind}</b><span class="sz">${frame.size}</span></div>
+          ${frameBar(frame.parts)}
+          <div class="fnote">${frame.tree ? MINI_TREE : ""}<small>${frame.note}</small></div>
+        </li>`;
+/** The three frames a reader of the wire format wants side by side: a message, one that steps, and an init. */
+const FRAME_SHEET = `<div class="trace sheet"><ol class="frames">${["msg", "msg + step", "init"]
+  .map((kind) => frameItem(FRAMES.find((frame) => frame.kind === kind)))
+  .join("")}</ol>${FRAME_LEGEND}</div>`;
+
+const keyChips = `<span class="keys"><i class="kc root">root</i><i class="kc ck">chain</i><i class="kc mk">msg</i></span>`;
+const WIRE_VIEW = `<div class="trace" id="trace">
+      <p class="trace-bar"><span><b>hqchat</b>:<i>~/wire</i>$ tail -f</span><span>a replay, nobody's traffic</span></p>
+      <div class="lane">
+        <div class="node"><i class="dev ph"></i><b>your phone</b>${keyChips}</div>
+        <div class="node"><i class="dev sv"></i><b>server</b><small>no key</small></div>
+        <div class="node"><i class="dev ph"></i><b>their phone</b>${keyChips}</div>
+        <i class="pkt"></i>
+      </div>
+      <ol class="frames">
+        ${FRAMES.map(frameItem).join("\n        ")}
+      </ol>
+      ${FRAME_LEGEND}
+      <p class="trace-wire"><span>on the wire</span><code data-wire>9f 3a c1 07 e2 5b 88 d4 16 a9 3c f0 72 0e b5 41 dd 68 2a 97 c3 1f 84 e6 5d 0b</code></p>
+    </div>`;
+
+/** The facts a visitor wants before reading anything, as a strip. */
+const HUD = `<dl class="hud">
+      <div><dt>key agreement</dt><dd>HQC-256</dd></div>
+      <div><dt>messages</dt><dd>AES-256-GCM</dd></div>
+      <div><dt>sign-up</dt><dd>a username</dd></div>
+      <div><dt>price</dt><dd>free</dd></div>
+    </dl>`;
+
+/** The download panel, for the foot of a page a visitor reads. */
+const getBand = () => `
+<section class="final" id="get">
+  <h2>Get hqChat</h2>
+  <p class="lede">On the App Store today. Android is next.</p>
+  ${downloadBlock()}
+</section>`;
+
 const HOME_LD = ld({
   "@graph": [
     {
@@ -1466,8 +2002,7 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     wake();
   }
 
-  /* ── the trace: what the app does with one message, replayed line by line ── */
-  var SAID = ["Hey! Did the post-quantum keys sync ok?", "Yep, handshake went through, fully encrypted", "Sent you the build too", "Got it, opening it now"];
+  /* ── the wire view: open one frame at a time, and send its packet across ── */
   function hex(count) {
     var bytes = new Uint8Array(count), out = [];
     window.crypto.getRandomValues(bytes);
@@ -1475,37 +2010,26 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     return out.join(" ");
   }
   function trace(root) {
-    var scenes = root.querySelectorAll("[data-scene]");
+    var lane = root.querySelector(".lane");
+    var frames = root.querySelectorAll(".frames li");
     var wire = root.querySelector("[data-wire]");
-    var count = 6, turn = 0, shown = true, timer = 0;
-    function set(scene, name, value) {
-      var el = scene.querySelector('[data-v="' + name + '"]');
-      if (el) el.textContent = value;
-    }
-    function type(el, text, done) {
-      var i = 0;
-      el.textContent = "";
-      (function next() {
-        el.textContent = text.slice(0, ++i);
-        timer = setTimeout(i < text.length ? next : done, 34);
-      })();
-    }
+    var next = 0, shown = false, timer = 0;
     function play() {
-      var scene = scenes[turn % scenes.length], lines = scene.querySelectorAll("li"), i = 0;
-      for (var s = 0; s < scenes.length; s++) scenes[s].hidden = scenes[s] !== scene;
-      for (var l = 0; l < lines.length; l++) lines[l].className = "";
-      var said = SAID[(turn >> 1) % SAID.length];
-      count = scene.hasAttribute("data-step") ? 0 : count + 1;
-      set(scene, "n", String(count));
-      set(scene, "len", String(new TextEncoder().encode(said).length));
-      function reveal() {
-        if (i >= lines.length) { turn++; timer = setTimeout(play, 2600); return; }
-        var line = lines[i++], typed = line.querySelector('[data-v="said"]');
-        line.className = "on";
-        if (typed) type(typed, said, function () { timer = setTimeout(reveal, 420); });
-        else timer = setTimeout(reveal, 620);
+      timer = 0;
+      if (!shown) return;
+      var k;
+      if (next >= frames.length) {
+        for (k = 0; k < frames.length; k++) frames[k].className = "";
+        next = 0;
       }
-      reveal();
+      for (k = 0; k < frames.length; k++) if (frames[k].className === "on") frames[k].className = "was";
+      var frame = frames[next++];
+      frame.className = "on";
+      /* Dropping the class and reading the width starts the packet's flight again. */
+      lane.className = "lane";
+      void lane.offsetWidth;
+      lane.className = "lane " + frame.getAttribute("data-fly");
+      timer = setTimeout(play, next === frames.length ? 5200 : 3000);
     }
     root.className += " run";
     setInterval(function () {
@@ -1515,8 +2039,8 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
       new IntersectionObserver(function (entries) {
         shown = entries[0].isIntersecting;
         if (shown && !timer) play();
-      }, { threshold: 0.25 }).observe(root);
-    } else play();
+      }, { threshold: 0.2 }).observe(root);
+    } else { shown = true; play(); }
   }
 
   var canvas = document.getElementById("field");
@@ -1769,12 +2293,7 @@ const homePage = shell(
     <p class="note">free, for iPhone and iPad with iOS ${APP_MIN_IOS} or later. android is coming to
     google play.</p>
     ${ONLINE_SLOT}
-    <dl class="hud">
-      <div><dt>key agreement</dt><dd>HQC-256</dd></div>
-      <div><dt>messages</dt><dd>AES-256-GCM</dd></div>
-      <div><dt>sign-up</dt><dd>a username</dd></div>
-      <div><dt>price</dt><dd>free</dd></div>
-    </dl>
+    ${HUD}
   </div>
 </section>
 
@@ -1784,31 +2303,11 @@ ${block(
   `
   <div class="wire">
     ${shot("conversation", "An hqChat conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
-    <div class="trace" id="trace">
-      <p class="trace-bar"><span><b>hqchat</b>:<i>~/wire</i>$ tail -f</span><span>a replay, nobody's traffic</span></p>
-      <ol data-scene>
-        <li><span class="k">you</span><span class="v"><span data-v="said">Hey! Did the post-quantum keys sync ok?</span></span></li>
-        <li><span class="k">pad</span><span class="v"><span data-v="len">39</span> B → 256 B <small>the length hides in a 256-byte class</small></span></li>
-        <li><span class="k">key</span><span class="v">mk = HKDF(ck, "hqchat/v2/msg") <small>message <span data-v="n">7</span> on this chain; a key is used once</small></span></li>
-        <li><span class="k">seal</span><span class="v">AES-256-GCM · iv 12 B · tag 16 B</span></li>
-        <li><span class="k">frame</span><span class="v">HQCE v4 · msg · about 390 B <small>the header is authenticated with it</small></span></li>
-        <li><span class="k">send</span><span class="v">→ server <small>it passes on bytes it has no key for</small></span></li>
-        <li class="ok"><span class="k">receipt</span><span class="v">← delivered</span></li>
-      </ol>
-      <ol data-scene data-step>
-        <li><span class="k">turn</span><span class="v">your turn to step <small>their step arrived, and this chain carried 32 messages or lived 15 minutes</small></span></li>
-        <li><span class="k">keygen</span><span class="v">HQC-256 key pair · public key 7,237 B</span></li>
-        <li><span class="k">encaps</span><span class="v">to their newest key → 14,421 B · secret 32 B</span></li>
-        <li><span class="k">root</span><span class="v">root′ = HKDF(root ‖ ss, "hqchat/v2/root")</span></li>
-        <li><span class="k">frame</span><span class="v">HQCE v4 · msg · about 21.7 kB more <small>the new key rides along until they confirm it</small></span></li>
-        <li class="ok"><span class="k">chain</span><span class="v">new chain, message <span data-v="n">0</span> <small>keys copied from this phone before the step open nothing after it</small></span></li>
-      </ol>
-      <p class="trace-wire"><span>on the wire</span><code data-wire>9f 3a c1 07 e2 5b 88 d4 16 a9 3c f0 72 0e b5 41 dd 68 2a 97 c3 1f 84 e6 5d 0b</code></p>
-    </div>
+    ${WIRE_VIEW}
   </div>
   <p class="more"><a href="/crypto">the whole protocol, byte by byte</a></p>`,
-  "On the left, what you see. On the right, what the app does with each message before it goes, " +
-    "with the protocol's real names and sizes.",
+  "On the left, what you see. On the right, every frame that crosses between the two phones to make it " +
+    "happen, with the protocol's real names and sizes.",
 )}
 
 ${block(
@@ -1938,47 +2437,24 @@ ${block(
   "protocol",
   "How a conversation is keyed",
   `
-  <div class="proto">
-    <figure>
-      <svg class="pv" viewBox="0 0 320 190" role="img" aria-label="Three keys feed one root key">
-        <path class="flow" d="M64 40 C150 40 170 95 236 95"/><path class="flow" d="M64 95 H236"/><path class="flow" d="M64 150 C150 150 170 95 236 95"/>
-        <rect x="24" y="24" width="40" height="32"/><rect x="24" y="79" width="40" height="32"/><rect x="24" y="134" width="40" height="32"/>
-        <text x="74" y="30">identity</text><text x="74" y="85">this week</text><text x="74" y="172">one-time</text>
-        <circle class="pulse" cx="256" cy="95" r="20"/><circle class="hot" cx="256" cy="95" r="9"/>
-        <text x="240" y="134">root</text>
-      </svg>
-      <figcaption><b>Three keys open a conversation</b>Your phone encapsulates to their identity
-      key, to this week's key and to a one-time key when the server has one left. The secrets are
-      hashed into the first one you share.</figcaption>
-    </figure>
-    <figure>
-      <svg class="pv" viewBox="0 0 320 190" role="img" aria-label="Keys replaced at each turn of the conversation">
-        <path d="M24 60 H296 M24 130 H296" class="lane"/>
-        <path d="M60 60 L130 130 L200 60 L270 130"/>
-        <circle class="lit4" cx="60" cy="60" r="10"/><circle class="lit4 d1" cx="130" cy="130" r="10"/>
-        <circle class="lit4 d2" cx="200" cy="60" r="10"/><circle class="lit4 d3" cx="270" cy="130" r="10"/>
-        <text x="24" y="44">you</text><text x="24" y="158">them</text>
-        <g class="ticks"><rect x="82" y="56" width="8" height="8"/><rect x="98" y="56" width="8" height="8"/><rect x="152" y="126" width="8" height="8"/><rect x="168" y="126" width="8" height="8"/><rect x="222" y="56" width="8" height="8"/><rect x="238" y="56" width="8" height="8"/></g>
-      </svg>
-      <figcaption><b>New keys at every turn</b>As the conversation goes back and forth, each side
-      makes a new HQC key pair and the keys move on. Earlier messages stay closed, and a stolen
-      key stops working after the next exchange.</figcaption>
-    </figure>
-    <figure>
-      <svg class="pv" viewBox="0 0 320 190" role="img" aria-label="A tree of weekly keys under one root">
-        <path d="M160 34 L88 78 M160 34 L232 78 M88 78 L52 122 M88 78 L124 122 M232 78 L196 122 M232 78 L268 122"/>
-        <path d="M52 122 L34 158 M52 122 L70 158 M124 122 L106 158 M124 122 L142 158 M196 122 L178 158 M196 122 L214 158 M268 122 L250 158 M268 122 L286 158"/>
-        <circle class="hot" cx="160" cy="34" r="9"/><circle cx="88" cy="78" r="6"/><circle cx="232" cy="78" r="6"/>
-        <circle cx="52" cy="122" r="5"/><circle cx="124" cy="122" r="5"/><circle cx="196" cy="122" r="5"/><circle cx="268" cy="122" r="5"/>
-        <g class="leaves"><rect class="lit8" x="28" y="152" width="12" height="12"/><rect class="lit8 d1" x="64" y="152" width="12" height="12"/><rect class="lit8 d2" x="100" y="152" width="12" height="12"/><rect class="lit8 d3" x="136" y="152" width="12" height="12"/><rect class="lit8 d4" x="172" y="152" width="12" height="12"/><rect class="lit8 d5" x="208" y="152" width="12" height="12"/><rect class="lit8 d6" x="244" y="152" width="12" height="12"/><rect class="lit8 d7" x="280" y="152" width="12" height="12"/></g>
-        <text x="176" y="30">your id</text><text x="28" y="182">one key a week, 512 weeks</text>
-      </svg>
-      <figcaption><b>512 weekly keys, fixed on day one</b>HQC cannot sign, so nothing could vouch
-      for a key later. Your id commits to ten years of weekly keys up front, and the server can
-      only hand out the one that was promised.</figcaption>
-    </figure>
-  </div>
-  <p class="more"><a href="/crypto">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
+  ${figs(
+    figure(
+      FIG_THREE,
+      "Three keys open a conversation",
+      "Your phone encapsulates to their identity key, to this week's key and to a one-time key when the server has one left. The secrets are hashed into the first one you share.",
+    ),
+    figure(
+      FIG_TURNS,
+      "New keys at every turn",
+      "As the conversation goes back and forth, each side makes a new HQC key pair and the keys move on. Earlier messages stay closed, and a stolen key stops working after the next exchange.",
+    ),
+    figure(
+      FIG_TREE,
+      "512 weekly keys, fixed on day one",
+      "HQC cannot sign, so nothing could vouch for a key later. Your id commits to ten years of weekly keys up front. A key comes with the hashes that tie it to that root, so the server can only hand out the one that was promised.",
+    ),
+  )}
+  <p class="more"><a href="/crypto#hqc">how HQC works, in pictures</a> · <a href="/crypto">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
   "In a conversation, every key agreement is an HQC-256 encapsulation. There is no Diffie-Hellman to fall back on, " +
     "so each of these had to be built another way.",
 )}
@@ -2033,7 +2509,10 @@ ${block(
     <div class="card">
       <span class="lbl">the monthly bill</span>
       <table class="costs">
-        ${COSTS.map(([what, amount]) => `<tr><td>${what}</td><td>${amount}</td></tr>`).join("")}
+        ${COSTS.map(
+          ([what, amount]) =>
+            `<tr><td>${what}<i class="share" style="width:${Math.round((Number(amount.slice(1)) / COSTS_MAX) * 100)}%"></i></td><td>${amount}</td></tr>`,
+        ).join("")}
       </table>
       <p class="note">${COSTS_TOTAL}, and roughly fixed: more people cost capacity, not money.</p>
     </div>
@@ -2068,6 +2547,24 @@ const securityPage = shell(
   <p class="lede">The short version: only you and the person you are talking to can read what
   you send. This page says how, what the server can still see, and where the protection stops.</p>
 </div>
+
+${figs(
+  figure(
+    FIG_RELAY,
+    "Sealed on your phone, opened on theirs",
+    'The server in the middle passes a message on and holds no key that opens it. <a href="#server">What it can still see</a> is listed below.',
+  ),
+  figure(
+    FIG_HARVEST,
+    "Recorded today, attacked later",
+    "Traffic saved now can wait for a quantum computer, and a classical key exchange opens then. Every key agreement in a conversation here is HQC-256, which is built so that it does not.",
+  ),
+  figure(
+    FIG_TURNS,
+    "Keys that do not stay",
+    "Each side replaces its keys as the conversation goes back and forth, so a key taken from a phone stops working after the next exchange.",
+  ),
+)}
 
 ${block(
   "end-to-end",
@@ -2163,7 +2660,7 @@ ${block(
   <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>, or by email to
   <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. Research done in good faith is
   welcome.</p>`,
-)}
+)}${getBand()}
 `,
 );
 
@@ -2205,6 +2702,24 @@ const openSourcePage = shell(
     <a class="cap" href="${ORG_URL}/issues">report an issue</a>
   </div>
 </div>
+
+${figs(
+  figure(
+    FIG_REPO,
+    "One repository, two licences",
+    "The server, the Rust core, the HQC wrapper, the infrastructure, this site and the docs are AGPL-3.0, which is open source. The two app folders are PolyForm Strict: anyone can read and build them.",
+  ),
+  figure(
+    FIG_CORE,
+    "The same core everywhere",
+    "The protocol and HQC-256 live in one Rust core. Every app and the server run that same code.",
+  ),
+  figure(
+    FIG_BUILD,
+    "Build it and run your own",
+    "A store build cannot be tied to the source yet. If that matters to you, build the app from the repository; one environment pins every tool.",
+  ),
+)}
 
 ${block(
   "contents",
@@ -2289,7 +2804,7 @@ ${block(
     <a href="${ORG_URL}/security/advisories/new">security advisory</a>.</li>
     <li><strong>Star the repository</strong> if you want others to find it.</li>
   </ul>`,
-)}
+)}${getBand()}
 `,
 );
 
@@ -2316,6 +2831,24 @@ const comparePage = shell(
   <p class="lede">This page is here to help you choose, including when the right choice is not
   hqChat. For many people it will not be: it is young, small and one-to-one only.</p>
 </div>
+
+${figs(
+  figure(
+    FIG_SIGNUP,
+    "What you hand over to start",
+    "hqChat asks for a username and nothing else: no phone number, no email, no address book.",
+  ),
+  figure(
+    FIG_PQ,
+    "Post-quantum, and not a hybrid",
+    "hqChat uses HQC-256 alone. Signal, iMessage and SimpleX pair a post-quantum algorithm with a classical one, which is the more cautious design.",
+  ),
+  figure(
+    FIG_HAS,
+    "What is missing",
+    "No group chats, no calls and no independent audit. If you need any of them, another messenger on this page is the better choice.",
+  ),
+)}
 
 ${block(
   "table",
@@ -2428,6 +2961,7 @@ const faqPage = shell(
   `<div class="doc faq">
   <h1>hqChat questions and answers</h1>
   <p class="lede">Short answers. Where a subject has its own page, the answer links to it.</p>
+  ${HUD}
   ${FAQ.map(
     (group) =>
       `<h2>${group.title}</h2>\n  ${group.items.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  ")}`,
@@ -2435,6 +2969,10 @@ const faqPage = shell(
   <h2>Something else?</h2>
   <p>Write to <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>, or see
   <a href="/support">support</a>.</p>
+  <div class="caps">
+    <a class="cap go" href="${DOWNLOAD_URL}">get ${APP_STORE_NAME} on the app store</a>
+    <a class="cap" href="${ORG_URL}">the code on github</a>
+  </div>
 </div>`,
 );
 
@@ -2524,6 +3062,33 @@ ${sec(
   `
   <h2>what it is built from</h2>
   ${PRIMITIVES_TABLE}
+  <h3 id="hqc">HQC-256 in three pictures</h3>
+  <p>HQC is a code-based scheme. Breaking it means decoding a random quasi-cyclic code with no
+  hint about where the errors are. The drawings use rows of 30 bits and a toy code; the real
+  rows are ${HQC_N} bits long.</p>
+  ${figs(
+    figure(
+      FIG_HQC_KEY,
+      "A key is two sparse secrets under a scramble",
+      `The private key is two rows, x and y, that are almost all zeros: ${HQC_KEY_ONES} ones in ${HQC_N} bits each. The public key is a random row h and s = x + h·y. Multiplying by y adds up copies of h, each turned by a different amount, which is what the rings on the front page are doing. Getting x and y back out of s is the hard problem.`,
+    ),
+    figure(
+      FIG_HQC_SEAL,
+      "Sealing buries a codeword in noise",
+      `The sender spreads 32 random bytes over a codeword of ${HQC_CODE_BITS} bits, then adds noise made from the public key and three sparse rows of its own, ${HQC_SEAL_ONES} ones each. The result, v, looks random. It travels with u and a salt: ${HQC_CT} in all.`,
+    ),
+    figure(
+      FIG_HQC_OPEN,
+      "Opening subtracts, then corrects",
+      "Only the holder of y can subtract u·y from v. What is left is the codeword with a large share of its bits wrong, though well under half, and the code has enough redundancy to put them right: Reed-Muller blocks inside a Reed-Solomon code. Both sides hash the result into the same 32-byte secret.",
+    ),
+  )}
+  <p class="note">hqc-256, from the pinned reference implementation: rows of ${HQC_N} bits;
+  ${HQC_KEY_ONES} ones in each of x and y; ${HQC_SEAL_ONES} in each of r1, r2 and e; a
+  Reed-Solomon code of length 90 over Reed-Muller blocks of 640 bits; a decoding failure rate
+  designed below 2<sup>-256</sup>; public key ${HQC_PK}, ciphertext ${HQC_CT}, shared secret
+  32 B. a ciphertext that was tampered with decapsulates to a random secret instead of an error
+  (implicit rejection).</p>
   <h3>where HQC comes from</h3>
   <p>The implementation is the official reference implementation, pinned to a specific
   upstream commit and compiled into the app. It is deliberately held one commit behind
@@ -2557,6 +3122,23 @@ ${sec(
   "cat crypto/handshake.txt <em># two devices agreeing on a key</em>",
   `
   <h2>The handshake: two devices agreeing on a key</h2>
+  ${figs(
+    figure(
+      FIG_THREE,
+      "Three encapsulations, one root",
+      "ctId, to the identity key, authenticates the other side. ctMt, to this week's key, and ctOt, to a one-time key, give forward secrecy. The secrets are hashed into the first root.",
+    ),
+    figure(
+      FIG_TREE_PROOF,
+      "Why the weekly key can be trusted",
+      "An id is a hash over the identity key and the root of this tree. A weekly key arrives with its 9 sibling hashes; hashing up from the leaf must give that root, or the key is refused.",
+    ),
+    figure(
+      FIG_PROOF,
+      "A forged init gets no answer",
+      "Before a new conversation is accepted, the receiver challenges the sender's identity key. The proof covers a hash of the whole init, so it cannot be replayed for another one.",
+    ),
+  )}
   <p>The second handshake, and the one that matters for confidentiality. The server is not a
   participant in it.</p>
   ${scroll(HANDSHAKE)}
@@ -2605,6 +3187,23 @@ ${sec(
   "cat crypto/ratchet.txt",
   `
   <h2>The ratchet: keys that keep changing</h2>
+  ${figs(
+    figure(
+      FIG_TURNS,
+      "Taking turns",
+      "The two sides step in turn. A side may step once the other's step has arrived, and does when its chain has carried 32 messages or lived 15 minutes.",
+    ),
+    figure(
+      FIG_CHAIN,
+      "One key per message",
+      "Inside a chain, each message key is derived from the chain key and used once. The chain key then moves on through a one-way function, so an earlier one cannot be recomputed from it.",
+    ),
+    figure(
+      FIG_HEAL,
+      "A step mixes in a new secret",
+      "A step encapsulates to the other side's newest key and hashes the result into the root. Keys copied from the stepping phone do not include that secret, so they open nothing after it.",
+    ),
+  )}
   ${scroll(RATCHET)}
   <h3>messages that arrive late, or out of order</h3>
   <p>The receiver ratchets forward to the message it was handed and caches every key it
@@ -2638,6 +3237,9 @@ ${sec(
   "cat crypto/wire.txt <em># the bytes two clients actually exchange</em>",
   `
   <h2>The wire format</h2>
+  <p>Three frames with their parts in order: a message, a message that steps, and the init
+  that opens a conversation.</p>
+  ${FRAME_SHEET}
   <p>The ratchet decides what a key is. The wire format decides what the two implementations
   agree they are looking at — and for a protocol written twice, once in Swift and once in
   TypeScript, that second question is where the bugs live.</p>
@@ -3219,7 +3821,10 @@ ${sec(
   capacity rather than money, which is why the product is free rather than metered — and why
   the honest ask is for help with a standing bill rather than a price per head.</p>
   <table class="costs">
-    ${COSTS.map(([what, amount]) => `<tr><td>${what}</td><td>${amount}</td></tr>`).join("")}
+    ${COSTS.map(
+      ([what, amount]) =>
+        `<tr><td>${what}<i class="share" style="width:${Math.round((Number(amount.slice(1)) / COSTS_MAX) * 100)}%"></i></td><td>${amount}</td></tr>`,
+    ).join("")}
   </table>
   <p class="note">${COSTS_TOTAL}. Approximate and rounded: an exact figure here would be stale
   within a billing cycle and worse for being wrong. It does not count the time, which is the

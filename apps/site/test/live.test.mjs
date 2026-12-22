@@ -75,50 +75,55 @@ test("the page says everything without the script", async () => {
   // The hero's claim, download link and facts are plain HTML over an empty canvas.
   assert.match(home, /<canvas id="field" aria-hidden="true"><\/canvas>/);
   assert.match(home, /<dl class="hud">/);
-  // Both scenes of the trace are printed in full; the script only paces them.
-  const trace = home.slice(home.indexOf('id="trace"'), home.indexOf('id="about"'));
-  assert.equal((trace.match(/<ol data-scene/g) ?? []).length, 2);
-  assert.doesNotMatch(trace, / hidden\b/);
-  for (const line of ["pad", "key", "seal", "frame", "send", "receipt", "keygen", "encaps", "root", "chain"]) {
-    assert.match(trace, new RegExp(`<span class="k">${line}</span>`), line);
-  }
+  // Every frame of the wire view is printed in full; the script only paces them.
+  const view = home.slice(home.indexOf('id="trace"'), home.indexOf('id="about"'));
+  const frames = [
+    ...view.matchAll(/<li data-fly="(out|in) s[1-5](?: k-(?:root|msg))?">\s*<div class="fl">.*?<b>([^<]+)<\/b>/g),
+  ];
+  assert.deepEqual(
+    frames.map((m) => m[2]),
+    ["init", "challenge", "proof", "receipt", "msg", "msg + step", "receipt"],
+  );
+  assert.equal((view.match(/<div class="fbar">/g) ?? []).length, 7);
+  assert.doesNotMatch(view, / hidden\b/);
+  // The three machines, and which of them holds keys.
+  for (const who of ["your phone", "server", "their phone"]) assert.ok(view.includes(`<b>${who}</b>`), who);
+  assert.match(view, /<b>server<\/b><small>no key<\/small>/);
   // It is labelled as a replay: nothing on this site watches anyone's messages.
-  assert.match(trace, /a replay, nobody's traffic/);
+  assert.match(view, /a replay, nobody's traffic/);
 });
 
-test("the trace and the figures use the protocol's own names and numbers", async () => {
+test("the wire view uses the protocol's own names and numbers", async () => {
   const home = await text("/");
   // Derivation labels, quoted from the spec.
   for (const label of ["hqchat/v2/msg", "hqchat/v2/root"]) {
     assert.ok(home.includes(`"${label}"`), `the page does not show ${label}`);
     assert.ok(SPEC.includes(`"${label}"`), `the spec has no ${label}`);
   }
-  // The frame, the padding class and the turn rule.
+  // The two frame formats and their fixed sizes.
   assert.match(SPEC, /magic `HQCE`/);
-  assert.match(SPEC, /\| 4 \| version \(4\)/);
-  assert.match(home, /HQCE v4/);
+  assert.match(SPEC, /magic `HQCH`/);
+  assert.match(SPEC, /\| 102 \| challenge: `u32 len` \+ HQC ciphertext; proof: 32 bytes/);
+  assert.match(home, /HQCH header 102 B/);
+  assert.match(home, /proof 32 B/);
+  assert.match(SPEC, /\| 95 \| msgId length/);
+  assert.match(home, /header 96 B/);
+  // The record an init carries: the identity key, the tree's root and the epoch.
+  assert.match(SPEC, /record = identityPk \(7,237 B\) ‖ prekeyRoot \(32 B\) ‖ u64 epoch/);
+  assert.equal(7237 + 32 + 8, 7277);
+  assert.match(home, /your record 7,277 B/);
+  // Padding, the cost of a step and of an init, and the tree's width.
   assert.match(SPEC, /256-byte classes/);
-  assert.match(home, /256-byte class/);
-  assert.match(SPEC, /carried 32 messages or\s+lived 15 minutes/);
-  assert.match(home, /carried 32 messages or lived 15 minutes/);
+  assert.match(home, /text, padded to 256 B/);
   assert.match(SPEC, /about 21\.7 kB/);
   assert.match(home, /about 21\.7 kB more/);
+  assert.match(SPEC, /an `init` with a one-time prekey is about\s+58 kB/);
+  assert.match(home, /<b>init<\/b><span class="sz">58 kB<\/span>/);
   assert.match(SPEC, /512 medium-term prekeys/);
-  assert.match(home, /one key a week, 512 weeks/);
+  assert.match(home, /512 weekly keys/);
   // HQC-256's sizes are the spec's.
   for (const size of ["7,237 B", "14,421 B"]) {
     assert.ok(home.includes(size), `the front page does not state ${size}`);
     assert.ok(SPEC.includes(size), `the spec does not state ${size}`);
   }
-});
-
-test("the figures move with CSS only, and stop for reduced motion", async () => {
-  const home = await text("/");
-  assert.equal((home.match(/<svg class="pv"/g) ?? []).length, 3);
-  for (const svg of home.match(/<svg class="pv"[\s\S]*?<\/svg>/g)) {
-    assert.match(svg, /role="img" aria-label="[^"]{20,}"/);
-    assert.doesNotMatch(svg, /<animate|<script|href=/);
-  }
-  const calm = home.slice(home.indexOf("@media (prefers-reduced-motion:reduce)"));
-  assert.match(calm.slice(0, 200), /\.pv \*\{animation:none\}/);
 });
