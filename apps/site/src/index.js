@@ -211,6 +211,8 @@ const MARKS = {
     "M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701",
   sentry:
     "M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z",
+  android:
+    "M18.4395 5.5586c-.675 1.1664-1.352 2.3318-2.0274 3.498-.0366-.0155-.0742-.0286-.1113-.043-1.8249-.6957-3.484-.8-4.42-.787-1.8551.0185-3.3544.4643-4.2597.8203-.084-.1494-1.7526-3.021-2.0215-3.4864a1.1451 1.1451 0 0 0-.1406-.1914c-.3312-.364-.9054-.4859-1.379-.203-.475.282-.7136.9361-.3886 1.5019 1.9466 3.3696-.0966-.2158 1.9473 3.3593.0172.031-.4946.2642-1.3926 1.0177C2.8987 12.176.452 14.772 0 18.9902h24c-.119-1.1108-.3686-2.099-.7461-3.0683-.7438-1.9118-1.8435-3.2928-2.7402-4.1836a12.1048 12.1048 0 0 0-2.1309-1.6875c.6594-1.122 1.312-2.2559 1.9649-3.3848.2077-.3615.1886-.7956-.0079-1.1191a1.1001 1.1001 0 0 0-.8515-.5332c-.5225-.0536-.9392.3128-1.0488.5449zm-.0391 8.461c.3944.5926.324 1.3306-.1563 1.6503-.4799.3197-1.188.0985-1.582-.4941-.3944-.5927-.324-1.3307.1563-1.6504.4727-.315 1.1812-.1086 1.582.4941zM7.207 13.5273c.4803.3197.5506 1.0577.1563 1.6504-.394.5926-1.1038.8138-1.584.4941-.48-.3197-.5503-1.0577-.1563-1.6504.4008-.6021 1.1087-.8106 1.584-.4941z",
   github:
     "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12",
 };
@@ -1538,11 +1540,15 @@ const WIRE_VIEW = `<div class="trace" id="trace">
       <p class="trace-wire"><span>on the wire</span><code data-wire>9f 3a c1 07 e2 5b 88 d4 16 a9 3c f0 72 0e b5 41 dd 68 2a 97 c3 1f 84 e6 5d 0b</code></p>
     </div>`;
 
+/** Where the mark of the visitor's own system goes, once a request says which system that is. */
+const OS_SLOT = "<!--os-->";
+
 /**
  * The two things a visitor does first: get the app for the device in hand, or
- * read the code. /download picks the store, so the button says only what it does.
+ * read the code. /download picks the store, and the button carries the mark of
+ * the system it picked for: Apple's, Android's, or none when it is neither.
  */
-const FIRST_CAPS = `<a class="cap go" href="/download" rel="nofollow" aria-label="download ${APP_STORE_NAME} for this device">download</a>
+const FIRST_CAPS = `<a class="cap go" href="/download" rel="nofollow" aria-label="download ${APP_STORE_NAME} for this device">${OS_SLOT}download</a>
       <a class="cap" href="${ORG_URL}">${brand("github")}source code</a>`;
 
 /** The facts a visitor wants before reading anything, as a strip. */
@@ -4724,6 +4730,27 @@ function page(html) {
   return res;
 }
 
+/**
+ * The system a request came from, as far as its User-Agent says: "apple" for an
+ * iPhone, iPad or Mac, "android", or "" for anything else. Read here because
+ * no page runs a script that could tell. Android is asked first: its browsers
+ * name Safari and "like Mac OS X" nowhere, but the order costs nothing.
+ */
+function deviceOf(request) {
+  const agent = request.headers.get("user-agent") ?? "";
+  if (/Android/i.test(agent)) return "android";
+  if (/iPhone|iPad|iPod|Macintosh|Mac OS X/i.test(agent)) return "apple";
+  return "";
+}
+
+/** A page with a download button: the button gets the mark of the system that asked for the page. */
+function pageFor(request, html) {
+  const device = deviceOf(request);
+  const res = page(html.replaceAll(OS_SLOT, device ? brand(device) : ""));
+  res.headers.set("vary", "user-agent");
+  return res;
+}
+
 /** A file held in this source as base64: the icons, the social card, the fonts and the app screens. */
 function respondImage(base64, contentType) {
   return new Response(
@@ -4780,17 +4807,11 @@ function movedTo(path) {
 /**
  * "Download", for the device that asked: an iPhone, iPad or Mac goes to the App
  * Store, an Android phone to the Android page, and anything else to the list of
- * platforms on the front page. Decided here from the User-Agent because no page
- * runs a script that could decide it. Temporary and never cached: the answer
+ * platforms on the front page. Temporary and never cached: the answer
  * depends on who asks, and the Android address changes when the Play listing opens.
  */
 function downloadFor(request) {
-  const agent = request.headers.get("user-agent") ?? "";
-  const to = /Android/i.test(agent)
-    ? "/android"
-    : /iPhone|iPad|iPod|Macintosh|Mac OS X/i.test(agent)
-      ? DOWNLOAD_URL
-      : "/#get";
+  const to = { apple: DOWNLOAD_URL, android: "/android" }[deviceOf(request)] ?? "/#get";
   return new Response(null, {
     status: 302,
     headers: { ...HEADERS, location: to, "cache-control": "no-store", vary: "user-agent", "x-robots-tag": "noindex" },
@@ -4821,7 +4842,7 @@ export default {
 
     switch (url.pathname) {
       case "/":
-        return page(homePage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
+        return pageFor(request, homePage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
       case "/security":
         return page(securityPage);
       case "/open-source":
@@ -4829,7 +4850,7 @@ export default {
       case "/compare":
         return page(comparePage);
       case "/faq":
-        return page(faqPage);
+        return pageFor(request, faqPage);
       case "/crypto":
         return movedTo("/security#protocol");
       case "/donate":

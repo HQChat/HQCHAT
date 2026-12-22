@@ -1033,10 +1033,41 @@ test("download leads to the store for the device that asked", async () => {
   // Each place it can lead exists.
   assert.equal((await get("/android")).status, 200);
   assert.ok((await (await get("/")).text()).includes('id="get"'));
+  // The button carries the mark of the system that asked for the page, and none when it is neither.
+  const button = async (path, agent) => {
+    const res = await worker.fetch(new Request(`${ORIGIN}${path}`, { headers: agent ? { "user-agent": agent } : {} }));
+    assert.equal(res.headers.get("vary"), "user-agent", `${path} differs by device, and says so to a cache`);
+    const body = await res.text();
+    const mark = body.match(
+      /<a class="cap go" href="\/download"[^>]*>(?:<svg class="brand"[^>]*><path d="([^"]+)"\/><\/svg>)?download<\/a>/,
+    );
+    assert.ok(mark, `${path}: the download button`);
+    return { mark: mark[1], body };
+  };
+  const agents = Object.keys(devices);
+  for (const path of ["/", "/faq"]) {
+    const iphone = await button(path, agents[0]);
+    const mac = await button(path, agents[2]);
+    const android = await button(path, agents[3]);
+    // Apple's mark is the one the bill shows beside Apple's name.
+    const apple = (await (await get("/donate")).text()).match(/<path d="([^"]+)"\/><\/svg><b>Apple<\/b>/)[1];
+    assert.equal(iphone.mark, apple, path);
+    assert.equal(mac.mark, apple, path);
+    assert.ok(android.mark && android.mark !== apple, `${path}: Android has a mark of its own`);
+    assert.equal((await button(path, agents[4])).mark, undefined, `${path}: Windows gets the word alone`);
+    assert.equal((await button(path, "")).mark, undefined, `${path}: no user agent, no mark`);
+  }
+  // No page leaves the place for the mark unfilled.
+  for (const path of ROUTES) {
+    assert.ok(!(await (await get(path)).text()).includes("<!--os-->"), `${path}: an unfilled mark`);
+  }
   // The hero's button is this link, and it says what it does without naming a store.
   const home = await (await get("/")).text();
   const hero = home.slice(home.indexOf('<section class="hero">'), home.indexOf("</section>"));
-  assert.match(hero, /<a class="cap go" href="\/download" rel="nofollow" aria-label="[^"]+">download<\/a>/);
+  assert.match(
+    hero,
+    /<a class="cap go" href="\/download" rel="nofollow" aria-label="[^"]+">(<svg[^>]*><path[^>]*><\/svg>)?download<\/a>/,
+  );
   // Beside it, the repository, under GitHub's mark.
   assert.match(
     hero,
