@@ -96,7 +96,7 @@ interface Account {
 /** A registered account with a session, made directly rather than through the
  *  handshake — this file is about what happens after login, and the handshake
  *  has its own file. */
-async function account(): Promise<Account> {
+async function account(opts: { named?: boolean } = {}): Promise<Account> {
   // The id is DERIVED, not chosen: `users` carries a CHECK that the id is the
   // digest of the identity record, so the database itself refuses a row
   // whose id does not name its record.
@@ -105,10 +105,13 @@ async function account(): Promise<Account> {
   const { id, record } = testIdentity(pkHex, schedule.root);
   const username = `t${crypto.randomBytes(6).toString("hex")}`;
   await DB.ensureUser(id, record);
-  await DB.setUsername(id, username);
+  if (opts.named !== false) await DB.setUsername(id, username);
   created.push(id);
   return { id, pkHex, token: await DB.mintSessionToken(id), username, schedule };
 }
+
+/** An account that signed in and never claimed its username. */
+const nameless = () => account({ named: false });
 
 /** Two accounts that are already friends. */
 async function friends(): Promise<[Account, Account]> {
@@ -226,6 +229,63 @@ test("the ceiling is counted before the body is read", async () => {
   }
   const res = await call("POST", "/friends/invite", { nonsense: true }, a.token);
   assert.equal(res.status, 429, `a missing "to" would be 400 if the body were read first: ${res.text}`);
+});
+
+// --- a username comes first ------------------------------------------------------------------
+
+test("an account with no username cannot invite, and nobody hears of it", async () => {
+  const a = await nameless();
+  const b = await account();
+
+  const res = await call("POST", "/friends/invite", { to: b.username }, a.token);
+  assert.equal(res.status, 403, res.text);
+  assert.equal(res.body.error, "USERNAME_REQUIRED");
+
+  assert.deepEqual((await call("GET", "/friends/invites", undefined, b.token)).body.invites, []);
+  assert.deepEqual(called("notifyGraphChanged"), []);
+});
+
+test("a refused invite does not spend the day's allowance", async () => {
+  const a = await nameless();
+  for (let i = 0; i < 25; i++) await call("POST", "/friends/invite", { to: "anyone" }, a.token);
+
+  await DB.setUsername(a.id, a.username);
+  const b = await account();
+  const res = await call("POST", "/friends/invite", { to: b.username }, a.token);
+  assert.equal(res.status, 200, `the refusals were counted against the daily limit: ${res.text}`);
+});
+
+test("an account with no username cannot accept an invite", async () => {
+  // Invited by id: the only way to reach an account nobody can look up.
+  const a = await account();
+  const b = await nameless();
+  assert.equal((await call("POST", "/friends/invite", { to: b.id }, a.token)).status, 200);
+  emqxCalls.length = 0;
+
+  const res = await call("POST", "/friends/accept", { from: a.id }, b.token);
+  assert.equal(res.status, 403, res.text);
+  assert.equal(res.body.error, "USERNAME_REQUIRED");
+  assert.equal(await DB.areFriends(a.id, b.id), false, "no friendship, so no topic ids");
+  assert.deepEqual(called("notifyGraphChanged"), []);
+
+  // The invite waits: claiming a username is all it takes.
+  assert.equal((await call("POST", "/username", { username: b.username }, b.token)).status, 200);
+  const accepted = await call("POST", "/friends/accept", { from: a.id }, b.token);
+  assert.equal(accepted.status, 200, accepted.text);
+  assert.equal(await DB.areFriends(a.id, b.id), true);
+});
+
+test("an account with no username keeps the friends it has, and can leave", async () => {
+  // Accounts from before the rule: nothing they hold is taken away.
+  const a = await nameless();
+  const b = await account();
+  await DB.createFriendship(a.id, b.id);
+
+  const list = await call("GET", "/friends", undefined, a.token);
+  assert.equal(list.status, 200, list.text);
+  assert.equal(list.body.friends.length, 1);
+  assert.equal((await call("POST", "/friends/remove", { peer: b.id }, a.token)).status, 200);
+  assert.equal((await call("POST", "/account/delete", undefined, a.token)).status, 200);
 });
 
 // --- accepting, which is where the topic ids are handed out ------------------------------
@@ -791,6 +851,8 @@ test("a blocked account that deletes itself and signs back in is still blocked",
   // What /auth/verify does for a returning key: the same id, a new session.
   assert.equal(await DB.identityRecord(abuser.id), null, "the account is gone");
   await DB.ensureUser(abuser.id, testIdentity(abuser.pkHex, abuser.schedule.root).record);
+  // The delete freed its username: taken again, as an invite asks for one.
+  await DB.setUsername(abuser.id, abuser.username);
   const token = await DB.mintSessionToken(abuser.id);
 
   assert.deepEqual(

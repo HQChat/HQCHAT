@@ -15,6 +15,7 @@ import { test } from "node:test";
 import { createApiHandler } from "../../src/server/api";
 import { DB } from "../../src/server/db/api";
 import { q } from "../../src/server/db/pg";
+import { createUser } from "../helpers/fixtures";
 import { call as request } from "../helpers/http";
 import { closePg, requirePg } from "../pg-helper";
 
@@ -32,6 +33,15 @@ async function user() {
   const id = someId();
   const token = await DB.mintSessionToken(id);
   return { id, token };
+}
+
+const members: string[] = [];
+
+/** A caller with an account and a username: what the friend routes ask for first. */
+async function member() {
+  const id = await createUser(crypto.randomBytes(64).toString("hex"), `r${crypto.randomBytes(6).toString("hex")}`);
+  members.push(id);
+  return { id, token: await DB.mintSessionToken(id) };
 }
 
 // --- unauthenticated ---------------------------------------------------------
@@ -112,7 +122,7 @@ test("…and a caller holding a token that resolves to nothing", async () => {
 // route that had not run. Corrected here; the invite route's own error mapping
 // was wrong underneath them, which is what a real call finally showed.
 test("an invite to somebody who does not exist is refused, not silently accepted", async () => {
-  const me = await user();
+  const me = await member();
   const r = await call("POST", "/friends/invite", { body: { to: someId() }, token: me.token });
   // 404, specifically. It was a 500 — a plain Error out of DB.invite, caught by
   // the route's catch-all — so an ordinary typo produced a Sentry event and an
@@ -123,22 +133,22 @@ test("an invite to somebody who does not exist is refused, not silently accepted
 });
 
 test("you cannot invite yourself", async () => {
-  const me = await user();
+  const me = await member();
   const r = await call("POST", "/friends/invite", { body: { to: me.id }, token: me.token });
   assert.equal(r.status, 400, "a self-invite would grant a conversation topic with nobody on it");
   assert.equal(r.body.error, "SELF_INVITE");
 });
 
 test("accepting an invite that was never sent does not create a friendship", async () => {
-  const me = await user();
-  const stranger = await user();
+  const me = await member();
+  const stranger = await member();
   const r = await call("POST", "/friends/accept", { body: { from: stranger.id }, token: me.token });
   assert.notEqual(r.status, 200, "an unsolicited accept must not grant the topic ACL");
   assert.equal(await DB.areFriends(me.id, stranger.id), false, "…and no friendship exists afterwards");
 });
 
 test("a malformed peer field is a 400, not a 500", async () => {
-  const me = await user();
+  const me = await member();
   for (const body of [{}, { peer: 1 }, { peer: null }, { peer: "" }, { peer: {} }, { peer: "x".repeat(200) }]) {
     const r = await call("POST", "/friends/invite", { body, token: me.token });
     assert.equal(r.status, 400, JSON.stringify(body));
@@ -189,6 +199,8 @@ test("GET /users answers only exact usernames, and never enumerates", async () =
 });
 
 test.after(async () => {
+  await q(`DELETE FROM sessions WHERE id = ANY($1::text[])`, [members]);
+  await q(`DELETE FROM users WHERE id = ANY($1::text[])`, [members]);
   await closePg();
 });
 

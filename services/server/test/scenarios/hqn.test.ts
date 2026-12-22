@@ -89,6 +89,8 @@ test("messages flow end to end between a WSS client and an hqn/1 client", async 
   const { c: a } = s;
   const b = newClient();
   await signIn(b);
+  // Both have a username: an invite and an accept each ask for one.
+  await a.api.setUsername(`hq_${crypto.randomBytes(3).toString("hex")}`);
   await b.api.setUsername(`hq_${crypto.randomBytes(3).toString("hex")}`);
   await a.api.invite(b.id);
   await b.api.accept(a.id);
