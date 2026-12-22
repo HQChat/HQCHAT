@@ -1031,15 +1031,20 @@ const code = (text) => `<div class="scroll code"><pre>${text}</pre></div>`;
 const attr = (v) =>
   String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** Markup to the plain text a machine-readable field wants. */
-const plain = (markup) =>
-  String(markup)
-    .replace(/<[^>]+>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&gt;/g, ">")
-    .replace(/&lt;/g, "<")
-    .replace(/\s+/g, " ")
-    .trim();
+/**
+ * Markup to the plain text a machine-readable field wants. Tags are removed
+ * until none is left, so removing one cannot leave another behind, and `&amp;`
+ * is decoded last, so `&amp;lt;` comes out as the text `&lt;` and not as `<`.
+ */
+function plain(markup) {
+  let text = String(markup);
+  let before;
+  do {
+    before = text;
+    text = text.replace(/<[^>]+>/g, "");
+  } while (text !== before);
+  return text.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+}
 
 /**
  * A structured-data block. `type="application/ld+json"` is data: the HTML
