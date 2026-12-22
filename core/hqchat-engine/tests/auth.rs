@@ -176,3 +176,106 @@ fn deleting_the_account_wipes_the_profile() {
     assert!(server.borrow().users.is_empty());
     assert!(c.engine.unlock(NOW).is_err());
 }
+
+/// How often `path` was asked for.
+fn asked(server: &std::rc::Rc<std::cell::RefCell<FakeServer>>, path: &str) -> usize {
+    server
+        .borrow()
+        .log
+        .iter()
+        .filter(|(_, p)| p == path)
+        .count()
+}
+
+fn failed(c: &Client, action: Action) -> Option<u16> {
+    c.seen.iter().rev().find_map(|e| match e {
+        Effect::ActionFailed {
+            action: a, status, ..
+        } if *a == action => Some(*status),
+        _ => None,
+    })
+}
+
+// The server ends a session an hour after its last request, while the
+// signing key and the link live for twelve. In production on 2026-12-22 a
+// client that had only chatted for an hour could no longer ask for an upload
+// slot: every try carried the dead session and was refused.
+#[test]
+fn a_lapsed_session_is_renewed_and_the_refused_request_goes_again() {
+    let server = FakeServer::shared();
+    let mut c = Client::signed_in(&server, "a");
+    server.borrow_mut().lapse_sessions();
+    c.now += 2 * 3600 * 1000;
+
+    let e = c.engine.set_username("alice".into());
+    c.pump(e);
+
+    assert_eq!(
+        paths(&server),
+        ["/auth/init", "/auth/verify", "/auth/init", "/auth/verify"]
+    );
+    assert_eq!(asked(&server, "/username"), 2);
+    assert_eq!(failed(&c, Action::SetUsername), None);
+    assert!(c.seen.iter().any(|e| matches!(
+        e,
+        Effect::ActionDone {
+            action: Action::SetUsername
+        }
+    )));
+    assert_eq!(
+        server.borrow().users[&c.id()].username.as_deref(),
+        Some("alice")
+    );
+
+    // The new session serves the next request as it is.
+    let e = c.engine.set_username("alice2".into());
+    c.pump(e);
+    assert_eq!(asked(&server, "/username"), 3);
+    assert_eq!(asked(&server, "/auth/init"), 2);
+}
+
+#[test]
+fn a_server_that_refuses_every_session_is_not_signed_in_to_again_and_again() {
+    let server = FakeServer::shared();
+    let mut c = Client::signed_in(&server, "a");
+    server.borrow_mut().refuse_sessions = true;
+
+    // Refused on a session just granted: not a lapse, so no new sign-in.
+    let e = c.engine.set_username("alice".into());
+    c.pump(e);
+    assert_eq!(failed(&c, Action::SetUsername), Some(401));
+    assert_eq!(asked(&server, "/auth/init"), 1);
+
+    // Hours later it reads as a lapse: one new sign-in, the request once
+    // more, and then the refusal stands.
+    c.seen.clear();
+    c.now += 2 * 3600 * 1000;
+    let e = c.engine.set_username("alice".into());
+    c.pump(e);
+    assert_eq!(failed(&c, Action::SetUsername), Some(401));
+    assert_eq!(asked(&server, "/auth/init"), 2);
+    assert_eq!(asked(&server, "/username"), 3);
+}
+
+#[test]
+fn a_request_made_while_signing_in_waits_for_the_session() {
+    let server = FakeServer::shared();
+    let mut c = Client::signed_in(&server, "a");
+    server.borrow_mut().lapse_sessions();
+    c.now += 2 * 3600 * 1000;
+
+    // The first refusal starts the sign-in; the second request is made
+    // before the sign-in's answers are in.
+    let mut effects = c.engine.set_username("alice".into());
+    c.pump_one_http(&mut effects);
+    effects.extend(c.engine.register_push(PushToken::Apns {
+        token: "aa".into(),
+        sandbox: false,
+    }));
+    c.pump(effects);
+
+    assert_eq!(asked(&server, "/push/token"), 1);
+    assert_eq!(failed(&c, Action::RegisterPush), None);
+    assert!(server.borrow().users[&c.id()].push.is_some());
+    assert_eq!(asked(&server, "/auth/init"), 2);
+}
