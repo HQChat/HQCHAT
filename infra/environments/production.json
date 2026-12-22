@@ -18,7 +18,8 @@
     "accountId": "3af5c2d5a6075c173c3df5d9f59a2e48",
     "zone": "hqchat.app",
     "site": true,
-    "zoneSettings": true
+    "zoneSettings": true,
+    "siteRedirects": true
   },
   "media": {
     "bucket": "hqchat-media",

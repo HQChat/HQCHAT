@@ -252,6 +252,11 @@ resource "cloudflare_workers_route" "site" {
 # capital letter matches no route and gets the API's "not found". These rules
 # send such a request to the page's one address instead. They name the site's
 # pages only: no API path is listed, and the API host is not matched at all.
+#
+# An environment turns them on (cloudflare.siteRedirects), because they need
+# one more permission on the deploy token than the rest of this file: Single
+# Redirect: Edit. Without it the apply fails here; setting the switch to false
+# is the way back.
 locals {
   # Pages a person or a crawler may be sent to, as opposed to the files they load.
   site_pages = [for p in local.worker_paths : p if !strcontains(p, ".") && p != "/announcement/edit"]
@@ -264,7 +269,7 @@ locals {
 }
 
 resource "cloudflare_ruleset" "site_redirects" {
-  count   = local.zone_owner && local.env.cloudflare.site ? 1 : 0
+  count   = local.zone_owner && local.env.cloudflare.site && try(local.env.cloudflare.siteRedirects, false) ? 1 : 0
   zone_id = local.zone_id
   name    = "${local.name} site addresses"
   kind    = "zone"
