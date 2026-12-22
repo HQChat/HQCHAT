@@ -7,6 +7,8 @@ import ImageIO
 enum Shown {
     case image(Picture)
     case video(Clip)
+    /// A video this device has no decoder for.
+    case unplayable
     case text(String)
     /// The sandbox or the core refused it: it is never opened another way.
     case refused
@@ -22,48 +24,31 @@ struct Picture {
     let blurred: Bool
 }
 
-/// One decoded frame of a video and when it plays.
-struct VideoFrame {
-    let atUs: Int64
-    let image: CGImage
-}
-
 /// A video, checked before it plays (see `MediaService.clip`).
 struct Clip {
     let poster: Picture
-    let frames: Int
     let durationUs: Int64
-    /// Frames one decode run brings, about a second.
-    let perRun: Int
-    /// Decodes `count` frames from `first`, blurred as the poster is.
-    let play: @Sendable (_ first: Int, _ count: Int) async throws -> [VideoFrame]
-    /// A fresh player for its sound, or nil for a silent video.
-    let sound: (@Sendable () -> ClipSound)?
-}
-
-/// A video's sound, whose position is the clip's clock.
-protocol ClipSound: AnyObject {
-    func start(fromUs: Int64) async throws
-    /// Where the sound is, or nil before it plays.
-    func positionUs() -> Int64?
-    func stop()
+    /// The video's bytes again, for the system's player; nil if they are
+    /// gone from this device.
+    let open: @Sendable () -> VideoBytes?
 }
 
 enum MediaServiceError: Error {
     case sandboxUnavailable
     case unexpectedOutput
-    case streamFailed
     case videoTooLong
     case cannotPrepare
 }
 
-/// Media on iOS and macOS. Someone else's file is decoded only in the core's
-/// WebAssembly sandbox (a fresh instance per job, in this process: iOS starts
-/// no child processes), rated by the safety engine in the core, and blurred
-/// by the core before any of its pixels reach an image. The user's own photo
-/// or video comes from the system picker, which runs outside the app, and is
-/// re-encoded (a photo in the sandbox, a video by the core) before it is
-/// sent: no metadata survives.
+/// Media on iOS and macOS. Someone else's picture or text is decoded only in
+/// the core's WebAssembly sandbox (a fresh instance per job, in this
+/// process: iOS starts no child processes), rated by the safety engine in
+/// the core, and blurred by the core before any of its pixels reach an
+/// image. Someone else's video is played by the system's player, after the
+/// sandbox has checked the file's structure and the safety engine has rated
+/// stills of it. The user's own photo or video comes from the system picker,
+/// which runs outside the app, and is re-encoded (a photo in the sandbox, a
+/// video by the system's exporter) before it is sent: no metadata survives.
 final class MediaService: @unchecked Sendable {
     /// The user chose never to see a flagged picture: no "show anyway" at all.
     static let neverShowKey = "media.neverShowSensitive"
@@ -75,13 +60,13 @@ final class MediaService: @unchecked Sendable {
     private var anyway: Set<String> = []
     private var pictures: [String: Picture] = [:]
     private var pictureOrder: [String] = []
+    private var clips: [String: Shown] = [:]
+    private var clipOrder: [String] = []
     private var proven: Bool?
     private var loadedClassifier: SafetyEngine?
 
     private static let pictureCacheCount = 24
     private static let previewSide = 32
-    private static let maxRun = 30
-    private static let spanUs: Int64 = 5_000_000
 
     init(store: ChatStore, neverShow: @escaping @Sendable () -> Bool) {
         self.store = store
@@ -107,7 +92,8 @@ final class MediaService: @unchecked Sendable {
         do {
             switch summary.kind {
             case .video:
-                return .video(try await clip(m, clear: clear))
+                guard let content = store.mediaContent(m.peer, m.id) else { return nil }
+                return try await clip(m, content, clear: clear)
             case .image:
                 guard let content = store.mediaContent(m.peer, m.id) else { return nil }
                 return .image(try await picture(m, content, clear: clear))
@@ -118,9 +104,6 @@ final class MediaService: @unchecked Sendable {
             default:
                 return .notYet
             }
-        } catch MediaServiceError.streamFailed {
-            // Not fetched: the message's state says why, and a tap tries again.
-            return nil
         } catch is CancellationError {
             return nil
         } catch {
@@ -162,83 +145,61 @@ final class MediaService: @unchecked Sendable {
         return picture
     }
 
-    /// A video, checked before it plays: its size and length from the
-    /// sandbox, then every keyframe, scaled down, rated by the safety engine.
-    /// One flagged keyframe blurs the whole video, poster and every frame.
-    /// Someone else's video streams: only its head and its keyframes are
-    /// fetched before the poster shows, then each run and span of sound as it
-    /// plays, every byte checked by the core before a job sees it.
-    private func clip(_ m: ChatMessage, clear: Bool) async throws -> Clip {
+    /// A video, checked before it plays: the sandbox checks the whole file's
+    /// structure and reads its size and length, then the system grabs a
+    /// still every two seconds, which the safety engine rates. One flagged
+    /// still blurs the poster, and the video does not play until the
+    /// receiver chooses "show anyway".
+    private func clip(_ m: ChatMessage, _ content: Data, clear: Bool) async throws -> Shown {
         let wantClear = m.isOutgoing || (clear && !neverShow())
-        let video = mediaVideoLimits()
-        let source = VideoSource(store: store, message: m)
-        let head = try await source.file([source.head])
-        guard case let .bytes(probe) = try await run(.probeVideo, head, limits: video),
-              let info = mediaVideoInfo(bytes: probe)
-        else { throw MediaServiceError.unexpectedOutput }
-        let keyFile = try await source.file(try await ranges(source, .keyframes, head))
-        guard case let .video(kw, kh, times, keyPixels) = try await run(.videoKeyframes, keyFile, limits: video),
-              !times.isEmpty
-        else { throw MediaServiceError.unexpectedOutput }
-        let keyBytes = Int(kw) * Int(kh) * 4
-        let frames = (0 ..< times.count).map { keyPixels.subdata(in: $0 * keyBytes ..< ($0 + 1) * keyBytes) }
-        var tier = SafetyTier.clear
-        if !m.isOutgoing {
-            let engine = try classifier()
-            for f in frames {
-                let t = try engine.review(width: kw, height: kh, rgba: f).tier
-                if Self.rank(t) > Self.rank(tier) { tier = t }
+        let key = "\(m.id):\(wantClear)"
+        if let cached = lock.withLock({ clips[key] }) { return cached }
+        guard let info = try await checkedVideo(content), let video = VideoBytes(content) else {
+            throw MediaServiceError.unexpectedOutput
+        }
+        let shown: Shown
+        if await video.playable() {
+            let durationUs = Int64(clamping: info.durationUs)
+            var tier = SafetyTier.clear
+            if !m.isOutgoing {
+                let engine = try classifier()
+                for still in try await video.stills(durationUs: durationUs) {
+                    guard let rgba = Self.rgba(still, width: still.width, height: still.height) else {
+                        throw MediaServiceError.unexpectedOutput
+                    }
+                    let t = try engine.review(width: UInt32(still.width), height: UInt32(still.height), rgba: rgba).tier
+                    if Self.rank(t) > Self.rank(tier) { tier = t }
+                }
             }
-        }
-        let blurred = tier != .clear && !wantClear
-        let shown: @Sendable (UInt32, UInt32, Data) throws -> CGImage = { w, h, rgba in
-            let pixels = blurred ? try safetyBlur(width: w, height: h, rgba: rgba) : rgba
-            guard let image = Self.image(w, h, pixels) else { throw MediaServiceError.unexpectedOutput }
-            return image
-        }
-        let poster = Picture(image: try shown(kw, kh, frames[0]), tier: tier, blurred: blurred)
-        let frameBytes = Int64(info.width) * Int64(info.height) * 4
-        let perRun = Int(max(1, min(Int64(Self.maxRun), Int64(video.maxOutputBytes) / max(frameBytes, 1))))
-        let play: @Sendable (Int, Int) async throws -> [VideoFrame] = { [self] first, count in
-            let want = VideoWant.run(first: UInt32(first), count: UInt32(count))
-            let file = try await source.file(try await ranges(source, want, head))
-            let input = try mediaVideoDecodeInput(first: UInt32(first), count: UInt32(count), file: file)
-            guard case let .video(w, h, at, pixels) = try await run(.decodeVideo, input, limits: video) else {
-                throw MediaServiceError.unexpectedOutput
+            let blurred = tier != .clear && !wantClear
+            var poster = try await video.poster()
+            if blurred {
+                let (w, h) = (UInt32(poster.width), UInt32(poster.height))
+                guard let rgba = Self.rgba(poster, width: poster.width, height: poster.height),
+                      let image = Self.image(w, h, try safetyBlur(width: w, height: h, rgba: rgba))
+                else { throw MediaServiceError.unexpectedOutput }
+                poster = image
             }
-            let size = Int(w) * Int(h) * 4
-            return try at.enumerated().map { i, us in
-                VideoFrame(atUs: Int64(us), image: try shown(w, h, pixels.subdata(in: i * size ..< (i + 1) * size)))
-            }
+            let store = store, peer = m.peer, id = m.id
+            shown = .video(Clip(poster: Picture(image: poster, tier: tier, blurred: blurred), durationUs: durationUs,
+                                open: { store.mediaContent(peer, id).flatMap(VideoBytes.init) }))
+        } else {
+            shown = .unplayable
         }
-        let duration = Int64(info.durationUs)
-        let span: @Sendable (Int64, Int64) async throws -> MediaPcm = { [self] from, until in
-            let want = VideoWant.audio(fromUs: UInt64(from), untilUs: UInt64(until))
-            let file = try await source.file(try await ranges(source, want, head))
-            let input = try mediaAudioInput(fromUs: UInt64(from), untilUs: UInt64(until), file: file)
-            guard case let .bytes(bytes) = try await run(.decodeAudio, input, limits: video),
-                  let pcm = mediaAudio(bytes: bytes)
-            else { throw MediaServiceError.unexpectedOutput }
-            return pcm
+        lock.withLock {
+            clips[key] = shown
+            clipOrder.append(key)
+            while clipOrder.count > Self.pictureCacheCount { clips[clipOrder.removeFirst()] = nil }
         }
-        let rate = Int(info.audioRate), channels = Int(info.audioChannels), spanUs = Self.spanUs
-        var sound: (@Sendable () -> ClipSound)?
-        if rate > 0 {
-            sound = { PCMSound(rate: rate, channels: channels, durationUs: duration, spanUs: spanUs, span: span) }
-        }
-        return Clip(poster: poster, frames: Int(info.frames), durationUs: duration, perRun: perRun,
-                    play: play, sound: sound)
+        return shown
     }
 
-    /// The head and the ranges a job wants, as the sandbox reads the index;
-    /// the whole file needs none.
-    private func ranges(_ source: VideoSource, _ want: VideoWant, _ head: Data) async throws -> [MediaRange] {
-        if source.isWhole { return [source.head] }
-        let input = try mediaVideoRangesInput(want: want, file: head)
-        guard case let .bytes(bytes) = try await run(.videoRanges, input, limits: mediaVideoLimits()),
-              let more = mediaVideoRanges(bytes: bytes)
-        else { throw MediaServiceError.unexpectedOutput }
-        return [source.head] + more
+    /// What the sandbox reads from a whole video file once it has checked
+    /// its structure: nil if it is not a video HQChat plays.
+    func checkedVideo(_ content: Data) async throws -> MediaVideoInfo? {
+        let file = try mediaVideoFile(len: UInt64(content.count), parts: [MediaPart(start: 0, bytes: content)])
+        guard case let .bytes(answer) = try await run(.checkVideo, file, limits: mediaVideoLimits()) else { return nil }
+        return mediaVideoInfo(bytes: answer)
     }
 
     // MARK: - The sandbox and the classifier
@@ -355,34 +316,6 @@ final class MediaService: @unchecked Sendable {
         let input = try mediaImageInput(width: UInt32(w), height: UInt32(h), rgba: rgba)
         guard case let .bytes(jpeg) = try await run(.encodeJpeg, input) else { throw MediaServiceError.unexpectedOutput }
         return jpeg
-    }
-}
-
-/// Where a video's bytes come from, as a sandbox job takes its file: the
-/// sealed copy here when there is one (the user's own video, or one fetched
-/// in full), or the parts the core streamed and checked.
-private struct VideoSource: Sendable {
-    let store: ChatStore
-    let message: ChatMessage
-    let head = MediaRange(start: 0, len: mediaVideoHeadBytes())
-    let whole: Data?
-
-    init(store: ChatStore, message: ChatMessage) {
-        self.store = store
-        self.message = message
-        whole = store.mediaContent(message.peer, message.id).flatMap {
-            try? mediaVideoFile(len: UInt64($0.count), parts: [MediaPart(start: 0, bytes: $0)])
-        }
-    }
-
-    var isWhole: Bool { whole != nil }
-
-    func file(_ ranges: [MediaRange]) async throws -> Data {
-        if let whole { return whole }
-        guard !message.isOutgoing, await store.streamMedia(message.peer, message.id, ranges),
-              let parts = store.mediaParts(message.peer, message.id, ranges)
-        else { throw MediaServiceError.streamFailed }
-        return parts
     }
 }
 

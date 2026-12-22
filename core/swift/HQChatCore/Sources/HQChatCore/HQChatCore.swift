@@ -7756,6 +7756,12 @@ public enum MediaJob: Equatable, Hashable {
      * read the answer with [`media_audio`].
      */
     case decodeAudio
+    /**
+     * A whole video file, as [`media_video_file`] gives it from one part,
+     * checked before the platform's player reads it: read the answer's
+     * bytes with [`media_video_info`].
+     */
+    case checkVideo
 
 
 
@@ -7794,6 +7800,8 @@ public struct FfiConverterTypeMediaJob: FfiConverterRustBuffer {
         case 8: return .videoRanges
         
         case 9: return .decodeAudio
+        
+        case 10: return .checkVideo
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -7837,6 +7845,10 @@ public struct FfiConverterTypeMediaJob: FfiConverterRustBuffer {
         
         case .decodeAudio:
             writeInt(&buf, Int32(9))
+        
+        
+        case .checkVideo:
+            writeInt(&buf, Int32(10))
         
         }
     }
