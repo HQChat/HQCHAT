@@ -31,8 +31,8 @@ test("/live.js is served as a script, with the site's headers", async () => {
 
 test("the script draws and does nothing else", async () => {
   const body = await text("/live.js");
-  // Nothing that requests, stores, identifies or evaluates. The policy already
-  // refuses the network (no connect-src); this keeps the source honest too.
+  // Nothing that requests, stores, identifies or evaluates. The policy lets a
+  // page reach this host only; this holds the script to requesting nothing.
   for (const banned of [
     "fetch(",
     "XMLHttpRequest",
