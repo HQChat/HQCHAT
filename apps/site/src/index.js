@@ -842,7 +842,7 @@ body.home::before{background:
 
 footer{border-top:1px solid var(--hairline); margin-top:104px; padding:56px 0 64px;
   font-size:15px; color:var(--text-faint)}
-footer nav{display:grid; grid-template-columns:1.4fr repeat(4,minmax(0,1fr)); gap:28px; margin:0 0 44px}
+footer nav{display:grid; grid-template-columns:1.4fr repeat(3,minmax(0,1fr)); gap:28px; margin:0 0 36px}
 footer nav > div > b{display:block; font-family:var(--mono); font-size:13px; color:var(--text-second);
   font-weight:700; margin:0 0 12px}
 footer nav a{display:block; color:var(--text-body); text-decoration:none; padding:6px 0}
@@ -850,6 +850,12 @@ footer nav a:hover{color:var(--green-bright)}
 footer nav a.logo{display:flex; padding:0; margin:0 0 14px}
 footer nav p{margin:0; max-width:30ch; font-size:14.5px; line-height:1.6}
 footer p{font-size:14px; max-width:none; margin:0 0 6px}
+/* The legal pages, in full words and full contrast: the one row of the footer nobody should have to look for. */
+footer .legal{display:flex; flex-wrap:wrap; gap:6px 30px; margin:0 0 26px; padding:18px 0;
+  border-top:1px solid var(--hairline); border-bottom:1px solid var(--hairline); font-family:var(--mono)}
+footer .legal a{padding:6px 0; color:#fff; font-weight:700}
+.note.legal{margin:10px 0 0} .note.legal a{color:var(--text-primary)}
+.final .note.legal,.get + .note.legal{margin-top:22px}
 
 /* ── a page that is read top to bottom: text keeps a measure, tables may
    use the whole width ─────────────────────────────────────────────────── */
@@ -1700,9 +1706,9 @@ const FOOTER = `<footer>
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number.</p></div>
     <div><b>hqchat</b><a href="/security">security</a><a href="/compare">compare</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
-    <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a><a href="${REPORT_PATH}">report abuse</a></div>
-    <div><b>legal</b><a href="/privacy">privacy</a><a href="/terms">terms</a><a href="/eula">eula</a></div>
+    <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a></div>
   </nav>
+  <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a></p>
   <p>The server and the cryptographic core are open source under AGPL-3.0; the apps' source is
   published to be read and built.</p>
   <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
@@ -1737,6 +1743,13 @@ const donateNote = () =>
  * at /android is for invited testers and stays unlisted. The Mac build has no
  * store record, so nothing here offers the App Store link as a way to get it.
  */
+/**
+ * What an app that carries messages between strangers owes whoever installs it,
+ * said where they install it: the licence they accept, what is collected, and
+ * where to report abuse. Each is named in full, so nobody has to guess a link.
+ */
+const LEGAL_LINE = `<p class="note legal">before you install: the <a href="/eula">end-user licence agreement (EULA)</a>, the <a href="/privacy">privacy policy</a>, and how to <a href="${REPORT_PATH}">report abuse</a>.</p>`;
+
 const downloadBlock = () => `<ul class="group get">
   <li><h3>iPhone and iPad</h3><p>Free on the App Store, for iOS ${APP_MIN_IOS} or later. Every feature is in it and
     there is nothing to buy inside it.</p>
@@ -1747,7 +1760,8 @@ const downloadBlock = () => `<ul class="group get">
   <li><h3>Mac, Windows and Linux</h3><p>Not released. The Mac app is in the repository and builds from source;
     there is no web version.</p>
     <a class="cap" href="/open-source">build it from source</a></li>
-</ul>`;
+</ul>
+${LEGAL_LINE}`;
 
 /* ── diagrams ────────────────────────────────────────────────────────────── */
 
@@ -2494,6 +2508,7 @@ const homePage = shell(
     </div>
     <p class="note">free, for iPhone and iPad with iOS ${APP_MIN_IOS} or later. android is coming to
     google play.</p>
+    ${LEGAL_LINE}
     ${ONLINE_SLOT}
     ${HUD}
   </div>
@@ -3191,6 +3206,7 @@ const faqPage = shell(
   <div class="caps">
     ${FIRST_CAPS}
   </div>
+  ${LEGAL_LINE}
 </div>`,
 );
 

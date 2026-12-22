@@ -1076,3 +1076,32 @@ test("download leads to the store for the device that asked", async () => {
   // A crawler has nothing to find behind it.
   assert.match(await (await get("/robots.txt")).text(), /^Disallow: \/download$/m);
 });
+
+test("the licence, the privacy policy and the abuse report are in sight on every page", async () => {
+  // An app that carries messages between strangers has to show all three: the
+  // stores require it, and so does anyone deciding whether to install.
+  const owed = ["/eula", "/privacy", "/report-abuse"];
+  for (const path of [...ROUTES, ...ANDROID, "/no-such-page"]) {
+    const body = await (await get(path)).text();
+    const row = body.slice(body.indexOf("<footer>")).match(/<p class="legal">([\s\S]*?)<\/p>/);
+    assert.ok(row, `${path}: the footer's legal row`);
+    for (const href of [...owed, "/terms"]) assert.ok(row[1].includes(`href="${href}"`), `${path}: ${href}`);
+    // Named in full, so a visitor need not know what "eula" stands for.
+    assert.match(row[1], />privacy policy</);
+    assert.match(row[1], />end-user licence agreement \(EULA\)</);
+    assert.match(row[1], />report abuse</);
+    // And wherever a page offers the app, the three are beside the offer.
+    const offers = body.includes('href="/download"') || body.includes('class="group get"');
+    const line = body.match(/<p class="note legal">([\s\S]*?)<\/p>/);
+    assert.equal(Boolean(line), offers, `${path}: the line beside a download`);
+    if (line)
+      for (const href of owed) assert.ok(line[1].includes(`href="${href}"`), `${path}: ${href} beside the download`);
+  }
+  // The front page says it twice: under the first button, and where the platforms are listed.
+  const home = await (await get("/")).text();
+  const hero = home.slice(home.indexOf('<section class="hero">'), home.indexOf("</section>"));
+  assert.ok(hero.includes('<p class="note legal">'), "under the hero's download button");
+  assert.equal(home.split('<p class="note legal">').length - 1, 2);
+  // Each of them answers.
+  for (const path of ["/eula", "/privacy", "/terms"]) assert.equal((await get(path)).status, 200, path);
+});
