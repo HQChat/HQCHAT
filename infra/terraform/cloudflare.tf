@@ -20,8 +20,9 @@ locals {
   site_hosts   = concat([local.env.domain], local.env.siteDomains)
   origin_hosts = concat(local.site_hosts, compact([try(local.env.apiHost, "")]))
   worker_paths = [
-    "/", "/security", "/open-source", "/compare", "/faq", "/crypto", "/download", "/privacy", "/terms", "/eula", "/support", "/donate",
-    "/robots.txt", "/sitemap.xml", "/llms.txt", "/favicon.svg", "/apple-touch-icon.png", "/og.png",
+    "/", "/security", "/open-source", "/compare", "/faq", "/post-quantum-messaging", "/crypto", "/download", "/privacy", "/terms", "/eula", "/support", "/donate",
+    "/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt", "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/og.png",
+    "/.well-known/security.txt", "/0dbb7afdbcc067fa4b9d9a0257768c40.txt",
     "/fonts/inter.woff2", "/fonts/mono.woff2", "/live.js",
     "/shots/chats.webp", "/shots/conversation.webp", "/shots/contact.webp",
     "/announcement", "/announcement.json", "/announcement/edit", "/android", "/report-abuse",
@@ -243,6 +244,103 @@ resource "cloudflare_workers_route" "site" {
   zone_id = local.zone_id
   pattern = each.key
   script  = cloudflare_workers_script.site[0].script_name
+}
+
+# The site's addresses, tidied before a Worker route is tried. A route is an
+# exact path and Cloudflare matches it against the whole URL, so a page asked
+# for with a query string (?utm_source=, ?fbclid=), a trailing slash or a
+# capital letter matches no route and gets the API's "not found". These rules
+# send such a request to the page's one address instead. They name the site's
+# pages only: no API path is listed, and the API host is not matched at all.
+#
+# An environment turns them on (cloudflare.siteRedirects), because they need
+# one more permission on the deploy token than the rest of this file: Single
+# Redirect: Edit. Without it the apply fails here; setting the switch to false
+# is the way back.
+locals {
+  # Pages a person or a crawler may be sent to, as opposed to the files they load.
+  site_pages = [for p in local.worker_paths : p if !strcontains(p, ".") && p != "/announcement/edit"]
+  # Written as a rules-language set: {"/" "/security" ...}.
+  site_host_set    = "{${join(" ", [for h in local.site_hosts : "\"${h}\""])}}"
+  site_page_set    = "{${join(" ", [for p in local.site_pages : "\"${p}\""])}}"
+  site_slashed_set = "{${join(" ", [for p in local.site_pages : "\"${p}/\"" if p != "/"])}}"
+  site_file_set    = "{${join(" ", [for p in local.worker_paths : "\"${p}\"" if strcontains(p, ".")])}}"
+  site_origin      = "https://${local.env.domain}"
+}
+
+resource "cloudflare_ruleset" "site_redirects" {
+  count   = local.zone_owner && local.env.cloudflare.site && try(local.env.cloudflare.siteRedirects, false) ? 1 : 0
+  zone_id = local.zone_id
+  name    = "${local.name} site addresses"
+  kind    = "zone"
+  phase   = "http_request_dynamic_redirect"
+
+  rules = [
+    {
+      ref         = "site_trailing_slash"
+      description = "a page asked for with a trailing slash"
+      expression  = "(http.host in ${local.site_host_set} and lower(http.request.uri.path) in ${local.site_slashed_set})"
+      action      = "redirect"
+      enabled     = true
+      action_parameters = {
+        from_value = {
+          status_code           = 301
+          preserve_query_string = false
+          target_url = {
+            expression = "lower(concat(\"${local.site_origin}\", substring(http.request.uri.path, 0, -1)))"
+          }
+        }
+      }
+    },
+    {
+      ref         = "site_capitals"
+      description = "a page asked for with capital letters"
+      expression  = "(http.host in ${local.site_host_set} and lower(http.request.uri.path) in ${local.site_page_set} and not http.request.uri.path in ${local.site_page_set})"
+      action      = "redirect"
+      enabled     = true
+      action_parameters = {
+        from_value = {
+          status_code           = 301
+          preserve_query_string = false
+          target_url = {
+            expression = "lower(concat(\"${local.site_origin}\", http.request.uri.path))"
+          }
+        }
+      }
+    },
+    {
+      ref         = "site_query_string"
+      description = "a page or one of its files asked for with a query string"
+      expression  = "(http.host in ${local.site_host_set} and http.request.method in {\"GET\" \"HEAD\"} and (http.request.uri.path in ${local.site_page_set} or http.request.uri.path in ${local.site_file_set}) and http.request.uri.query ne \"\")"
+      action      = "redirect"
+      enabled     = true
+      action_parameters = {
+        from_value = {
+          status_code           = 301
+          preserve_query_string = false
+          target_url = {
+            expression = "concat(\"${local.site_origin}\", http.request.uri.path)"
+          }
+        }
+      }
+    },
+    {
+      ref         = "site_index_html"
+      description = "the front page under its file name"
+      expression  = "(http.host in ${local.site_host_set} and lower(http.request.uri.path) in {\"/index.html\" \"/index.htm\" \"/home\"})"
+      action      = "redirect"
+      enabled     = true
+      action_parameters = {
+        from_value = {
+          status_code           = 301
+          preserve_query_string = false
+          target_url = {
+            value = "${local.site_origin}/"
+          }
+        }
+      }
+    },
+  ]
 }
 
 resource "tls_private_key" "origin" {

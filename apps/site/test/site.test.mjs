@@ -31,6 +31,7 @@ const ROUTES = [
   "/open-source",
   "/compare",
   "/faq",
+  "/post-quantum-messaging",
   "/donate",
   "/support",
   "/privacy",
@@ -49,7 +50,11 @@ const FILES = [
   "/robots.txt",
   "/sitemap.xml",
   "/llms.txt",
+  "/llms-full.txt",
   "/favicon.svg",
+  "/favicon.ico",
+  "/.well-known/security.txt",
+  "/0dbb7afdbcc067fa4b9d9a0257768c40.txt",
   "/apple-touch-icon.png",
   "/og.png",
   "/fonts/inter.woff2",
@@ -114,9 +119,11 @@ test("widening form-action did not loosen anything else", async () => {
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /base-uri 'none'/);
   assert.match(csp, /frame-ancestors 'none'/);
-  // One script of this site's own (test/live.test.mjs), and nowhere for it to send anything.
+  // One script of this site's own (test/live.test.mjs). A page may reach this
+  // host and no other: Lighthouse reads /robots.txt from inside the page.
   assert.match(csp, /script-src 'self'(;|$)/);
-  assert.doesNotMatch(csp, /connect-src|unsafe-eval|script-src[^;]*(unsafe-inline|https?:)/);
+  assert.match(csp, /connect-src 'self'(;|$)/);
+  assert.doesNotMatch(csp, /unsafe-eval|script-src[^;]*(unsafe-inline|https?:)|connect-src[^;]*(https?:|wss?:|\*)/);
 });
 
 /**

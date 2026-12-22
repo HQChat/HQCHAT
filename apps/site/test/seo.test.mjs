@@ -23,6 +23,7 @@ const PAGES = [
   "/open-source",
   "/compare",
   "/faq",
+  "/post-quantum-messaging",
   "/donate",
   "/support",
   "/privacy",
@@ -179,14 +180,14 @@ test("the FAQ's structured data is the FAQ on the page", async () => {
 test("the home page's structured data names the app, its author and its source", async () => {
   const [data] = ldBlocks(await text("/"));
   const types = data["@graph"].map((n) => n["@type"]);
-  assert.deepEqual(types, ["WebSite", "Person", "MobileApplication", "SoftwareSourceCode"]);
-  const app = data["@graph"][2];
+  assert.deepEqual(types, ["WebPage", "WebSite", "Person", "MobileApplication", "SoftwareSourceCode"]);
+  const app = data["@graph"][3];
   assert.ok(
     app.sameAs.some((url) => url === REPO_URL),
     "the app is tied to its repository",
   );
   assert.equal(app.image, `${ORIGIN}/og.png`);
-  const code = data["@graph"][3];
+  const code = data["@graph"][4];
   assert.equal(code.codeRepository, REPO_URL);
   assert.match(code.license, /agpl-3\.0/);
 });
@@ -351,6 +352,16 @@ test("each page says what it is in the words people search with", async () => {
     "/open-source": [/open-source encrypted messenger/, /self-host/],
     "/compare": [/Signal alternative/, /WhatsApp alternative/, /secure messaging app/],
     "/faq": [/post-quantum encrypted messenger/],
+    "/post-quantum-messaging": [
+      /post-quantum messenger/,
+      /post-quantum cryptography \(PQC\)/,
+      /PQC messenger/,
+      /quantum-resistant messaging app/,
+      /quantum-safe chat/,
+      /harvest now, decrypt later/,
+      /key-encapsulation mechanism, or KEM/,
+      /ML-KEM/,
+    ],
     "/donate": [/free, open-source, private messenger/],
     "/support": [/end-to-end encrypted messenger for iPhone and iPad/],
   };
@@ -361,4 +372,110 @@ test("each page says what it is in the words people search with", async () => {
   }
   // And machines that read llms.txt get the same vocabulary.
   assert.match(await text("/llms.txt"), /quantum-resistant, quantum-safe/);
+});
+
+test("every page says when it last changed: in view, in its structured data and in the sitemap", async () => {
+  const sitemap = await text("/sitemap.xml");
+  const days = new Map(
+    [...sitemap.matchAll(/<loc>https:\/\/hqchat\.app([^<]*)<\/loc><lastmod>([^<]+)<\/lastmod>/g)].map((m) => [
+      m[1],
+      m[2],
+    ]),
+  );
+  assert.deepEqual([...days.keys()].sort(), [...PAGES].sort(), "the sitemap lists the indexable pages, and only them");
+  for (const path of PAGES) {
+    const body = await text(path);
+    const day = days.get(path);
+    const nodes = ldBlocks(body).flatMap((block) => block["@graph"] ?? [block]);
+    const self = nodes.find((node) => node["@type"] === "WebPage");
+    assert.equal(self?.dateModified, day, `${path}: dateModified must be the sitemap's date`);
+    // The legal pages print their own date under the heading; every other page carries the line at its foot.
+    const shown = body.match(/<time datetime="(\d{4}-\d{2}-\d{2})">/)?.[1];
+    assert.ok(shown === day || />last updated:/.test(body), `${path}: the date a reader sees must be ${day}`);
+  }
+});
+
+test("security.txt says where to report a vulnerability, and has not run out", async () => {
+  const res = await get("/.well-known/security.txt");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /^text\/plain/);
+  const body = await res.text();
+  assert.match(body, /^Contact: https:\/\/github\.com\/HQChat\/HQCHAT\/security\/advisories\/new$/m);
+  assert.match(body, /^Contact: mailto:\S+@\S+$/m);
+  assert.match(body, /^Canonical: https:\/\/hqchat\.app\/\.well-known\/security\.txt$/m);
+  const expires = Date.parse(body.match(/^Expires: (.+)$/m)[1]);
+  const month = 30 * 24 * 3600 * 1000;
+  // RFC 9116: an expiry is required and should be less than a year away. This
+  // fails a month before the date, which is the reminder to move it forward.
+  assert.ok(expires - Date.now() > month, "security.txt runs out within a month: move Expires forward");
+  assert.ok(expires - Date.now() < 13 * month, "security.txt must expire within about a year");
+});
+
+test("/favicon.ico is a real icon, for what asks for it whatever the page says", async () => {
+  const res = await get("/favicon.ico");
+  assert.equal(res.headers.get("content-type"), "image/x-icon");
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  assert.deepEqual([...bytes.slice(0, 4)], [0, 0, 1, 0], "the ICO signature");
+  assert.match(await text("/"), /<link rel="icon" href="\/favicon\.ico" sizes="32x32">/);
+});
+
+test("llms-full.txt is the summary plus every answer on the site, as text", async () => {
+  const res = await get("/llms-full.txt");
+  assert.match(res.headers.get("content-type"), /^text\/plain/);
+  const body = await res.text();
+  assert.ok(body.startsWith(await text("/llms.txt")), "it begins with llms.txt, word for word");
+  assert.ok((await text("/llms.txt")).includes(`(${ORIGIN}/llms-full.txt)`), "llms.txt links it");
+  const faq = ldBlocks(await text("/faq")).find((block) => block["@type"] === "FAQPage");
+  const pq = ldBlocks(await text("/post-quantum-messaging")).find((block) => block["@type"] === "FAQPage");
+  for (const question of [...faq.mainEntity, ...pq.mainEntity]) {
+    assert.ok(body.includes(`### ${question.name}\n\n${question.acceptedAnswer.text}`), `missing: ${question.name}`);
+  }
+  assert.doesNotMatch(body, /<[a-z]/i, "text, not markup");
+});
+
+test("the IndexNow key is served from the site it speaks for", async () => {
+  // IndexNow accepts a notice for a host only when that host serves the key
+  // at /<key>.txt, with the key as the whole of the file.
+  const key = "0dbb7afdbcc067fa4b9d9a0257768c40";
+  const res = await get(`/${key}.txt`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /^text\/plain/);
+  assert.equal(await res.text(), key);
+});
+
+test("the post-quantum page teaches the subject and keeps hqChat's limits in it", async () => {
+  const body = (await text("/post-quantum-messaging")).replace(/\s+/g, " ");
+  const main = strip(body.slice(body.indexOf("<main")));
+  // What it says of hqChat is what the rest of the site says, unflattering parts included.
+  assert.match(main, /HQC-256 with no classical algorithm beside it/);
+  assert.match(main, /if HQC were broken, hqChat's message layer would be too/);
+  assert.match(main, /no independent security audit/);
+  assert.match(main, /Neither algorithm is proven unbreakable/);
+  assert.match(main, /taken on trust unless you compare safety numbers/);
+  // Never the claims the project does not make.
+  assert.doesNotMatch(main, /quantum-proof|military-grade|zero-knowledge|no metadata|audited by/i);
+  // What it says of other messengers is what the comparison says.
+  const compare = (await text("/compare")).replace(/\s+/g, " ");
+  for (const [product, claim] of [
+    ["Signal", "yes, hybrid"],
+    ["iMessage", "yes, hybrid"],
+    ["SimpleX", "yes, hybrid"],
+    ["WhatsApp", "not announced"],
+    ["Telegram", "no"],
+  ]) {
+    assert.match(body, new RegExp(`<th scope="row">${product}</th><td>${claim}</td>`), `${product}: ${claim}`);
+  }
+  assert.match(
+    compare,
+    /yes, HQC-256 alone<\/td><td>yes, hybrid<\/td><td>not announced<\/td><td class="no">no<\/td>\s*<td>yes, hybrid<\/td><td>yes, hybrid<\/td>/,
+  );
+  // Its questions are the questions in its structured data.
+  const faq = ldBlocks(body).find((block) => block["@type"] === "FAQPage");
+  const shown = headings(body)
+    .filter((h) => h.level === 3)
+    .map((h) => h.text);
+  assert.deepEqual(
+    faq.mainEntity.map((q) => q.name),
+    shown,
+  );
 });

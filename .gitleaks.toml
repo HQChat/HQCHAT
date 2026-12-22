@@ -41,4 +41,7 @@ regexes = [
   # A made-up Firebase API key in the first commit of the release-secrets test
   # (7afb709); the file now uses fixture-api-key, but the commit stays.
   '''AIzaSyTestKey_1''',
+  # The site's IndexNow key. It is public: the site serves it at /<key>.txt,
+  # which is how IndexNow checks that a notice comes from the site.
+  '''0dbb7afdbcc067fa4b9d9a0257768c40''',
 ]

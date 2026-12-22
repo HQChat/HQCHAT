@@ -15,7 +15,7 @@
  * because the CSP is `default-src 'none'`, and nothing is fetched from another
  * host: a page whose entire argument is "we took the careful option" does not
  * call a font service. One script runs, on the front page only: /live.js
- * (LIVE_JS below), which draws and can reach nothing. Every other <script>
+ * (LIVE_JS below), which draws and requests nothing. Every other <script>
  * element is a
  * `type="application/ld+json"` DATA BLOCK: the HTML parser hands them to
  * nobody, they are never executed, and CSP does not gate them. They exist
@@ -175,6 +175,8 @@ const ANDROID_MIN = "12";
  * "readable" of the apps, in the same breath wherever the first is said.
  */
 const ORG_URL = "https://github.com/HQChat/HQCHAT";
+/** The author's own profile: the account the repository's commits are signed off by. */
+const AUTHOR_URL = "https://github.com/MartinRougeron2";
 const ANDROID_APK_URL = `${ORG_URL}/releases/download/${ANDROID_PREVIEW_TAG}/${ANDROID_PREVIEW_APK}`;
 const ANDROID_RELEASE_URL = `${ORG_URL}/releases/tag/${ANDROID_PREVIEW_TAG}`;
 const CLIENT_REPO = `${ORG_URL}/tree/main/apps/apple`;
@@ -324,8 +326,13 @@ const CHECKOUT_ORIGIN = "https://checkout.stripe.com";
 const CSP = [
   "default-src 'none'",
   "style-src 'unsafe-inline'",
-  // One script, /live.js, from this host. Nothing else in the policy lets it reach the network.
+  // One script, /live.js, from this host.
   "script-src 'self'",
+  // This host and no other, for one reader: Lighthouse and PageSpeed Insights
+  // fetch /robots.txt from inside the page, and with no connect-src they report
+  // the file as missing and mark the page down. /live.js still requests
+  // nothing; test/live.test.mjs reads its source to hold it to that.
+  "connect-src 'self'",
   "img-src 'self' data:",
   "font-src 'self'",
   `form-action 'self' ${CHECKOUT_ORIGIN}`,
@@ -454,6 +461,7 @@ hr{border:0; border-top:1px solid var(--hairline); margin:56px 0}
 .lbl{display:block; font-family:var(--mono); font-size:12.5px; font-weight:700; letter-spacing:.08em;
   text-transform:uppercase; color:var(--text-second); margin:0 0 12px}
 .updated{font-family:var(--mono); color:var(--text-faint); font-size:13px; margin:14px 0 30px}
+.stamp{font-family:var(--mono); color:var(--text-faint); font-size:13px; margin:64px 0 0}
 .more{font-family:var(--mono); font-size:14.5px; font-weight:600; margin:22px 0 0}
 
 /* hqchat:~/path$ █, the prompt every screen in the app wears. */
@@ -1054,7 +1062,54 @@ function plain(markup) {
 const ld = (data) =>
   `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", ...data }).replace(/</g, "\\u003c")}</script>`;
 
+/**
+ * Every indexable page, and the day what it says last changed. The sitemap
+ * prints both, each page prints its own (in view and as dateModified), so a
+ * date here is a claim: change it when the page's content changes, and only
+ * then.
+ *
+ * /supporters is NOT here, and must not be: it needs the database and is served
+ * from the origin, so it is not this Worker's to list. /android is unlisted.
+ */
+const SITEMAP = [
+  ["/", "2026-12-22"],
+  ["/security", "2026-12-22"],
+  ["/open-source", "2026-12-22"],
+  ["/compare", "2026-12-22"],
+  ["/faq", "2026-12-22"],
+  ["/post-quantum-messaging", "2026-12-22"],
+  ["/donate", "2026-12-22"],
+  ["/support", "2026-12-21"],
+  ["/privacy", "2026-12-21"],
+  ["/terms", "2026-12-19"],
+  ["/eula", "2026-12-19"],
+];
+
+const CHANGED = new Map(SITEMAP);
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+/** "2026-12-22" as "22 December 2026". */
+const longDate = (day) => {
+  const [year, month, date] = day.split("-").map(Number);
+  return `${date} ${MONTHS[month - 1]} ${year}`;
+};
+/** The line at the foot of a page that says when it last changed. */
+const stamp = (day) => `<p class="stamp">this page last changed on <time datetime="${day}">${longDate(day)}</time></p>`;
+
 const AUTHOR_ID = `${SITE_ORIGIN}/#author`;
+const WEBSITE_ID = `${SITE_ORIGIN}/#website`;
 const APP_ID = `${SITE_ORIGIN}/#app`;
 const CODE_ID = `${SITE_ORIGIN}/#code`;
 
@@ -1581,8 +1636,18 @@ const getBand = () => `
 const HOME_LD = ld({
   "@graph": [
     {
+      "@type": "WebPage",
+      "@id": `${SITE_ORIGIN}/#page`,
+      url: `${SITE_ORIGIN}/`,
+      name: "hqChat",
+      inLanguage: "en",
+      dateModified: CHANGED.get("/"),
+      isPartOf: { "@id": WEBSITE_ID },
+      about: { "@id": APP_ID },
+    },
+    {
       "@type": "WebSite",
-      "@id": `${SITE_ORIGIN}/#website`,
+      "@id": WEBSITE_ID,
       url: `${SITE_ORIGIN}/`,
       name: "hqChat",
       alternateName: "hqchat",
@@ -1595,7 +1660,7 @@ const HOME_LD = ld({
       "@id": AUTHOR_ID,
       name: "Martin Rougeron",
       url: `${SITE_ORIGIN}/`,
-      sameAs: [ORG_URL],
+      sameAs: [AUTHOR_URL, ORG_URL],
     },
     {
       "@type": "MobileApplication",
@@ -1653,6 +1718,23 @@ const crumbsLd = (name, url) =>
   });
 
 /**
+ * The page itself, for a search engine or a language model that weighs how
+ * fresh a page is: what it is called, what it says, and the day it last changed.
+ */
+const pageLd = (name, url, desc, day) =>
+  ld({
+    "@type": "WebPage",
+    "@id": `${url}#page`,
+    url,
+    name,
+    description: desc,
+    inLanguage: "en",
+    dateModified: day,
+    isPartOf: { "@type": "WebSite", "@id": WEBSITE_ID, name: "hqChat", url: `${SITE_ORIGIN}/` },
+    author: { "@type": "Person", "@id": AUTHOR_ID, name: "Martin Rougeron", url: `${SITE_ORIGIN}/` },
+  });
+
+/**
  * Every page's head and frame.
  *
  * `path` does double duty: it is the segment the prompt draws in the bar and
@@ -1669,7 +1751,11 @@ const crumbsLd = (name, url) =>
 const shell = ({ title, path, desc, indexable = true, data = "" }, inner) => {
   const url = `${SITE_ORIGIN}/${path}`;
   const full = title.includes("hqChat") ? title : `${title} · hqChat`;
-  const structured = path === "" ? HOME_LD : indexable ? crumbsLd(title, url) + data : "";
+  const day = CHANGED.get(`/${path}`);
+  const structured =
+    path === "" ? HOME_LD : indexable ? crumbsLd(title, url) + (day ? pageLd(full, url, desc, day) : "") + data : "";
+  // The legal pages already say when they were last updated, under their heading.
+  const dated = day && !inner.includes(">last updated:") ? stamp(day) : "";
   return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${full}</title>
@@ -1680,7 +1766,8 @@ ${
     ? `<link rel="canonical" href="${url}">
 `
     : ""
-}<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+}<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#070809">
@@ -1703,13 +1790,13 @@ ${
 <meta name="twitter:description" content="${attr(desc)}">
 <meta name="twitter:image" content="${OG_IMAGE_URL}">
 ${structured ? `${structured}\n` : ""}<style>${CSS}</style>
-</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${FOOTER}${path === "" ? LIVE_TAG : ""}</main></body></html>`;
+</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${dated}${FOOTER}${path === "" ? LIVE_TAG : ""}</main></body></html>`;
 };
 
 const FOOTER = `<footer>
   <nav aria-label="site">
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number.</p></div>
-    <div><b>hqchat</b><a href="/security">security</a><a href="/compare">compare</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
+    <div><b>hqchat</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
     <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a></div>
   </nav>
@@ -2052,8 +2139,8 @@ const LIMITS = `
  * The front page's one script. It draws the field behind the hero (WebGL: rings
  * of bits that shift like the rows of a quasi-cyclic code) and plays the trace
  * in the "wire" section line by line. It requests nothing and stores nothing:
- * the policy gives it no `connect-src`, and test/live.test.mjs reads it for
- * anything that would. Without it the page is whole: the ground stays as it is
+ * the policy lets a page reach this host only, and test/live.test.mjs reads the
+ * script for anything that would request at all. Without it the page is whole: the ground stays as it is
  * and the trace is printed in full.
  */
 const LIVE_TAG = '<script src="/live.js" defer></script>';
@@ -2061,7 +2148,8 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
    requests nothing, stores nothing and reads nothing about the visitor. */
 (function () {
   "use strict";
-  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /* This file runs twice: in the page, and in a worker the page starts to draw the field. */
+  var inPage = typeof document !== "undefined";
 
   /* ── the field: a tunnel of bit rings, each one shifting like a row of a quasi-cyclic code ── */
   var RINGS = 52, CELLS = 72, GAP = 0.25;
@@ -2110,24 +2198,33 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     "}"
   ].join("\n");
 
-  function field(canvas) {
+  /* The field draws on the canvas it is given and is told the rest: its size, the tilt, whether
+     anyone is looking. It reads nothing from the page, so it can run in a worker. */
+  function field(canvas, still) {
     var gl = canvas.getContext("webgl", { alpha: true, antialias: false, powerPreference: "low-power" });
-    if (!gl) return;
+    if (!gl) return null;
     function shader(type, src) {
       var s = gl.createShader(type);
       gl.shaderSource(s, src);
       gl.compileShader(s);
-      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+      gl.attachShader(prog, s);
     }
-    var vs = shader(gl.VERTEX_SHADER, VERT), fs = shader(gl.FRAGMENT_SHADER, FRAG);
-    if (!vs || !fs) return;
     var prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
+    shader(gl.VERTEX_SHADER, VERT);
+    shader(gl.FRAGMENT_SHADER, FRAG);
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
-    gl.useProgram(prog);
+    /* Asking whether the program linked makes the caller wait for the compiler. Where the browser
+       can say when it is done, ask that instead, a frame at a time. */
+    var par = gl.getExtension("KHR_parallel_shader_compile");
+    function linked() {
+      if (par && !gl.getProgramParameter(prog, par.COMPLETION_STATUS_KHR)) return requestAnimationFrame(linked);
+      if (gl.getProgramParameter(prog, gl.LINK_STATUS)) run();
+    }
+    requestAnimationFrame(linked);
 
+    var U = {}, size = null, ready = false, tx = 0, ty = 0, cx = 0, cy = 0, seen = true, raf = 0;
+    function run() {
+    gl.useProgram(prog);
     /* One point per cell: ring, cell, bit, colour. The bits come from a fixed seed, so the picture is the same for everyone. */
     var seed = 0x9e3779b9;
     function rnd() {
@@ -2153,18 +2250,19 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.clearColor(0, 0, 0, 0);
-    var U = {};
     ["t", "dpr", "aspect", "side", "up", "zoom", "lo", "hi", "tilt"].forEach(function (name) {
       U[name] = gl.getUniformLocation(prog, name);
     });
 
-    var dpr = 1, wide = true, tx = 0, ty = 0, cx = 0, cy = 0, seen = true, raf = 0;
+    ready = true;
+    fit();
+    wake();
+    }
     function fit() {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      var w = canvas.clientWidth, h = canvas.clientHeight;
+      if (!ready || !size) return;
+      var w = size[0], h = size[1], dpr = size[2], wide = w >= 900;
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
-      wide = w >= 900;
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform1f(U.dpr, dpr);
       gl.uniform1f(U.aspect, w / h);
@@ -2174,6 +2272,9 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
       gl.uniform1f(U.zoom, wide ? 1.3 : 0.6);
       gl.uniform1f(U.lo, wide ? 0.1 : 0.4);
       gl.uniform1f(U.hi, wide ? 1 : 0.4);
+      /* With motion turned down, one frame and no more. */
+      if (still) draw(41000);
+      else if (!raf) draw(performance.now());
     }
     function draw(ms) {
       cx += (tx - cx) * 0.05;
@@ -2185,27 +2286,83 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     }
     function loop(ms) {
       draw(ms);
-      raf = seen && !document.hidden ? requestAnimationFrame(loop) : 0;
+      raf = seen ? requestAnimationFrame(loop) : 0;
     }
     function wake() {
-      if (!raf && !still && seen && !document.hidden) raf = requestAnimationFrame(loop);
+      if (ready && !raf && !still && seen) raf = requestAnimationFrame(loop);
     }
-    fit();
-    canvas.className = "on";
-    if (still) { draw(41000); return; }
-    window.addEventListener("resize", function () { fit(); if (!raf) draw(performance.now()); });
-    window.addEventListener("pointermove", function (e) {
-      tx = (e.clientX / window.innerWidth - 0.5) * 0.12;
-      ty = (e.clientY / window.innerHeight - 0.5) * -0.08;
-    }, { passive: true });
-    document.addEventListener("visibilitychange", wake);
-    if ("IntersectionObserver" in window) {
-      new IntersectionObserver(function (entries) {
-        seen = entries[0].isIntersecting;
-        wake();
-      }).observe(canvas);
+    return {
+      fit: function (w, h, dpr) { size = [w, h, dpr]; fit(); },
+      tilt: function (x, y) { tx = x; ty = y; },
+      look: function (on) { seen = on; wake(); }
+    };
+  }
+
+  /* In the worker: say whether this browser can draw WebGL here (asked on a scratch canvas,
+     before the page hands over the real one, which it could not take back), then draw. */
+  if (!inPage) {
+    var drawn = null;
+    self.onmessage = function (e) {
+      var m = e.data, ok = false;
+      if (m === "can") {
+        try {
+          var g = new OffscreenCanvas(1, 1).getContext("webgl");
+          ok = !!g && typeof requestAnimationFrame === "function";
+          if (g && g.getExtension("WEBGL_lose_context")) g.getExtension("WEBGL_lose_context").loseContext();
+        } catch (x) {}
+        self.postMessage(ok);
+      } else if (m.canvas) drawn = field(m.canvas, m.still);
+      else if (drawn) drawn[m[0]](m[1], m[2], m[3]);
+    };
+    return;
+  }
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* In the page: start the field in a worker where the browser allows, so that building the
+     picture never holds the page; draw it here where it does not. Either way the page only
+     measures the canvas and passes on what the visitor does. */
+  function start(canvas) {
+    var tell = null, shown = true, w = null;
+    function size() {
+      tell("fit", canvas.clientWidth, canvas.clientHeight, Math.min(window.devicePixelRatio || 1, 2));
     }
-    wake();
+    function look() { tell("look", shown && !document.hidden); }
+    function wire() {
+      size();
+      canvas.className = "on";
+      window.addEventListener("resize", size);
+      if (still) return;
+      window.addEventListener("pointermove", function (e) {
+        tell("tilt", (e.clientX / window.innerWidth - 0.5) * 0.12, (e.clientY / window.innerHeight - 0.5) * -0.08);
+      }, { passive: true });
+      document.addEventListener("visibilitychange", look);
+      if ("IntersectionObserver" in window) {
+        new IntersectionObserver(function (entries) {
+          shown = entries[0].isIntersecting;
+          look();
+        }).observe(canvas);
+      }
+    }
+    function here() {
+      var f = field(canvas, still);
+      if (!f) return;
+      tell = function (name, a, b, c) { f[name](a, b, c); };
+      wire();
+    }
+    try {
+      if (canvas.transferControlToOffscreen) w = new Worker("/live.js");
+    } catch (x) {}
+    if (!w) return here();
+    w.onerror = function () { if (!tell) here(); };
+    w.onmessage = function (e) {
+      if (tell) return;
+      if (!e.data) { w.terminate(); return here(); }
+      var off = canvas.transferControlToOffscreen();
+      w.postMessage({ canvas: off, still: still }, [off]);
+      tell = function (name, a, b, c) { w.postMessage([name, a, b, c]); };
+      wire();
+    };
+    w.postMessage("can");
   }
 
   /* ── the wire view: open one frame at a time, and send its packet across ── */
@@ -2266,7 +2423,7 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
   }
 
   var canvas = document.getElementById("field");
-  if (canvas) field(canvas);
+  if (canvas) start(canvas);
   var log = document.getElementById("trace");
   if (log && !still) trace(log);
 })();`;
@@ -2365,7 +2522,8 @@ const FAQ = [
         a: `Most messengers agree on keys with mathematics that a large enough quantum computer could
         break. Someone can record encrypted traffic today and decrypt it later, once such a computer
         exists; this is often called “harvest now, decrypt later”. Post-quantum algorithms are
-        designed to resist that. hqChat uses one, HQC-256, for every key exchange.`,
+        designed to resist that. hqChat uses one, HQC-256, for every key exchange. The page on
+        <a href="/post-quantum-messaging">post-quantum messaging</a> explains it at length.`,
       },
       {
         q: "What is HQC-256?",
@@ -3078,7 +3236,7 @@ ${figs(
   figure(
     FIG_PQ,
     "Post-quantum, and not a hybrid",
-    "hqChat uses HQC-256 alone. Signal, iMessage and SimpleX pair a post-quantum algorithm with a classical one, which is the more cautious design.",
+    'hqChat uses HQC-256 alone. Signal, iMessage and SimpleX pair a post-quantum algorithm with a classical one, which is the more cautious design. <a href="/post-quantum-messaging">What post-quantum means in a messenger</a>.',
   ),
   figure(
     FIG_HAS,
@@ -3215,6 +3373,239 @@ const faqPage = shell(
 </div>`,
 );
 
+/* ── /post-quantum-messaging ─────────────────────────────────────────────────
+ * The subject, not the product: what post-quantum cryptography changes in a
+ * messenger, for someone who searched for the term and has never heard of
+ * hqChat. hqChat comes in as the example, and where it is the less cautious
+ * design the page says so. What it says of other messengers is what /compare
+ * says, and no more.
+ */
+const PQ_QA = [
+  {
+    q: "What is a post-quantum messenger?",
+    a: `A messenger whose key agreement uses post-quantum cryptography (PQC): algorithms chosen so
+    that a quantum computer gives an attacker no shortcut. The messages themselves are still
+    encrypted with a symmetric cipher such as AES-256, which a quantum computer does not break.`,
+  },
+  {
+    q: "What does PQC stand for?",
+    a: `Post-quantum cryptography. It is ordinary software that runs on today's phones and servers.
+    The name says what it is built to withstand, not what it runs on.`,
+  },
+  {
+    q: "Is post-quantum encryption the same as quantum encryption?",
+    a: `No. Quantum key distribution sends keys with quantum hardware over dedicated links.
+    Post-quantum cryptography needs no special hardware: it replaces the mathematics inside the
+    key exchange, and an app update delivers it.`,
+  },
+  {
+    q: "Do I need a post-quantum messenger today?",
+    a: `It depends on how long what you write has to stay private. Nobody has shown a quantum
+    computer that breaks today's key exchanges, and nobody can say when one will exist. Encrypted
+    traffic recorded now can be kept until then, so the question is whether a message from this
+    year would still matter on that day.`,
+  },
+  {
+    q: "Is hqChat quantum-safe?",
+    a: `Every key agreement in hqChat is HQC-256, a post-quantum algorithm that NIST selected for
+    standardisation in March 2025. “Quantum-safe” and “quantum-resistant” name that design goal.
+    They are not a proof, and no algorithm of this kind has one. hqChat has also had no
+    independent security audit yet.`,
+  },
+  {
+    q: "Does post-quantum encryption make a messenger heavier?",
+    a: `Yes, mostly at the start. In hqChat the first message of a conversation is about 58 kB,
+    because it carries post-quantum keys and ciphertexts. An ordinary message after that is 390
+    bytes, and a message that also renews the keys is about 22 kB.`,
+  },
+];
+
+const pqPage = shell(
+  {
+    title: "Post-quantum messaging (PQC) explained",
+    path: "post-quantum-messaging",
+    desc:
+      "What post-quantum cryptography (PQC) changes in a messenger: harvest now, decrypt later, " +
+      "ML-KEM and HQC, hybrid or not, and which messaging apps use it.",
+    data: ld({
+      "@type": "FAQPage",
+      mainEntity: PQ_QA.map((item) => ({
+        "@type": "Question",
+        name: item.q,
+        acceptedAnswer: { "@type": "Answer", text: plain(item.a) },
+      })),
+    }),
+  },
+  `<div class="doc">
+  <h1>Post-quantum messaging, explained</h1>
+  <p class="lede">A post-quantum messenger agrees on its keys with post-quantum cryptography
+  (PQC): mathematics chosen so that a quantum computer gives an attacker no shortcut. This page
+  explains why that matters for messages sent today, what changes inside the app, and which
+  messengers have it.</p>
+  <p class="lede">It is written by the author of hqChat, a post-quantum messenger, so it also
+  says where hqChat sits among the others, including where it is the less cautious choice. People
+  look for this under several names: a PQC messenger, a quantum-resistant messaging app,
+  quantum-safe chat. They mean the same thing.</p>
+</div>
+
+${figs(
+  figure(
+    FIG_HARVEST,
+    "Recorded today, attacked later",
+    "Traffic saved now can wait for a quantum computer. A classical key exchange opens then; a post-quantum one is built so that it does not.",
+  ),
+  figure(
+    FIG_PQ,
+    "Who has it",
+    "hqChat uses HQC-256 alone. Signal, iMessage and SimpleX pair a post-quantum algorithm with a classical one.",
+  ),
+  figure(
+    FIG_TURNS,
+    "Not only the first message",
+    "A conversation agrees on new keys as it goes. In hqChat every one of those agreements is HQC-256 too.",
+  ),
+)}
+
+${block(
+  "why",
+  "Why it matters before quantum computers exist",
+  `
+  <p>Almost every messenger starts a conversation with a key exchange built on elliptic curves
+  or RSA. A large quantum computer running Shor's algorithm would solve the problems those rest
+  on, and recover the keys.</p>
+  <p>No such computer has been shown in public, and nobody can say when one will be. But
+  encrypted traffic can be copied today and kept. Whoever holds a copy only has to wait, which
+  is why this is called “harvest now, decrypt later”: the attack starts before the computer
+  exists.</p>
+  <p>So the question is not whether a quantum computer exists today. It is whether what you
+  write this year should still be private on the day one does.</p>
+  <p>The cipher that encrypts the messages themselves is not the weak part. Against a symmetric
+  cipher a quantum computer gains far less, which is why AES-256 stays in post-quantum designs,
+  hqChat's included.</p>`,
+)}
+
+${block(
+  "how",
+  "What changes inside a messenger",
+  `
+  <p>One part changes: how the two phones agree on a secret. The classical way is a
+  Diffie-Hellman exchange. The post-quantum way is a key-encapsulation mechanism, or KEM. One
+  side publishes a public key; the other uses it to produce a ciphertext and a shared secret;
+  only the holder of the private key can get the same secret back out of the ciphertext.</p>
+  <p>Everything after that works as before. The shared secret feeds a key derivation, and
+  messages are encrypted with a symmetric cipher.</p>
+  <p>Three things follow for the design.</p>
+  <ul>
+    <li><strong>Keys and ciphertexts are larger.</strong> The table below gives the sizes. A
+    messenger carries them in its first message and stores them on its server.</li>
+    <li><strong>A KEM does not sign.</strong> Showing who a key belongs to needs something else:
+    a post-quantum signature, or, as in hqChat, an id that is a hash of the keys themselves, so
+    that a swapped key gives a different id.</li>
+    <li><strong>The first message is not enough.</strong> A good messenger agrees on new keys
+    throughout a conversation, so that a stolen key stops being useful. If those later
+    agreements are classical, so is the protection they give. A post-quantum messenger renews
+    its keys with post-quantum cryptography as well.</li>
+  </ul>
+  ${scroll(`<table>
+<thead><tr><th></th><th>One side publishes</th><th>The other sends back</th><th>Built on</th></tr></thead>
+<tbody>
+<tr><th scope="row">X25519, classical</th><td>32 bytes</td><td>32 bytes</td><td>elliptic curves</td></tr>
+<tr><th scope="row">ML-KEM-768</th><td>1,184 bytes</td><td>1,088 bytes</td><td>lattices</td></tr>
+<tr><th scope="row">ML-KEM-1024</th><td>1,568 bytes</td><td>1,568 bytes</td><td>lattices</td></tr>
+<tr><th scope="row">HQC-256, in hqChat</th><td>7,237 bytes</td><td>14,421 bytes</td><td>error-correcting codes</td></tr>
+</tbody></table>`)}
+  <p class="note">sizes from each algorithm's specification.</p>`,
+)}
+
+${block(
+  "algorithms",
+  "The algorithms: ML-KEM and HQC",
+  `
+  <p>NIST, the United States standards body, has run a public process to choose post-quantum
+  algorithms since 2016. Two key-encapsulation mechanisms came out of it.</p>
+  <ul>
+    <li><strong>ML-KEM</strong>, once called Kyber, was published as the standard FIPS 203 in
+    August 2024. It is built on lattices, and it is what most deployed systems use.</li>
+    <li><strong>HQC</strong> was selected in March 2025 as a second mechanism. It is built on
+    error-correcting codes: different mathematics, so that a discovery against lattices would
+    not leave nothing standing.</li>
+  </ul>
+  <p>hqChat uses HQC at its strongest parameter set, HQC-256 (NIST security level 5), for every
+  key agreement. HQC has had less use in the field than ML-KEM, and its keys are larger. Neither
+  algorithm is proven unbreakable; each rests on a kind of problem that has been studied for
+  decades.</p>`,
+)}
+
+${block(
+  "hybrid",
+  "Hybrid, or post-quantum only",
+  `
+  <p>Most messengers that have added post-quantum cryptography run it beside a classical
+  exchange and mix the two secrets, so that an attacker has to break both. It is the cautious
+  design while the newer algorithms are young. Signal, iMessage and SimpleX use it.</p>
+  <p>hqChat is post-quantum only, on purpose. Its key agreement is HQC-256 with no classical
+  algorithm beside it: one mechanism to implement from its specification, to test and to
+  explain, instead of two.</p>
+  <p>The cost is plain. There is nothing underneath: if HQC were broken, hqChat's message layer
+  would be too. If you want the hybrid design, Signal has it, and it has been studied far more
+  than hqChat.</p>`,
+)}
+
+${block(
+  "who",
+  "Which messengers are post-quantum",
+  `
+  ${scroll(`<table>
+<thead><tr><th></th><th>Post-quantum key agreement</th></tr></thead>
+<tbody>
+<tr><th scope="row">hqChat</th><td>yes, HQC-256 alone</td></tr>
+<tr><th scope="row">Signal</th><td>yes, hybrid</td></tr>
+<tr><th scope="row">iMessage</th><td>yes, hybrid</td></tr>
+<tr><th scope="row">SimpleX</th><td>yes, hybrid</td></tr>
+<tr><th scope="row">WhatsApp</th><td>not announced</td></tr>
+<tr><th scope="row">Telegram</th><td>no</td></tr>
+</tbody></table>`)}
+  <p class="note">as we understand each product in ${COMPARED}, from what its own publisher
+  says. <a href="/compare">the full comparison</a> covers sign-up, source code, groups, calls and
+  audits. a correction is welcome at <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>`,
+)}
+
+${block(
+  "limits",
+  "What post-quantum does not fix",
+  `
+  <p>“Post-quantum” describes one property of the key exchange. It says nothing about the
+  rest.</p>
+  <ul>
+    <li><strong>Who you are talking to.</strong> A key exchange protects a conversation with
+    whoever holds the other key. In hqChat the first contact is taken on trust unless you
+    compare safety numbers.</li>
+    <li><strong>What the server sees.</strong> Encryption hides content. hqChat's server still
+    sees usernames, who talks to whom, and when and how much.</li>
+    <li><strong>The phone itself.</strong> Messages are readable on the two devices. Malware, or
+    someone holding the unlocked phone, reads them there.</li>
+    <li><strong>The quality of the code.</strong> A strong algorithm can be implemented badly.
+    hqChat has had no independent security audit; its code is public so that it can be
+    checked.</li>
+  </ul>
+  <p>The <a href="/security#limits">security page</a> lists hqChat's limits in full, and
+  <a href="/security#protocol">the protocol</a> is written out byte by byte.</p>`,
+)}
+
+${block(
+  "questions",
+  "Questions",
+  PQ_QA.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  ") +
+    `
+  <div class="caps">
+    <a class="cap go" href="${DOWNLOAD_URL}">get ${APP_STORE_NAME} on the app store</a>
+    <a class="cap" href="/security">how hqChat protects you</a>
+    <a class="cap" href="/open-source">read the code</a>
+  </div>`,
+)}
+`,
+);
+
 /* ── /llms.txt ───────────────────────────────────────────────────────────────
  * The site for a language model: what hqChat is, the facts an answer about it
  * should get right (including the unflattering ones), and where each subject is
@@ -3246,6 +3637,7 @@ const LLMS_TXT = `# hqChat
 - [The protocol](${SITE_ORIGIN}/security#protocol): the handshake, the ratchet and the wire format in detail
 - [Open source](${SITE_ORIGIN}/open-source): the repository, the licences, building the app, running a server
 - [Comparison](${SITE_ORIGIN}/compare): hqChat beside Signal, WhatsApp, Telegram, iMessage and SimpleX
+- [Post-quantum messaging](${SITE_ORIGIN}/post-quantum-messaging): what post-quantum cryptography (PQC) changes in a messenger, the algorithms, hybrid or not, and which messengers use it
 - [Questions and answers](${SITE_ORIGIN}/faq)
 - [Donate](${SITE_ORIGIN}/donate): what it costs to run, and who pays
 - [Privacy policy](${SITE_ORIGIN}/privacy)
@@ -3256,6 +3648,24 @@ const LLMS_TXT = `# hqChat
 
 - [GitHub repository](${ORG_URL})
 - [App Store listing](${DOWNLOAD_URL})
+
+## Optional
+
+- [The site's questions and answers in one text file](${SITE_ORIGIN}/llms-full.txt)
+`;
+
+/**
+ * The same file, then every question the site answers, as plain text: for a
+ * model that will read one document and not follow links. Built from the
+ * arrays the pages are built from, so it cannot say something they do not.
+ */
+const qaText = (items) => items.map((item) => `### ${item.q}\n\n${plain(item.a)}`).join("\n\n");
+const LLMS_FULL_TXT = `${LLMS_TXT}
+${FAQ.map((group) => `## ${group.title}\n\n${qaText(group.items)}`).join("\n\n")}
+
+## Post-quantum messaging
+
+${qaText(PQ_QA)}
 `;
 
 const AUTH_FLOW = `<pre>  app                                                         auth service
@@ -4096,27 +4506,6 @@ ${sec(
  * ⚠️ robots.txt governs the whole host, not just this Worker, so the disallow
  * list names paths that fall through to the origin (/donate/checkout, the API).
  */
-/**
- * Every indexable page, and the day what it says last changed. The sitemap
- * prints both, so a date here is a claim: change it when the page's content
- * changes, and only then.
- *
- * /supporters is NOT here, and must not be: it needs the database and is served
- * from the origin, so it is not this Worker's to list. /android is unlisted.
- */
-const SITEMAP = [
-  ["/", "2026-12-22"],
-  ["/security", "2026-12-22"],
-  ["/open-source", "2026-12-22"],
-  ["/compare", "2026-12-22"],
-  ["/faq", "2026-12-22"],
-  ["/donate", "2026-12-22"],
-  ["/support", "2026-12-21"],
-  ["/privacy", "2026-12-21"],
-  ["/terms", "2026-12-19"],
-  ["/eula", "2026-12-19"],
-];
-
 const androidPage = shell(
   {
     title: "android preview",
@@ -4170,6 +4559,30 @@ Disallow: /health
 
 Sitemap: ${SITE_ORIGIN}/sitemap.xml
 `;
+
+/**
+ * Where to report a vulnerability, in the place a researcher's tools look
+ * (RFC 9116). SECURITY.md in the repository is the policy; this points at it.
+ * The file must carry an expiry less than a year away: test/seo.test.mjs fails
+ * a month before this one runs out, as the reminder to move it.
+ */
+const SECURITY_TXT_PATH = "/.well-known/security.txt";
+const SECURITY_TXT = `Contact: ${ORG_URL}/security/advisories/new
+Contact: mailto:${CONTACT_EMAIL}
+Expires: 2027-12-01T00:00:00.000Z
+Preferred-Languages: en
+Canonical: ${SITE_ORIGIN}${SECURITY_TXT_PATH}
+Policy: ${ORG_URL}/blob/main/SECURITY.md
+`;
+
+/**
+ * IndexNow: how a site tells Bing, and the search engines and assistants that
+ * read Bing's index, that a page changed, instead of waiting to be crawled.
+ * The key proves the notice comes from this site by being served from it. It
+ * is public by design. scripts/indexnow.mjs sends the notice after a deploy.
+ */
+const INDEXNOW_KEY = "0dbb7afdbcc067fa4b9d9a0257768c40";
+const INDEXNOW_PATH = `/${INDEXNOW_KEY}.txt`;
 
 /**
  * <loc> and <lastmod>, and nothing else: <changefreq> and <priority> are
@@ -4872,6 +5285,8 @@ export default {
         return page(comparePage);
       case "/faq":
         return pageFor(request, faqPage);
+      case "/post-quantum-messaging":
+        return page(pqPage);
       case "/crypto":
         return movedTo("/security#protocol");
       case "/donate":
@@ -4896,6 +5311,14 @@ export default {
         return respondText(LLMS_TXT, "text/plain");
       case "/favicon.svg":
         return respondText(FAVICON_SVG, "image/svg+xml");
+      case "/favicon.ico":
+        return respondImage(FAVICON_ICO, "image/x-icon");
+      case SECURITY_TXT_PATH:
+        return respondText(SECURITY_TXT, "text/plain");
+      case INDEXNOW_PATH:
+        return respondText(INDEXNOW_KEY, "text/plain");
+      case "/llms-full.txt":
+        return respondText(LLMS_FULL_TXT, "text/plain");
       case "/apple-touch-icon.png":
         return respondImage(TOUCH_ICON_PNG, "image/png");
       case "/og.png":
@@ -4940,6 +5363,10 @@ export default {
  * when the headline changes, so a shared link shows what the page says.
  */
 const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><radialGradient id="a" cx=".3" cy=".28" r=".6"><stop stop-color="#16c46e" stop-opacity=".35"/><stop offset="1" stop-color="#16c46e" stop-opacity="0"/></radialGradient><radialGradient id="b" cx=".72" cy=".72" r=".6"><stop stop-color="#7b2ff7" stop-opacity=".4"/><stop offset="1" stop-color="#7b2ff7" stop-opacity="0"/></radialGradient><radialGradient id="c" cx=".4" cy=".38" r=".65"><stop stop-color="#f2fff8"/><stop offset=".45" stop-color="#5fe39f"/><stop offset="1" stop-color="#16c46e"/></radialGradient><radialGradient id="d" cx=".4" cy=".38" r=".65"><stop stop-color="#f7f0ff"/><stop offset=".45" stop-color="#a06bfa"/><stop offset="1" stop-color="#7b2ff7"/></radialGradient><linearGradient id="e" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity=".02"/></linearGradient><filter id="f" x="-.5" y="-.5" width="2" height="2"><feGaussianBlur stdDeviation="28"/></filter></defs><rect width="1024" height="1024" fill="#070809"/><rect width="1024" height="1024" fill="url(#a)"/><rect width="1024" height="1024" fill="url(#b)"/><path d="M341 0V1024M682 0V1024M0 341H1024M0 682H1024" stroke="#fff" stroke-opacity=".05" stroke-width="2"/><g fill="url(#e)" stroke="#fff" stroke-opacity=".08" stroke-width="2"><rect x="222" y="222" width="164" height="164" rx="14"/><rect x="430" y="222" width="164" height="164" rx="14"/><rect x="222" y="430" width="164" height="164" rx="14"/><rect x="430" y="430" width="164" height="164" rx="14"/><rect x="638" y="430" width="164" height="164" rx="14"/><rect x="430" y="638" width="164" height="164" rx="14"/><rect x="638" y="638" width="164" height="164" rx="14"/></g><rect x="638" y="222" width="164" height="164" rx="14" fill="#16c46e" opacity=".8" filter="url(#f)"/><rect x="638" y="222" width="164" height="164" rx="14" fill="url(#c)"/><rect x="222" y="638" width="164" height="164" rx="14" fill="#7b2ff7" opacity=".8" filter="url(#f)"/><rect x="222" y="638" width="164" height="164" rx="14" fill="url(#d)"/></svg>`;
+
+/** The same icon as /favicon.svg at 16, 32 and 48 pixels, for what asks for /favicon.ico whatever the page says. */
+const FAVICON_ICO =
+  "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";
 
 const TOUCH_ICON_PNG =
   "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";
