@@ -20,7 +20,8 @@ const SPEC = repo("docs/architecture/e2ee-protocol.md");
 const HQC = repo("native/hqc/upstream/src/ref/hqc-5/parameters.h");
 
 /** How many figures each page carries. A page that loses its pictures fails here. */
-const FIGURES = { "/": 4, "/security": 3, "/open-source": 3, "/compare": 3, "/crypto": 10 };
+/** /security carries the protocol write-up as its last part, with its ten figures. */
+const FIGURES = { "/": 4, "/security": 13, "/open-source": 3, "/compare": 3 };
 
 const figuresOf = (body) => body.match(/<svg class="pv[\s\S]*?<\/svg>/g) ?? [];
 const param = (name) => Number(HQC.match(new RegExp(`#define ${name}\\s+(\\d+)`))[1]);
@@ -58,11 +59,11 @@ test("no label runs past the edge of its figure", async () => {
 test("the figures stop for a visitor who asked for less motion", async () => {
   const home = await text("/");
   const calm = home.slice(home.indexOf("@media (prefers-reduced-motion:reduce)"));
-  assert.match(calm.slice(0, 220), /\.pv \*,\.pkt\{animation:none\}/);
+  assert.match(calm.slice(0, 260), /\.pv \*,\.pkt,\.tag,\.led,\.kc\{animation:none\}/);
 });
 
 test("HQC-256 in the pictures is HQC-256 in the source", async () => {
-  const crypto = await text("/crypto");
+  const crypto = await text("/security");
   const hqc = crypto.slice(crypto.indexOf('id="hqc"'), crypto.indexOf("where HQC comes from"));
   assert.equal(param("PARAM_SECURITY"), 256);
   // The row length, and the ones in each secret and in each of the sender's rows.
@@ -90,7 +91,7 @@ test("HQC-256 in the pictures is HQC-256 in the source", async () => {
 });
 
 test("the tree, the handshake and the ratchet are drawn as the spec has them", async () => {
-  const crypto = await text("/crypto");
+  const crypto = await text("/security");
   // 512 leaves, depth 9, and a proof of nine sibling hashes of 32 bytes.
   assert.match(SPEC, /512 medium-term prekeys/);
   assert.match(SPEC, /depth 9/);
@@ -123,10 +124,93 @@ test("the comparison's pictures say what its table says", async () => {
   }
 });
 
-test("the cost bars are in proportion", async () => {
-  const donate = await text("/donate");
-  const rows = [...donate.matchAll(/<i class="share" style="width:(\d+)%"><\/i><\/td><td>\$(\d+)<\/td>/g)];
-  assert.ok(rows.length >= 5);
-  const top = Math.max(...rows.map((m) => Number(m[2])));
-  for (const [, width, dollars] of rows) assert.equal(Number(width), Math.round((Number(dollars) / top) * 100));
+test("the bill is drawn as it adds up", async () => {
+  for (const path of ["/", "/donate"]) {
+    const body = await text(path);
+    const zones = [...body.matchAll(/<div class="zone z-[a-z]+" style="--n:(\d)">([\s\S]*?)<\/p>/g)];
+    assert.deepEqual(
+      zones.map((m) => m[2].match(/<b class="zname">([^<]+)<\/b>/)[1]),
+      ["DigitalOcean", "Cloudflare", "Apple", "Domain", "Sentry"],
+      path,
+    );
+    let total = 0;
+    for (const [, count, zone] of zones) {
+      // Every server or service has an icon and its own cost on top of it.
+      const tags = [...zone.matchAll(/<li><span class="tag[^"]*">\$(\d+)<\/span><svg class="ico"/g)].map((m) =>
+        Number(m[1]),
+      );
+      assert.equal(tags.length, Number(count), path);
+      // A perimeter that holds several states their sum; one that holds a single service does not repeat it.
+      const sum = tags.reduce((a, b) => a + b, 0);
+      const stated = zone.match(/<span class="sub[^"]*">\$(\d+)<\/span>/);
+      if (tags.length > 1) assert.equal(Number(stated[1]), sum, path);
+      else assert.equal(stated, null, path);
+      total += sum;
+    }
+    // The sentence under it and the meter say the same total, in the same proportions.
+    assert.ok(body.includes(`about $${total} a month`), `${path}: the total is $${total}`);
+    const meter = body.match(/<div class="meter" role="img" aria-label="([^"]+)">([\s\S]*?)<\/div>/);
+    assert.equal(meter[1], `about $${total} a month: DigitalOcean $51, Apple $8, Domain $1`);
+    const shares = [...meter[2].matchAll(/flex:(\d+)/g)].map((m) => Number(m[1]));
+    assert.equal(
+      shares.reduce((a, b) => a + b, 0),
+      total,
+      path,
+    );
+  }
+});
+
+test("a colour means the same thing in every figure", async () => {
+  const security = await text("/security");
+  // The legend names the five, once on the front page and once above the protocol.
+  for (const body of [security, await text("/")]) {
+    const legend = body.match(/<p class="hues">([\s\S]*?)<\/p>/)[1];
+    assert.deepEqual(
+      [...legend.matchAll(/<span class="c-([a-z]+)"><i><\/i>([^<]+)<\/span>/g)].map((m) => `${m[1]}: ${m[2]}`),
+      [
+        "id: identity",
+        "pub: public key material",
+        "root: root and chain keys",
+        "msg: message keys, sealed content",
+        "bad: noise, or an attacker",
+      ],
+    );
+  }
+  for (const [name, hue] of [
+    ["id", "amber"],
+    ["pub", "purple-light"],
+    ["root", "sky"],
+    ["bad", "rose"],
+  ]) {
+    assert.ok(security.includes(`.c-${name}{--c:var(--${hue})}`), name);
+  }
+  // Identity is amber wherever it is drawn: the tree's root, the identity key, the challenge.
+  assert.match(security, /<text class="c-id"[^>]*>prekeyRoot<\/text>/);
+  assert.match(security, /<text class="c-id"[^>]*>identity<\/text>/);
+  assert.match(security, /<text class="c-id"[^>]*>challenge: one, to your key<\/text>/);
+  // Root and chain keys are sky, message keys green, noise rose.
+  assert.match(security, /<text class="c-root"[^>]*>chain key<\/text>/);
+  assert.match(security, /<text class="c-msg"[^>]*>message keys: one each, used once<\/text>/);
+  assert.match(security, /<text class="c-bad"[^>]*>noise<\/text>/);
+  // The frames on the wire use the same four for their parts.
+  const home = await text("/");
+  for (const part of [
+    '<i class="id">your record 7,277 B</i>',
+    '<i class="pub">ctId 14,421 B</i>',
+    '<i class="enc">text, padded to 256 B</i>',
+  ]) {
+    assert.ok(home.includes(part), part);
+  }
+});
+
+test("no figure is cut square", async () => {
+  for (const path of Object.keys(FIGURES)) {
+    for (const svg of figuresOf(await text(path))) {
+      for (const [rect] of svg.matchAll(/<rect [^>]*>/g)) assert.match(rect, / rx="[\d.]+"/, `${path}: ${rect}`);
+    }
+  }
+  const home = await text("/");
+  assert.match(home, /\.proto figure\{[^}]*border-radius:var\(--r-l\)/);
+  assert.match(home, /\.trace\{[^}]*border-radius:var\(--r-l\)/);
+  assert.match(home, /\.pv path\{[^}]*stroke-linecap:round; stroke-linejoin:round\}/);
 });

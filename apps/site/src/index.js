@@ -37,7 +37,7 @@
  *   /open-source  the repository, the licences, building and self-hosting
  *   /compare      hqChat beside the messengers people already use
  *   /faq          questions and answers, with FAQPage structured data
- *   /crypto       the long-form protocol write-up
+ *   /crypto       forwards to /security#protocol, where the protocol write-up lives
  *   /donate       what it costs, and the ask
  *   /privacy      privacy policy   (App Store requires a public privacy URL)
  *   /terms        terms of service
@@ -200,17 +200,89 @@ const OG_IMAGE_ALT = "hqChat: the open-source messenger with post-quantum encryp
  * be worse for being wrong. Update them when the bill changes.
  */
 const COSTS = [
-  ["DigitalOcean droplet — production, London", "$18"],
-  ["DigitalOcean droplet — pre-prod", "$18"],
-  ["DigitalOcean Managed Postgres (single node)", "$15"],
-  ["Apple Developer Program ($99/yr)", "$8"],
-  ["Domain", "$1"],
-  ["Cloudflare — DNS, the Worker serving this page, R2", "$0"],
-  ["Sentry — crash reporting", "$0"],
+  {
+    zone: "DigitalOcean",
+    does: "the servers",
+    hue: "sky",
+    items: [
+      { icon: "server", what: "production", note: "droplet, London", usd: 18 },
+      { icon: "server", what: "pre-prod", note: "droplet", usd: 18 },
+      { icon: "db", what: "Postgres", note: "managed, single node", usd: 15 },
+    ],
+  },
+  {
+    zone: "Cloudflare",
+    does: "the edge",
+    hue: "amber",
+    items: [
+      { icon: "globe", what: "DNS", note: "the address book", usd: 0 },
+      { icon: "bolt", what: "Worker", note: "serves this page", usd: 0 },
+      { icon: "bucket", what: "R2", note: "object storage", usd: 0 },
+    ],
+  },
+  {
+    zone: "Apple",
+    does: "the apps",
+    hue: "white",
+    items: [{ icon: "app", what: "Developer Program", note: "$99 a year", usd: 8 }],
+  },
+  {
+    zone: "Domain",
+    does: "the name",
+    hue: "rose",
+    items: [{ icon: "window", what: "hqchat.app", note: "registration", usd: 1 }],
+  },
+  {
+    zone: "Sentry",
+    does: "the alarms",
+    hue: "violet",
+    items: [{ icon: "pulse", what: "crash reports", note: "reporting", usd: 0 }],
+  },
 ];
-const COSTS_TOTAL = "about $60 a month";
-/** The largest line, in dollars: the scale of the bars under each line. */
-const COSTS_MAX = Math.max(...COSTS.map(([, amount]) => Number(amount.slice(1))));
+const zoneCost = (zone) => zone.items.reduce((sum, item) => sum + item.usd, 0);
+const COSTS_SUM = COSTS.reduce((sum, zone) => sum + zoneCost(zone), 0);
+const COSTS_TOTAL = `about $${COSTS_SUM} a month`;
+
+/* The bill, drawn: one perimeter per provider, one tile per server or service, its monthly cost on top. */
+const COST_ICONS = {
+  server:
+    '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/>' +
+    '<path class="led" d="M7 7.5h.01M7 16.5h.01"/><path d="M12 7.5h5M12 16.5h5"/>',
+  db:
+    '<ellipse cx="12" cy="6" rx="8" ry="3"/>' +
+    '<path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  app: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><rect x="9.5" y="6.5" width="5" height="5" rx="1.3"/><path d="M10.5 18h3"/>',
+  window:
+    '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9.5h18"/><path class="led" d="M6.5 7.3h.01"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.2 3 3.2 15 0 18M12 3c-3.2 3-3.2 15 0 18"/>',
+  bolt: '<path d="M13 2.5L5 13.5h6l-1 8 8-11h-6z"/>',
+  bucket: '<path d="M4 7l2 13h12l2-13"/><ellipse cx="12" cy="7" rx="8" ry="2.6"/>',
+  pulse: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
+};
+const costTag = (usd, cls = "tag") => `<span class="${cls}${usd ? "" : " zero"}">$${usd}</span>`;
+const COST_MAP = `<div class="bill">${COSTS.map(
+  (zone) => `
+  <div class="zone z-${zone.hue}" style="--n:${zone.items.length}">
+    <b class="zname">${zone.zone}</b>
+    <ul>${zone.items
+      .map(
+        (item) =>
+          `<li>${costTag(item.usd)}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${COST_ICONS[item.icon]}</svg>` +
+          `<b>${item.what}</b><small>${item.note}</small></li>`,
+      )
+      .join("")}</ul>
+    <p class="zsum"><span>${zone.does}</span>${zone.items.length > 1 ? costTag(zoneCost(zone), "sub") : ""}</p>
+  </div>`,
+).join("")}
+</div>
+<div class="meter" role="img" aria-label="${COSTS_TOTAL}: ${COSTS.filter(zoneCost)
+  .map((zone) => `${zone.zone} $${zoneCost(zone)}`)
+  .join(", ")}">${COSTS.filter(zoneCost)
+  .map(
+    (zone) =>
+      `<i class="z-${zone.hue}" style="flex:${zoneCost(zone)}">${zoneCost(zone) * 4 >= COSTS_SUM ? `${zone.zone} $${zoneCost(zone)}` : ""}</i>`,
+  )
+  .join("")}</div>`;
 
 /**
  * Where Stripe Checkout lives, and why this constant exists on a page that
@@ -266,6 +338,8 @@ const CSS = `
 @font-face{font-family:"JetBrains Mono"; src:url(/fonts/mono.woff2) format("woff2");
   font-weight:100 800; font-style:normal; font-display:swap}
 :root{
+  --amber:#ffc24d; --sky:#63c8ff; --rose:#ff8095;
+  --r-s:8px; --r-m:12px; --r-l:18px;
   --bg:#08090c; --screen:#070809; --panel:#0b0c10;
   --surface:#12131a; --surface-border:rgba(255,255,255,.10);
   --control:#22242d; --control-border:rgba(255,255,255,.34); --control-off:#16171d;
@@ -306,7 +380,7 @@ body > *{position:relative; z-index:1}
 @keyframes blink{50%{opacity:0}}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
-  .cursor,.online i,.pv *,.pkt{animation:none}
+  .cursor,.online i,.pv *,.pkt,.tag,.led,.kc{animation:none}
   *{transition:none !important}
 }
 
@@ -511,13 +585,6 @@ table.cmp th[scope=row]{color:var(--text-primary); font-family:var(--ui); font-s
   text-transform:none; min-width:160px}
 table.cmp td:nth-child(2),table.cmp thead th:nth-child(2){background:rgba(22,196,110,.08)}
 
-/* The monthly bill: a receipt, not a matrix, so borderless and no 560px floor. */
-table.costs{min-width:0; font-size:15.5px; margin:0 0 14px}
-table.costs td{border:0; border-bottom:1px solid var(--hairline); padding:10px 0}
-table.costs tr:last-child td{border-bottom:0}
-table.costs td:last-child{text-align:right; white-space:nowrap; padding-left:16px;
-  font-family:var(--mono); color:var(--text-primary)}
-
 ul.bare{list-style:none; padding-left:0}
 ul.bare li{padding-left:24px; position:relative}
 ul.bare li::before{content:"—"; position:absolute; left:0; color:var(--green)}
@@ -552,10 +619,18 @@ body.home::before{background:
   linear-gradient(rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px,
   linear-gradient(90deg, rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px}
 
+/* What a colour means, everywhere on the site: who a key belongs to and how long it lives. */
+.c-id{--c:var(--amber)} .c-pub{--c:var(--purple-light)} .c-root{--c:var(--sky)}
+.c-msg,.c-enc{--c:var(--green-bright)} .c-bad{--c:var(--rose)}
+.hues{display:flex; flex-wrap:wrap; gap:8px 20px; margin:0 0 18px; max-width:none; font-family:var(--mono);
+  font-size:12.5px; color:var(--text-second)}
+.hues span{display:flex; align-items:center; gap:8px}
+.hues i{width:11px; height:11px; border-radius:4px; background:var(--c)}
+
 /* ── the wire view: two phones, the server between them, and every frame of one exchange ── */
 .wire{display:grid; grid-template-columns:auto minmax(0,1fr); gap:64px; align-items:center}
-.trace{background:var(--screen); border:1px solid var(--surface-border); font-family:var(--mono);
-  font-size:13.5px; line-height:1.5; box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.trace{overflow:hidden; background:var(--screen); border:1px solid var(--surface-border); border-radius:var(--r-l);
+  font-family:var(--mono); font-size:13.5px; line-height:1.5; box-shadow:0 30px 80px rgba(0,0,0,.6)}
 .trace-bar,.trace-wire,.fleg{display:flex; gap:16px; margin:0; max-width:none; padding:12px 20px;
   font-size:12.5px; color:var(--text-faint); white-space:nowrap; overflow:hidden}
 .trace-bar{justify-content:space-between; border-bottom:1px solid var(--hairline)}
@@ -564,111 +639,161 @@ body.home::before{background:
 .trace-wire span{flex:none}
 .trace-wire code{flex:1 1 0; min-width:0; color:var(--purple-pale); font-size:12.5px; overflow:hidden}
 /* The lane: the three machines on a rail, and one packet crossing it. */
-.lane{position:relative; display:grid; grid-template-columns:repeat(3,1fr); padding:22px 0 18px;
+.lane{position:relative; display:grid; grid-template-columns:repeat(3,1fr); padding:24px 0 18px;
   border-bottom:1px solid var(--hairline); text-align:center}
-.lane::before{content:""; position:absolute; left:16.67%; right:16.67%; top:44px;
-  border-top:1px dashed rgba(255,255,255,.22)}
+.lane::before{content:""; position:absolute; left:16.67%; right:16.67%; top:46px;
+  border-top:2px dotted rgba(255,255,255,.24)}
 .node b{display:block; font-size:12.5px; font-weight:700; color:#fff}
 .node small{display:block; font-size:11.5px; color:var(--text-faint)}
 .dev{position:relative; z-index:1; display:block; margin:0 auto 10px; background:var(--surface);
   border:1.5px solid rgba(255,255,255,.6)}
-.dev.ph{width:26px; height:44px; border-radius:6px}
-.dev.sv{width:44px; height:30px; margin:7px auto 17px; border-radius:3px}
-.dev.sv::before{content:""; position:absolute; left:0; right:0; top:13px; border-top:1.5px solid rgba(255,255,255,.6)}
-.keys{display:flex; justify-content:center; gap:4px; margin-top:5px}
-.kc{font-style:normal; font-size:10.5px; font-weight:600; padding:1px 5px; color:var(--text-faint);
-  border:1px solid var(--hairline)}
-.pkt{position:absolute; z-index:2; top:38px; left:16.67%; width:var(--pw,18px); height:12px;
-  margin-left:calc(var(--pw,18px) / -2); background:var(--green-bright); border-left:4px solid #fff;
-  animation:shuttle 5s ease-in-out infinite}
-.s1{--pw:10px} .s2{--pw:16px} .s3{--pw:26px} .s4{--pw:42px} .s5{--pw:66px}
+.dev.ph{width:28px; height:46px; border-radius:9px}
+.dev.sv{width:46px; height:32px; margin:7px auto 17px; border-radius:8px}
+.dev.sv::before{content:""; position:absolute; left:0; right:0; top:14px; border-top:1.5px solid rgba(255,255,255,.6)}
+.keys{display:flex; flex-wrap:wrap; justify-content:center; gap:4px; margin-top:7px}
+.kc{font-style:normal; font-size:10.5px; font-weight:700; padding:1px 6px; color:var(--c);
+  border:1px solid var(--hairline); border-color:color-mix(in srgb,var(--c) 45%,transparent); border-radius:6px}
+.kc.id{--c:var(--amber)} .kc.root,.kc.ck{--c:var(--sky)} .kc.mk{--c:var(--green-bright)}
+.pkt{position:absolute; z-index:2; top:40px; left:16.67%; width:var(--pw,18px); height:14px;
+  margin-left:calc(var(--pw,18px) / -2); border-radius:7px; background:var(--c,var(--green-bright));
+  box-shadow:0 0 18px var(--c,var(--green-bright)); animation:shuttle 10s ease-in-out infinite}
+.s1{--pw:14px} .s2{--pw:18px} .s3{--pw:28px} .s4{--pw:42px} .s5{--pw:62px}
 @keyframes shuttle{0%,8%{left:16.67%} 42%,58%{left:83.33%} 92%,100%{left:16.67%}}
 @keyframes fly-out{from{left:16.67%} to{left:83.33%}}
 @keyframes fly-in{from{left:83.33%} to{left:16.67%}}
-@keyframes key-new{0%,70%{color:var(--on-green); background:var(--green-bright); border-color:var(--green-bright)}}
+@keyframes key-new{0%,75%{color:var(--on-green); background:var(--c); border-color:var(--c)}}
+/* The controls the script wakes: a reader sets the pace. */
+.ctl{display:none; align-items:center; gap:8px; padding:10px 20px; border-bottom:1px solid var(--hairline)}
+.trace.run .ctl{display:flex}
+.ctl button{min-height:34px; min-width:40px; padding:0 12px; border-radius:var(--r-s); font-family:var(--mono);
+  font-size:12.5px; font-weight:700; color:var(--text-primary); background:var(--surface);
+  border:1px solid var(--surface-border)}
+.ctl .pl,.trace.held .ctl .pz{display:none} .trace.held .ctl .pl{display:inline}
+.dots{flex:1 1 0; min-width:0; display:flex; justify-content:flex-end; gap:5px}
+.dots i{flex:0 1 20px; height:5px; border-radius:3px; background:rgba(255,255,255,.14)}
+.dots i.was{background:rgba(255,255,255,.42)} .dots i.on{background:var(--green-bright)}
 /* The frames: a line each, with its parts in order. */
 .frames{list-style:none; margin:0; max-width:none; padding:10px 20px 14px}
 .frames li{padding:10px 0}
 .frames li + li{border-top:1px solid var(--hairline)}
 .fl{display:flex; align-items:baseline; gap:12px; color:var(--text-primary)}
-.fl .dir{color:var(--green-bright); font-weight:700}
+.fl .dir{color:var(--c,var(--green-bright)); font-weight:700}
 .fl b{font-weight:700; color:#fff}
 .fl .sz{margin-left:auto; color:var(--text-faint)}
-.fbar{display:flex; flex-wrap:wrap; gap:3px; margin:9px 0 0}
-.fbar i,.fleg i{font-style:normal; border:1px solid rgba(255,255,255,.4)}
-.fbar i{flex:1 1 auto; padding:3px 8px; font-size:11.5px; font-weight:600; white-space:nowrap; color:var(--text-primary)}
-.fbar .pub,.fleg .pub{border-color:var(--purple-light); color:var(--purple-pale)}
+.fbar{display:flex; flex-wrap:wrap; gap:4px; margin:9px 0 0}
+.fbar i,.fleg i{font-style:normal; border:1px solid rgba(255,255,255,.4); border-radius:6px}
+.fbar i{flex:1 1 auto; padding:4px 9px; font-size:11.5px; font-weight:600; white-space:nowrap; color:var(--text-primary)}
+.fbar .id,.fleg .id{border-color:var(--amber); color:var(--amber); background:rgba(255,194,77,.1)}
+.fbar .pub,.fleg .pub{border-color:var(--purple-light); color:var(--purple-pale); background:rgba(160,107,255,.12)}
 .fbar .enc,.fleg .enc{border-color:var(--green-bright); background:var(--green-bright); color:var(--on-green)}
 .fnote{display:flex; align-items:flex-start; gap:14px; margin:9px 0 0}
 .fnote small{font-size:12px; line-height:1.55; color:var(--text-faint)}
 .pv.mini{flex:none; width:108px; background:none; border:0}
 .trace.sheet{margin:22px 0; box-shadow:none}
 .trace.sheet .fnote small{max-width:76ch}
-.costs .share{display:block; height:4px; margin-top:7px; background:var(--green-bright)}
+/* ── the bill: a perimeter per provider, a tile per service, its monthly cost on top ── */
+.bill{display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:36px 12px; margin:30px 0 0;
+  font-family:var(--mono)}
+.card .bill{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card{--zone-ground:var(--surface)}
+.zone{--z:#eef0f3; position:relative; grid-column:span var(--n); min-width:0; padding:30px 6px 26px;
+  border:1.5px dashed rgba(255,255,255,.3); border-color:color-mix(in srgb,var(--z) 55%,transparent);
+  border-radius:20px}
+.z-sky{--z:var(--sky)} .z-amber{--z:var(--amber)} .z-rose{--z:var(--rose)} .z-violet{--z:var(--purple-light)}
+.zname,.zsum{position:absolute; left:50%; transform:translateX(-50%); white-space:nowrap}
+.zname{top:-12px; padding:0 11px; border-radius:12px; background:var(--z); color:var(--on-green);
+  font-size:12px; font-weight:700; line-height:23px}
+.zsum{bottom:-12px; display:flex; align-items:center; gap:7px; margin:0; max-width:none; padding:0 8px;
+  background:var(--zone-ground,var(--bg)); font-size:11.5px; line-height:22px; color:var(--text-faint)}
+.tag,.sub{padding:0 9px; border-radius:11px; font-size:12.5px; font-weight:700; line-height:22px;
+  background:var(--green-bright); color:var(--on-green)}
+.tag.zero,.sub.zero{background:var(--screen); color:var(--text-second); box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
+.zone ul{list-style:none; display:grid; grid-template-columns:repeat(var(--n),minmax(0,1fr)); gap:4px; margin:0;
+  max-width:none; padding:0}
+.zone li{min-width:0; padding:0 4px; display:flex; flex-direction:column; align-items:center; text-align:center}
+.tag{position:relative; z-index:1; margin-bottom:-8px; animation:bob 3.6s ease-in-out infinite}
+.zone li:nth-child(2) .tag{animation-delay:.6s} .zone li:nth-child(3) .tag{animation-delay:1.2s}
+.ico{width:56px; height:56px; padding:14px; border:1.5px solid rgba(255,255,255,.55);
+  border-color:color-mix(in srgb,var(--z) 70%,transparent); border-radius:18px; background:var(--screen);
+  background:color-mix(in srgb,var(--z) 12%,var(--screen)); color:var(--z); fill:none; stroke:currentColor;
+  stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round}
+.ico .led{stroke:var(--green-bright); stroke-width:2.8; animation:beat 1.8s ease-in-out infinite}
+.zone li b{margin-top:9px; font-size:12px; font-weight:700; line-height:1.35; color:#fff}
+.zone li small{font-size:11px; line-height:1.45; color:var(--text-faint)}
+.meter{display:flex; gap:4px; height:28px; margin:36px 0 12px; font-family:var(--mono); font-size:11.5px; font-weight:700}
+.meter i{min-width:6px; overflow:hidden; border-radius:9px; background:var(--z,#eef0f3); color:var(--on-green);
+  font-style:normal; line-height:28px; white-space:nowrap; text-indent:11px}
+@keyframes bob{50%{transform:translateY(-3px)}}
+@media (max-width:900px){.bill{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .proto{margin:26px 0}
 .block > .proto,.doc + .proto{margin:40px 0 0}
 .fleg{flex-wrap:wrap; gap:6px 18px; border-top:1px solid var(--hairline); white-space:normal}
 .fleg span{display:flex; align-items:center; gap:7px}
-.fleg i{width:10px; height:10px}
+.fleg i{width:11px; height:11px; border-radius:4px}
 /* Once the script plays it: one frame open, the ones before it folded to a line. */
 .trace.run .frames{min-height:340px}
 .trace.run .frames li{display:none; border:0; padding:5px 0}
-.trace.run .frames li.was{display:block; opacity:.55}
+.trace.run .frames li.was{display:block; opacity:.5}
 .trace.run .frames li.was .fbar,.trace.run .frames li.was .fnote{display:none}
-.trace.run .frames li.on{display:block; padding:9px 0 4px; animation:rise .3s ease-out}
+.trace.run .frames li.on{display:block; padding:9px 0 4px; animation:rise .7s ease-out}
 @keyframes rise{from{opacity:0; transform:translateY(6px)}}
 .trace.run .pkt{animation:none; opacity:0}
-.trace.run .lane.out .pkt{opacity:1; animation:fly-out 1.5s cubic-bezier(.5,0,.3,1) both}
-.trace.run .lane.in .pkt{opacity:1; animation:fly-in 1.5s cubic-bezier(.5,0,.3,1) both}
-.trace.run .lane.k-root .kc.root,.trace.run .lane.k-root .kc.ck,.trace.run .lane.k-msg .kc.mk{animation:key-new 2.2s steps(1)}
+.trace.run .lane.out .pkt{opacity:1; animation:fly-out 3s cubic-bezier(.45,0,.25,1) both}
+.trace.run .lane.in .pkt{opacity:1; animation:fly-in 3s cubic-bezier(.45,0,.25,1) both}
+.trace.run .lane.k-id .kc.id,.trace.run .lane.k-root .kc.root,.trace.run .lane.k-root .kc.ck,
+.trace.run .lane.k-msg .kc.mk{animation:key-new 5s steps(1)}
 
 /* ── the protocol, drawn: three figures that move ── */
 .proto{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
-.proto figure{margin:0; background:var(--surface); border:1px solid var(--surface-border)}
+.proto figure{margin:0; overflow:hidden; background:var(--surface); border:1px solid var(--surface-border);
+  border-radius:var(--r-l)}
 .proto figcaption{padding:20px 22px 24px; font-size:15.5px; color:var(--text-on-card)}
 .proto figcaption b{display:block; margin:0 0 8px; font-size:17px; color:#fff}
-.pv{display:block; width:100%; height:auto; background:var(--screen); border-bottom:1px solid var(--hairline)}
-.pv path{fill:none; stroke:rgba(255,255,255,.26); stroke-width:1.5}
-.pv .lane{stroke:rgba(255,255,255,.1); stroke-dasharray:2 6}
-.pv .flow{stroke:#fff; stroke-dasharray:3 9; animation:flow 1.1s linear infinite}
+.pv{--c:initial; display:block; width:100%; height:auto; background:var(--screen); border-bottom:1px solid var(--hairline)}
+.pv path{fill:none; stroke:rgba(255,255,255,.3); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round}
+.pv .rail{stroke:rgba(255,255,255,.18); stroke-dasharray:1 7}
+.pv .flow{stroke:#fff; stroke-dasharray:3 9; animation:flow 2.8s linear infinite}
 .pv rect,.pv circle{fill:#12131a; stroke:rgba(255,255,255,.5); stroke-width:1.5}
-.pv .ticks rect{stroke:rgba(255,255,255,.28); fill:none}
-.pv .hot{fill:var(--green-bright); stroke:var(--green-bright)}
-.pv .pulse{fill:none; stroke:var(--green-bright); animation:pulse 2.2s ease-out infinite; transform-origin:256px 95px}
+.pv path[class*="c-"]{stroke:var(--c)}
+.pv rect[class*="c-"],.pv circle[class*="c-"]{stroke:var(--c); fill:color-mix(in srgb,var(--c) 18%,#0b0c10)}
+.pv .ticks rect{stroke:var(--green-bright); stroke-width:1.2; fill:rgba(27,214,118,.22)}
+.pv rect.hot,.pv circle.hot{fill:var(--c,var(--green-bright)); stroke:var(--c,var(--green-bright))}
+.pv circle.pulse{fill:none; stroke:var(--c,var(--green-bright)); transform-box:fill-box; transform-origin:center;
+  animation:pulse 4s ease-out infinite}
 .pv text{font-family:var(--mono); font-size:10.5px; font-weight:600; fill:var(--text-faint)}
-.pv .lit4{animation:lit4 4.8s steps(1) infinite}
-.pv .lit8{animation:lit8 8s steps(1) infinite}
-.pv .d1{animation-delay:1.2s} .pv .d2{animation-delay:2.4s} .pv .d3{animation-delay:3.6s}
-.pv .leaves .d1{animation-delay:1s} .pv .leaves .d2{animation-delay:2s} .pv .leaves .d3{animation-delay:3s}
-.pv .leaves .d4{animation-delay:4s} .pv .leaves .d5{animation-delay:5s} .pv .leaves .d6{animation-delay:6s}
-.pv .leaves .d7{animation-delay:7s}
+.pv text[class*="c-"]{fill:var(--c)}
+.pv .lit4{animation:lit4 12s steps(1) infinite}
+.pv .d1{animation-delay:3s} .pv .d2{animation-delay:6s} .pv .d3{animation-delay:9s}
 .pv .b0{stroke:rgba(255,255,255,.16); stroke-width:1}
-.pv .b1{fill:#e9ebef; stroke:none}
-.pv .b1.v,.pv .bad{fill:var(--purple-light); stroke:none}
-.pv .b1.g,.pv .fix{fill:var(--green-bright); stroke:none}
+.pv .b1{fill:#e9ebef; stroke:#e9ebef; stroke-width:1.4}
+.pv .b1.v{fill:var(--purple-light); stroke:var(--purple-light)}
+.pv .b1.am{fill:var(--amber); stroke:var(--amber)}
+.pv .b1.ro{fill:var(--rose); stroke:var(--rose)}
+.pv rect.bad{fill:var(--rose); stroke:none}
+.pv rect.fix{fill:var(--green-bright); stroke:none; animation:mend 8s steps(1) infinite}
 .pv .rule{stroke:rgba(255,255,255,.3); stroke-width:1}
-.pv .tw{animation:tw 2.4s ease-in-out infinite}
-.pv .fix{animation:mend 3.2s steps(1) infinite}
-.pv .shift{animation:shift 12s steps(30) infinite}
-.pv .up{stroke:var(--green-bright); animation:climb 2.7s ease-in-out infinite}
-.pv .sib{fill:var(--surface); stroke:var(--purple-light)}
+.pv .tw{animation:tw 4.5s ease-in-out infinite}
+.pv .shift{animation:shift 36s steps(30) infinite}
+.pv .up{stroke:var(--green-bright); animation:climb 6s ease-in-out infinite}
+.pv rect.sib,.pv circle.sib{fill:rgba(160,107,255,.22); stroke:var(--purple-light)}
 .pv .ag{stroke:var(--green-bright)} .pv .pf{stroke:var(--purple-light)}
 .pv .no{fill:none; stroke:rgba(255,255,255,.3)}
-.pv .broken{fill:none; stroke:var(--purple-light); stroke-dasharray:3 3}
-.pv .fly{animation:relay 4.4s ease-in-out infinite}
+.pv .broken{fill:none; stroke:var(--rose); stroke-dasharray:3 3}
+.pv .fly{animation:relay 9s ease-in-out infinite}
 .pv text.w{fill:var(--text-primary)} .pv text.g{fill:var(--green-bright)} .pv text.v{fill:var(--purple-light)}
 .pv text.ink{fill:var(--on-green); font-weight:700}
-.pv .ty{animation:typed 9s steps(1) infinite backwards}
+.pv .ty{animation:typed 16s steps(1) infinite backwards}
 @keyframes tw{50%{opacity:.35}}
-@keyframes mend{0%{fill:var(--purple-light)} 30%{fill:var(--green-bright)}}
+@keyframes mend{0%{fill:var(--rose)} 30%{fill:var(--green-bright)}}
 @keyframes shift{to{transform:translateX(-240px)}}
 @keyframes climb{0%,100%{stroke-opacity:.35} 20%{stroke-opacity:1}}
 @keyframes relay{0%,6%{transform:translateX(0)} 44%,56%{transform:translateX(90px)} 94%,100%{transform:translateX(182px)}}
-@keyframes typed{0%{opacity:0} 4%{opacity:1} 92%{opacity:0}}
+@keyframes typed{0%{opacity:0} 4%{opacity:1} 94%{opacity:0}}
 @keyframes flow{to{stroke-dashoffset:-12}}
 @keyframes pulse{0%{transform:scale(.5); opacity:.9} 100%{transform:scale(1.25); opacity:0}}
-@keyframes lit4{0%{fill:var(--green-bright); stroke:var(--green-bright)} 25%{fill:#12131a; stroke:rgba(255,255,255,.5)}}
-@keyframes lit8{0%{fill:var(--green-bright); stroke:var(--green-bright)} 12.5%{fill:#12131a; stroke:rgba(255,255,255,.5)}}
+@keyframes lit4{
+  0%{fill:var(--c,var(--green-bright)); stroke:var(--c,var(--green-bright))}
+  25%{fill:color-mix(in srgb,var(--c,#fff) 14%,#0b0c10); stroke:color-mix(in srgb,var(--c,#fff) 60%,transparent)}}
 
 /* The app's real screens, in the artwork's phone frame. */
 .phones{display:flex; align-items:flex-start; gap:22px}
@@ -752,6 +877,15 @@ legend + .pick{border-top-width:1px}
 button.stop,.cap.stop{color:#1a0600; background:var(--danger); border-color:var(--danger-light); min-width:220px}
 button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600; border-color:#fff}
 
+/* One scale of corners for the whole site: nothing cut square, and only a tag is a pill. */
+.cap,button,.btn,.tile,.doc textarea,.doc input,.field input[type=text],.field input[type=email],
+.field textarea{border-radius:var(--r-s)}
+.card,.feats > li,.vows > li,.facts,.group,.scroll,.hud{border-radius:var(--r-m)}
+.card.brk{border-radius:0}
+.hud,.facts,.group{overflow:hidden}
+.scroll table{border-style:hidden}
+.final{border-radius:var(--r-l)}
+
 @media (max-width:1000px){
   .feats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .hero{padding:36px 0 40px; min-height:0}
@@ -785,6 +919,8 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
   .frames,.trace-bar,.trace-wire,.fleg{padding-left:14px; padding-right:14px}
   .trace-bar span + span{display:none}
   .kc{padding:1px 3px; font-size:9.5px}
+  .ctl{padding-left:14px; padding-right:14px}
+  .zone li{padding:0 1px}
   .keys{gap:2px}
   .trace.run .frames{min-height:470px}
   .grid,.grid.flip,.grid.even,.qa{grid-template-columns:1fr}
@@ -927,8 +1063,17 @@ const FEATURES = [
  * test/figures.test.mjs holds them to docs/architecture/e2ee-protocol.md and
  * to the vendored HQC parameters, so a figure cannot drift from the code.
  */
+/** Rounds every rectangle that does not state its own corner: a quarter of its short side, at most 7. */
+const soften = (svg) =>
+  svg.replace(
+    /<rect (?![^>]*\brx=)([^>]*?)width="([\d.]+)" height="([\d.]+)"/g,
+    (_, before, w, h) =>
+      `<rect ${before}width="${w}" height="${h}" rx="${Math.min(7, Math.max(1.5, Math.min(Number(w), Number(h)) / 4))}"`,
+  );
 const fig = (label, body, height = 190) =>
-  `<svg class="pv" viewBox="0 0 320 ${height}" role="img" aria-label="${label}">${body}</svg>`;
+  `<svg class="pv" viewBox="0 0 320 ${height}" role="img" aria-label="${label}">${soften(body)}</svg>`;
+/** What the colours of the figures stand for. */
+const HUES = `<p class="hues"><span class="c-id"><i></i>identity</span><span class="c-pub"><i></i>public key material</span><span class="c-root"><i></i>root and chain keys</span><span class="c-msg"><i></i>message keys, sealed content</span><span class="c-bad"><i></i>noise, or an attacker</span></p>`;
 const figure = (svg, title, text) => `<figure>${svg}<figcaption><b>${title}</b>${text}</figcaption></figure>`;
 const figs = (...items) => `<div class="proto">${items.join("")}</div>`;
 
@@ -949,8 +1094,14 @@ const ROW_W = ROW * PITCH - (PITCH - CELL);
 
 /** One row of bit cells as two paths: the zeros outlined, the ones filled. A 2 leaves the cell empty. */
 function bitRow(bits, x, y, cls = "") {
+  /* Drawn a little inside its cell: the stroke's round join brings it back out, with soft corners. */
+  const side = CELL - 1.4;
   const cells = (want) =>
-    bits.map((bit, i) => (bit === want ? `M${x + i * PITCH} ${y}h${CELL}v${CELL}h-${CELL}z` : "")).join("");
+    bits
+      .map((bit, i) =>
+        bit === want ? `M${(x + i * PITCH + 0.7).toFixed(1)} ${(y + 0.7).toFixed(1)}h${side}v${side}h-${side}z` : "",
+      )
+      .join("");
   return `<path class="b0" d="${cells(0)}"/><path class="b1${cls ? ` ${cls}` : ""}" d="${cells(1)}"/>`;
 }
 const bitCell = (i, y, cls, delay = 0) =>
@@ -975,27 +1126,28 @@ const TOY_H = bitsOf(7, ROW, 0.5);
 
 const FIG_HQC_KEY = fig(
   "An HQC key: two secret rows that are almost all zeros, a random public row, and their scrambled sum",
-  `<text x="14" y="32">x</text>${bitRow(sparseRow(4, 21), ROW_X, 26, "v")}
-<text x="14" y="50">y</text>${bitRow(sparseRow(11, 26), ROW_X, 44, "v")}
-<text x="${ROW_X}" y="68">secret: ${HQC_KEY_ONES} ones in ${HQC_N} bits, each</text>
-<text x="14" y="96">h</text><clipPath id="hqc-h"><rect x="${ROW_X}" y="88" width="${ROW_W}" height="${CELL + 2}"/></clipPath>
+  `<text class="c-id" x="14" y="32">x</text>${bitRow(sparseRow(4, 21), ROW_X, 26, "am")}
+<text class="c-id" x="14" y="50">y</text>${bitRow(sparseRow(11, 26), ROW_X, 44, "am")}
+<text class="c-id" x="${ROW_X}" y="68">secret: ${HQC_KEY_ONES} ones in ${HQC_N} bits, each</text>
+<text x="14" y="96">h</text><clipPath id="hqc-h"><rect rx="0" x="${ROW_X}" y="88" width="${ROW_W}" height="${CELL + 2}"/></clipPath>
 <g clip-path="url(#hqc-h)"><g class="shift">${bitRow(TOY_H, ROW_X, 90)}${bitRow(TOY_H, ROW_X + ROW * PITCH, 90)}</g></g>
 <text x="${ROW_X}" y="114">public; h·y sums turned copies of h</text>
-<text x="14" y="146">s</text>${bitRow(bitsOf(21, ROW, 0.5), ROW_X, 140, "g")}
-<text x="${ROW_X}" y="164">s = x + h·y   public, looks random</text>`,
+<text class="c-pub" x="14" y="146">s</text>${bitRow(bitsOf(21, ROW, 0.5), ROW_X, 140, "v")}
+<text class="c-pub" x="${ROW_X}" y="164">s = x + h·y   public, looks random</text>`,
 );
 
 const FIG_HQC_SEAL = fig(
   "Sealing with HQC: a codeword plus heavy noise gives a row that looks random",
   `<text x="10" y="32">code</text>${bitRow(TOY_CODE, ROW_X, 26)}
-<text x="10" y="52">noise</text>${bitRow(TOY_NOISE, ROW_X, 46, "v tw")}
+<text class="c-bad" x="10" y="52">noise</text>${bitRow(TOY_NOISE, ROW_X, 46, "ro tw")}
 <path class="rule" d="M${ROW_X} 62H${ROW_X + ROW_W}"/>
-<text x="10" y="78">v</text>${bitRow(
+<text class="c-pub" x="10" y="78">v</text>${bitRow(
     TOY_CODE.map((bit, i) => bit ^ TOY_NOISE[i]),
     ROW_X,
     72,
+    "v",
   )}
-<text x="10" y="100">u</text>${bitRow(bitsOf(5, ROW, 0.5), ROW_X, 94)}
+<text class="c-pub" x="10" y="100">u</text>${bitRow(bitsOf(5, ROW, 0.5), ROW_X, 94, "v")}
 <text x="${ROW_X}" y="124">v = code + s·r2 + e</text>
 <text x="${ROW_X}" y="140">u = r1 + h·r2</text>
 <text x="${ROW_X}" y="166">sent: u, v and a salt, ${HQC_CT}</text>`,
@@ -1014,10 +1166,10 @@ const FIG_HQC_OPEN = fig(
     TOY_CODE.map((bit, i) => (TOY_NOISE[i] ? 2 : bit)),
     ROW_X,
     90,
-  )}${TOY_SLIPS.map((i, k) => bitCell(i, 90, "fix", k * 0.25)).join("")}
+  )}${TOY_SLIPS.map((i, k) => bitCell(i, 90, "fix", k * 0.6)).join("")}
 <text x="${ROW_X}" y="114">Reed-Muller, then Reed-Solomon</text>
 <path d="M176 122V142m-4 -6l4 6l4 -6"/>
-<rect class="hot" x="112" y="148" width="128" height="26"/><text class="ink" x="131" y="165">32-byte secret</text>`,
+<rect class="hot c-root" x="112" y="148" width="128" height="26"/><text class="ink" x="131" y="165">32-byte secret</text>`,
 );
 
 /**
@@ -1038,7 +1190,7 @@ function tree(levels, lit, { x0 = 20, x1 = 300, y0 = 26, y1 = 146, leaf = 10, do
         const [ax, ay] = at(level, i);
         const [bx, by] = at(level + 1, child);
         const up = onPath(level + 1, child)
-          ? ` class="up" style="animation-delay:${((levels - level - 1) * 0.3).toFixed(1)}s"`
+          ? ` class="up" style="animation-delay:${((levels - level - 1) * 0.7).toFixed(1)}s"`
           : "";
         edges += `<path${up} d="M${ax} ${ay}L${bx} ${by}"/>`;
       }
@@ -1047,7 +1199,7 @@ function tree(levels, lit, { x0 = 20, x1 = 300, y0 = 26, y1 = 146, leaf = 10, do
   for (let level = 0; level <= levels; level++) {
     for (let i = 0; i < 2 ** level; i++) {
       const [x, y] = at(level, i);
-      const cls = onPath(level, i) ? "hot" : level > 0 && onPath(level, i ^ 1) ? "sib" : "";
+      const cls = level === 0 ? "hot c-id" : onPath(level, i) ? "hot" : onPath(level, i ^ 1) ? "sib" : "";
       nodes +=
         level === levels
           ? `<rect${cls ? ` class="${cls}"` : ""} x="${x - leaf / 2}" y="${y - leaf / 2}" width="${leaf}" height="${leaf}"/>`
@@ -1059,14 +1211,14 @@ function tree(levels, lit, { x0 = 20, x1 = 300, y0 = 26, y1 = 146, leaf = 10, do
 
 const FIG_TREE = fig(
   "A hash tree: one weekly key, its path to the root inside your id, and the hashes that prove it",
-  `${tree(3, 5, { y0: 32, y1: 138 })}<text x="176" y="30">root, inside your id</text>
+  `${tree(3, 5, { y0: 32, y1: 138 })}<text class="c-id" x="176" y="30">root, inside your id</text>
 <text x="20" y="174">one key a week, 512 weeks</text>`,
 );
 
 const FIG_TREE_PROOF = fig(
   "The prekey tree: 512 weekly keys under one root, with one key's nine-hash proof marked",
   `${tree(4, 9, { x0: 12, x1: 308, y0: 24, y1: 132, leaf: 8, dot: 4, root: 7 })}
-<text x="176" y="22">prekeyRoot</text>
+<text class="c-id" x="176" y="22">prekeyRoot</text>
 <rect class="hot" x="12" y="150" width="8" height="8"/><text x="26" y="158">this week's key and its path</text>
 <rect class="sib" x="12" y="166" width="8" height="8"/><text x="26" y="174">the proof: 9 hashes, 288 B</text>
 <text x="12" y="194">512 leaves, depth 9; 16 drawn</text>`,
@@ -1075,49 +1227,49 @@ const FIG_TREE_PROOF = fig(
 
 const FIG_THREE = fig(
   "Three keys feed one root key",
-  `<path class="flow" d="M64 40C150 40 170 95 236 95"/><path class="flow" d="M64 95H236"/><path class="flow" d="M64 150C150 150 170 95 236 95"/>
-<rect x="24" y="24" width="40" height="32"/><rect x="24" y="79" width="40" height="32"/><rect x="24" y="134" width="40" height="32"/>
-<text x="74" y="30">identity</text><text x="74" y="85">this week</text><text x="74" y="172">one-time</text>
-<circle class="pulse" cx="256" cy="95" r="20"/><circle class="hot" cx="256" cy="95" r="9"/>
-<text x="240" y="134">root</text>`,
+  `<path class="flow c-id" d="M64 40C150 40 170 95 236 95"/><path class="flow c-pub" d="M64 95H236"/><path class="flow c-pub" d="M64 150C150 150 170 95 236 95"/>
+<rect class="c-id" x="24" y="24" width="40" height="32"/><rect class="c-pub" x="24" y="79" width="40" height="32"/><rect class="c-pub" x="24" y="134" width="40" height="32"/>
+<text class="c-id" x="74" y="30">identity</text><text class="c-pub" x="74" y="85">this week</text><text class="c-pub" x="74" y="172">one-time</text>
+<circle class="pulse c-root" cx="256" cy="95" r="20"/><circle class="hot c-root" cx="256" cy="95" r="9"/>
+<text class="c-root" x="240" y="134">root</text>`,
 );
 
 const FIG_TURNS = fig(
   "Keys replaced at each turn of the conversation",
-  `<path d="M24 60H296M24 130H296" class="lane"/>
+  `<path d="M24 60H296M24 130H296" class="rail"/>
 <path d="M60 60L130 130L200 60L270 130"/>
-<circle class="lit4" cx="60" cy="60" r="10"/><circle class="lit4 d1" cx="130" cy="130" r="10"/>
-<circle class="lit4 d2" cx="200" cy="60" r="10"/><circle class="lit4 d3" cx="270" cy="130" r="10"/>
+<circle class="lit4 c-root" cx="60" cy="60" r="10"/><circle class="lit4 d1 c-root" cx="130" cy="130" r="10"/>
+<circle class="lit4 d2 c-root" cx="200" cy="60" r="10"/><circle class="lit4 d3 c-root" cx="270" cy="130" r="10"/>
 <text x="24" y="44">you</text><text x="24" y="158">them</text>
 <g class="ticks"><rect x="82" y="56" width="8" height="8"/><rect x="98" y="56" width="8" height="8"/><rect x="152" y="126" width="8" height="8"/><rect x="168" y="126" width="8" height="8"/><rect x="222" y="56" width="8" height="8"/><rect x="238" y="56" width="8" height="8"/></g>`,
 );
 
 const FIG_CHAIN = fig(
   "A chain key moves forward one step per message, and each step gives a key that is used once",
-  `<path class="flow" d="M68 51H104M148 51H184M228 51H264"/><path d="M46 64V110M126 64V110M206 64V110"/>
-<rect x="24" y="38" width="44" height="26"/><rect x="104" y="38" width="44" height="26"/><rect x="184" y="38" width="44" height="26"/>
-<text x="36" y="55">ck</text><text x="114" y="55">ck′</text><text x="192" y="55">ck″</text><text x="270" y="55">…</text>
-<circle class="lit4" cx="46" cy="120" r="10"/><circle class="lit4 d1" cx="126" cy="120" r="10"/><circle class="lit4 d2" cx="206" cy="120" r="10"/>
-<text x="24" y="28">chain key</text><text x="24" y="158">message keys: one each, used once</text>`,
+  `<path class="flow c-root" d="M68 51H104M148 51H184M228 51H264"/><path d="M46 64V110M126 64V110M206 64V110"/>
+<rect class="c-root" x="24" y="38" width="44" height="26"/><rect class="c-root" x="104" y="38" width="44" height="26"/><rect class="c-root" x="184" y="38" width="44" height="26"/>
+<text class="w" x="36" y="55">ck</text><text class="w" x="114" y="55">ck′</text><text class="w" x="192" y="55">ck″</text><text x="270" y="55">…</text>
+<circle class="lit4 c-msg" cx="46" cy="120" r="10"/><circle class="lit4 d1 c-msg" cx="126" cy="120" r="10"/><circle class="lit4 d2 c-msg" cx="206" cy="120" r="10"/>
+<text class="c-root" x="24" y="28">chain key</text><text class="c-msg" x="24" y="158">message keys: one each, used once</text>`,
 );
 
 const FIG_HEAL = fig(
   "A step mixes the old root with a fresh shared secret into a new root",
-  `<path class="flow" d="M88 54C150 54 170 95 232 95"/><path class="flow" d="M88 136C150 136 170 95 232 95"/>
-<rect x="24" y="38" width="64" height="32"/><rect x="24" y="120" width="64" height="32"/>
-<text x="40" y="58">root</text><text x="46" y="140">ss</text>
-<text x="24" y="170">ss: from a fresh encapsulation</text>
-<circle class="pulse" cx="254" cy="95" r="20"/><circle class="hot" cx="254" cy="95" r="9"/>
-<text x="236" y="134">root′</text>`,
+  `<path class="flow c-root" d="M88 54C150 54 170 95 232 95"/><path class="flow c-pub" d="M88 136C150 136 170 95 232 95"/>
+<rect class="c-root" x="24" y="38" width="64" height="32"/><rect class="c-pub" x="24" y="120" width="64" height="32"/>
+<text class="w" x="40" y="58">root</text><text class="w" x="46" y="140">ss</text>
+<text class="c-pub" x="24" y="170">ss: from a fresh encapsulation</text>
+<circle class="pulse c-root" cx="254" cy="95" r="20"/><circle class="hot c-root" cx="254" cy="95" r="9"/>
+<text class="c-root" x="236" y="134">root′</text>`,
 );
 
 const FIG_PROOF = fig(
   "Opening a conversation: an init, a challenge back, and a proof",
-  `<path d="M30 22V172M290 22V172" class="lane"/>
+  `<path d="M30 22V172M290 22V172" class="rail"/>
 <text x="18" y="14">you</text><text x="270" y="14">them</text>
-<path class="flow" d="M30 50H290"/><path d="M290 50l-7 -4m7 4l-7 4"/><text x="44" y="42">init: three ciphertexts</text>
-<path class="flow" d="M290 98H30"/><path d="M30 98l7 -4m-7 4l7 4"/><text x="44" y="90">challenge: one, to your key</text>
-<path class="flow" d="M30 146H290"/><path d="M290 146l-7 -4m7 4l-7 4"/><text x="44" y="138">proof: tied to this init</text>`,
+<path class="flow c-pub" d="M30 50H290"/><path class="c-pub" d="M290 50l-7 -4m7 4l-7 4"/><text class="c-pub" x="44" y="42">init: three ciphertexts</text>
+<path class="flow c-id" d="M290 98H30"/><path class="c-id" d="M30 98l7 -4m-7 4l7 4"/><text class="c-id" x="44" y="90">challenge: one, to your key</text>
+<path class="flow c-id" d="M30 146H290"/><path class="c-id" d="M290 146l-7 -4m7 4l-7 4"/><text class="c-id" x="44" y="138">proof: tied to this init</text>`,
 );
 
 /* Devices, for the figures about who holds what. */
@@ -1128,7 +1280,7 @@ const serverAt = (x, y) =>
 
 const FIG_RELAY = fig(
   "A sealed message goes from your phone through the server to their phone; only the phones hold a key",
-  `<path class="lane" d="M58 64H142M178 64H262"/>
+  `<path class="rail" d="M58 64H142M178 64H262"/>
 ${phoneAt(30, 40)}${serverAt(142, 47)}${phoneAt(262, 40)}
 <rect class="hot fly" x="62" y="58" width="16" height="12"/>
 <text x="34" y="108">you</text><text x="142" y="108">server</text><text x="262" y="108">them</text>
@@ -1141,7 +1293,7 @@ const FIG_HARVEST = fig(
   `<text x="20" y="22">recorded today</text><text x="150" y="22">a quantum computer, later</text>
 <text x="20" y="50">classical exchange</text>
 <rect class="hot" x="20" y="58" width="16" height="12"/><path class="flow" d="M46 64H252"/><rect class="broken" x="262" y="58" width="16" height="12"/>
-<text class="v" x="244" y="88">opened</text>
+<text class="c-bad" x="244" y="88">opened</text>
 <text x="20" y="116">HQC-256</text>
 <rect class="hot" x="20" y="124" width="16" height="12"/><path class="flow" d="M46 130H252"/><rect class="hot" x="262" y="124" width="16" height="12"/>
 <text class="g" x="184" y="154">built to stay closed</text>`,
@@ -1171,10 +1323,10 @@ const typed = (y, text, delay, cls = "w") =>
 const FIG_BUILD = fig(
   "A terminal: clone the repository, enter the pinned environment, run the build and its tests",
   `${typed(34, "$ git clone github.com/HQChat/HQCHAT", 0)}
-${typed(62, "$ cd HQCHAT &amp;&amp; nix develop", 1.2)}
-${typed(90, "$ bash apps/apple/verify.sh", 2.4)}
-${typed(124, "builds, suites, UI tests: passed", 3.8, "g")}
-${typed(158, "then run the app you built", 5, "")}`,
+${typed(62, "$ cd HQCHAT &amp;&amp; nix develop", 2.2)}
+${typed(90, "$ bash apps/apple/verify.sh", 4.4)}
+${typed(124, "builds, suites, UI tests: passed", 7, "g")}
+${typed(158, "then run the app you built", 9.5, "")}`,
 );
 
 /** A two-column list drawn as a figure: a name, and what is true of it. The first row is hqChat's. */
@@ -1226,7 +1378,9 @@ ${mark(20, 138, true, "your own server")}${mark(172, 138, false, "an outside aud
  * /live.js plays the entries one at a time and sends a packet across the lane
  * for each; without it they are all listed, which is the same content.
  */
-const FRAME_PART = { h: "header: the server reads it", pub: "public key material", enc: "sealed" };
+const FRAME_PART = { h: "header: the server reads it", id: "identity", pub: "public key material", enc: "sealed" };
+/** The colour a frame travels in: what most of it is. */
+const FRAME_HUE = { init: "pub", challenge: "pub", proof: "id", receipt: "enc", msg: "enc", "msg + step": "pub" };
 const FRAMES = [
   {
     dir: "out",
@@ -1236,7 +1390,7 @@ const FRAMES = [
     key: "root",
     parts: [
       ["h", "header 96 B"],
-      ["pub", "your record 7,277 B"],
+      ["id", "your record 7,277 B"],
       ["pub", `ctId ${HQC_CT}`],
       ["pub", `ctMt ${HQC_CT}`],
       ["pub", `ctOt ${HQC_CT}`],
@@ -1253,7 +1407,7 @@ const FRAMES = [
     kind: "challenge",
     size: "14.5 kB",
     weight: 4,
-    key: "",
+    key: "id",
     parts: [
       ["h", "HQCH header 102 B"],
       ["pub", `ciphertext ${HQC_CT}`],
@@ -1265,10 +1419,10 @@ const FRAMES = [
     kind: "proof",
     size: "134 B",
     weight: 1,
-    key: "",
+    key: "id",
     parts: [
       ["h", "HQCH header 102 B"],
-      ["pub", "proof 32 B"],
+      ["id", "proof 32 B"],
     ],
     note: "Bound to this exact init, so it cannot vouch for a forged one.",
   },
@@ -1335,13 +1489,13 @@ const frameBar = (parts) =>
 const FRAME_LEGEND = `<p class="fleg">${Object.entries(FRAME_PART)
   .map(([cls, label]) => `<span><i class="${cls}"></i>${label}</span>`)
   .join("")}</p>`;
-const MINI_TREE = `<svg class="pv mini" viewBox="0 0 120 54" role="img" aria-label="Week 14's key and its path to the root of their id">${tree(
-  3,
-  5,
-  { x0: 4, x1: 116, y0: 8, y1: 46, leaf: 6, dot: 3, root: 4 },
+const MINI_TREE = `<svg class="pv mini" viewBox="0 0 120 54" role="img" aria-label="Week 14's key and its path to the root of their id">${soften(
+  tree(3, 5, { x0: 4, x1: 116, y0: 8, y1: 46, leaf: 6, dot: 3, root: 4 }),
 )}</svg>`;
 
-const frameItem = (frame) => `<li data-fly="${frame.dir} s${frame.weight}${frame.key ? ` k-${frame.key}` : ""}">
+const frameItem = (
+  frame,
+) => `<li class="c-${FRAME_HUE[frame.kind]}" data-fly="${frame.dir} s${frame.weight} c-${FRAME_HUE[frame.kind]}${frame.key ? ` k-${frame.key}` : ""}">
           <div class="fl"><span class="dir">${frame.dir === "out" ? "→" : "←"}</span><b>${frame.kind}</b><span class="sz">${frame.size}</span></div>
           ${frameBar(frame.parts)}
           <div class="fnote">${frame.tree ? MINI_TREE : ""}<small>${frame.note}</small></div>
@@ -1351,7 +1505,7 @@ const FRAME_SHEET = `<div class="trace sheet"><ol class="frames">${["msg", "msg 
   .map((kind) => frameItem(FRAMES.find((frame) => frame.kind === kind)))
   .join("")}</ol>${FRAME_LEGEND}</div>`;
 
-const keyChips = `<span class="keys"><i class="kc root">root</i><i class="kc ck">chain</i><i class="kc mk">msg</i></span>`;
+const keyChips = `<span class="keys"><i class="kc id">id</i><i class="kc root">root</i><i class="kc ck">chain</i><i class="kc mk">msg</i></span>`;
 const WIRE_VIEW = `<div class="trace" id="trace">
       <p class="trace-bar"><span><b>hqchat</b>:<i>~/wire</i>$ tail -f</span><span>a replay, nobody's traffic</span></p>
       <div class="lane">
@@ -1359,6 +1513,12 @@ const WIRE_VIEW = `<div class="trace" id="trace">
         <div class="node"><i class="dev sv"></i><b>server</b><small>no key</small></div>
         <div class="node"><i class="dev ph"></i><b>their phone</b>${keyChips}</div>
         <i class="pkt"></i>
+      </div>
+      <div class="ctl">
+        <button type="button" data-go="-1" aria-label="previous frame">‹</button>
+        <button type="button" data-go="0" aria-label="pause or play the replay"><span class="pz">pause</span><span class="pl">play</span></button>
+        <button type="button" data-go="1" aria-label="next frame">›</button>
+        <span class="dots">${FRAMES.map(() => "<i></i>").join("")}</span>
       </div>
       <ol class="frames">
         ${FRAMES.map(frameItem).join("\n        ")}
@@ -1512,7 +1672,7 @@ const FOOTER = `<footer>
   <nav aria-label="site">
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number.</p></div>
     <div><b>hqchat</b><a href="/security">security</a><a href="/compare">compare</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
-    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/crypto">the protocol</a></div>
+    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
     <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a><a href="${REPORT_PATH}">report abuse</a></div>
     <div><b>legal</b><a href="/privacy">privacy</a><a href="/terms">terms</a><a href="/eula">eula</a></div>
   </nav>
@@ -1711,7 +1871,7 @@ const TOPOLOGY = `<pre>   iOS / macOS app
    QoS-1 session — up to 1000 messages, for two hours offline — and nothing
    else does; there is no message table anywhere.</pre>`;
 
-/* ── shared prose blocks, used on / and on /crypto ───────────────────────── */
+/* ── shared prose blocks, used on / and on /security ───────────────────────── */
 
 const PRIMITIVES_TABLE = scroll(`<table>
 <thead><tr><th>role</th><th>primitive</th><th>detail</th></tr></thead>
@@ -2009,38 +2169,54 @@ const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front
     for (var i = 0; i < count; i++) out.push((bytes[i] < 16 ? "0" : "") + bytes[i].toString(16));
     return out.join(" ");
   }
+  /* Seven seconds a frame: long enough to read its parts. A reader can hold it and step. */
+  var FRAME_MS = 7000, LAST_MS = 11000;
   function trace(root) {
     var lane = root.querySelector(".lane");
     var frames = root.querySelectorAll(".frames li");
+    var dots = root.querySelectorAll(".dots i");
     var wire = root.querySelector("[data-wire]");
-    var next = 0, shown = false, timer = 0;
-    function play() {
-      timer = 0;
-      if (!shown) return;
-      var k;
-      if (next >= frames.length) {
-        for (k = 0; k < frames.length; k++) frames[k].className = "";
-        next = 0;
-      }
-      for (k = 0; k < frames.length; k++) if (frames[k].className === "on") frames[k].className = "was";
-      var frame = frames[next++];
-      frame.className = "on";
+    var at = -1, shown = false, held = false, timer = 0;
+    function mark(el, k) {
+      if (!el) return;
+      el.classList.toggle("was", k < at);
+      el.classList.toggle("on", k === at);
+    }
+    function show(n) {
+      at = (n + frames.length) % frames.length;
+      for (var k = 0; k < frames.length; k++) { mark(frames[k], k); mark(dots[k], k); }
       /* Dropping the class and reading the width starts the packet's flight again. */
       lane.className = "lane";
       void lane.offsetWidth;
-      lane.className = "lane " + frame.getAttribute("data-fly");
-      timer = setTimeout(play, next === frames.length ? 5200 : 3000);
+      lane.className = "lane " + frames[at].getAttribute("data-fly");
     }
-    root.className += " run";
+    function wait() {
+      clearTimeout(timer);
+      timer = 0;
+      if (!shown || held) return;
+      if (at < 0) show(0);
+      timer = setTimeout(function () { show(at + 1); wait(); }, at === frames.length - 1 ? LAST_MS : FRAME_MS);
+    }
+    root.addEventListener("click", function (event) {
+      var button = event.target.closest("[data-go]");
+      if (!button) return;
+      var go = Number(button.getAttribute("data-go"));
+      /* Stepping by hand holds the replay, so the frame stays until the reader moves on. */
+      held = go ? true : !held;
+      if (go) show(at + go);
+      root.classList.toggle("held", held);
+      wait();
+    });
+    root.classList.add("run");
     setInterval(function () {
-      if (shown && wire && !document.hidden) wire.textContent = hex(26);
-    }, 110);
+      if (shown && !held && wire && !document.hidden) wire.textContent = hex(26);
+    }, 260);
     if ("IntersectionObserver" in window) {
       new IntersectionObserver(function (entries) {
         shown = entries[0].isIntersecting;
-        if (shown && !timer) play();
+        wait();
       }, { threshold: 0.2 }).observe(root);
-    } else { shown = true; play(); }
+    } else { shown = true; wait(); }
   }
 
   var canvas = document.getElementById("field");
@@ -2305,7 +2481,7 @@ ${block(
     ${shot("conversation", "An hqChat conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
     ${WIRE_VIEW}
   </div>
-  <p class="more"><a href="/crypto">the whole protocol, byte by byte</a></p>`,
+  <p class="more"><a href="/security#protocol">the whole protocol, byte by byte</a></p>`,
   "On the left, what you see. On the right, every frame that crosses between the two phones to make it " +
     "happen, with the protocol's real names and sizes.",
 )}
@@ -2437,6 +2613,7 @@ ${block(
   "protocol",
   "How a conversation is keyed",
   `
+  ${HUES}
   ${figs(
     figure(
       FIG_THREE,
@@ -2454,7 +2631,7 @@ ${block(
       "HQC cannot sign, so nothing could vouch for a key later. Your id commits to ten years of weekly keys up front. A key comes with the hashes that tie it to that root, so the server can only hand out the one that was promised.",
     ),
   )}
-  <p class="more"><a href="/crypto#hqc">how HQC works, in pictures</a> · <a href="/crypto">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
+  <p class="more"><a href="/security#hqc">how HQC works, in pictures</a> · <a href="/security#protocol">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
   "In a conversation, every key agreement is an HQC-256 encapsulation. There is no Diffie-Hellman to fall back on, " +
     "so each of these had to be built another way.",
 )}
@@ -2508,12 +2685,7 @@ ${block(
     </div>
     <div class="card">
       <span class="lbl">the monthly bill</span>
-      <table class="costs">
-        ${COSTS.map(
-          ([what, amount]) =>
-            `<tr><td>${what}<i class="share" style="width:${Math.round((Number(amount.slice(1)) / COSTS_MAX) * 100)}%"></i></td><td>${amount}</td></tr>`,
-        ).join("")}
-      </table>
+      ${COST_MAP}
       <p class="note">${COSTS_TOTAL}, and roughly fixed: more people cost capacity, not money.</p>
     </div>
   </div>`,
@@ -2530,22 +2702,24 @@ ${block(
 
 /* ── /security ───────────────────────────────────────────────────────────────
  * The plain-language account of what protects a message, for someone deciding
- * whether to trust the app. /crypto is the same subject for someone who wants
- * the byte layout; this page links there instead of repeating it. The table of
- * what the server holds and the list of limits live here, in full.
+ * whether to trust the app, and then the same subject for someone who wants the
+ * byte layout: the protocol write-up is the page's last part. The table of what
+ * the server holds and the list of limits are in the first part, once.
  */
-const securityPage = shell(
-  {
-    title: "How hqChat protects your messages",
-    path: "security",
-    desc:
-      "What hqChat encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
-      "AES-256-GCM, what the server can see, and the limits you should know.",
-  },
-  `<div class="doc">
+const securityPageOf = (protocol) =>
+  shell(
+    {
+      title: "How hqChat protects your messages",
+      path: "security",
+      desc:
+        "What hqChat encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
+        "AES-256-GCM, what the server can see, and the limits you should know.",
+    },
+    `<div class="doc">
   <h1>How hqChat protects your messages</h1>
   <p class="lede">The short version: only you and the person you are talking to can read what
-  you send. This page says how, what the server can still see, and where the protection stops.</p>
+  you send. This page says how, what the server can still see, and where the protection stops.
+  It ends with <a href="#protocol">the protocol in full</a>, byte by byte.</p>
 </div>
 
 ${figs(
@@ -2653,16 +2827,17 @@ ${block(
   "more",
   "Check it yourself",
   `
-  <p>Everything above describes code you can read. The <a href="/crypto">protocol write-up</a>
-  has the handshake, the ratchet and the wire format in detail, and the
+  <p>Everything above describes code you can read. <a href="#protocol">The protocol in full</a>,
+  just below, has the handshake, the ratchet and the wire format in detail, and the
   <a href="${ORG_URL}">repository</a> has the code itself.</p>
   <p>Found a security problem? Report it privately through a
   <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>, or by email to
   <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. Research done in good faith is
   welcome.</p>`,
-)}${getBand()}
+)}
+${protocol}${getBand()}
 `,
-);
+  );
 
 /* ── /open-source ────────────────────────────────────────────────────────────
  * The page for the repository: what is in it, under which licence, and how to
@@ -2798,7 +2973,7 @@ ${block(
   `
   <ul>
     <li><strong>Read it.</strong> A second pair of eyes on the protocol is the most useful thing
-    this project can receive. The <a href="/crypto">protocol write-up</a> is the place to start.</li>
+    this project can receive. The <a href="/security#protocol">protocol write-up</a> is the place to start.</li>
     <li><strong>Report what you find.</strong> Bugs go to
     <a href="${ORG_URL}/issues">GitHub issues</a>; security problems go to a private
     <a href="${ORG_URL}/security/advisories/new">security advisory</a>.</li>
@@ -3003,7 +3178,7 @@ const LLMS_TXT = `# hqChat
 
 - [Home](${SITE_ORIGIN}/): what hqChat is, what the app does, and the project's three promises
 - [Security](${SITE_ORIGIN}/security): how messages are protected, what the server sees, and the limits
-- [The protocol](${SITE_ORIGIN}/crypto): the handshake, the ratchet and the wire format in detail
+- [The protocol](${SITE_ORIGIN}/security#protocol): the handshake, the ratchet and the wire format in detail
 - [Open source](${SITE_ORIGIN}/open-source): the repository, the licences, building the app, running a server
 - [Comparison](${SITE_ORIGIN}/compare): hqChat beside Signal, WhatsApp, Telegram, iMessage and SimpleX
 - [Questions and answers](${SITE_ORIGIN}/faq)
@@ -3038,24 +3213,16 @@ const AUTH_FLOW = `<pre>  app                                                   
   possession instead: the client never returns ss or any decrypted bytes, only a
   derived value, so there is nothing here that works as a decryption oracle.</pre>`;
 
-const cryptoPage = shell(
-  {
-    title: "How hqChat's post-quantum encryption protocol works",
-    path: "crypto",
-    desc:
-      "How hqChat encrypts a message: HQC-256 encapsulation to an identity key and two " +
-      "prekeys, a challenge-response first contact, and a re-keying ratchet.",
-  },
-  `
+/* The long version, as the last part of /security: the same subject without the shortening. */
+const PROTOCOL = `
 ${sec(
   "cat crypto/README <em># the long version</em>",
   `
-  <h1>how hqchat encrypts a message</h1>
-  <p class="lede ui">The short version is on <a href="/security">the security page</a>. This is
-  the same thing without the shortening, including the parts that are unresolved.</p>`,
+  <h2 id="protocol">The protocol in full</h2>
+  <p class="lede ui">Everything above, without the shortening: what it is built from, the
+  handshake, the ratchet and the wire format, including the parts that are unresolved.</p>
+  ${HUES}`,
 )}
-
-<hr>
 
 ${sec(
   "cat crypto/primitives",
@@ -3326,10 +3493,9 @@ ${sec(
 )}
 
 ${sec(
-  "cat server/what-it-sees",
+  "cat server/topics",
   `
-  <h2>What the server sees</h2>
-  ${SERVER_TABLE}
+  <h2>The topics the server routes by</h2>
   ${scroll(TOPOLOGY)}
   <p>Conversation topics — and the handshake topic beside each one — are random ids the
   server mints when a friendship is made: 64 hex characters from two random UUIDs, so 244
@@ -3342,18 +3508,9 @@ ${sec(
   derived, and never shown to anyone but its two members — and why the threat model treats
   the ids as secrets.</p>`,
 )}
+`;
 
-${sec("cat threat-model/limits", LIMITS)}
-
-${sec(
-  "./support",
-  `
-  <h2>Support the project</h2>${DONATE_FORM}${donateNote()}
-  <p class="note">or read the whole thing first —
-  <a href="${CLIENT_REPO}">the app</a> and <a href="${SERVER_REPO}">the server</a>.</p>`,
-)}
-`,
-);
+const securityPage = securityPageOf(PROTOCOL);
 
 /* ── legal pages ─────────────────────────────────────────────────────────────
  * Ported from the previous apps/web Worker, with three statements corrected
@@ -3820,12 +3977,7 @@ ${sec(
   <p>Roughly fixed, every month, whether five people use it or five thousand. Users cost
   capacity rather than money, which is why the product is free rather than metered — and why
   the honest ask is for help with a standing bill rather than a price per head.</p>
-  <table class="costs">
-    ${COSTS.map(
-      ([what, amount]) =>
-        `<tr><td>${what}<i class="share" style="width:${Math.round((Number(amount.slice(1)) / COSTS_MAX) * 100)}%"></i></td><td>${amount}</td></tr>`,
-    ).join("")}
-  </table>
+  ${COST_MAP}
   <p class="note">${COSTS_TOTAL}. Approximate and rounded: an exact figure here would be stale
   within a billing cycle and worse for being wrong. It does not count the time, which is the
   largest cost and is not for sale.</p>`,
@@ -3883,13 +4035,12 @@ ${sec(
  * from the origin, so it is not this Worker's to list. /android is unlisted.
  */
 const SITEMAP = [
-  ["/", "2026-12-21"],
-  ["/security", "2026-12-21"],
-  ["/open-source", "2026-12-21"],
-  ["/compare", "2026-12-21"],
-  ["/faq", "2026-12-21"],
-  ["/crypto", "2026-12-21"],
-  ["/donate", "2026-12-21"],
+  ["/", "2026-12-22"],
+  ["/security", "2026-12-22"],
+  ["/open-source", "2026-12-22"],
+  ["/compare", "2026-12-22"],
+  ["/faq", "2026-12-22"],
+  ["/donate", "2026-12-22"],
   ["/support", "2026-12-21"],
   ["/privacy", "2026-12-21"],
   ["/terms", "2026-12-19"],
@@ -4570,6 +4721,18 @@ function respondText(body, contentType) {
  * campaign tags arrive on links other people wrote, and dropping them turns
  * somebody's attribution into direct traffic.
  */
+/**
+ * A page that became part of another one. Permanent, so its links and its place
+ * in a search index follow it; cached for an hour for the reason given above.
+ * The address is relative, so a preview forwards to itself and not to production.
+ */
+function movedTo(path) {
+  return new Response(null, {
+    status: 301,
+    headers: { ...HEADERS, location: path, "cache-control": "public, max-age=3600" },
+  });
+}
+
 function redirectToCanonical(url) {
   return new Response(null, {
     status: 301,
@@ -4604,7 +4767,7 @@ export default {
       case "/faq":
         return page(faqPage);
       case "/crypto":
-        return page(cryptoPage);
+        return movedTo("/security#protocol");
       case "/donate":
         return page(donatePage);
       case "/privacy":

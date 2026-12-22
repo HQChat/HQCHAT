@@ -23,7 +23,6 @@ const PAGES = [
   "/open-source",
   "/compare",
   "/faq",
-  "/crypto",
   "/donate",
   "/support",
   "/privacy",
@@ -279,7 +278,7 @@ test("llms.txt summarises the site for a language model, and links what it summa
   assert.match(res.headers.get("content-type"), /^text\/plain/);
   const body = await res.text();
   assert.match(body, /^# hqChat\n\n> /, "the convention: a title, then a one-paragraph summary");
-  for (const path of ["/", "/security", "/crypto", "/open-source", "/compare", "/faq", "/privacy"]) {
+  for (const path of ["/", "/security", "/open-source", "/compare", "/faq", "/privacy"]) {
     assert.ok(body.includes(`(${ORIGIN}${path})`), `llms.txt must link ${path}`);
   }
   assert.ok(body.includes(`(${REPO_URL})`), "llms.txt must link the repository");

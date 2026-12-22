@@ -65,7 +65,7 @@ test("the script draws and does nothing else", async () => {
 
 test("the script is on the front page and on no other", async () => {
   assert.match(await text("/"), /<script src="\/live\.js" defer><\/script>/);
-  for (const path of ["/security", "/crypto", "/faq", "/privacy", "/donate", "/report-abuse", "/android", "/nope"]) {
+  for (const path of ["/security", "/faq", "/privacy", "/donate", "/report-abuse", "/android", "/nope"]) {
     assert.doesNotMatch(await text(path), /<script src=/, path);
   }
 });
@@ -78,13 +78,23 @@ test("the page says everything without the script", async () => {
   // Every frame of the wire view is printed in full; the script only paces them.
   const view = home.slice(home.indexOf('id="trace"'), home.indexOf('id="about"'));
   const frames = [
-    ...view.matchAll(/<li data-fly="(out|in) s[1-5](?: k-(?:root|msg))?">\s*<div class="fl">.*?<b>([^<]+)<\/b>/g),
+    ...view.matchAll(
+      /<li class="c-(pub|id|enc)" data-fly="(?:out|in) s[1-5] c-\1(?: k-(?:id|root|msg))?">\s*<div class="fl">.*?<b>([^<]+)<\/b>/g,
+    ),
   ];
   assert.deepEqual(
     frames.map((m) => m[2]),
     ["init", "challenge", "proof", "receipt", "msg", "msg + step", "receipt"],
   );
   assert.equal((view.match(/<div class="fbar">/g) ?? []).length, 7);
+  // The controls are there for the script to wake, one mark per frame; without it they stay out of sight.
+  assert.deepEqual(
+    [...view.matchAll(/<button type="button" data-go="(-?\d)" aria-label="[^"]+">/g)].map((m) => m[1]),
+    ["-1", "0", "1"],
+  );
+  assert.equal((view.match(/<span class="dots">(?:<i><\/i>){7}<\/span>/g) ?? []).length, 1);
+  assert.match(home, /\.ctl\{display:none;/);
+  assert.match(home, /\.trace\.run \.ctl\{display:flex\}/);
   assert.doesNotMatch(view, / hidden\b/);
   // The three machines, and which of them holds keys.
   for (const who of ["your phone", "server", "their phone"]) assert.ok(view.includes(`<b>${who}</b>`), who);
@@ -126,4 +136,20 @@ test("the wire view uses the protocol's own names and numbers", async () => {
     assert.ok(home.includes(size), `the front page does not state ${size}`);
     assert.ok(SPEC.includes(size), `the spec does not state ${size}`);
   }
+});
+
+test("the replay leaves time to read a frame, and the reader can hold it", async () => {
+  const script = await text("/live.js");
+  const ms = (name) => Number(script.match(new RegExp(`${name} = (\\d+)`))[1]);
+  assert.ok(ms("FRAME_MS") >= 6000, "a frame has several parts and a note: give it at least six seconds");
+  assert.ok(ms("LAST_MS") > ms("FRAME_MS"), "the last frame waits longer before the replay starts over");
+  // Pause, and a step either way, by the buttons the page already holds.
+  assert.match(script, /closest\("\[data-go\]"\)/);
+  assert.match(script, /classList\.toggle\("held", held\)/);
+  // The packet's flight and the figures keep the same unhurried pace.
+  const home = await text("/");
+  const seconds = (rule) => Number(home.match(rule)[1]);
+  assert.ok(seconds(/\.lane\.out \.pkt\{opacity:1; animation:fly-out ([\d.]+)s/) >= 2.5);
+  assert.ok(seconds(/\.pv \.flow\{[^}]*animation:flow ([\d.]+)s/) >= 2);
+  assert.ok(seconds(/\.pv \.lit4\{animation:lit4 ([\d.]+)s/) >= 10);
 });

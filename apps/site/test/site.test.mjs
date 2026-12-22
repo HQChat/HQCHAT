@@ -31,13 +31,15 @@ const ROUTES = [
   "/open-source",
   "/compare",
   "/faq",
-  "/crypto",
   "/donate",
   "/support",
   "/privacy",
   "/terms",
   "/eula",
 ];
+// Pages that became part of another page: the old address answers 301 to the
+// new one, so it stays routed to the Worker and out of every list of documents.
+const MOVED = { "/crypto": "/security#protocol" };
 // Routed to the Worker, and answered by it, but NOT HTML — so every assertion
 // below that reads a document has to skip them, and the edge cross-check has to
 // not. Keeping them in a second list is what makes both of those automatic.
@@ -129,7 +131,7 @@ test("the Stripe origin matches the server's CHECKOUT_ORIGIN", async () => {
 });
 
 test("the donate form posts to the origin and asks for nothing", async () => {
-  for (const path of ["/", "/crypto", "/donate"]) {
+  for (const path of ["/", "/donate"]) {
     const body = await (await get(path)).text();
     assert.match(
       body,
@@ -307,7 +309,7 @@ function workerPaths() {
 test("every routed page is also routed AT THE EDGE", async () => {
   const routed = workerPaths();
   assert.ok(routed.length > 0, "worker_paths did not parse");
-  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT]) {
+  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT, ...Object.keys(MOVED)]) {
     assert.ok(
       routed.includes(path),
       `${path} answers 200 here but is not in worker_paths — it would reach the API instead`,
@@ -317,7 +319,7 @@ test("every routed page is also routed AT THE EDGE", async () => {
   // Worker that the Worker does not serve is a 404 the edge could have avoided.
   for (const path of routed) {
     assert.ok(
-      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT].includes(path),
+      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT, ...Object.keys(MOVED)].includes(path),
       `worker_paths routes ${path}, which this Worker 404s`,
     );
   }
@@ -375,7 +377,7 @@ test("the privacy page no longer makes a claim the report feature broke", async 
   // people actually read. Asserted on the ROW, not on the page: "exception"
   // appears in plenty of prose, and a page-wide match would keep passing with
   // the row restored to its absolute claim.
-  for (const path of ["/", "/crypto"]) {
+  for (const path of ["/", "/security"]) {
     const page = await (await get(path)).text();
     const i = page.indexOf("✗ your messages");
     if (i < 0) continue; // the table is not on this page
@@ -414,7 +416,7 @@ test("legal pages carry the corrections that brought them back in line", async (
  * page whose entire argument is that you can go and check the claims.
  */
 test("the crypto copy describes v2, not the protocol it replaced", async () => {
-  const body = await (await get("/crypto")).text();
+  const body = await (await get("/security")).text();
 
   assert.match(body, /prekey/i, "v2 is prekey-based — say so");
   assert.match(
@@ -452,7 +454,7 @@ test("the ratchet numbers on the page are the ones in the code", async () => {
   const intervalMin = num("RATCHET_MIN_STEP_INTERVAL_MS") / 60_000;
   assert.ok(maxMessages > 0 && intervalMin > 0, "could not read the RATCHET_* constants");
 
-  for (const path of ["/crypto"]) {
+  for (const path of ["/security"]) {
     const body = await (await get(path)).text();
     assert.match(
       body,
@@ -478,9 +480,9 @@ test("the page does not still promise a one-flight first contact", async () => {
   const info = src.match(/INFO_PREFIX: &\[u8\] = b"([^"]+)"/)?.[1];
   assert.ok(info, "could not read the handshake info prefix");
 
-  const crypto = await (await get("/crypto")).text();
-  assert.ok(crypto.includes(info), `/crypto must quote the handshake info string (${info}) it binds the proof with`);
-  for (const path of ["/", "/crypto"]) {
+  const crypto = await (await get("/security")).text();
+  assert.ok(crypto.includes(info), `/security must quote the handshake info string (${info}) it binds the proof with`);
+  for (const path of ["/", "/security"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -491,7 +493,7 @@ test("the page does not still promise a one-flight first contact", async () => {
 });
 
 test("the crypto page says v2 is gone, not merely superseded", async () => {
-  const body = await (await get("/crypto")).text();
+  const body = await (await get("/security")).text();
 
   // ⚠️ A bare /deleted/i match here is VACUOUS: the frame diagram on the same
   // page carries the word too, so the prose could say "superseded" and this
@@ -505,7 +507,7 @@ test("the crypto page says v2 is gone, not merely superseded", async () => {
   assert.match(
     prose.slice(0, 600),
     /deleted — nothing reads it/i,
-    "/crypto must say v2 is deleted, not merely superseded",
+    "/security must say v2 is deleted, not merely superseded",
   );
   assert.match(
     body,
@@ -515,14 +517,14 @@ test("the crypto page says v2 is gone, not merely superseded", async () => {
 
   // The frame layout is the thing a reader checks the claims against, so it has
   // to still be on the page.
-  assert.match(body, /HQCE/, "/crypto must still show the frame's magic");
+  assert.match(body, /HQCE/, "/security must still show the frame's magic");
   assert.match(body, /the header ends here/i, "…and where the AAD stops");
 });
 
 /** The identifier stopped being a public key in #108. */
 test("the copy names client ids where the server stores ids", async () => {
   // SERVER_TABLE is shared by both pages, so this claim has to be right twice.
-  for (const path of ["/", "/crypto"]) {
+  for (const path of ["/", "/security"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -530,9 +532,9 @@ test("the copy names client ids where the server stores ids", async () => {
       `${path}: friendships store client ids (sha256 of the key), not the keys`,
     );
   }
-  // How topics come to be is spelled out on /crypto only: the server mints
+  // How topics come to be is spelled out on /security only: the server mints
   // them at random (001_baseline.sql), and the broker's ACL is a static file.
-  const crypto = await (await get("/crypto")).text();
+  const crypto = await (await get("/security")).text();
   assert.match(crypto, /244\s+random bits/i, "conversation topics are random ids, with their real entropy");
   assert.doesNotMatch(crypto, /sorted client ids/i, "topics are not derived from the two ids");
   assert.doesNotMatch(crypto, /ACL in Postgres/i, "the broker's ACL is a static file, not a database lookup");
@@ -821,9 +823,9 @@ test("the old host sends every page to hqchat.app, permanently", async () => {
 });
 
 test("www.hqchat.app is not a second copy of the site", async () => {
-  const res = await worker.fetch(new Request("https://www.hqchat.app/crypto"));
+  const res = await worker.fetch(new Request("https://www.hqchat.app/security"));
   assert.equal(res.status, 301);
-  assert.equal(res.headers.get("location"), `${ORIGIN}/crypto`);
+  assert.equal(res.headers.get("location"), `${ORIGIN}/security`);
 });
 
 test("the redirect carries the query string across", async () => {
@@ -980,5 +982,26 @@ test("the app's two hosts are the API and the site, and not each other", async (
   // or the link is a 404 a reviewer finds first.
   for (const m of swift.matchAll(/siteURL\.appendingPathComponent\("([^"]+)"\)/g)) {
     assert.ok(ROUTES.includes(`/${m[1]}`), `Deployment.swift links to /${m[1]}, which this Worker does not serve`);
+  }
+});
+
+test("a page that moved forwards to where it went, for good", async () => {
+  for (const [from, to] of Object.entries(MOVED)) {
+    const res = await get(from);
+    assert.equal(res.status, 301, `${from} must be a permanent redirect`);
+    assert.equal(res.headers.get("location"), to);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=3600");
+    // Where it points is a real page, and the part it names is on it.
+    const [page, part] = to.split("#");
+    const target = await get(page);
+    assert.equal(target.status, 200);
+    assert.ok((await target.text()).includes(`id="${part}"`), `${page} has no part named ${part}`);
+    // Nothing on the site still sends a visitor through the redirect.
+    for (const path of ROUTES) {
+      const body = await (await get(path)).text();
+      assert.ok(!body.includes(`href="${from}"`) && !body.includes(`href="${from}#`), `${path} links to ${from}`);
+    }
+    const sitemap = await (await get("/sitemap.xml")).text();
+    assert.ok(!sitemap.includes(`${ORIGIN}${from}<`), `the sitemap lists ${from}`);
   }
 });
