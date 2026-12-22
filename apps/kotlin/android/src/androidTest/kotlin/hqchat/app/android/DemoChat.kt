@@ -29,6 +29,8 @@ class DemoChat(
     ready: Set<String> = emptySet(),
     /** Sarah's conversation ends with a message of ours that was not sent. */
     failed: Boolean = false,
+    /** What every file holds: one byte for the fake media, a real file for the real one. */
+    private val content: ByteArray = byteArrayOf(1),
 ) : Chat {
     data class Report(val peer: String, val category: String, val note: String?, val block: Boolean, val msgId: String? = null)
 
@@ -179,11 +181,11 @@ class DemoChat(
         _state.update { it.copy(media = it.media + (msgId to MediaState.Fetching)) }
     }
 
-    /** Every file is here, as bytes the fake media opens. */
+    /** Every file is here. */
     override fun mediaContent(
         peer: String,
         msgId: String,
-    ): ByteArray = byteArrayOf(1)
+    ): ByteArray = content
 
     companion object {
         const val PHOTO_ID = "milo-photo"
