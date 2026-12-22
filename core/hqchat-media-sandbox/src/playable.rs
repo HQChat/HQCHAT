@@ -9,6 +9,8 @@
 //! - top-level boxes: an `ftyp` first, exactly one `moov` of at most
 //!   [`MAX_MOOV_BYTES`], `mdat`, and padding (`free`, `skip`, `wide`), in
 //!   any order after the `ftyp`; any other box is refused;
+//! - no metadata box (`udta`, `meta`) in the movie or in a track: a place,
+//!   a device name or a title has nowhere to be;
 //! - tracks: exactly one video track and at most one sound track; a text,
 //!   metadata or any other track is refused;
 //! - the video: H.264 (Baseline, Main or High, which are 8-bit 4:2:0) or
@@ -32,16 +34,17 @@ use crate::video::{AUDIO_RATES, MAX_AUDIO_FRAMES, MAX_FRAMES, VideoInfo};
 
 /// The largest `moov` read: the sample tables of the longest video are a
 /// fraction of this.
-pub const MAX_MOOV_BYTES: u64 = 1024 * 1024;
+pub const MAX_MOOV_BYTES: usize = 1024 * 1024;
 
 /// The longest video passed: three minutes, as [`MAX_FRAMES`] is.
 pub const MAX_DURATION_US: u64 = 3 * 60 * 1_000_000;
 
 /// The largest `ftyp`: a brand and a few compatible ones.
-const MAX_FTYP_BYTES: u64 = 4096;
+const MAX_FTYP_BYTES: usize = 4096;
 
-/// The most top-level boxes a file may have. An exporter writes a handful.
-const MAX_BOXES: u32 = 256;
+/// The most boxes side by side, in the file or in a box that is walked. An
+/// exporter writes a handful.
+const MAX_BOXES: usize = 256;
 
 /// H.264 level 5.2, the highest of the 8-bit profiles' levels phones decode.
 const MAX_AVC_LEVEL: u8 = 52;
@@ -61,66 +64,114 @@ struct Layout<'a> {
     media: Vec<(u64, u64)>,
 }
 
-/// Bytes `start..end` of `file`.
-fn slice(file: &[u8], start: u64, end: u64) -> Result<&[u8], JobError> {
-    let from = usize::try_from(start).map_err(|_| JobError::Corrupt)?;
-    let to = usize::try_from(end).map_err(|_| JobError::Corrupt)?;
-    file.get(from..to).ok_or(JobError::Corrupt)
+/// One box of a run of boxes: its type, and where its payload starts and
+/// the box ends, as offsets into the bytes walked.
+struct Boxed {
+    name: [u8; 4],
+    start: usize,
+    payload: usize,
+    end: usize,
+}
+
+/// The boxes `bytes` is made of, end to end: at most [`MAX_BOXES`], each
+/// inside `bytes`.
+fn boxes(bytes: &[u8]) -> Result<Vec<Boxed>, JobError> {
+    let mut found = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        if found.len() >= MAX_BOXES {
+            return Err(JobError::Unsupported);
+        }
+        let header_end = at.checked_add(8).ok_or(JobError::Corrupt)?;
+        let (size, name) = bytes
+            .get(at..header_end)
+            .and_then(|header| header.split_first_chunk::<4>())
+            .ok_or(JobError::Corrupt)?;
+        let name: [u8; 4] = name.try_into().map_err(|_| JobError::Corrupt)?;
+        // A size of 1 is followed by the real one in 64 bits; 0 runs to the
+        // end of the bytes.
+        let (payload, end) = match u32::from_be_bytes(*size) {
+            0 => (header_end, bytes.len()),
+            1 => {
+                let large_end = header_end.checked_add(8).ok_or(JobError::Corrupt)?;
+                let large: [u8; 8] = bytes
+                    .get(header_end..large_end)
+                    .and_then(|large| large.try_into().ok())
+                    .ok_or(JobError::Corrupt)?;
+                let len =
+                    usize::try_from(u64::from_be_bytes(large)).map_err(|_| JobError::Corrupt)?;
+                (large_end, at.checked_add(len).ok_or(JobError::Corrupt)?)
+            }
+            size => {
+                let len = usize::try_from(size).map_err(|_| JobError::Corrupt)?;
+                (header_end, at.checked_add(len).ok_or(JobError::Corrupt)?)
+            }
+        };
+        if end < payload || end > bytes.len() {
+            return Err(JobError::Corrupt);
+        }
+        found.push(Boxed {
+            name,
+            start: at,
+            payload,
+            end,
+        });
+        at = end;
+    }
+    Ok(found)
 }
 
 /// Walks the top-level boxes of `file`.
 fn layout(file: &[u8]) -> Result<Layout<'_>, JobError> {
-    let total = u64::try_from(file.len()).map_err(|_| JobError::TooLarge)?;
-    let (mut ftyp, mut moov, mut media) = (None, None, Vec::new());
-    let (mut at, mut boxes) = (0u64, 0u32);
-    while at < total {
-        boxes = boxes.checked_add(1).ok_or(JobError::Unsupported)?;
-        if boxes > MAX_BOXES {
-            return Err(JobError::Unsupported);
-        }
-        let header_end = at.checked_add(8).ok_or(JobError::Corrupt)?;
-        let (size, name) = slice(file, at, header_end)?
-            .split_first_chunk::<4>()
-            .ok_or(JobError::Corrupt)?;
-        // A size of 1 is followed by the real one in 64 bits; 0 runs to the
-        // end of the file.
-        let (payload, end) = match u32::from_be_bytes(*size) {
-            0 => (header_end, total),
-            1 => {
-                let large_end = header_end.checked_add(8).ok_or(JobError::Corrupt)?;
-                let large: [u8; 8] = slice(file, header_end, large_end)?
-                    .try_into()
-                    .map_err(|_| JobError::Corrupt)?;
-                let end = at
-                    .checked_add(u64::from_be_bytes(large))
-                    .ok_or(JobError::Corrupt)?;
-                (large_end, end)
-            }
-            size => (
-                header_end,
-                at.checked_add(u64::from(size)).ok_or(JobError::Corrupt)?,
-            ),
-        };
-        if end < payload || end > total {
-            return Err(JobError::Corrupt);
-        }
-        let len = end.checked_sub(at).ok_or(JobError::Corrupt)?;
-        match (name, at) {
-            (b"ftyp", 0) if len <= MAX_FTYP_BYTES => ftyp = Some(slice(file, at, end)?),
+    let (mut ftyp, mut moov, mut tracks, mut media) = (None, None, None, Vec::new());
+    for b in boxes(file)? {
+        let whole = file.get(b.start..b.end).ok_or(JobError::Corrupt)?;
+        match (&b.name, b.start) {
+            (b"ftyp", 0) if whole.len() <= MAX_FTYP_BYTES => ftyp = Some(whole),
             (b"ftyp", _) | (_, 0) => return Err(JobError::Unsupported),
             (b"moov", _) if moov.is_some() => return Err(JobError::Unsupported),
-            (b"moov", _) if len > MAX_MOOV_BYTES => return Err(JobError::TooLarge),
-            (b"moov", _) => moov = Some(slice(file, at, end)?),
-            (b"mdat", _) => media.push((payload, end)),
+            (b"moov", _) if whole.len() > MAX_MOOV_BYTES => return Err(JobError::TooLarge),
+            (b"moov", _) => {
+                moov = Some(whole);
+                tracks = Some(file.get(b.payload..b.end).ok_or(JobError::Corrupt)?);
+            }
+            (b"mdat", _) => media.push((
+                u64::try_from(b.payload).map_err(|_| JobError::Corrupt)?,
+                u64::try_from(b.end).map_err(|_| JobError::Corrupt)?,
+            )),
             (b"free" | b"skip" | b"wide", _) => {}
             _ => return Err(JobError::Unsupported),
         }
-        at = end;
     }
-    match (ftyp, moov) {
-        (Some(ftyp), Some(moov)) if !media.is_empty() => Ok(Layout { ftyp, moov, media }),
+    match (ftyp, moov, tracks) {
+        (Some(ftyp), Some(moov), Some(tracks)) if !media.is_empty() => {
+            no_metadata(tracks)?;
+            Ok(Layout { ftyp, moov, media })
+        }
         _ => Err(JobError::Unsupported),
     }
+}
+
+/// Refuses a `moov` (given its payload) that carries a metadata box, of the
+/// movie or of a track: where a place, a device or a title would be. HQChat
+/// sends none, and the sender's app runs this same check before it sends.
+fn no_metadata(moov: &[u8]) -> Result<(), JobError> {
+    for b in boxes(moov)? {
+        match &b.name {
+            b"udta" | b"meta" => return Err(JobError::Unsupported),
+            b"trak" => {
+                let track = moov.get(b.payload..b.end).ok_or(JobError::Corrupt)?;
+                if boxes(track)?
+                    .iter()
+                    .any(|inner| matches!(&inner.name, b"udta" | b"meta"))
+                {
+                    return Err(JobError::Unsupported);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// What a track's sample table says: how many samples, and the span of
@@ -324,7 +375,7 @@ pub fn check(input: &[u8], max_width: u32, max_height: u32) -> Result<Output, Jo
 
 #[cfg(test)]
 mod tests {
-    //! Fixtures: `tests/fixtures/h264*.mp4` and `clip*.mp4` (see `VIDEO.md`
+    //! Fixtures: `tests/fixtures/h264*.mp4` and `av1*.mp4` (see `VIDEO.md`
     //! there).
 
     use super::*;
@@ -334,8 +385,8 @@ mod tests {
     const MOOV_LAST: &[u8] = include_bytes!("../tests/fixtures/h264-moov-last.mp4");
     const H264_444: &[u8] = include_bytes!("../tests/fixtures/h264-444.mp4");
     const TEXT_TRACK: &[u8] = include_bytes!("../tests/fixtures/h264-text-track.mp4");
-    const AV1: &[u8] = include_bytes!("../tests/fixtures/clip.mp4");
-    const AV1_444: &[u8] = include_bytes!("../tests/fixtures/clip444.mp4");
+    const AV1: &[u8] = include_bytes!("../tests/fixtures/av1.mp4");
+    const AV1_444: &[u8] = include_bytes!("../tests/fixtures/av1-444.mp4");
 
     fn info(file: &[u8]) -> VideoInfo {
         let Output::Bytes(bytes) = check(&whole(file), 1920, 1920).unwrap() else {
@@ -443,6 +494,50 @@ mod tests {
         assert_eq!(refusal(&meta), JobError::Unsupported);
     }
 
+    /// `file` with the box at the end of `path` (a box, then a box inside
+    /// it, and so on) given the name `to`: nothing else changes.
+    fn renamed(file: &[u8], path: &[&[u8; 4]], to: &[u8; 4]) -> Vec<u8> {
+        let (mut from, mut until) = (0, file.len());
+        let mut found = 0;
+        for kind in path {
+            let mut at = from;
+            loop {
+                assert!(at < until, "no {kind:?}");
+                let size = u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+                if &file[at + 4..at + 8] == *kind {
+                    break;
+                }
+                at += size;
+            }
+            let size = u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+            (found, from, until) = (at, at + 8, at + size);
+        }
+        let mut out = file.to_vec();
+        out[found + 4..found + 8].copy_from_slice(to);
+        out
+    }
+
+    #[test]
+    fn a_metadata_box_in_the_movie_or_a_track_is_refused() {
+        // The fixture's `moov` ends with a padding box, and its first track
+        // holds an edit list the file plays without: under another name
+        // that is not a metadata box, both still pass.
+        assert_eq!(
+            info(&renamed(H264, &[b"moov", b"free"], b"skip")).frames,
+            10
+        );
+        assert_eq!(
+            info(&renamed(H264, &[b"moov", b"trak", b"edts"], b"free")).frames,
+            10
+        );
+        for kind in [b"udta", b"meta"] {
+            let movie = renamed(H264, &[b"moov", b"free"], kind);
+            assert_eq!(refusal(&movie), JobError::Unsupported);
+            let track = renamed(H264, &[b"moov", b"trak", b"edts"], kind);
+            assert_eq!(refusal(&track), JobError::Unsupported);
+        }
+    }
+
     #[test]
     fn a_file_must_open_with_one_ftyp_and_hold_one_moov_and_media() {
         let (_, ftyp_end) = find(H264, b"ftyp");
@@ -472,7 +567,7 @@ mod tests {
         let mut file = H264[..ftyp_end].to_vec();
         let size = u32::try_from(MAX_MOOV_BYTES + 9).unwrap();
         file.extend([&size.to_be_bytes()[..], b"moov"].concat());
-        file.resize(file.len() + usize::try_from(MAX_MOOV_BYTES).unwrap() + 1, 0);
+        file.resize(file.len() + MAX_MOOV_BYTES + 1, 0);
         file.extend(boxed(b"mdat", &[0; 8]));
         assert_eq!(refusal(&file), JobError::TooLarge);
     }

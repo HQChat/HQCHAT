@@ -23,3 +23,9 @@ The common part of each command:
   `… -profile:v high444 -pix_fmt yuv444p -movflags +faststart h264-444.mp4`
 - `h264-text-track.mp4`: `h264.mp4` with a subtitle track, which the check
   refuses. Add `-i one-line.srt -map 0:v -map 1:a -map 2:s -c:s mov_text`.
+- `av1.mp4`, `av1-444.mp4`: copies of `clip.mp4` and `clip444.mp4`.
+
+ffmpeg writes its own name in a `udta` box in the `moov` whatever the flags,
+and the check refuses a metadata box. In every clip of this list that box's
+name was then overwritten with `free`, which makes it padding and moves
+nothing: four bytes, at the box's offset plus 4.
