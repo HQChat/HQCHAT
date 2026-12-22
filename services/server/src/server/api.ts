@@ -3,7 +3,7 @@ import { core, isPeerId } from "@hqchat/common/core";
 import { logger } from "@hqchat/common/logger";
 import { DONATIONS_ENABLED } from "../common/config";
 import { DB, type PushEnvironment, type PushPlatform, REPORT_CATEGORIES, type ReportCategory } from "./db/api";
-import { handleDonate } from "./donate";
+import { handleDonate, notFoundPage } from "./donate";
 import { EMQX } from "./emqx";
 import {
   bearer,
@@ -449,7 +449,10 @@ export function createApiHandler(): http.RequestListener {
       if (method === "POST" && url === "/media/delete") return await mediaDelete(req, res);
 
       const route = authenticated[`${method} ${url}`];
-      if (!route) return send(res, 404, { error: "not found" });
+      if (!route) {
+        if (notFoundPage(req, res)) return;
+        return send(res, 404, { error: "not found" });
+      }
       const session = await DB.resolveSessionToken(bearer(req));
       if (!session) return send(res, 401, { error: "unauthenticated" });
       await route({ req, res, id: session.id });

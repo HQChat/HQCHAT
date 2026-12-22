@@ -25,31 +25,74 @@ function esc(s: string): string {
   );
 }
 
-function page(title: string, inner: string): string {
+/** What a page tells a search engine about itself. Left out, the page asks not to be indexed. */
+interface Listing {
+  /** The segment the prompt line shows, as on the site: hqchat:~/<seg>$ */
+  seg: string;
+  desc?: string;
+  canonical?: string;
+}
+
+/**
+ * The frame of every page this server writes, in the look of the site
+ * (apps/site): its ground, its type, its header and its prompt line. The fonts
+ * and the icon are the site's own files on this host. A server run without the
+ * site in front of it gets system fonts and no icon, and is otherwise the same.
+ */
+function page(title: string, inner: string, listing: Listing = { seg: "donate" }): string {
+  const head = listing.canonical
+    ? `<meta name="description" content="${esc(listing.desc ?? "")}">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="${esc(listing.canonical)}">`
+    : `<meta name="robots" content="noindex, follow">`;
   return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} · hqchat</title>
+<title>${esc(title)} · hqChat</title>
+${head}
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#070809">
 <style>
-  :root { color-scheme: light dark; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-         background:linear-gradient(160deg,#5b6cff 0%,#8b5cf6 100%); min-height:100vh;
-         display:flex; align-items:center; justify-content:center; padding:24px; }
-  .card { background:#fff; color:#111; max-width:440px; width:100%; border-radius:20px;
-          padding:32px; box-shadow:0 20px 60px rgba(0,0,0,.25); }
-  h1 { font-size:1.5rem; margin:0 0 8px; }
-  p { color:#555; line-height:1.5; }
-  ol, ul { color:#555; line-height:1.6; padding-left:20px; }
-  button { width:100%; padding:14px; font:inherit; font-weight:600; color:#fff;
-           background:#5b6cff; border:0; border-radius:12px; cursor:pointer; margin-top:12px; }
-  .logo { width:64px; height:64px; border-radius:18px; margin:0 auto 16px;
-          background:linear-gradient(135deg,#5b6cff,#8b5cf6); display:flex; align-items:center;
-          justify-content:center; font-size:30px; }
-  .names { list-style:none; padding:0; }
-  .names li { padding:8px 0; border-bottom:1px solid #eee; color:#111; }
-  .muted { color:#777; font-size:.9rem; }
+  @font-face { font-family:"Inter"; src:url(/fonts/inter.woff2) format("woff2"); font-weight:100 900; font-display:swap; }
+  @font-face { font-family:"JetBrains Mono"; src:url(/fonts/mono.woff2) format("woff2"); font-weight:100 800; font-display:swap; }
+  * { box-sizing:border-box; }
+  html { background:#08090c; -webkit-text-size-adjust:100%; }
+  body { margin:0; min-height:100vh; background:#08090c; color:#c3c6cf; font-size:17px; line-height:1.65;
+         font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+         -webkit-font-smoothing:antialiased; }
+  .bar, main, footer { max-width:760px; margin:0 auto; padding:0 28px; }
+  .bar { padding-top:18px; padding-bottom:18px; display:flex; align-items:center; }
+  .logo { display:flex; align-items:center; gap:12px; text-decoration:none; color:#fff;
+          font-size:25px; font-weight:400; letter-spacing:-.025em; line-height:1; }
+  .logo b { font-weight:700; }
+  .logo img { width:38px; height:38px; border-radius:22.5%; border:1px solid rgba(255,255,255,.16); }
+  .bar nav { margin-left:auto; display:flex; gap:20px; }
+  .bar nav a, footer a { color:#a9abb6; text-decoration:none; font-size:15px; font-weight:500; }
+  .bar nav a:hover, footer a:hover { color:#fff; }
+  main { padding-top:72px; padding-bottom:72px; }
+  .mono, .kicker, .muted, .names li, button { font-family:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace; }
+  .kicker { font-size:16px; font-weight:700; margin:0 0 22px; white-space:nowrap; color:#9092a0; }
+  .kicker b { color:#1bd676; } .kicker i { font-style:normal; color:#a06bff; }
+  h1 { color:#eef0f3; font-size:clamp(36px,6vw,54px); font-weight:800; letter-spacing:-.03em;
+       line-height:1.05; margin:0 0 22px; text-transform:lowercase; text-wrap:balance; }
+  p { margin:0 0 16px; max-width:58ch; }
+  a { color:#1bd676; text-underline-offset:3px; }
+  ol, ul { line-height:1.7; padding-left:20px; max-width:58ch; }
+  .muted { color:#9092a0; font-size:13px; line-height:1.7; }
+  .names { list-style:none; padding:0; margin:30px 0; max-width:none; border-top:1px solid rgba(255,255,255,.08); }
+  .names li { padding:13px 0; border-bottom:1px solid rgba(255,255,255,.08); color:#eef0f3; font-size:15px; }
+  .names li::before { content:""; display:inline-block; width:8px; height:8px; margin-right:14px; background:#16c46e; }
+  button { display:block; width:100%; max-width:420px; min-height:48px; padding:0 18px; margin:12px 0 0; font-size:15px;
+           font-weight:700; text-align:left; color:#06140c; background:#16c46e; border:1px solid #1bd676;
+           border-radius:4px; cursor:pointer; }
+  button:hover { background:#1bd676; }
+  a:focus-visible, button:focus-visible { outline:2px solid #7fe6b0; outline-offset:3px; }
+  footer { padding-top:26px; padding-bottom:48px; border-top:1px solid rgba(255,255,255,.08); display:flex; flex-wrap:wrap; gap:8px 22px; }
 </style></head>
-<body><div class="card"><div class="logo">✦</div>${inner}</div></body></html>`;
+<body><header class="bar"><a class="logo" href="/" aria-label="hqChat home"><img src="/apple-touch-icon.png" width="38" height="38" alt=""><span>hq<b>chat</b></span></a>
+<nav aria-label="main"><a href="/donate">donate</a><a href="/security">security</a></nav></header>
+<main><p class="kicker" aria-hidden="true"><b>hqchat</b>:~/<i>${esc(listing.seg)}</i>$</p>
+${inner}</main>
+<footer><a href="/">hqchat.app</a><a href="/supporters">supporters</a><a href="/faq">questions</a><a href="/privacy">privacy</a><a href="/support">support</a></footer></body></html>`;
 }
 
 /**
@@ -58,10 +101,15 @@ function page(title: string, inner: string): string {
  */
 export const CHECKOUT_ORIGIN = "https://checkout.stripe.com";
 
-/** No scripts, inline styles only, forms to self and Stripe Checkout. */
+/**
+ * No scripts, inline styles only, forms to self and Stripe Checkout. Fonts and
+ * images from this host only: the site's two fonts and its icon.
+ */
 export const CSP = [
   "default-src 'none'",
   "style-src 'unsafe-inline'",
+  "font-src 'self'",
+  "img-src 'self'",
   `form-action 'self' ${CHECKOUT_ORIGIN}`,
   "base-uri 'none'",
 ].join("; ");
@@ -94,6 +142,31 @@ function send(res: ServerResponse, status: number, body: string) {
   res.end(body);
 }
 
+/**
+ * "Not found", for a person. A browser that asked for a page gets one it can
+ * read, with the way back; the apps and anything else that asked for data keep
+ * the JSON answer. Returns whether it answered.
+ */
+export function notFoundPage(req: IncomingMessage, res: ServerResponse): boolean {
+  const method = req.method ?? "GET";
+  const accept = String(req.headers.accept ?? "");
+  if ((method !== "GET" && method !== "HEAD") || !accept.includes("text/html")) return false;
+  send(
+    res,
+    404,
+    page(
+      "Not found",
+      `<h1>There is no page at this address</h1>
+    <p>It may be mistyped, or the page may have moved.</p>
+    <p><a href="/">hqChat's front page</a> says what the app is. The
+       <a href="/faq">questions and answers</a> and <a href="/support">support</a>
+       cover most of the rest.</p>`,
+      { seg: "404" },
+    ),
+  );
+  return true;
+}
+
 /** A urlencoded form body of at most 4 KiB. */
 async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
   const chunks: Buffer[] = [];
@@ -110,7 +183,7 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
 const STATIC_PAGES: Record<string, [string, string]> = {
   "/donate/thanks": [
     "Thank you",
-    `<h1>Thank you 🙏</h1>
+    `<h1>Thank you</h1>
     <p>That goes straight to the bill — servers, a database and a developer
        account.</p>
     <p>There is nothing to do next. You already had the whole app, and you
@@ -127,7 +200,7 @@ const STATIC_PAGES: Record<string, [string, string]> = {
   ],
 };
 
-async function supportersPage(res: ServerResponse): Promise<void> {
+async function supportersPage(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const supporters = await DB.listSupporters();
   const list =
     supporters.length === 0
@@ -145,6 +218,11 @@ async function supportersPage(res: ServerResponse): Promise<void> {
     ${list}
     <p class="muted">No account, email or payment is linked to any name here —
        the name is all this server keeps.</p>`,
+      {
+        seg: "supporters",
+        desc: "The people who pay for hqChat's servers and asked to be named. hqChat is a free, open-source messenger; a donation buys nothing.",
+        canonical: `${baseUrl(req)}/supporters`,
+      },
     ),
   );
 }
@@ -227,7 +305,7 @@ export async function handleDonate(req: IncomingMessage, res: ServerResponse): P
   try {
     const fixed = STATIC_PAGES[path];
     if (fixed) return send(res, 200, page(...fixed));
-    if (path === "/supporters") return await supportersPage(res);
+    if (path === "/supporters") return await supportersPage(req, res);
     if (req.method !== "POST") return await offerPage(res);
     return await startCheckout(req, res);
   } catch (e) {

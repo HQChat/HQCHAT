@@ -98,7 +98,7 @@ function stubModule(request: string, exports: unknown) {
 stubModule("../../src/server/stripe", stripeStub);
 stubModule("../../src/server/db/api", dbStub);
 
-const { handleDonate, CSP, CHECKOUT_ORIGIN } =
+const { handleDonate, notFoundPage, CSP, CHECKOUT_ORIGIN } =
   require("../../src/server/donate") as typeof import("../../src/server/donate");
 
 // --- request / response doubles ------------------------------------------------
@@ -635,4 +635,51 @@ test("a client that vanishes mid-redirect does not throw a second time", async (
   await withLog(() => handleDonate(makeReq({ url: "/donate/checkout", method: "POST", body: "choice=once" }), res));
   assert.equal(out.status, 302, "the redirect was already written");
   assert.equal(out.writeHeads, 1, "the catch must not try to write a second set of headers");
+});
+
+// --- how the pages are found, and what an unknown address gets ---------------------
+
+test("the supporters page can be indexed under its one address; the passing pages cannot", async () => {
+  supporters = [];
+  const page = await call({ url: "/supporters" });
+  assert.match(page.body, /<title>Supporters · hqChat<\/title>/);
+  assert.match(page.body, /<meta name="description" content="[^"]{70,160}">/);
+  assert.match(page.body, /<meta name="robots" content="index, follow">/);
+  assert.match(page.body, /<link rel="canonical" href="https?:\/\/[^"]+\/supporters">/);
+  for (const url of ["/donate/thanks", "/donate/cancelled"]) {
+    const out = await call({ url });
+    assert.match(out.body, /<meta name="robots" content="noindex, follow">/, url);
+    assert.ok(!out.body.includes('rel="canonical"'), url);
+  }
+});
+
+test("the pages wear the site's look: its fonts and icon from this host, no script", async () => {
+  const out = await call({ url: "/donate/cancelled" });
+  assert.match(CSP, /font-src 'self'(;|$)/);
+  assert.match(CSP, /img-src 'self'(;|$)/);
+  assert.doesNotMatch(CSP, /script-src|https?:\/\/(?!checkout\.stripe\.com)/);
+  assert.match(out.body, /src:url\(\/fonts\/inter\.woff2\)/);
+  assert.match(out.body, /<a class="logo" href="\/"/);
+  assert.ok(!/<script|gradient/.test(out.body));
+});
+
+test("an unknown address is a page for a browser and stays JSON for everything else", () => {
+  const browser = makeRes();
+  assert.equal(
+    notFoundPage(makeReq({ url: "/nope", headers: { accept: "text/html,application/xhtml+xml" } }), browser.res),
+    true,
+  );
+  assert.equal(browser.out.status, 404);
+  assert.match(browser.out.headers["content-type"] ?? "", /^text\/html/);
+  assert.match(browser.out.body, /There is no page at this address/);
+  assert.match(browser.out.body, /<meta name="robots" content="noindex, follow">/);
+  for (const req of [
+    makeReq({ url: "/nope" }),
+    makeReq({ url: "/nope", headers: { accept: "application/json" } }),
+    makeReq({ url: "/nope", method: "POST", headers: { accept: "text/html" } }),
+  ]) {
+    const other = makeRes();
+    assert.equal(notFoundPage(req, other.res), false);
+    assert.equal(other.out.ended, false, "nothing is written; the caller answers with JSON");
+  }
 });
