@@ -24,7 +24,7 @@ extension View {
     /// The system's photo and video picker, which runs outside the app and
     /// needs no access to the library. `preparing` hears what was picked as
     /// soon as it is; a photo is then re-encoded in the sandbox, a video
-    /// decoded by the platform and encoded by the core, and the result handed
+    /// exported by the system to H.264 and AAC, and the result handed
     /// to `send`; `failed` says why it could not be.
     func mediaPicker(isPresented: Binding<Bool>, media: MediaService,
                      preparing: @escaping (MediaKind) -> Void,

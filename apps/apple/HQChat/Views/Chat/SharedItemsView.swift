@@ -37,8 +37,8 @@ private struct SharedItemsModifier: ViewModifier {
 
 /// "Send to…": the friends this profile can write to, most recent first. A
 /// tap prepares every shared file as the in-app picker does (a photo through
-/// the sandbox, a video through AVFoundation and the core's encoder) and
-/// sends it; the share is deleted once sent, or when discarded.
+/// the sandbox, a video through the system's exporter) and sends it; the
+/// share is deleted once sent, or when discarded.
 struct SendSharedView: View {
     let batch: ShareInbox.Batch
 
