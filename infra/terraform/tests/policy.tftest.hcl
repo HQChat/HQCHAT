@@ -168,6 +168,30 @@ run "production" {
     error_message = "The edge sends HSTS and nosniff."
   }
   assert {
+    condition = alltrue([
+      for r in cloudflare_ruleset.site_redirects[0].rules :
+      strcontains(r.expression, "http.host in {\"hqchat.app\" \"www.hqchat.app\"}") && !strcontains(r.expression, "api.hqchat.app")
+    ])
+    error_message = "A site redirect names the site's hosts; the apps' API host is never redirected."
+  }
+  assert {
+    condition = alltrue([
+      for r in cloudflare_ruleset.site_redirects[0].rules : alltrue([
+        for api in ["/auth", "/users", "/mqtt", "/stripe", "/health", "/supporters", "/usage", "/donate/checkout", "/donate/thanks", "/announcement/edit"] :
+        !strcontains(r.expression, "\"${api}\"") && !strcontains(r.expression, "\"${api}/\"")
+      ])
+    ])
+    error_message = "A site redirect lists pages only; an API path would lose its query string."
+  }
+  assert {
+    condition = alltrue([
+      for r in cloudflare_ruleset.site_redirects[0].rules :
+      r.action_parameters.from_value.status_code == 301 && !r.action_parameters.from_value.preserve_query_string &&
+      !strcontains(r.expression, "matches") && !strcontains(r.expression, "*")
+    ])
+    error_message = "Site redirects are permanent, drop the query string, and use no regular expression (not on the free plan) and no glob."
+  }
+  assert {
     condition     = alltrue([for k, _ in cloudflare_workers_route.site : !strcontains(k, "*")])
     error_message = "Worker routes are exact paths; a glob would route the API to the site."
   }

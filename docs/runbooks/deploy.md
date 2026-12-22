@@ -66,7 +66,7 @@ rebuilds nothing that is in the cache, and signs a new pointer.
 2. Create the credentials by hand, once:
    - a DigitalOcean API token (read/write);
    - a Cloudflare API token: Zone (DNS, Zone Settings, Workers Routes, SSL and
-     Certificates, Transform Rules: Edit) and Account (Workers Scripts,
+     Certificates, Transform Rules, Single Redirect: Edit) and Account (Workers Scripts,
      Workers KV Storage, R2, Account API Tokens: Edit). The zones it covers
      include the media zone when the environment has a `media` block
      (`infra/terraform/media.tf`): Terraform creates the bucket, its domain
