@@ -29,7 +29,6 @@ hqchat-media-sandbox = { path = "../hqchat-media-sandbox" }
 hqchat-media-wasm-host = { path = "../hqchat-media-wasm-host" }
 hqchat-protocol = { path = "../hqchat-protocol" }
 hqchat-safety = { path = "../hqchat-safety" }
-hqchat-video = { path = "../hqchat-video" }
 thiserror = "2"
 uniffi = "0.32"
 zeroize = "1"

@@ -239,32 +239,6 @@ pub enum Effect {
         /// The blob's length as the pointer states it.
         max_bytes: u64,
     },
-    /// GET bytes `start..start + len` of `url` with a `Range` header, no
-    /// cookie and no authorization. Answer with `Engine::on_downloaded`:
-    /// status 206 and exactly those bytes, or 200 and the whole blob from a
-    /// server that ignores ranges (status 0 past the blob's length).
-    DownloadRange {
-        /// Correlates the answer.
-        job: u64,
-        /// An `https://` URL on the media domain.
-        url: String,
-        /// The first byte.
-        start: u64,
-        /// How many bytes.
-        len: u64,
-        /// The whole blob's length: the most to read from a 200.
-        max_bytes: u64,
-    },
-    /// The ranges asked for with `Engine::stream_media` under `ticket` are
-    /// here and checked: read them with `Engine::media_parts`.
-    MediaRangesReady {
-        /// The friend.
-        peer: String,
-        /// The message carrying the video.
-        msg_id: String,
-        /// The app's ticket.
-        ticket: u64,
-    },
     /// A file is on this device and checked: read it with
     /// `Engine::media_content`.
     MediaReady {

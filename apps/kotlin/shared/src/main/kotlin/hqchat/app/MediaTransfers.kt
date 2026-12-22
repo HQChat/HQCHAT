@@ -61,32 +61,6 @@ class OkHttpMediaTransfer(private val client: OkHttpClient) : MediaTransfer {
         return call(request) { response -> read(response, maxBytes) } ?: FAILED
     }
 
-    override suspend fun downloadRange(url: String, start: ULong, len: ULong, maxBytes: ULong): HttpAnswer {
-        val target = url.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return FAILED
-        if (len == 0uL || len > maxBytes || start > ULong.MAX_VALUE - len) return FAILED
-        val request =
-            Request.Builder().url(target)
-                .header("Accept-Encoding", "identity")
-                .header("Range", "bytes=$start-${start + len - 1u}")
-                .get().build()
-        return call(request) { response ->
-            when (response.code) {
-                // Exactly the bytes asked for, from where they were asked.
-                206 -> {
-                    val range = response.header("Content-Range")
-                    if (range == null || !range.startsWith("bytes $start-${start + len - 1u}/")) {
-                        FAILED
-                    } else {
-                        read(response, len).takeIf { it.body.size.toULong() == len } ?: FAILED
-                    }
-                }
-                // A server that ignored the range: the whole blob, capped.
-                200 -> read(response, maxBytes)
-                else -> HttpAnswer(response.code.coerceIn(0, 0xFFFF).toUShort(), ByteArray(0))
-            }
-        } ?: FAILED
-    }
-
     private fun read(response: Response, maxBytes: ULong): HttpAnswer {
         val status = response.code.coerceIn(0, 0xFFFF).toUShort()
         if (!response.isSuccessful) return HttpAnswer(status, ByteArray(0))

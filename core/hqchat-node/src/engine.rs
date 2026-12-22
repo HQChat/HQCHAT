@@ -262,15 +262,6 @@ fn js(effect: Effect) -> JsEffect {
             url: Some(url),
             ..k("download")
         },
-        Effect::DownloadRange { url, .. } => JsEffect {
-            url: Some(url),
-            ..k("downloadRange")
-        },
-        Effect::MediaRangesReady { peer, msg_id, .. } => JsEffect {
-            peer: Some(peer),
-            msg_id: Some(msg_id),
-            ..k("mediaRangesReady")
-        },
         Effect::MediaReady { peer, msg_id } => JsEffect {
             peer: Some(peer),
             msg_id: Some(msg_id),

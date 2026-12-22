@@ -2,7 +2,7 @@
 # See docs/architecture/multiplatform.md and docs/architecture/core-wiring.md.
 [workspace]
 resolver = "3"
-members = ["hqc-sys", "hqc", "hqchat-protocol", "hqchat-engine", "hqchat-node", "hqchat-ffi", "hqchat-verdict", "hqchat-vault-desktop", "hqchat-desktop", "hqchat-media-sandbox", "hqchat-review", "hqchat-safety", "hqchat-av1", "hqchat-video", "hqchat-media-wasm", "hqchat-wasm-fuel", "hqchat-media-wasm-host"]
+members = ["hqc-sys", "hqc", "hqchat-protocol", "hqchat-engine", "hqchat-node", "hqchat-ffi", "hqchat-verdict", "hqchat-vault-desktop", "hqchat-desktop", "hqchat-media-sandbox", "hqchat-review", "hqchat-safety", "hqchat-media-wasm", "hqchat-wasm-fuel", "hqchat-media-wasm-host"]
 
 [workspace.package]
 version = "0.1.0"
@@ -72,14 +72,3 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
-
-# Unoptimised, rav1e takes seconds a frame and the video tests minutes.
-# Its rate control relies on integer wrapping, as rav1e itself is built
-# (overflow checks off in release); with checks on, a still clip panics in
-# rate.rs. Only the encoder of our own pixels is exempt.
-[profile.dev.package.rav1e]
-opt-level = 3
-overflow-checks = false
-
-[profile.release.package.rav1e]
-overflow-checks = false

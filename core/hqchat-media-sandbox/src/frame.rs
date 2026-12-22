@@ -52,21 +52,6 @@ pub enum Job {
     /// Encode the app's own image (or PDF page) to the JPEG it sends (see
     /// [`crate::encode`]).
     EncodeJpeg,
-    /// Read an AV1 video's size, frame count, duration and sound (see
-    /// [`crate::video::probe`]).
-    ProbeVideo,
-    /// Decode a run of an AV1 video's frames to RGBA8 (see
-    /// [`crate::video::decode`]).
-    DecodeVideo,
-    /// Decode an AV1 video's keyframes, scaled down, for the safety engine
-    /// (see [`crate::video::keyframes`]).
-    VideoKeyframes,
-    /// Name the byte ranges of a video a job needs, from its head (see
-    /// [`crate::video::ranges`]).
-    VideoRanges,
-    /// Decode a span of a video's sound to 16-bit PCM (see
-    /// [`crate::video::decode_audio`]).
-    DecodeAudio,
     /// Check a whole video file's structure before the platform's player
     /// reads it, and report its size, frame count, duration and sound (see
     /// [`crate::playable::check`]).
@@ -80,11 +65,8 @@ impl Job {
             Self::DecodeJpeg => 2,
             Self::CleanText => 3,
             Self::EncodeJpeg => 4,
-            Self::ProbeVideo => 5,
-            Self::DecodeVideo => 6,
-            Self::VideoKeyframes => 7,
-            Self::VideoRanges => 8,
-            Self::DecodeAudio => 9,
+            // 5 to 9 were the jobs of HQChat's own video decoder: a worker
+            // refuses them as unknown, and the numbers are not given again.
             Self::CheckVideo => 10,
         }
     }
@@ -95,11 +77,6 @@ impl Job {
             2 => Ok(Self::DecodeJpeg),
             3 => Ok(Self::CleanText),
             4 => Ok(Self::EncodeJpeg),
-            5 => Ok(Self::ProbeVideo),
-            6 => Ok(Self::DecodeVideo),
-            7 => Ok(Self::VideoKeyframes),
-            8 => Ok(Self::VideoRanges),
-            9 => Ok(Self::DecodeAudio),
             10 => Ok(Self::CheckVideo),
             other => Err(FrameError::UnknownTag(other)),
         }
@@ -178,18 +155,6 @@ pub enum Output {
     },
     /// Bytes, such as cleaned text.
     Bytes(Vec<u8>),
-    /// A run of video frames, RGBA8, each packed like [`Output::Image`],
-    /// one after the other.
-    Video {
-        /// Width in pixels.
-        width: u32,
-        /// Height in pixels.
-        height: u32,
-        /// Each frame's presentation time, in microseconds.
-        times_us: Vec<u64>,
-        /// `width × height × 4` bytes per frame, frame by frame.
-        pixels: Vec<u8>,
-    },
 }
 
 /// Why a worker refused or failed a job. One byte on the wire, so a worker
@@ -343,23 +308,6 @@ impl Response {
                         out.push(2);
                         put_bytes(&mut out, bytes)?;
                     }
-                    Output::Video {
-                        width,
-                        height,
-                        times_us,
-                        pixels,
-                    } => {
-                        out.push(3);
-                        out.extend_from_slice(&width.to_be_bytes());
-                        out.extend_from_slice(&height.to_be_bytes());
-                        let count =
-                            u32::try_from(times_us.len()).map_err(|_| FrameError::TooLarge)?;
-                        out.extend_from_slice(&count.to_be_bytes());
-                        for at in times_us {
-                            out.extend_from_slice(&at.to_be_bytes());
-                        }
-                        put_bytes(&mut out, pixels)?;
-                    }
                 }
             }
             Self::Failed(error) => {
@@ -389,28 +337,6 @@ impl Response {
                         }
                     }
                     2 => Output::Bytes(r.capped_bytes(max_output)?.to_vec()),
-                    3 => {
-                        let width = r.u32()?;
-                        let height = r.u32()?;
-                        let count = r.u32()?;
-                        // Every frame is at least 4 bytes of pixels, so a
-                        // count past what the output cap holds is refused
-                        // before anything is allocated for it.
-                        if count > max_output / 4 {
-                            return Err(FrameError::TooLarge);
-                        }
-                        let mut times_us = Vec::new();
-                        for _ in 0..count {
-                            times_us.push(r.u64()?);
-                        }
-                        let pixels = r.capped_bytes(max_output)?.to_vec();
-                        Output::Video {
-                            width,
-                            height,
-                            times_us,
-                            pixels,
-                        }
-                    }
                     other => return Err(FrameError::UnknownTag(other)),
                 };
                 Self::Done {
@@ -472,14 +398,6 @@ impl<'a> Reader<'a> {
             .try_into()
             .map_err(|_| FrameError::Truncated)?;
         Ok(u32::from_be_bytes(raw))
-    }
-
-    fn u64(&mut self) -> Result<u64, FrameError> {
-        let raw: [u8; 8] = self
-            .take(8)?
-            .try_into()
-            .map_err(|_| FrameError::Truncated)?;
-        Ok(u64::from_be_bytes(raw))
     }
 
     fn bytes(&mut self, len: u32) -> Result<&'a [u8], FrameError> {
@@ -604,6 +522,22 @@ mod tests {
                 b"HQMQ\x01\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
             ),
             Err(FrameError::UnknownTag(11))
+        );
+        // The jobs of the video decoder HQChat had, 5 to 9, and its answer
+        // of frames, 3, are unknown to a worker and to the app.
+        for retired in 5..=9 {
+            let mut request =
+                b"HQMQ\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+                    .to_vec();
+            request[5] = retired;
+            assert_eq!(
+                Request::decode(&request),
+                Err(FrameError::UnknownTag(retired))
+            );
+        }
+        assert_eq!(
+            Response::decode(b"HQMR\x01\x00\x03\x03\x00\x00\x00\x00", 10),
+            Err(FrameError::UnknownTag(3))
         );
         assert_eq!(
             Response::decode(b"HQMR\x01\x01\x09", 10),

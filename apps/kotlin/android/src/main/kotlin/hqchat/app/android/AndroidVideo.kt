@@ -65,6 +65,7 @@ import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.ui.PlayerView
 import hqchat.app.ui.HQColor
 import hqchat.app.ui.mono
+import hqchat.core.videoSendLimits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -81,16 +82,21 @@ import kotlin.coroutines.resumeWithException
  * or received, before any of this reads it.
  */
 
-/** What an export keeps of the pick: the short side of its picture, and how it is squeezed. */
+/**
+ * What an export keeps of the pick: the short side of its picture, and how
+ * it is squeezed. The numbers are the core's, the same on every phone.
+ */
 internal object VideoExport {
-    /** The picture's short side, in pixels: a larger pick is scaled down to it, a smaller one stays as it is. */
-    const val SHORT_SIDE = 720
+    private val limits = videoSendLimits()
 
-    /** Bits a second for the picture: with the sound, about 18 MB a minute. */
-    const val VIDEO_BITRATE = 2_300_000
+    /** The picture's short side, in pixels: a larger pick is scaled down to it, a smaller one stays as it is. */
+    val SHORT_SIDE = limits.shortSide.toInt()
 
     /** Bits a second for the sound. */
-    const val SOUND_BITRATE = 128_000
+    val SOUND_BITRATE = limits.audioBitrate.toInt()
+
+    /** Bits a second for the picture: what the sound leaves of the whole. */
+    val VIDEO_BITRATE = limits.bitrate.toInt() - SOUND_BITRATE
 
     /** The sound's rate, in hertz, whatever the pick's was. */
     const val SOUND_RATE = 48_000

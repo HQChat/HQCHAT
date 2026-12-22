@@ -12,10 +12,12 @@ import HQChatCore
 struct VideoPreparer {
     let media: MediaService
 
-    /// The system's export: at most 1280 × 720, upright.
+    /// The system's export: at most 1280 × 720, upright. The preset with
+    /// the short side the core names (`videoSendLimits().shortSide`).
     private static let preset = AVAssetExportPreset1280x720
-    /// Bits a second the export is held to, picture and sound together.
-    private static let bitsPerSecond = 2_500_000.0
+    /// Bits a second the export is held to, picture and sound together:
+    /// the core's number, the same on every phone.
+    private static let bitsPerSecond = Double(videoSendLimits().bitrate)
 
     func prepare(_ url: URL) async throws -> OutgoingFile {
         let asset = AVURLAsset(url: url)

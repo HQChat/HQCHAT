@@ -1,7 +1,7 @@
 //! Runs the translated worker. Only in a build that has it: run with
 //! `HQCHAT_MEDIA_WASM=$(core/hqchat-media-wasm-host/generate.sh)`.
 
-use hqchat_media_sandbox::{Confinement, Job, Limits, Output, host, sparse, video};
+use hqchat_media_sandbox::{Confinement, Job, Limits, Output, host, playable, sparse};
 use hqchat_media_wasm_host::{AVAILABLE, FUEL_PER_CPU_SECOND, WasmError, respond};
 
 fn run(job: Job, input: &[u8], limits: &Limits, fuel: u64) -> Result<Output, String> {
@@ -16,7 +16,9 @@ fn fuel(limits: &Limits) -> u64 {
 }
 
 const JPEG: &[u8] = include_bytes!("../../hqchat-media-sandbox/tests/fixtures/progressive.jpg");
-const CLIP: &[u8] = include_bytes!("../../hqchat-media-sandbox/tests/fixtures/clip-sound.mp4");
+const CLIP: &[u8] = include_bytes!("../../hqchat-media-sandbox/tests/fixtures/h264.mp4");
+const TEXT_TRACK: &[u8] =
+    include_bytes!("../../hqchat-media-sandbox/tests/fixtures/h264-text-track.mp4");
 
 #[test]
 fn without_the_translated_worker_every_job_is_refused() {
@@ -50,32 +52,19 @@ fn it_decodes_a_jpeg_and_claims_wasm_confinement() {
 }
 
 #[test]
-fn it_runs_the_video_and_sound_jobs() {
+fn it_checks_a_video_file_and_refuses_one_with_a_text_track() {
     if !AVAILABLE {
         return;
     }
     let l = Limits::video();
     let clip = sparse::whole(CLIP);
-    let Output::Bytes(info) = run(Job::ProbeVideo, &clip, &l, fuel(&l)).unwrap() else {
-        panic!("no probe")
+    let Output::Bytes(info) = run(Job::CheckVideo, &clip, &l, fuel(&l)).unwrap() else {
+        panic!("not checked")
     };
-    let info = video::VideoInfo::from_bytes(&info).unwrap();
+    let info = playable::VideoInfo::from_bytes(&info).unwrap();
     assert_eq!((info.width, info.height, info.frames), (96, 64, 10));
-    match run(
-        Job::DecodeVideo,
-        &video::decode_input(3, 4, &clip),
-        &l,
-        fuel(&l),
-    )
-    .unwrap()
-    {
-        Output::Video { times_us, .. } => {
-            assert_eq!(times_us, [300_000, 400_000, 500_000, 600_000])
-        }
-        other => panic!("{other:?}"),
-    }
-    let sound = video::audio_input(0, 500_000, &clip);
-    assert!(run(Job::DecodeAudio, &sound, &l, fuel(&l)).is_ok());
+    assert_eq!((info.audio_rate, info.audio_channels), (48_000, 1));
+    assert!(run(Job::CheckVideo, &sparse::whole(TEXT_TRACK), &l, fuel(&l)).is_err());
 }
 
 #[test]
@@ -83,16 +72,14 @@ fn a_job_that_runs_out_of_fuel_traps_and_the_next_one_runs() {
     if !AVAILABLE {
         return;
     }
-    let l = Limits::video();
-    let clip = sparse::whole(CLIP);
-    let input = video::decode_input(0, 10, &clip);
-    let request = host::request(Job::DecodeVideo, &input, &l).unwrap();
+    let l = Limits::default();
+    let request = host::request(Job::DecodeJpeg, JPEG, &l).unwrap();
     let cap = usize::try_from(host::answer_cap(&l)).unwrap();
     assert_eq!(
         respond(&request, cap, 1000),
         Err(WasmError::Trapped(WasmError::TRAP_UNREACHABLE))
     );
-    assert!(run(Job::DecodeVideo, &input, &l, fuel(&l)).is_ok());
+    assert!(run(Job::DecodeJpeg, JPEG, &l, fuel(&l)).is_ok());
 }
 
 #[test]
