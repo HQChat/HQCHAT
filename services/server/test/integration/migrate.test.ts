@@ -97,6 +97,7 @@ test("a fresh database migrates, and every migration is recorded", async () => {
         "012_media_uploads.sql",
         "013_report_evidence.sql",
         "014_report_evidence_video.sql",
+        "015_media_uploads_grant.sql",
       ],
     );
   });
@@ -161,6 +162,34 @@ test("the sim role gets sim_reports when it exists, and its absence does not sto
                 has_table_privilege('${role}', 'sim_reports', 'UPDATE') AS upd`,
       );
       assert.deepEqual(p, { ins: true, sel: true, upd: false });
+    });
+  } finally {
+    await root.query(`DROP ROLE IF EXISTS ${role}`);
+    await root.end();
+  }
+});
+
+test("the server's role can read and write every table but the sim's", async () => {
+  // In production the migrations run as the database's admin and the server as
+  // APP_ROLE: a table created without its grant works in every test that
+  // connects as one user, and refuses the server.
+  const role = `hqcat_app_${crypto.randomBytes(4).toString("hex")}`;
+  const root = new Client({ connectionString: adminUrl()! });
+  await root.connect();
+  try {
+    await root.query(`CREATE ROLE ${role}`);
+    await withScratchDatabase(async (url) => {
+      migrate(url, { APP_ROLE: role });
+      const closed = await query<{ name: string; missing: string }>(
+        url,
+        `SELECT c.relname AS name, string_agg(p, ', ' ORDER BY p) AS missing
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace,
+                unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS p
+          WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT has_table_privilege('${role}', c.oid, p)
+          GROUP BY 1 ORDER BY 1`,
+      );
+      assert.deepEqual(closed, [{ name: "sim_reports", missing: "DELETE, INSERT, SELECT, UPDATE" }]);
     });
   } finally {
     await root.query(`DROP ROLE IF EXISTS ${role}`);
