@@ -1,14 +1,29 @@
-# hqchat
+# hqChat
 
-An end-to-end encrypted messenger with post-quantum key agreement: HQC-256 for
-every key exchange, a KEM double ratchet with prekeys for forward secrecy, and
-a server that moves ciphertext it cannot read.
+hqChat is a free, open-source messenger for private one-to-one conversations,
+with post-quantum end-to-end encryption and no phone number. Every key exchange
+is HQC-256, a post-quantum key-encapsulation mechanism that NIST selected for
+standardisation in 2025. A KEM double ratchet with prekeys gives forward
+secrecy, messages, photos and videos are sealed with AES-256-GCM, and the
+server moves ciphertext it cannot read.
 
-macOS and iOS clients, one TypeScript server, EMQX for messaging, Postgres for
-state, Cloudflare in front. One Rust core holds the protocol and the client
-logic: the apps link it through uniffi, the server, the gateway and the bot
-through napi. Text messages, presence, the friend graph, reporting and
-blocking; no calls, attachments or voice notes.
+- The website: [hqchat.app](https://hqchat.app)
+- The app, for iPhone and iPad: [hqChat on the App Store](https://apps.apple.com/app/hqchat/id6786412967).
+  An Android app is coming to Google Play.
+- How it protects a conversation, and where the protection stops:
+  [hqchat.app/security](https://hqchat.app/security)
+- What post-quantum messaging is, and which messengers have it:
+  [hqchat.app/post-quantum-messaging](https://hqchat.app/post-quantum-messaging)
+
+What it is not: the key agreement is HQC-256 alone, not a hybrid with a
+classical algorithm; there has been no independent security audit; and there
+are no group chats, calls or voice notes.
+
+iOS, macOS and Android clients, one TypeScript server, EMQX for messaging,
+Postgres for state, Cloudflare in front. One Rust core holds the protocol and
+the client logic: the apps link it through uniffi, the server, the gateway and
+the bot through napi. Text, photos and videos, presence, the friend graph,
+reporting and blocking.
 
 Free for every account: no paid tier, no subscription, no in-app purchase.
 Donations are taken on the website, grant nothing and are bound to no account.
@@ -40,7 +55,8 @@ server sees the graph, topic names, sizes and timing, never plaintext.
 | Path | What lives there |
 |---|---|
 | `apps/apple/` | Xcode project: macOS and iOS targets over shared Swift sources, test slices, `verify.sh` |
-| `apps/site/` | Cloudflare Worker: the website, the crypto write-up, legal pages, the donate page |
+| `apps/kotlin/` | the Android app, in Kotlin over the same Rust core |
+| `apps/site/` | Cloudflare Worker: the website, the security and protocol write-up, legal pages, the donate page |
 | `services/server/` | the server, the hqn/1 gateway and the reference TypeScript client |
 | `services/bot/` | the helper bot: an ordinary account on the core, run beside the server and not part of it |
 | `services/common/` | what the server and the bot share: the core addon and its client, logging, scrubbing, Sentry, the health monitor |
