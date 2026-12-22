@@ -3,6 +3,7 @@
 | Component | Licence | Use |
 |---|---|---|
 | Jetpack Compose, AndroidX Activity (Google) | Apache-2.0 | the UI |
+| AndroidX Media3: ExoPlayer, UI, Transformer (Google) | Apache-2.0 | plays received videos, exports the videos the user sends |
 | Kotlin standard library, kotlinx.coroutines (JetBrains) | Apache-2.0 | the language and the shell's thread |
 | Firebase Cloud Messaging (Google) | Android SDK terms; started only with this build's Firebase settings | the content-free wake |
 | OkHttp, Okio (Square) | Apache-2.0 | HTTP, the WebSocket, certificate pinning |
