@@ -795,6 +795,9 @@ final class ChatStore: ObservableObject {
         switch code {
         case "USER_NOT_FOUND", "NOT_FOUND": message = "No account with that username."
         case "USERNAME_TAKEN": message = "That username is already taken. Try another."
+        case "USERNAME_RESERVED": message = "That username is reserved. Try another."
+        case "INVALID_USERNAME": message = "That username isn't allowed. Try another."
+        case "USERNAME_REQUIRED": message = "Choose a username first."
         case "ALREADY_FRIENDS": message = "You're already connected."
         case "SELF_INVITE": message = "You can't invite yourself."
         case "FRIEND_LIMIT": message = "The contact limit has been reached."
@@ -816,12 +819,6 @@ final class ChatStore: ObservableObject {
         case CoreError.Locked: return .keychain("Unlock HQChat to do that.")
         default: return .from(error)
         }
-    }
-
-    /// Whether the server refused a username as taken.
-    nonisolated static func isUsernameTaken(_ error: Error) -> Bool {
-        if case let AppError.server(code, _) = error { return code == "USERNAME_TAKEN" }
-        return false
     }
 
     // MARK: - Demo

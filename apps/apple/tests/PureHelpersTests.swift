@@ -69,6 +69,41 @@ check(UsernameRule.hint.contains("\(UsernameRule.minLength)")
       && UsernameRule.hint.contains("\(UsernameRule.maxLength)"),
       "the hint names the real bounds rather than repeating them by hand")
 
+// ── A username is required ───────────────────────────────────────────────────
+//
+// Where a profile's username stands with the server decides whether the app
+// opens or asks for one first.
+
+check(UsernameClaim.of(username: "alice", desired: "alice", claimed: nil) == .pending("alice"),
+      "a new profile's username waits for its first sign-in")
+check(UsernameClaim.of(username: "alice", desired: nil, claimed: true) == .confirmed,
+      "a username the server gave is settled")
+check(UsernameClaim.of(username: "alice", desired: nil, claimed: false) == .needed,
+      "a username the server refused leaves the profile needing one")
+check(UsernameClaim.of(username: "alice", desired: nil, claimed: nil) == .pending("alice"),
+      "a profile from before the rule claims its name once more, to learn whether it holds it")
+check(UsernameClaim.of(username: "", desired: nil, claimed: nil) == .needed,
+      "a profile with no name at all needs one")
+check(UsernameClaim.of(username: "", desired: "", claimed: nil) == .needed,
+      "an empty wish is no wish")
+check(UsernameClaim.of(username: "alice", desired: "alice", claimed: true) == .pending("alice"),
+      "a renewed identity claims its name again: the wish comes before what was settled")
+
+for code in ["USERNAME_TAKEN", "USERNAME_RESERVED", "INVALID_USERNAME"] {
+    check(UsernameClaim.isRefusal(AppError.server(code: code, message: "no")),
+          "\(code) is final: another username has to be picked")
+}
+check(!UsernameClaim.isRefusal(AppError.server(code: "RATE_LIMITED", message: "slow down")),
+      "a busy server is not a refusal of the name")
+check(!UsernameClaim.isRefusal(AppError.server(code: nil, message: "unavailable")),
+      "an answer with no code is not a refusal of the name")
+check(!UsernameClaim.isRefusal(AppError.network(.timedOut)),
+      "no network is not a refusal of the name: the claim waits for the next sign-in")
+check(UsernameClaim.isRequired(AppError.server(code: "USERNAME_REQUIRED", message: "choose one")),
+      "the server saying it holds no username is recognized")
+check(!UsernameClaim.isRequired(AppError.server(code: "USERNAME_TAKEN", message: "no")),
+      "a taken name is not the server asking for one")
+
 // ── What the user reads when something fails ─────────────────────────────────
 
 let allErrors: [AppError] = [

@@ -184,17 +184,6 @@ struct AppStatusBanners: View {
         if let announcement = appState.announcement {
             AnnouncementBanner(announcement: announcement, dismiss: { appState.dismissAnnouncement() })
         }
-        // Without a registered handle nobody can add you, so this is not a
-        // passing error — it stays until it is resolved, and it carries the
-        // control that resolves it.
-        if let taken = appState.usernameRejected {
-            HQBanner(
-                kind: .warning,
-                text: "@\(taken) is already taken — pick another username",
-                actionTitle: "choose",
-                action: { appState.showAccountSettings() }
-            )
-        }
     }
 }
 

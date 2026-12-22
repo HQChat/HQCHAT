@@ -20,6 +20,10 @@ final class Profile {
     /// This identity's client id, as the core reports it. Nil on a profile
     /// from before the core, until the move fills it in.
     var clientID: String?
+    /// Whether the server gave this profile its username: true once a claim
+    /// succeeded, false once the server refused the name for good. Nil on a
+    /// profile from before a username was required (see `UsernameClaim`).
+    var usernameClaimed: Bool?
 
     /// 3.1.1 rows, until the move to the core deletes them (`Migration/`).
     @Relationship(deleteRule: .cascade) var friends: [Friend]?
@@ -32,6 +36,11 @@ final class Profile {
         self.publicKeyHex = publicKeyHex
         self.serverURL = serverURL
         self.friends = []
+    }
+
+    /// Where the username stands with the server.
+    var usernameClaim: UsernameClaim {
+        .of(username: name, desired: desiredUsername, claimed: usernameClaimed)
     }
 
     /// The handle this identity is known by, locally and on the server.
