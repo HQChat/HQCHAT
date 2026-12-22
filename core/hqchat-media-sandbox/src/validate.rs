@@ -149,7 +149,7 @@ pub fn check(
                 .ok_or(ValidationError::WrongKind)?;
             encode::check_encoded(bytes, width, height).map_err(ValidationError::NotAPlainJpeg)
         }
-        (Job::ProbeVideo, Output::Bytes(bytes)) => {
+        (Job::ProbeVideo | Job::CheckVideo, Output::Bytes(bytes)) => {
             let info = video::VideoInfo::from_bytes(bytes).ok_or(ValidationError::Video)?;
             check_video_size(info.width, info.height, limits)?;
             if info.frames == 0 || info.frames > video::MAX_FRAMES || !info.audio_is_valid() {
@@ -266,7 +266,8 @@ pub fn check(
             | Job::DecodeVideo
             | Job::VideoKeyframes
             | Job::VideoRanges
-            | Job::DecodeAudio,
+            | Job::DecodeAudio
+            | Job::CheckVideo,
             Output::Image { .. },
         )
         | (Job::DecodeJpeg | Job::DecodeVideo | Job::VideoKeyframes, Output::Bytes(_))
@@ -277,7 +278,8 @@ pub fn check(
             | Job::EncodeJpeg
             | Job::ProbeVideo
             | Job::VideoRanges
-            | Job::DecodeAudio,
+            | Job::DecodeAudio
+            | Job::CheckVideo,
             Output::Video { .. },
         ) => Err(ValidationError::WrongKind),
     }

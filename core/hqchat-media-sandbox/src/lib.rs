@@ -23,6 +23,7 @@ pub mod encode;
 pub mod frame;
 pub mod host;
 pub mod jpeg;
+pub mod playable;
 pub mod sparse;
 pub mod supervisor;
 pub mod text;

@@ -67,6 +67,10 @@ pub enum Job {
     /// Decode a span of a video's sound to 16-bit PCM (see
     /// [`crate::video::decode_audio`]).
     DecodeAudio,
+    /// Check a whole video file's structure before the platform's player
+    /// reads it, and report its size, frame count, duration and sound (see
+    /// [`crate::playable::check`]).
+    CheckVideo,
 }
 
 impl Job {
@@ -81,6 +85,7 @@ impl Job {
             Self::VideoKeyframes => 7,
             Self::VideoRanges => 8,
             Self::DecodeAudio => 9,
+            Self::CheckVideo => 10,
         }
     }
 
@@ -95,6 +100,7 @@ impl Job {
             7 => Ok(Self::VideoKeyframes),
             8 => Ok(Self::VideoRanges),
             9 => Ok(Self::DecodeAudio),
+            10 => Ok(Self::CheckVideo),
             other => Err(FrameError::UnknownTag(other)),
         }
     }
@@ -595,9 +601,9 @@ mod tests {
         );
         assert_eq!(
             Request::decode(
-                b"HQMQ\x01\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+                b"HQMQ\x01\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
             ),
-            Err(FrameError::UnknownTag(10))
+            Err(FrameError::UnknownTag(11))
         );
         assert_eq!(
             Response::decode(b"HQMR\x01\x01\x09", 10),

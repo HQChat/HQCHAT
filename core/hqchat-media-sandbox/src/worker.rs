@@ -5,7 +5,7 @@
 use std::io::{self, Read, Write};
 
 use crate::frame::{Confinement, Job, JobError, Output, Request, Response, request_cap};
-use crate::{encode, jpeg, text, video};
+use crate::{encode, jpeg, playable, text, video};
 
 /// Runs one job on its input, within the request's caps.
 pub fn run(request: Request) -> Result<Output, JobError> {
@@ -26,6 +26,7 @@ pub fn run(request: Request) -> Result<Output, JobError> {
         Job::VideoKeyframes => video::keyframes(&input, max_width, max_height, max_output_bytes)?,
         Job::VideoRanges => video::ranges(&input, max_width, max_height)?,
         Job::DecodeAudio => video::decode_audio(&input, max_width, max_height, max_output_bytes)?,
+        Job::CheckVideo => playable::check(&input, max_width, max_height)?,
     };
     let len = match &output {
         Output::Bytes(bytes) => bytes.len(),

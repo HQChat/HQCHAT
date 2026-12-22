@@ -7,3 +7,19 @@ Test clips, generated with ffmpeg 8.1.2 and libaom from its `testsrc2` pattern
 - `clip-sound.mp4`: `clip.mp4` with a 440 Hz tone, AAC-LC mono at 48 kHz
   (48 frames), for the sound jobs.
   `ffmpeg -f lavfi -i testsrc2=size=96x64:rate=10 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libaom-av1 -cpu-used 8 -g 5 -pix_fmt yuv420p -c:a aac -b:a 48k -ac 1 -movflags +faststart -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact clip-sound.mp4`
+
+Clips for the structure check (`src/playable.rs`), generated with ffmpeg 7.1.1
+and libx264 from the same pattern with the 440 Hz tone (AAC-LC mono, 48 kHz),
+96×64, 10 frames at 10 fps, a keyframe every 5 frames, B-frames, no metadata.
+The common part of each command:
+`ffmpeg -f lavfi -i testsrc2=size=96x64:rate=10 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 -g 5 -c:a aac -b:a 48k -ac 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact`
+
+- `h264.mp4`: High profile, 4:2:0, `moov` first.
+  `… -profile:v high -pix_fmt yuv420p -movflags +faststart h264.mp4`
+- `h264-moov-last.mp4`: the same with the `moov` after the media, as
+  Android's muxer writes it.
+  `… -profile:v high -pix_fmt yuv420p h264-moov-last.mp4`
+- `h264-444.mp4`: High 4:4:4 profile, which the check refuses.
+  `… -profile:v high444 -pix_fmt yuv444p -movflags +faststart h264-444.mp4`
+- `h264-text-track.mp4`: `h264.mp4` with a subtitle track, which the check
+  refuses. Add `-i one-line.srt -map 0:v -map 1:a -map 2:s -c:s mov_text`.
