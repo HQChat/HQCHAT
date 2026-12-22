@@ -23,7 +23,6 @@ const PAGES = [
   "/open-source",
   "/compare",
   "/faq",
-  "/crypto",
   "/donate",
   "/support",
   "/privacy",
@@ -263,14 +262,14 @@ test("the app's screens are real images, sized, described, and not all loaded at
   }
   const home = await text("/");
   const shots = [...home.matchAll(/<img src="\/shots\/[a-z]+\.webp"[^>]*>/g)].map((m) => m[0]);
-  assert.equal(shots.length, 3);
+  assert.equal(shots.length, 2);
   for (const img of shots) {
     // Width and height keep the page from jumping when the image arrives.
     assert.match(img, /width="570" height="1240"/);
     assert.match(img, /alt="[^"]{30,}"/, "a screen needs a description");
   }
-  // The two at the top load first; the one further down waits until it is near.
-  assert.equal(shots.filter((img) => img.includes('loading="lazy"')).length, 1);
+  // Both sit below the first screen, so neither is fetched until it is near.
+  assert.equal(shots.filter((img) => img.includes('loading="lazy"')).length, 2);
 });
 
 test("llms.txt summarises the site for a language model, and links what it summarises", async () => {
@@ -279,7 +278,7 @@ test("llms.txt summarises the site for a language model, and links what it summa
   assert.match(res.headers.get("content-type"), /^text\/plain/);
   const body = await res.text();
   assert.match(body, /^# hqChat\n\n> /, "the convention: a title, then a one-paragraph summary");
-  for (const path of ["/", "/security", "/crypto", "/open-source", "/compare", "/faq", "/privacy"]) {
+  for (const path of ["/", "/security", "/open-source", "/compare", "/faq", "/privacy"]) {
     assert.ok(body.includes(`(${ORIGIN}${path})`), `llms.txt must link ${path}`);
   }
   assert.ok(body.includes(`(${REPO_URL})`), "llms.txt must link the repository");
@@ -334,4 +333,32 @@ test("the comparison names where hqChat is weaker", async () => {
   assert.match(body, /When another messenger is the better choice/);
   // What it says of other products is dated, and corrections are asked for.
   assert.match(body, /as we understand each product in \w+ \d{4}/);
+});
+
+test("each page says what it is in the words people search with", async () => {
+  // One natural sentence a page, in its own voice. A rewrite that drops the
+  // phrase drops the page from the searches that would have found it.
+  const said = {
+    "/": [/end-to-end encrypted chat app/, /without a phone number/, /quantum-resistant or quantum-safe encryption/],
+    "/security": [
+      /end-to-end encrypted \(E2EE\)/,
+      /quantum-resistant or quantum-safe cryptography/,
+      /code-based cryptography/,
+      /forward secrecy/,
+      /harvest now, decrypt later/,
+      /double ratchet/,
+    ],
+    "/open-source": [/open-source encrypted messenger/, /self-host/],
+    "/compare": [/Signal alternative/, /WhatsApp alternative/, /secure messaging app/],
+    "/faq": [/post-quantum encrypted messenger/],
+    "/donate": [/free, open-source, private messenger/],
+    "/support": [/end-to-end encrypted messenger for iPhone and iPad/],
+  };
+  for (const [path, phrases] of Object.entries(said)) {
+    const body = (await text(path)).replace(/\s+/g, " ");
+    const main = body.slice(body.indexOf("<main"));
+    for (const phrase of phrases) assert.match(main, phrase, `${path} must say ${phrase}`);
+  }
+  // And machines that read llms.txt get the same vocabulary.
+  assert.match(await text("/llms.txt"), /quantum-resistant, quantum-safe/);
 });

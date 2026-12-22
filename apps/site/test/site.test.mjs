@@ -31,13 +31,17 @@ const ROUTES = [
   "/open-source",
   "/compare",
   "/faq",
-  "/crypto",
   "/donate",
   "/support",
   "/privacy",
   "/terms",
   "/eula",
 ];
+// Pages that became part of another page: the old address answers 301 to the
+// new one, so it stays routed to the Worker and out of every list of documents.
+const MOVED = { "/crypto": "/security#protocol" };
+// "Download": a redirect chosen by the visitor's device, so not a document either.
+const DOWNLOAD = ["/download"];
 // Routed to the Worker, and answered by it, but NOT HTML — so every assertion
 // below that reads a document has to skip them, and the edge cross-check has to
 // not. Keeping them in a second list is what makes both of those automatic.
@@ -50,6 +54,7 @@ const FILES = [
   "/og.png",
   "/fonts/inter.woff2",
   "/fonts/mono.woff2",
+  "/live.js",
   "/shots/chats.webp",
   "/shots/conversation.webp",
   "/shots/contact.webp",
@@ -109,7 +114,9 @@ test("widening form-action did not loosen anything else", async () => {
   assert.match(csp, /default-src 'none'/);
   assert.match(csp, /base-uri 'none'/);
   assert.match(csp, /frame-ancestors 'none'/);
-  assert.doesNotMatch(csp, /script-src/, "no script-src: this site runs no JavaScript");
+  // One script of this site's own (test/live.test.mjs), and nowhere for it to send anything.
+  assert.match(csp, /script-src 'self'(;|$)/);
+  assert.doesNotMatch(csp, /connect-src|unsafe-eval|script-src[^;]*(unsafe-inline|https?:)/);
 });
 
 /**
@@ -126,7 +133,7 @@ test("the Stripe origin matches the server's CHECKOUT_ORIGIN", async () => {
 });
 
 test("the donate form posts to the origin and asks for nothing", async () => {
-  for (const path of ["/", "/crypto", "/donate"]) {
+  for (const path of ["/", "/donate"]) {
     const body = await (await get(path)).text();
     assert.match(
       body,
@@ -238,18 +245,17 @@ test("no page offers to sell anything", async () => {
 test("nothing on the page needs a network fetch the CSP would block", async () => {
   for (const path of ROUTES) {
     const body = await (await get(path)).text();
-    // The site runs no JavaScript, and this is the assertion that keeps it that
-    // way. It is NOT a ban on the <script> element: a
-    // `type="application/ld+json"` block is a data block — the parser never
-    // hands it to an engine, CSP does not gate it, and it is the only
-    // machine-readable way to state that this page is about a free iOS app.
-    // Every OTHER script tag, typed or not, is the thing being forbidden.
+    // Two script elements are permitted. A `type="application/ld+json"` block
+    // is a data block: the parser never hands it to an engine, CSP does not
+    // gate it, and it is the only machine-readable way to state that this page
+    // is about a free iOS app. The other is the front page's drawing script,
+    // /live.js, on the front page alone. Every OTHER script tag is forbidden.
     for (const tag of body.match(/<script\b[^>]*>/gi) ?? []) {
-      assert.equal(
-        tag,
+      const allowed = [
         '<script type="application/ld+json">',
-        `${path}: the only permitted script element is the ld+json data block`,
-      );
+        ...(path === "/" ? ['<script src="/live.js" defer>'] : []),
+      ];
+      assert.ok(allowed.includes(tag), `${path}: ${tag} is not a permitted script element`);
     }
     assert.doesNotMatch(body, /<link[^>]+stylesheet/i, `${path}: stylesheets must be inlined`);
     assert.doesNotMatch(body, /src="https?:/i, `${path}: no remote assets`);
@@ -305,7 +311,7 @@ function workerPaths() {
 test("every routed page is also routed AT THE EDGE", async () => {
   const routed = workerPaths();
   assert.ok(routed.length > 0, "worker_paths did not parse");
-  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT]) {
+  for (const path of [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT, ...Object.keys(MOVED), ...DOWNLOAD]) {
     assert.ok(
       routed.includes(path),
       `${path} answers 200 here but is not in worker_paths — it would reach the API instead`,
@@ -315,7 +321,7 @@ test("every routed page is also routed AT THE EDGE", async () => {
   // Worker that the Worker does not serve is a 404 the edge could have avoided.
   for (const path of routed) {
     assert.ok(
-      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT].includes(path),
+      [...ROUTES, ...FILES, ...ANNOUNCE, ...ANDROID, ...REPORT, ...Object.keys(MOVED), ...DOWNLOAD].includes(path),
       `worker_paths routes ${path}, which this Worker 404s`,
     );
   }
@@ -373,7 +379,7 @@ test("the privacy page no longer makes a claim the report feature broke", async 
   // people actually read. Asserted on the ROW, not on the page: "exception"
   // appears in plenty of prose, and a page-wide match would keep passing with
   // the row restored to its absolute claim.
-  for (const path of ["/", "/crypto"]) {
+  for (const path of ["/", "/security"]) {
     const page = await (await get(path)).text();
     const i = page.indexOf("✗ your messages");
     if (i < 0) continue; // the table is not on this page
@@ -412,7 +418,7 @@ test("legal pages carry the corrections that brought them back in line", async (
  * page whose entire argument is that you can go and check the claims.
  */
 test("the crypto copy describes v2, not the protocol it replaced", async () => {
-  const body = await (await get("/crypto")).text();
+  const body = await (await get("/security")).text();
 
   assert.match(body, /prekey/i, "v2 is prekey-based — say so");
   assert.match(
@@ -450,7 +456,7 @@ test("the ratchet numbers on the page are the ones in the code", async () => {
   const intervalMin = num("RATCHET_MIN_STEP_INTERVAL_MS") / 60_000;
   assert.ok(maxMessages > 0 && intervalMin > 0, "could not read the RATCHET_* constants");
 
-  for (const path of ["/crypto"]) {
+  for (const path of ["/security"]) {
     const body = await (await get(path)).text();
     assert.match(
       body,
@@ -476,9 +482,9 @@ test("the page does not still promise a one-flight first contact", async () => {
   const info = src.match(/INFO_PREFIX: &\[u8\] = b"([^"]+)"/)?.[1];
   assert.ok(info, "could not read the handshake info prefix");
 
-  const crypto = await (await get("/crypto")).text();
-  assert.ok(crypto.includes(info), `/crypto must quote the handshake info string (${info}) it binds the proof with`);
-  for (const path of ["/", "/crypto"]) {
+  const crypto = await (await get("/security")).text();
+  assert.ok(crypto.includes(info), `/security must quote the handshake info string (${info}) it binds the proof with`);
+  for (const path of ["/", "/security"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -489,7 +495,7 @@ test("the page does not still promise a one-flight first contact", async () => {
 });
 
 test("the crypto page says v2 is gone, not merely superseded", async () => {
-  const body = await (await get("/crypto")).text();
+  const body = await (await get("/security")).text();
 
   // ⚠️ A bare /deleted/i match here is VACUOUS: the frame diagram on the same
   // page carries the word too, so the prose could say "superseded" and this
@@ -503,7 +509,7 @@ test("the crypto page says v2 is gone, not merely superseded", async () => {
   assert.match(
     prose.slice(0, 600),
     /deleted — nothing reads it/i,
-    "/crypto must say v2 is deleted, not merely superseded",
+    "/security must say v2 is deleted, not merely superseded",
   );
   assert.match(
     body,
@@ -513,14 +519,14 @@ test("the crypto page says v2 is gone, not merely superseded", async () => {
 
   // The frame layout is the thing a reader checks the claims against, so it has
   // to still be on the page.
-  assert.match(body, /HQCE/, "/crypto must still show the frame's magic");
+  assert.match(body, /HQCE/, "/security must still show the frame's magic");
   assert.match(body, /the header ends here/i, "…and where the AAD stops");
 });
 
 /** The identifier stopped being a public key in #108. */
 test("the copy names client ids where the server stores ids", async () => {
   // SERVER_TABLE is shared by both pages, so this claim has to be right twice.
-  for (const path of ["/", "/crypto"]) {
+  for (const path of ["/", "/security"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -528,9 +534,9 @@ test("the copy names client ids where the server stores ids", async () => {
       `${path}: friendships store client ids (sha256 of the key), not the keys`,
     );
   }
-  // How topics come to be is spelled out on /crypto only: the server mints
+  // How topics come to be is spelled out on /security only: the server mints
   // them at random (001_baseline.sql), and the broker's ACL is a static file.
-  const crypto = await (await get("/crypto")).text();
+  const crypto = await (await get("/security")).text();
   assert.match(crypto, /244\s+random bits/i, "conversation topics are random ids, with their real entropy");
   assert.doesNotMatch(crypto, /sorted client ids/i, "topics are not derived from the two ids");
   assert.doesNotMatch(crypto, /ACL in Postgres/i, "the broker's ACL is a static file, not a database lookup");
@@ -819,9 +825,9 @@ test("the old host sends every page to hqchat.app, permanently", async () => {
 });
 
 test("www.hqchat.app is not a second copy of the site", async () => {
-  const res = await worker.fetch(new Request("https://www.hqchat.app/crypto"));
+  const res = await worker.fetch(new Request("https://www.hqchat.app/security"));
   assert.equal(res.status, 301);
-  assert.equal(res.headers.get("location"), `${ORIGIN}/crypto`);
+  assert.equal(res.headers.get("location"), `${ORIGIN}/security`);
 });
 
 test("the redirect carries the query string across", async () => {
@@ -979,4 +985,123 @@ test("the app's two hosts are the API and the site, and not each other", async (
   for (const m of swift.matchAll(/siteURL\.appendingPathComponent\("([^"]+)"\)/g)) {
     assert.ok(ROUTES.includes(`/${m[1]}`), `Deployment.swift links to /${m[1]}, which this Worker does not serve`);
   }
+});
+
+test("a page that moved forwards to where it went, for good", async () => {
+  for (const [from, to] of Object.entries(MOVED)) {
+    const res = await get(from);
+    assert.equal(res.status, 301, `${from} must be a permanent redirect`);
+    assert.equal(res.headers.get("location"), to);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=3600");
+    // Where it points is a real page, and the part it names is on it.
+    const [page, part] = to.split("#");
+    const target = await get(page);
+    assert.equal(target.status, 200);
+    assert.ok((await target.text()).includes(`id="${part}"`), `${page} has no part named ${part}`);
+    // Nothing on the site still sends a visitor through the redirect.
+    for (const path of ROUTES) {
+      const body = await (await get(path)).text();
+      assert.ok(!body.includes(`href="${from}"`) && !body.includes(`href="${from}#`), `${path} links to ${from}`);
+    }
+    const sitemap = await (await get("/sitemap.xml")).text();
+    assert.ok(!sitemap.includes(`${ORIGIN}${from}<`), `the sitemap lists ${from}`);
+  }
+});
+
+test("download leads to the store for the device that asked", async () => {
+  const from = (agent) =>
+    worker.fetch(new Request(`${ORIGIN}/download`, { headers: agent ? { "user-agent": agent } : {} }));
+  const devices = {
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Version/18.5 Mobile/15E148 Safari/604.1":
+      APP_STORE_URL,
+    "Mozilla/5.0 (iPad; CPU OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Version/18.5 Mobile/15E148 Safari/604.1":
+      APP_STORE_URL,
+    // An iPad asking for the desktop site, and a Mac, say Macintosh.
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.5 Safari/605.1.15": APP_STORE_URL,
+    "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36": "/android",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36": "/#get",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0": "/#get",
+    "": "/#get",
+  };
+  for (const [agent, to] of Object.entries(devices)) {
+    const res = await from(agent);
+    assert.equal(res.status, 302, "the answer depends on who asks, so it is never permanent");
+    assert.equal(res.headers.get("location"), to, agent || "no user agent");
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.equal(res.headers.get("vary"), "user-agent");
+  }
+  // Each place it can lead exists.
+  assert.equal((await get("/android")).status, 200);
+  assert.ok((await (await get("/")).text()).includes('id="get"'));
+  // The button carries the mark of the system that asked for the page, and none when it is neither.
+  const button = async (path, agent) => {
+    const res = await worker.fetch(new Request(`${ORIGIN}${path}`, { headers: agent ? { "user-agent": agent } : {} }));
+    assert.equal(res.headers.get("vary"), "user-agent", `${path} differs by device, and says so to a cache`);
+    const body = await res.text();
+    const mark = body.match(
+      /<a class="cap go" href="\/download"[^>]*>(?:<svg class="brand"[^>]*><path d="([^"]+)"\/><\/svg>)?download<\/a>/,
+    );
+    assert.ok(mark, `${path}: the download button`);
+    return { mark: mark[1], body };
+  };
+  const agents = Object.keys(devices);
+  for (const path of ["/", "/faq"]) {
+    const iphone = await button(path, agents[0]);
+    const mac = await button(path, agents[2]);
+    const android = await button(path, agents[3]);
+    // Apple's mark is the one the bill shows beside Apple's name.
+    const apple = (await (await get("/donate")).text()).match(/<path d="([^"]+)"\/><\/svg><b>Apple<\/b>/)[1];
+    assert.equal(iphone.mark, apple, path);
+    assert.equal(mac.mark, apple, path);
+    assert.ok(android.mark && android.mark !== apple, `${path}: Android has a mark of its own`);
+    assert.equal((await button(path, agents[4])).mark, undefined, `${path}: Windows gets the word alone`);
+    assert.equal((await button(path, "")).mark, undefined, `${path}: no user agent, no mark`);
+  }
+  // No page leaves the place for the mark unfilled.
+  for (const path of ROUTES) {
+    assert.ok(!(await (await get(path)).text()).includes("<!--os-->"), `${path}: an unfilled mark`);
+  }
+  // The hero's button is this link, and it says what it does without naming a store.
+  const home = await (await get("/")).text();
+  const hero = home.slice(home.indexOf('<section class="hero">'), home.indexOf("</section>"));
+  assert.match(
+    hero,
+    /<a class="cap go" href="\/download" rel="nofollow" aria-label="[^"]+">(<svg[^>]*><path[^>]*><\/svg>)?download<\/a>/,
+  );
+  // Beside it, the repository, under GitHub's mark.
+  assert.match(
+    hero,
+    /<a class="cap" href="https:\/\/github\.com\/HQChat\/HQCHAT"><svg class="brand"[^>]*><path d="[^"]+"\/><\/svg>source code<\/a>/,
+  );
+  // A crawler has nothing to find behind it.
+  assert.match(await (await get("/robots.txt")).text(), /^Disallow: \/download$/m);
+});
+
+test("the licence, the privacy policy and the abuse report are in sight on every page", async () => {
+  // An app that carries messages between strangers has to show all three: the
+  // stores require it, and so does anyone deciding whether to install.
+  const owed = ["/eula", "/privacy", "/report-abuse"];
+  for (const path of [...ROUTES, ...ANDROID, "/no-such-page"]) {
+    const body = await (await get(path)).text();
+    const row = body.slice(body.indexOf("<footer>")).match(/<p class="legal">([\s\S]*?)<\/p>/);
+    assert.ok(row, `${path}: the footer's legal row`);
+    for (const href of [...owed, "/terms"]) assert.ok(row[1].includes(`href="${href}"`), `${path}: ${href}`);
+    // Named in full, so a visitor need not know what "eula" stands for.
+    assert.match(row[1], />privacy policy</);
+    assert.match(row[1], />end-user licence agreement \(EULA\)</);
+    assert.match(row[1], />report abuse</);
+    // And wherever a page offers the app, the three are beside the offer.
+    const offers = body.includes('href="/download"') || body.includes('class="group get"');
+    const line = body.match(/<p class="note legal">([\s\S]*?)<\/p>/);
+    assert.equal(Boolean(line), offers, `${path}: the line beside a download`);
+    if (line)
+      for (const href of owed) assert.ok(line[1].includes(`href="${href}"`), `${path}: ${href} beside the download`);
+  }
+  // The front page says it twice: under the first button, and where the platforms are listed.
+  const home = await (await get("/")).text();
+  const hero = home.slice(home.indexOf('<section class="hero">'), home.indexOf("</section>"));
+  assert.ok(hero.includes('<p class="note legal">'), "under the hero's download button");
+  assert.equal(home.split('<p class="note legal">').length - 1, 2);
+  // Each of them answers.
+  for (const path of ["/eula", "/privacy", "/terms"]) assert.equal((await get(path)).status, 200, path);
 });

@@ -11,12 +11,13 @@
  * told otherwise. See `CANONICAL_HOST` below for what this Worker does with a
  * request that arrives on any other name.
  *
- * One Cloudflare Worker, no build step, no executable JavaScript, no external
- * assets. Styles are inlined because the CSP is `default-src 'none'`, and
- * nothing is fetched from another host: a page whose entire argument is "we
- * took the careful option" does not call a font service. The only <script>
- * elements are
- * `type="application/ld+json"` DATA BLOCKS: the HTML parser hands them to
+ * One Cloudflare Worker, no build step, no external assets. Styles are inlined
+ * because the CSP is `default-src 'none'`, and nothing is fetched from another
+ * host: a page whose entire argument is "we took the careful option" does not
+ * call a font service. One script runs, on the front page only: /live.js
+ * (LIVE_JS below), which draws and can reach nothing. Every other <script>
+ * element is a
+ * `type="application/ld+json"` DATA BLOCK: the HTML parser hands them to
  * nobody, they are never executed, and CSP does not gate them. They exist
  * because structured data is the only machine-readable way to tell a search
  * engine that the thing being described is a free app with a store listing and
@@ -36,8 +37,9 @@
  *   /open-source  the repository, the licences, building and self-hosting
  *   /compare      hqChat beside the messengers people already use
  *   /faq          questions and answers, with FAQPage structured data
- *   /crypto       the long-form protocol write-up
+ *   /crypto       forwards to /security#protocol, where the protocol write-up lives
  *   /donate       what it costs, and the ask
+ *   /download     forwards to the store for the visitor's device
  *   /privacy      privacy policy   (App Store requires a public privacy URL)
  *   /terms        terms of service
  *   /eula         the custom EULA given to App Store Connect
@@ -49,6 +51,7 @@
  *   /llms.txt     the site summarised for a language model
  *   /favicon.svg, /apple-touch-icon.png, /og.png   the icon and the social card
  *   /fonts/inter.woff2, /fonts/mono.woff2          the two typefaces
+ *   /live.js                                       the front page's drawing script
  *   /shots/{chats,conversation,contact}.webp       the app's screens
  *
  * The visual system is a port of the apps' design tokens
@@ -197,16 +200,107 @@ const OG_IMAGE_ALT = "hqChat: the open-source messenger with post-quantum encryp
  * than precise — an exact number here would go stale within a billing cycle and
  * be worse for being wrong. Update them when the bill changes.
  */
+/* The providers' own marks, from Simple Icons 16.41.0 (CC0). Each is its owner's trademark, shown
+ * small and in one colour to say whose service a line pays for, or where a link leads. */
+const MARKS = {
+  digitalocean:
+    "M12.04 0C5.408-.02.005 5.37.005 11.992h4.638c0-4.923 4.882-8.731 10.064-6.855a6.95 6.95 0 014.147 4.148c1.889 5.177-1.924 10.055-6.84 10.064v-4.61H7.391v4.623h4.61V24c7.86 0 13.967-7.588 11.397-15.83-1.115-3.59-3.985-6.446-7.575-7.575A12.8 12.8 0 0012.039 0zM7.39 19.362H3.828v3.564H7.39zm-3.563 0v-2.978H.85v2.978z",
+  cloudflare:
+    "M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727",
+  apple:
+    "M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701",
+  sentry:
+    "M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z",
+  android:
+    "M18.4395 5.5586c-.675 1.1664-1.352 2.3318-2.0274 3.498-.0366-.0155-.0742-.0286-.1113-.043-1.8249-.6957-3.484-.8-4.42-.787-1.8551.0185-3.3544.4643-4.2597.8203-.084-.1494-1.7526-3.021-2.0215-3.4864a1.1451 1.1451 0 0 0-.1406-.1914c-.3312-.364-.9054-.4859-1.379-.203-.475.282-.7136.9361-.3886 1.5019 1.9466 3.3696-.0966-.2158 1.9473 3.3593.0172.031-.4946.2642-1.3926 1.0177C2.8987 12.176.452 14.772 0 18.9902h24c-.119-1.1108-.3686-2.099-.7461-3.0683-.7438-1.9118-1.8435-3.2928-2.7402-4.1836a12.1048 12.1048 0 0 0-2.1309-1.6875c.6594-1.122 1.312-2.2559 1.9649-3.3848.2077-.3615.1886-.7956-.0079-1.1191a1.1001 1.1001 0 0 0-.8515-.5332c-.5225-.0536-.9392.3128-1.0488.5449zm-.0391 8.461c.3944.5926.324 1.3306-.1563 1.6503-.4799.3197-1.188.0985-1.582-.4941-.3944-.5927-.324-1.3307.1563-1.6504.4727-.315 1.1812-.1086 1.582.4941zM7.207 13.5273c.4803.3197.5506 1.0577.1563 1.6504-.394.5926-1.1038.8138-1.584.4941-.48-.3197-.5503-1.0577-.1563-1.6504.4008-.6021 1.1087-.8106 1.584-.4941z",
+  github:
+    "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12",
+};
+const brand = (name) => `<svg class="brand" viewBox="0 0 24 24" aria-hidden="true"><path d="${MARKS[name]}"/></svg>`;
+
 const COSTS = [
-  ["DigitalOcean droplet — production, London", "$18"],
-  ["DigitalOcean droplet — pre-prod", "$18"],
-  ["DigitalOcean Managed Postgres (single node)", "$15"],
-  ["Apple Developer Program ($99/yr)", "$8"],
-  ["Domain", "$1"],
-  ["Cloudflare — DNS, the Worker serving this page, R2", "$0"],
-  ["Sentry — crash reporting", "$0"],
+  {
+    zone: "DigitalOcean",
+    does: "the servers",
+    mark: "digitalocean",
+    items: [
+      { icon: "server", what: "production", note: "droplet, London", usd: 18 },
+      { icon: "server", what: "pre-prod", note: "droplet", usd: 18 },
+      { icon: "db", what: "Postgres", note: "managed, single node", usd: 15 },
+    ],
+  },
+  {
+    zone: "Cloudflare",
+    does: "the edge",
+    mark: "cloudflare",
+    items: [
+      { icon: "globe", what: "DNS", note: "the address book", usd: 0 },
+      { icon: "bolt", what: "Worker", note: "serves this page", usd: 0 },
+      { icon: "bucket", what: "R2", note: "object storage", usd: 0 },
+    ],
+  },
+  {
+    zone: "Apple",
+    does: "the apps",
+    mark: "apple",
+    items: [{ icon: "app", what: "Developer Program", note: "$99 a year", usd: 8 }],
+  },
+  {
+    zone: "Domain",
+    does: "the name",
+    items: [{ icon: "window", what: "hqchat.app", note: "registration", usd: 1 }],
+  },
+  {
+    zone: "Sentry",
+    does: "the alarms",
+    mark: "sentry",
+    items: [{ icon: "pulse", what: "crash reports", note: "reporting", usd: 0 }],
+  },
 ];
-const COSTS_TOTAL = "about $60 a month";
+const zoneCost = (zone) => zone.items.reduce((sum, item) => sum + item.usd, 0);
+const COSTS_SUM = COSTS.reduce((sum, zone) => sum + zoneCost(zone), 0);
+const COSTS_TOTAL = `about $${COSTS_SUM} a month`;
+
+/* The bill, drawn: one perimeter per provider, one tile per server or service, its monthly cost on top. */
+const COST_ICONS = {
+  server:
+    '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/>' +
+    '<path class="led" d="M7 7.5h.01M7 16.5h.01"/><path d="M12 7.5h5M12 16.5h5"/>',
+  db:
+    '<ellipse cx="12" cy="6" rx="8" ry="3"/>' +
+    '<path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  app: '<rect x="6" y="2.5" width="12" height="19" rx="3"/><rect x="9.5" y="6.5" width="5" height="5" rx="1.3"/><path d="M10.5 18h3"/>',
+  window:
+    '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9.5h18"/><path class="led" d="M6.5 7.3h.01"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.2 3 3.2 15 0 18M12 3c-3.2 3-3.2 15 0 18"/>',
+  bolt: '<path d="M13 2.5L5 13.5h6l-1 8 8-11h-6z"/>',
+  bucket: '<path d="M4 7l2 13h12l2-13"/><ellipse cx="12" cy="7" rx="8" ry="2.6"/>',
+  pulse: '<path d="M3 12h4l2.5-6 4 12 2.5-6H21"/>',
+};
+const costTag = (usd, cls = "tag") => `<span class="${cls}${usd ? "" : " zero"}">$${usd}</span>`;
+const COST_MAP = `<div class="bill">${COSTS.map(
+  (zone) => `
+  <div class="zone" style="--n:${zone.items.length}">
+    <p class="zname">${zone.mark ? brand(zone.mark) : ""}<b>${zone.zone}</b></p>
+    <ul>${zone.items
+      .map(
+        (item) =>
+          `<li>${costTag(item.usd)}<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${COST_ICONS[item.icon]}</svg>` +
+          `<b>${item.what}</b><small>${item.note}</small></li>`,
+      )
+      .join("")}</ul>
+    <p class="zsum"><span>${zone.does}</span>${zone.items.length > 1 ? costTag(zoneCost(zone), "sub") : ""}</p>
+  </div>`,
+).join("")}
+</div>
+<div class="meter" role="img" aria-label="${COSTS_TOTAL}: ${COSTS.filter(zoneCost)
+  .map((zone) => `${zone.zone} $${zoneCost(zone)}`)
+  .join(", ")}">${COSTS.filter(zoneCost)
+  .map(
+    (zone) =>
+      `<i style="flex:${zoneCost(zone)}">${zoneCost(zone) * 4 >= COSTS_SUM ? `${zone.zone} $${zoneCost(zone)}` : ""}</i>`,
+  )
+  .join("")}</div>`;
 
 /**
  * Where Stripe Checkout lives, and why this constant exists on a page that
@@ -230,6 +324,8 @@ const CHECKOUT_ORIGIN = "https://checkout.stripe.com";
 const CSP = [
   "default-src 'none'",
   "style-src 'unsafe-inline'",
+  // One script, /live.js, from this host. Nothing else in the policy lets it reach the network.
+  "script-src 'self'",
   "img-src 'self' data:",
   "font-src 'self'",
   `form-action 'self' ${CHECKOUT_ORIGIN}`,
@@ -260,6 +356,8 @@ const CSS = `
 @font-face{font-family:"JetBrains Mono"; src:url(/fonts/mono.woff2) format("woff2");
   font-weight:100 800; font-style:normal; font-display:swap}
 :root{
+  --amber:#ffc24d; --sky:#63c8ff; --rose:#ff8095;
+  --r-s:3px; --r-m:4px; --r-l:6px;
   --bg:#08090c; --screen:#070809; --panel:#0b0c10;
   --surface:#12131a; --surface-border:rgba(255,255,255,.10);
   --control:#22242d; --control-border:rgba(255,255,255,.34); --control-off:#16171d;
@@ -300,7 +398,7 @@ body > *{position:relative; z-index:1}
 @keyframes blink{50%{opacity:0}}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
-  .cursor{animation:none}
+  .cursor,.online i,.pv *,.pkt,.led,.kc{animation:none}
   *{transition:none !important}
 }
 
@@ -505,27 +603,215 @@ table.cmp th[scope=row]{color:var(--text-primary); font-family:var(--ui); font-s
   text-transform:none; min-width:160px}
 table.cmp td:nth-child(2),table.cmp thead th:nth-child(2){background:rgba(22,196,110,.08)}
 
-/* The monthly bill: a receipt, not a matrix, so borderless and no 560px floor. */
-table.costs{min-width:0; font-size:15.5px; margin:0 0 14px}
-table.costs td{border:0; border-bottom:1px solid var(--hairline); padding:10px 0}
-table.costs tr:last-child td{border-bottom:0}
-table.costs td:last-child{text-align:right; white-space:nowrap; padding-left:16px;
-  font-family:var(--mono); color:var(--text-primary)}
-
 ul.bare{list-style:none; padding-left:0}
 ul.bare li{padding-left:24px; position:relative}
 ul.bare li::before{content:"—"; position:absolute; left:0; color:var(--green)}
 
-/* ── hero: the claim on the left, the app on the right ──────────────────── */
-.hero{display:grid; grid-template-columns:minmax(0,1fr) auto; gap:48px; align-items:center;
-  padding:56px 0 24px}
-.hero h1{font-size:clamp(36px,4.4vw,52px)}
-.hero .lede{margin:26px 0 0; max-width:46ch}
+/* ── hero: the claim over a field of bits (/live.js draws it; without it, the ground) ── */
+.bar{position:relative; z-index:2}
+.hero{position:relative; padding:76px 0 64px; min-height:min(740px,calc(100vh - 80px))}
+#field{position:absolute; z-index:0; top:-96px; left:calc(50% - 50vw); width:100vw; height:calc(100% + 150px);
+  pointer-events:none; opacity:0; transition:opacity 1.4s ease-out;
+  -webkit-mask-image:linear-gradient(transparent, #000 16%, #000 78%, transparent);
+  mask-image:linear-gradient(transparent, #000 16%, #000 78%, transparent)}
+#field.on{opacity:1}
+.hero-copy{position:relative; z-index:1; max-width:660px}
+.hero h1{font-size:clamp(38px,5vw,66px); line-height:1.03; color:#8b8e9a}
+.hero h1 em{color:#fff}
+.hero .lede{margin:28px 0 0; max-width:46ch}
 .hero .cap{padding:0 18px; font-size:14.5px}
 .hero .note{margin:20px 0 0}
 .online{margin:14px 0 0}
 .online i{display:inline-block; width:7px; height:7px; border-radius:50%; margin:0 8px 1px 0;
-  background:var(--green-bright); box-shadow:0 0 8px rgba(27,214,118,.9)}
+  background:var(--green-bright); box-shadow:0 0 8px rgba(27,214,118,.9); animation:beat 2.4s ease-in-out infinite}
+@keyframes beat{50%{opacity:.35}}
+.hud{display:flex; flex-wrap:wrap; width:max-content; max-width:100%; margin:30px 0 0; padding:0;
+  background:rgba(7,8,9,.78); border:1px solid var(--surface-border)}
+.hud div{padding:11px 18px 12px; border-left:1px solid var(--hairline)}
+.hud div:first-child{border-left:0}
+.hud dt{font-family:var(--mono); font-size:11.5px; font-weight:600; color:var(--text-faint)}
+.hud dd{margin:3px 0 0; font-family:var(--mono); font-size:14px; font-weight:700; color:#fff}
+/* The front page carries its colour in the field, so its ground is nearly black. */
+body.home::before{background:
+  radial-gradient(ellipse 46% 60% at 4% 0%, rgba(22,196,110,.09), transparent 62%),
+  linear-gradient(rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px,
+  linear-gradient(90deg, rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px}
+
+/* What a colour means, everywhere on the site: who a key belongs to and how long it lives. */
+.c-id{--c:var(--amber)} .c-pub{--c:var(--purple-light)} .c-root{--c:var(--sky)}
+.c-msg,.c-enc{--c:var(--green-bright)} .c-bad{--c:var(--rose)}
+.hues{display:flex; flex-wrap:wrap; gap:8px 20px; margin:0 0 18px; max-width:none; font-family:var(--mono);
+  font-size:12.5px; color:var(--text-second)}
+.hues span{display:flex; align-items:center; gap:8px}
+.hues i{width:9px; height:9px; background:var(--c)}
+
+/* ── the wire view: two phones, the server between them, and every frame of one exchange ── */
+.wire{display:grid; grid-template-columns:auto minmax(0,1fr); gap:64px; align-items:center}
+.trace{overflow:hidden; background:var(--screen); border:1px solid var(--surface-border); border-radius:var(--r-l);
+  font-family:var(--mono); font-size:13.5px; line-height:1.5; box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.trace-bar,.trace-wire,.fleg{display:flex; gap:16px; margin:0; max-width:none; padding:12px 20px;
+  font-size:12.5px; color:var(--text-faint); white-space:nowrap; overflow:hidden}
+.trace-bar{justify-content:space-between; border-bottom:1px solid var(--hairline)}
+.trace-bar b{color:var(--green-bright)} .trace-bar i{font-style:normal; color:var(--purple-light)}
+.trace-wire{border-top:1px solid var(--hairline)}
+.trace-wire span{flex:none}
+.trace-wire code{flex:1 1 0; min-width:0; color:var(--purple-pale); font-size:12.5px; overflow:hidden}
+/* The lane: the three machines on a rail of cells, and one packet of cells crossing it a cell at a time. */
+.lane{position:relative; display:grid; grid-template-columns:repeat(3,1fr); padding:24px 0 18px;
+  border-bottom:1px solid var(--hairline); text-align:center}
+.lane::before{content:""; position:absolute; left:16.67%; right:16.67%; top:46px; height:2px;
+  background:repeating-linear-gradient(90deg,rgba(255,255,255,.36) 0 2px,transparent 2px 8px)}
+.node b{display:block; font-size:12.5px; font-weight:700; color:#fff}
+.node small{display:block; font-size:11.5px; color:var(--text-faint)}
+.dev{position:relative; z-index:1; display:block; margin:0 auto 10px; background:var(--screen);
+  border:1.5px solid rgba(255,255,255,.7)}
+.dev.ph{width:28px; height:46px}
+.dev.ph::after{content:""; position:absolute; left:9px; right:9px; bottom:5px; border-top:1.5px solid rgba(255,255,255,.7)}
+.dev.sv{width:46px; height:32px; margin:7px auto 17px}
+.dev.sv::before{content:""; position:absolute; left:0; right:0; top:14px; border-top:1.5px solid rgba(255,255,255,.7)}
+.keys{display:flex; flex-wrap:wrap; justify-content:center; gap:4px; margin-top:7px}
+.kc{font-style:normal; font-size:10.5px; font-weight:700; padding:1px 6px; color:var(--c);
+  border:1px solid var(--hairline); border-color:color-mix(in srgb,var(--c) 45%,transparent); border-radius:2px}
+.kc.id{--c:var(--amber)} .kc.root,.kc.ck{--c:var(--sky)} .kc.mk{--c:var(--green-bright)}
+.pkt{position:absolute; z-index:2; top:44px; left:16.67%; width:var(--pw,14px); height:6px;
+  margin-left:calc(var(--pw,14px) / -2);
+  background:repeating-linear-gradient(90deg,var(--c,var(--green-bright)) 0 6px,transparent 6px 8px);
+  animation:shuttle 10s steps(60) infinite}
+.s1{--pw:6px} .s2{--pw:14px} .s3{--pw:30px} .s4{--pw:46px} .s5{--pw:62px}
+@keyframes shuttle{0%,8%{left:16.67%} 42%,58%{left:83.33%} 92%,100%{left:16.67%}}
+@keyframes fly-out{from{left:16.67%} to{left:83.33%}}
+@keyframes fly-in{from{left:83.33%} to{left:16.67%}}
+@keyframes key-new{0%,75%{color:var(--on-green); background:var(--c); border-color:var(--c)}}
+/* The controls the script wakes: a reader sets the pace. */
+.ctl{display:none; align-items:center; gap:8px; padding:10px 20px; border-bottom:1px solid var(--hairline)}
+.trace.run .ctl{display:flex}
+.ctl button{min-height:34px; min-width:40px; padding:0 12px; border-radius:var(--r-s); font-family:var(--mono);
+  font-size:12.5px; font-weight:700; color:var(--text-primary); background:var(--surface);
+  border:1px solid var(--surface-border)}
+.ctl .pl,.trace.held .ctl .pz{display:none} .trace.held .ctl .pl{display:inline}
+.dots{flex:1 1 0; min-width:0; display:flex; justify-content:flex-end; gap:5px}
+.dots i{flex:0 0 7px; height:7px; box-shadow:inset 0 0 0 1px rgba(255,255,255,.4)}
+.dots i.was{background:rgba(255,255,255,.5); box-shadow:none} .dots i.on{background:var(--green-bright); box-shadow:none}
+/* The frames: a line each, with its parts in order. */
+.frames{list-style:none; margin:0; max-width:none; padding:10px 20px 14px}
+.frames li{padding:10px 0}
+.frames li + li{border-top:1px solid var(--hairline)}
+.fl{display:flex; align-items:baseline; gap:12px; color:var(--text-primary)}
+.fl .dir{color:var(--c,var(--green-bright)); font-weight:700}
+.fl b{font-weight:700; color:#fff}
+.fl .sz{margin-left:auto; color:var(--text-faint)}
+.fbar{display:flex; flex-wrap:wrap; gap:4px; margin:9px 0 0}
+.fbar i,.fleg i{font-style:normal; border:1px solid rgba(255,255,255,.4); border-radius:2px}
+.fbar i{flex:1 1 auto; padding:4px 9px; font-size:11.5px; font-weight:600; white-space:nowrap; color:var(--text-primary)}
+.fbar .id,.fleg .id{border-color:var(--amber); color:var(--amber); background:rgba(255,194,77,.1)}
+.fbar .pub,.fleg .pub{border-color:var(--purple-light); color:var(--purple-pale); background:rgba(160,107,255,.12)}
+.fbar .enc,.fleg .enc{border-color:var(--green-bright); background:var(--green-bright); color:var(--on-green)}
+.fnote{display:flex; align-items:flex-start; gap:14px; margin:9px 0 0}
+.fnote small{font-size:12px; line-height:1.55; color:var(--text-faint)}
+.pv.mini{flex:none; width:108px; background:none; border:0}
+.trace.sheet{margin:22px 0; box-shadow:none}
+.trace.sheet .fnote small{max-width:76ch}
+/* ── the bill: a perimeter per provider under its mark, a tile per service, its monthly cost on top ── */
+.brand{flex:none; width:1em; height:1em; fill:currentColor}
+.cap .brand{width:18px; height:18px}
+.bill{display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:36px 12px; margin:30px 0 0;
+  font-family:var(--mono)}
+.card .bill{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card{--zone-ground:var(--surface)}
+.zone{position:relative; grid-column:span var(--n); min-width:0; padding:30px 6px 24px;
+  border:1px dashed rgba(255,255,255,.32); border-radius:var(--r-m)}
+.zname,.zsum{position:absolute; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:7px;
+  margin:0; max-width:none; padding:0 8px; background:var(--zone-ground,var(--bg)); line-height:22px; white-space:nowrap}
+.zname{top:-12px; font-size:12.5px; font-weight:700; color:#fff}
+.zname .brand{width:15px; height:15px}
+.zsum{bottom:-12px; font-size:11.5px; color:var(--text-faint)}
+.tag,.sub{padding:0 7px; border-radius:2px; font-size:12.5px; font-weight:700; line-height:20px;
+  color:var(--green-bright); background:var(--screen); box-shadow:inset 0 0 0 1px var(--green-bright)}
+.tag.zero,.sub.zero{color:var(--text-faint); box-shadow:inset 0 0 0 1px rgba(255,255,255,.26)}
+.zone ul{list-style:none; display:grid; grid-template-columns:repeat(var(--n),minmax(0,1fr)); gap:4px; margin:0;
+  max-width:none; padding:0}
+.zone li{min-width:0; padding:0 4px; display:flex; flex-direction:column; align-items:center; text-align:center}
+.tag{position:relative; z-index:1; margin-bottom:-7px}
+.ico{width:48px; height:48px; padding:12px; border:1px solid rgba(255,255,255,.42); border-radius:2px;
+  background:var(--screen); color:#fff; fill:none; stroke:currentColor; stroke-width:1.4}
+.ico .led{stroke:var(--green-bright); stroke-width:2.6; stroke-linecap:square; animation:beat 1.8s steps(2) infinite}
+.zone li b{margin-top:9px; font-size:12px; font-weight:700; line-height:1.35; color:#fff}
+.zone li small{font-size:11px; line-height:1.45; color:var(--text-faint)}
+.meter{display:flex; gap:3px; height:24px; margin:34px 0 12px; font-family:var(--mono); font-size:11.5px; font-weight:700}
+.meter i{min-width:5px; overflow:hidden; background:#eef0f3; color:var(--on-green); font-style:normal;
+  line-height:24px; white-space:nowrap; text-indent:10px}
+.meter i:nth-child(2){opacity:.6} .meter i:nth-child(3){opacity:.35}
+@media (max-width:900px){.bill{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.proto{margin:26px 0}
+.block > .proto,.doc + .proto{margin:40px 0 0}
+.fleg{flex-wrap:wrap; gap:6px 18px; border-top:1px solid var(--hairline); white-space:normal}
+.fleg span{display:flex; align-items:center; gap:7px}
+.fleg i{width:10px; height:10px; border-radius:0}
+/* Once the script plays it: one frame open, the ones before it folded to a line. */
+.trace.run .frames{min-height:340px}
+.trace.run .frames li{display:none; border:0; padding:5px 0}
+.trace.run .frames li.was{display:block; opacity:.5}
+.trace.run .frames li.was .fbar,.trace.run .frames li.was .fnote{display:none}
+.trace.run .frames li.on{display:block; padding:9px 0 4px; animation:rise .6s steps(4)}
+@keyframes rise{from{opacity:0; transform:translateY(6px)}}
+.trace.run .pkt{animation:none; opacity:0}
+.trace.run .lane.out .pkt{opacity:1; animation:fly-out 3s steps(32) both}
+.trace.run .lane.in .pkt{opacity:1; animation:fly-in 3s steps(32) both}
+.trace.run .lane.k-id .kc.id,.trace.run .lane.k-root .kc.root,.trace.run .lane.k-root .kc.ck,
+.trace.run .lane.k-msg .kc.mk{animation:key-new 5s steps(1)}
+
+/* ── the protocol, drawn: three figures that move ── */
+.proto{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
+.proto figure{margin:0; overflow:hidden; background:var(--surface); border:1px solid var(--surface-border);
+  border-radius:var(--r-l)}
+.proto figcaption{padding:20px 22px 24px; font-size:15.5px; color:var(--text-on-card)}
+.proto figcaption b{display:block; margin:0 0 8px; font-size:17px; color:#fff}
+/* Drawn the way the field on the front page is: square cells, hollow for a 0 and filled for a 1,
+   and every line a row of cells. Nothing glides; motion goes a cell at a time. */
+.pv{--c:initial; display:block; width:100%; height:auto; background:var(--screen); border-bottom:1px solid var(--hairline)}
+.pv path{fill:none; stroke:rgba(255,255,255,.38); stroke-width:2; stroke-dasharray:2 5}
+.pv .rail{stroke:rgba(255,255,255,.18); stroke-dasharray:2 8}
+.pv .flow{stroke:#fff; stroke-opacity:.4}
+.pv .run{stroke:#fff; stroke-dasharray:2 68; animation:run 4.2s steps(10) infinite}
+.pv rect{fill:#0b0c10; stroke:rgba(255,255,255,.55); stroke-width:1.5}
+.pv path[class*="c-"]{stroke:var(--c)}
+.pv rect[class*="c-"]{stroke:var(--c); fill:color-mix(in srgb,var(--c) 18%,#0b0c10)}
+.pv .ticks rect{stroke:var(--green-bright); stroke-width:1.2; fill:rgba(27,214,118,.22)}
+.pv rect.hot{fill:var(--c,var(--green-bright)); stroke:var(--c,var(--green-bright))}
+.pv rect.pulse{fill:none; stroke:var(--c,var(--green-bright)); transform-box:fill-box; transform-origin:center;
+  animation:pulse 4s steps(6) infinite}
+.pv text{font-family:var(--mono); font-size:10.5px; font-weight:600; fill:var(--text-faint)}
+.pv text[class*="c-"]{fill:var(--c)}
+.pv .lit4{animation:lit4 12s steps(1) infinite}
+.pv .d1{animation-delay:3s} .pv .d2{animation-delay:6s} .pv .d3{animation-delay:9s}
+.pv .b0{stroke:rgba(255,255,255,.2); stroke-width:1; stroke-dasharray:none}
+.pv .b1{fill:#e9ebef; stroke:none}
+.pv .b1.v{fill:var(--purple-light)} .pv .b1.am{fill:var(--amber)} .pv .b1.ro{fill:var(--rose)}
+.pv rect.bad{fill:var(--rose); stroke:none}
+.pv rect.fix{fill:var(--green-bright); stroke:none; animation:mend 8s steps(1) infinite}
+.pv .rule{stroke:rgba(255,255,255,.3); stroke-width:1; stroke-dasharray:none}
+.pv .tw{animation:tw 4.5s steps(2) infinite}
+.pv .shift{animation:shift 36s steps(30) infinite}
+.pv .up{stroke:var(--green-bright); animation:climb 6s steps(2) infinite}
+.pv rect.sib{fill:rgba(160,107,255,.22); stroke:var(--purple-light)}
+.pv .ag{stroke:var(--green-bright)} .pv .pf{stroke:var(--purple-light)}
+.pv .no{fill:none; stroke:rgba(255,255,255,.3)}
+.pv .broken{fill:none; stroke:var(--rose); stroke-dasharray:3 3}
+.pv .fly{animation:relay 9s steps(13) infinite}
+.pv text.w{fill:var(--text-primary)} .pv text.g{fill:var(--green-bright)} .pv text.v{fill:var(--purple-light)}
+.pv text.ink{fill:var(--on-green); font-weight:700}
+.pv .ty{animation:typed 16s steps(1) infinite backwards}
+@keyframes tw{50%{opacity:.3}}
+@keyframes mend{0%{fill:var(--rose)} 30%{fill:var(--green-bright)}}
+@keyframes shift{to{transform:translateX(-240px)}}
+@keyframes climb{0%,100%{stroke-opacity:.4} 50%{stroke-opacity:1}}
+@keyframes relay{0%,6%{transform:translateX(0)} 44%,56%{transform:translateX(90px)} 94%,100%{transform:translateX(182px)}}
+@keyframes typed{0%{opacity:0} 4%{opacity:1} 94%{opacity:0}}
+@keyframes run{to{stroke-dashoffset:-70}}
+@keyframes pulse{0%{transform:scale(.5); opacity:.9} 100%{transform:scale(1.25); opacity:0}}
+@keyframes lit4{
+  0%{fill:var(--c,var(--green-bright)); stroke:var(--c,var(--green-bright))}
+  25%{fill:color-mix(in srgb,var(--c,#fff) 14%,#0b0c10); stroke:color-mix(in srgb,var(--c,#fff) 60%,transparent)}}
 
 /* The app's real screens, in the artwork's phone frame. */
 .phones{display:flex; align-items:flex-start; gap:22px}
@@ -556,7 +842,7 @@ ul.bare li::before{content:"—"; position:absolute; left:0; color:var(--green)}
 
 footer{border-top:1px solid var(--hairline); margin-top:104px; padding:56px 0 64px;
   font-size:15px; color:var(--text-faint)}
-footer nav{display:grid; grid-template-columns:1.4fr repeat(4,minmax(0,1fr)); gap:28px; margin:0 0 44px}
+footer nav{display:grid; grid-template-columns:1.4fr repeat(3,minmax(0,1fr)); gap:28px; margin:0 0 36px}
 footer nav > div > b{display:block; font-family:var(--mono); font-size:13px; color:var(--text-second);
   font-weight:700; margin:0 0 12px}
 footer nav a{display:block; color:var(--text-body); text-decoration:none; padding:6px 0}
@@ -564,6 +850,12 @@ footer nav a:hover{color:var(--green-bright)}
 footer nav a.logo{display:flex; padding:0; margin:0 0 14px}
 footer nav p{margin:0; max-width:30ch; font-size:14.5px; line-height:1.6}
 footer p{font-size:14px; max-width:none; margin:0 0 6px}
+/* The legal pages, in full words and full contrast: the one row of the footer nobody should have to look for. */
+footer .legal{display:flex; flex-wrap:wrap; gap:6px 30px; margin:0 0 26px; padding:18px 0;
+  border-top:1px solid var(--hairline); border-bottom:1px solid var(--hairline); font-family:var(--mono)}
+footer .legal a{padding:6px 0; color:#fff; font-weight:700}
+.note.legal{margin:10px 0 0} .note.legal a{color:var(--text-primary)}
+.final .note.legal,.get + .note.legal{margin-top:22px}
 
 /* ── a page that is read top to bottom: text keeps a measure, tables may
    use the whole width ─────────────────────────────────────────────────── */
@@ -609,9 +901,21 @@ legend + .pick{border-top-width:1px}
 button.stop,.cap.stop{color:#1a0600; background:var(--danger); border-color:var(--danger-light); min-width:220px}
 button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600; border-color:#fff}
 
+/* One scale of corners for the whole site: nothing cut square, and only a tag is a pill. */
+.cap,button,.btn,.tile,.doc textarea,.doc input,.field input[type=text],.field input[type=email],
+.field textarea{border-radius:var(--r-s)}
+.card,.feats > li,.vows > li,.facts,.group,.scroll,.hud{border-radius:var(--r-m)}
+.card.brk{border-radius:0}
+.hud,.facts,.group{overflow:hidden}
+.scroll table{border-style:hidden}
+.final{border-radius:var(--r-l)}
+
 @media (max-width:1000px){
   .feats{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .hero{grid-template-columns:1fr; gap:48px; padding-top:36px}
+  .hero{padding:36px 0 40px; min-height:0}
+  .wire{grid-template-columns:minmax(0,1fr); gap:40px; justify-items:center}
+  .wire .trace{width:100%; min-width:0}
+  .proto{grid-template-columns:1fr; max-width:560px}
   .phones{justify-content:center}
   .vows{grid-template-columns:1fr}
   .grid.shot{grid-template-columns:1fr; gap:44px}
@@ -630,8 +934,19 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
   .phone{width:calc(50% - 6px); max-width:230px; border-radius:26px; padding:4px}
   .phone img{border-radius:22px}
   .phones .phone + .phone{margin-top:36px}
-  .solo .phone{width:260px; max-width:none; border-radius:34px; padding:6px}
-  .solo .phone img{border-radius:28px}
+  .solo .phone,.wire .phone{width:260px; max-width:none; border-radius:34px; padding:6px}
+  .solo .phone img,.wire .phone img{border-radius:28px}
+  .hud{width:100%; display:grid; grid-template-columns:1fr 1fr}
+  .hud div:nth-child(odd){border-left:0}
+  .hud div:nth-child(n+3){border-top:1px solid var(--hairline)}
+  .trace{font-size:12.5px}
+  .frames,.trace-bar,.trace-wire,.fleg{padding-left:14px; padding-right:14px}
+  .trace-bar span + span{display:none}
+  .kc{padding:1px 3px; font-size:9.5px}
+  .ctl{padding-left:14px; padding-right:14px}
+  .zone li{padding:0 1px}
+  .keys{gap:2px}
+  .trace.run .frames{min-height:470px}
   .grid,.grid.flip,.grid.even,.qa{grid-template-columns:1fr}
   .qa{gap:30px}
   .group > li{grid-template-columns:1fr; padding:22px 20px}
@@ -716,15 +1031,20 @@ const code = (text) => `<div class="scroll code"><pre>${text}</pre></div>`;
 const attr = (v) =>
   String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** Markup to the plain text a machine-readable field wants. */
-const plain = (markup) =>
-  String(markup)
-    .replace(/<[^>]+>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&gt;/g, ">")
-    .replace(/&lt;/g, "<")
-    .replace(/\s+/g, " ")
-    .trim();
+/**
+ * Markup to the plain text a machine-readable field wants. Tags are removed
+ * until none is left, so removing one cannot leave another behind, and `&amp;`
+ * is decoded last, so `&amp;lt;` comes out as the text `&lt;` and not as `<`.
+ */
+function plain(markup) {
+  let text = String(markup);
+  let before;
+  do {
+    before = text;
+    text = text.replace(/<[^>]+>/g, "");
+  } while (text !== before);
+  return text.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+}
 
 /**
  * A structured-data block. `type="application/ld+json"` is data: the HTML
@@ -762,6 +1082,502 @@ const FEATURES = [
  * `softwareVersion` (it changes with every release and nothing here would
  * notice).
  */
+/* ── Figures ─────────────────────────────────────────────────────────────────
+ * The pictures the pages explain themselves with: small SVG drawings that move
+ * with CSS alone, so they run on every page without a script and stop for
+ * reduced motion. Each is drawn on a 320-wide grid and sits in a card with its
+ * caption (`figs`); a phone shows the same drawing at the same size.
+ *
+ * Every number in them is the protocol's or HQC-256's own.
+ * test/figures.test.mjs holds them to docs/architecture/e2ee-protocol.md and
+ * to the vendored HQC parameters, so a figure cannot drift from the code.
+ */
+/**
+ * A figure. Each flowing line gets a second path over it: one lit cell that
+ * runs along the dim ones, the way a bit travels round a ring of the field.
+ */
+const fig = (label, body, height = 190) =>
+  `<svg class="pv" viewBox="0 0 320 ${height}" role="img" aria-label="${label}">${body.replace(
+    /<path class="flow([^"]*)" d="([^"]+)"\/>/g,
+    (flow, cls, d) => `${flow}<path class="run${cls}" d="${d}"/>`,
+  )}</svg>`;
+/** A square cell centred on a point: hollow unless its class fills it. */
+const cell = (cx, cy, half, cls = "") =>
+  `<rect${cls ? ` class="${cls}"` : ""} x="${Math.round((cx - half) * 10) / 10}" y="${Math.round((cy - half) * 10) / 10}" width="${2 * half}" height="${2 * half}"/>`;
+/** What the colours of the figures stand for. */
+const HUES = `<p class="hues"><span class="c-id"><i></i>identity</span><span class="c-pub"><i></i>public key material</span><span class="c-root"><i></i>root and chain keys</span><span class="c-msg"><i></i>message keys, sealed content</span><span class="c-bad"><i></i>noise, or an attacker</span></p>`;
+const figure = (svg, title, text) => `<figure>${svg}<figcaption><b>${title}</b>${text}</figcaption></figure>`;
+const figs = (...items) => `<div class="proto">${items.join("")}</div>`;
+
+/** A fixed stream of bits, so a figure is the same picture on every load. */
+function bitsOf(seed, count, share) {
+  let state = seed >>> 0;
+  return Array.from({ length: count }, () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296 < share ? 1 : 0;
+  });
+}
+
+const ROW = 30;
+const ROW_X = 56;
+const PITCH = 8;
+const CELL = 6;
+const ROW_W = ROW * PITCH - (PITCH - CELL);
+
+/** One row of bit cells as two paths: the zeros outlined, the ones filled. A 2 leaves the cell empty. */
+function bitRow(bits, x, y, cls = "") {
+  const cells = (want) =>
+    bits.map((bit, i) => (bit === want ? `M${x + i * PITCH} ${y}h${CELL}v${CELL}h-${CELL}z` : "")).join("");
+  return `<path class="b0" d="${cells(0)}"/><path class="b1${cls ? ` ${cls}` : ""}" d="${cells(1)}"/>`;
+}
+const bitCell = (i, y, cls, delay = 0) =>
+  `<rect class="${cls}" x="${ROW_X + i * PITCH}" y="${y}" width="${CELL}" height="${CELL}"${
+    delay ? ` style="animation-delay:${delay}s"` : ""
+  }/>`;
+const sparseRow = (...ones) => Array.from({ length: ROW }, (_, i) => (ones.includes(i) ? 1 : 0));
+
+/* HQC-256, from native/hqc/upstream/src/ref/hqc-5/parameters.h. */
+const HQC_N = "57,637";
+const HQC_CODE_BITS = "57,600";
+const HQC_KEY_ONES = 132;
+const HQC_SEAL_ONES = 150;
+const HQC_PK = "7,237 B";
+const HQC_CT = "14,421 B";
+
+/* A toy code for the drawings: each bit written three times, so a wrong cell is outvoted. */
+const TOY_CODE = Array.from({ length: ROW }, (_, i) => (i % 6 < 3 ? 1 : 0));
+const TOY_NOISE = sparseRow(1, 5, 7, 10, 14, 16, 20, 23, 25, 28);
+const TOY_SLIPS = TOY_NOISE.flatMap((bit, i) => (bit ? [i] : []));
+const TOY_H = bitsOf(7, ROW, 0.5);
+
+const FIG_HQC_KEY = fig(
+  "An HQC key: two secret rows that are almost all zeros, a random public row, and their scrambled sum",
+  `<text class="c-id" x="14" y="32">x</text>${bitRow(sparseRow(4, 21), ROW_X, 26, "am")}
+<text class="c-id" x="14" y="50">y</text>${bitRow(sparseRow(11, 26), ROW_X, 44, "am")}
+<text class="c-id" x="${ROW_X}" y="68">secret: ${HQC_KEY_ONES} ones in ${HQC_N} bits, each</text>
+<text x="14" y="96">h</text><clipPath id="hqc-h"><rect x="${ROW_X}" y="88" width="${ROW_W}" height="${CELL + 2}"/></clipPath>
+<g clip-path="url(#hqc-h)"><g class="shift">${bitRow(TOY_H, ROW_X, 90)}${bitRow(TOY_H, ROW_X + ROW * PITCH, 90)}</g></g>
+<text x="${ROW_X}" y="114">public; h·y sums turned copies of h</text>
+<text class="c-pub" x="14" y="146">s</text>${bitRow(bitsOf(21, ROW, 0.5), ROW_X, 140, "v")}
+<text class="c-pub" x="${ROW_X}" y="164">s = x + h·y   public, looks random</text>`,
+);
+
+const FIG_HQC_SEAL = fig(
+  "Sealing with HQC: a codeword plus heavy noise gives a row that looks random",
+  `<text x="10" y="32">code</text>${bitRow(TOY_CODE, ROW_X, 26)}
+<text class="c-bad" x="10" y="52">noise</text>${bitRow(TOY_NOISE, ROW_X, 46, "ro tw")}
+<path class="rule" d="M${ROW_X} 62H${ROW_X + ROW_W}"/>
+<text class="c-pub" x="10" y="78">v</text>${bitRow(
+    TOY_CODE.map((bit, i) => bit ^ TOY_NOISE[i]),
+    ROW_X,
+    72,
+    "v",
+  )}
+<text class="c-pub" x="10" y="100">u</text>${bitRow(bitsOf(5, ROW, 0.5), ROW_X, 94, "v")}
+<text x="${ROW_X}" y="124">v = code + s·r2 + e</text>
+<text x="${ROW_X}" y="140">u = r1 + h·r2</text>
+<text x="${ROW_X}" y="166">sent: u, v and a salt, ${HQC_CT}</text>`,
+);
+
+const FIG_HQC_OPEN = fig(
+  "Opening with HQC: subtracting leaves the codeword with many wrong bits, and the decoder corrects them",
+  `<text x="10" y="32">v−u·y</text>${bitRow(
+    TOY_CODE.map((bit, i) => (TOY_NOISE[i] ? 2 : bit)),
+    ROW_X,
+    26,
+  )}${TOY_SLIPS.map((i) => bitCell(i, 26, "bad")).join("")}
+<text x="${ROW_X}" y="50">the code, with many bits wrong</text>
+<path d="M176 58V72"/><text x="173" y="81">v</text><text x="188" y="72">decode</text>
+<text x="10" y="96">code</text>${bitRow(
+    TOY_CODE.map((bit, i) => (TOY_NOISE[i] ? 2 : bit)),
+    ROW_X,
+    90,
+  )}${TOY_SLIPS.map((i, k) => bitCell(i, 90, "fix", k * 0.6)).join("")}
+<text x="${ROW_X}" y="114">Reed-Muller, then Reed-Solomon</text>
+<path d="M176 122V136"/><text x="173" y="145">v</text>
+<rect class="hot c-root" x="112" y="148" width="128" height="26"/><text class="ink" x="131" y="165">32-byte secret</text>`,
+);
+
+/**
+ * A binary hash tree with one leaf's path to the root lit and the siblings
+ * along it marked: those siblings are the proof. `lit` is the leaf's index.
+ */
+function tree(levels, lit, { x0 = 20, x1 = 300, y0 = 26, y1 = 146, leaf = 10, dot = 5, root = 8 } = {}) {
+  const at = (level, i) => [
+    Math.round((x0 + ((x1 - x0) * (i + 0.5)) / 2 ** level) * 10) / 10,
+    Math.round((y0 + ((y1 - y0) * level) / levels) * 10) / 10,
+  ];
+  const onPath = (level, i) => lit >> (levels - level) === i;
+  let edges = "";
+  let nodes = "";
+  for (let level = 0; level < levels; level++) {
+    for (let i = 0; i < 2 ** level; i++) {
+      for (const child of [2 * i, 2 * i + 1]) {
+        const [ax, ay] = at(level, i);
+        const [bx, by] = at(level + 1, child);
+        const up = onPath(level + 1, child)
+          ? ` class="up" style="animation-delay:${((levels - level - 1) * 0.7).toFixed(1)}s"`
+          : "";
+        edges += `<path${up} d="M${ax} ${ay}L${bx} ${by}"/>`;
+      }
+    }
+  }
+  for (let level = 0; level <= levels; level++) {
+    for (let i = 0; i < 2 ** level; i++) {
+      const [x, y] = at(level, i);
+      const cls = level === 0 ? "hot c-id" : onPath(level, i) ? "hot" : onPath(level, i ^ 1) ? "sib" : "";
+      nodes += cell(x, y, level === levels ? leaf / 2 : level === 0 ? root : dot, cls);
+    }
+  }
+  return edges + nodes;
+}
+
+const FIG_TREE = fig(
+  "A hash tree: one weekly key, its path to the root inside your id, and the hashes that prove it",
+  `${tree(3, 5, { y0: 32, y1: 138 })}<text class="c-id" x="176" y="30">root, inside your id</text>
+<text x="20" y="174">one key a week, 512 weeks</text>`,
+);
+
+const FIG_TREE_PROOF = fig(
+  "The prekey tree: 512 weekly keys under one root, with one key's nine-hash proof marked",
+  `${tree(4, 9, { x0: 12, x1: 308, y0: 24, y1: 132, leaf: 8, dot: 4, root: 7 })}
+<text class="c-id" x="176" y="22">prekeyRoot</text>
+<rect class="hot" x="12" y="150" width="8" height="8"/><text x="26" y="158">this week's key and its path</text>
+<rect class="sib" x="12" y="166" width="8" height="8"/><text x="26" y="174">the proof: 9 hashes, 288 B</text>
+<text x="12" y="194">512 leaves, depth 9; 16 drawn</text>`,
+  204,
+);
+
+const FIG_THREE = fig(
+  "Three keys feed one root key",
+  `<path class="flow c-id" d="M64 40H200V88H236"/><path class="flow c-pub" d="M64 95H236"/><path class="flow c-pub" d="M64 150H200V102H236"/>
+<rect class="c-id" x="24" y="24" width="40" height="32"/><rect class="c-pub" x="24" y="79" width="40" height="32"/><rect class="c-pub" x="24" y="134" width="40" height="32"/>
+<text class="c-id" x="74" y="30">identity</text><text class="c-pub" x="74" y="85">this week</text><text class="c-pub" x="74" y="172">one-time</text>
+${cell(256, 95, 20, "pulse c-root")}${cell(256, 95, 10, "hot c-root")}
+<text class="c-root" x="244" y="134">root</text>`,
+);
+
+const FIG_TURNS = fig(
+  "Keys replaced at each turn of the conversation",
+  `<path d="M24 60H296M24 130H296" class="rail"/>
+<path d="M60 60L130 130L200 60L270 130"/>
+${cell(60, 60, 10, "lit4 c-root")}${cell(130, 130, 10, "lit4 d1 c-root")}${cell(200, 60, 10, "lit4 d2 c-root")}${cell(270, 130, 10, "lit4 d3 c-root")}
+<text x="24" y="44">you</text><text x="24" y="158">them</text>
+<g class="ticks"><rect x="82" y="56" width="8" height="8"/><rect x="98" y="56" width="8" height="8"/><rect x="152" y="126" width="8" height="8"/><rect x="168" y="126" width="8" height="8"/><rect x="222" y="56" width="8" height="8"/><rect x="238" y="56" width="8" height="8"/></g>`,
+);
+
+const FIG_CHAIN = fig(
+  "A chain key moves forward one step per message, and each step gives a key that is used once",
+  `<path class="flow c-root" d="M68 51H104M148 51H184M228 51H264"/><path d="M46 64V110M126 64V110M206 64V110"/>
+<rect class="c-root" x="24" y="38" width="44" height="26"/><rect class="c-root" x="104" y="38" width="44" height="26"/><rect class="c-root" x="184" y="38" width="44" height="26"/>
+<text class="w" x="36" y="55">ck</text><text class="w" x="114" y="55">ck′</text><text class="w" x="192" y="55">ck″</text><text x="270" y="55">…</text>
+${cell(46, 120, 10, "lit4 c-msg")}${cell(126, 120, 10, "lit4 d1 c-msg")}${cell(206, 120, 10, "lit4 d2 c-msg")}
+<text class="c-root" x="24" y="28">chain key</text><text class="c-msg" x="24" y="158">message keys: one each, used once</text>`,
+);
+
+const FIG_HEAL = fig(
+  "A step mixes the old root with a fresh shared secret into a new root",
+  `<path class="flow c-root" d="M88 54H200V88H232"/><path class="flow c-pub" d="M88 136H200V102H232"/>
+<rect class="c-root" x="24" y="38" width="64" height="32"/><rect class="c-pub" x="24" y="120" width="64" height="32"/>
+<text class="w" x="40" y="58">root</text><text class="w" x="46" y="140">ss</text>
+<text class="c-pub" x="24" y="170">ss: from a fresh encapsulation</text>
+${cell(254, 95, 20, "pulse c-root")}${cell(254, 95, 10, "hot c-root")}
+<text class="c-root" x="240" y="134">root′</text>`,
+);
+
+const FIG_PROOF = fig(
+  "Opening a conversation: an init, a challenge back, and a proof",
+  `<path d="M30 22V172M290 22V172" class="rail"/>
+<text x="18" y="14">you</text><text x="270" y="14">them</text>
+<path class="flow c-pub" d="M30 50H282"/><text class="c-pub" x="283" y="53.5">&gt;</text><text class="c-pub" x="44" y="42">init: three ciphertexts</text>
+<path class="flow c-id" d="M290 98H38"/><text class="c-id" x="31" y="101.5">&lt;</text><text class="c-id" x="44" y="90">challenge: one, to your key</text>
+<path class="flow c-id" d="M30 146H282"/><text class="c-id" x="283" y="149.5">&gt;</text><text class="c-id" x="44" y="138">proof: tied to this init</text>`,
+);
+
+/* Devices, for the figures about who holds what. */
+const phoneAt = (x, y) => `<rect x="${x}" y="${y}" width="28" height="48"/><path d="M${x + 10} ${y + 41}h8"/>`;
+const serverAt = (x, y) =>
+  `<rect x="${x}" y="${y}" width="36" height="15"/><rect x="${x}" y="${y + 19}" width="36" height="15"/>` +
+  `<path d="M${x + 6} ${y + 7.5}h6M${x + 6} ${y + 26.5}h6"/>`;
+
+const FIG_RELAY = fig(
+  "A sealed message goes from your phone through the server to their phone; only the phones hold a key",
+  `<path class="rail" d="M58 64H142M178 64H262"/>
+${phoneAt(30, 40)}${serverAt(142, 47)}${phoneAt(262, 40)}
+<rect class="hot fly" x="62" y="58" width="16" height="12"/>
+<text x="34" y="108">you</text><text x="142" y="108">server</text><text x="262" y="108">them</text>
+<text class="g" x="34" y="126">key</text><text x="142" y="126">no key</text><text class="g" x="262" y="126">key</text>
+<text x="30" y="164">it passes on what it cannot open</text>`,
+);
+
+const FIG_HARVEST = fig(
+  "Traffic recorded today and attacked later: a classical key exchange opens, HQC-256 is built to stay closed",
+  `<text x="20" y="22">recorded today</text><text x="150" y="22">a quantum computer, later</text>
+<text x="20" y="50">classical exchange</text>
+<rect class="hot" x="20" y="58" width="16" height="12"/><path class="flow" d="M46 64H252"/><rect class="broken" x="262" y="58" width="16" height="12"/>
+<text class="c-bad" x="244" y="88">opened</text>
+<text x="20" y="116">HQC-256</text>
+<rect class="hot" x="20" y="124" width="16" height="12"/><path class="flow" d="M46 130H252"/><rect class="hot" x="262" y="124" width="16" height="12"/>
+<text class="g" x="184" y="154">built to stay closed</text>`,
+);
+
+const boxAt = (x, y, w, label, cls) =>
+  `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="30"/><text class="w" x="${x + 9}" y="${y + 19}">${label}</text>`;
+
+const FIG_REPO = fig(
+  "The repository's folders, coloured by licence: six under AGPL-3.0, the two app folders under PolyForm Strict",
+  `${boxAt(16, 16, 80, "core/", "ag")}${boxAt(104, 16, 100, "native/hqc/", "ag")}${boxAt(212, 16, 92, "services/", "ag")}
+${boxAt(16, 54, 80, "infra/", "ag")}${boxAt(104, 54, 100, "apps/site/", "ag")}${boxAt(212, 54, 92, "docs/", "ag")}
+${boxAt(16, 102, 140, "apps/apple/", "pf")}${boxAt(164, 102, 140, "apps/kotlin/", "pf")}
+<rect class="ag" x="16" y="150" width="8" height="8"/><text x="30" y="158">AGPL-3.0: open source</text>
+<rect class="pf" x="16" y="168" width="8" height="8"/><text x="30" y="176">PolyForm Strict: read and build</text>`,
+);
+
+const FIG_CORE = fig(
+  "One Rust core feeds the iPhone app, the Android app and the server",
+  `<path class="flow" d="M112 95H156V39H200"/><path class="flow" d="M112 95H200"/><path class="flow" d="M112 95H156V151H200"/>
+<rect class="hot" x="16" y="78" width="96" height="34"/><text class="ink" x="28" y="99">core/  Rust</text>
+${boxAt(200, 24, 104, "iPhone, iPad", "")}${boxAt(200, 80, 104, "Android", "")}${boxAt(200, 136, 104, "server", "")}`,
+);
+
+const typed = (y, text, delay, cls = "w") =>
+  `<text class="${cls} ty" x="16" y="${y}" style="animation-delay:${delay}s">${text}</text>`;
+const FIG_BUILD = fig(
+  "A terminal: clone the repository, enter the pinned environment, run the build and its tests",
+  `${typed(34, "$ git clone github.com/HQChat/HQCHAT", 0)}
+${typed(62, "$ cd HQCHAT &amp;&amp; nix develop", 2.2)}
+${typed(90, "$ bash apps/apple/verify.sh", 4.4)}
+${typed(124, "builds, suites, UI tests: passed", 7, "g")}
+${typed(158, "then run the app you built", 9.5, "")}`,
+);
+
+/** A two-column list drawn as a figure: a name, and what is true of it. The first row is hqChat's. */
+const listFig = (label, rows) =>
+  fig(
+    label,
+    `<rect class="ag" x="10" y="12" width="300" height="26"/>${rows
+      .map(
+        ([name, value, cls], i) =>
+          `<text class="${i === 0 ? "w" : ""}" x="20" y="${30 + i * 27}">${name}</text>` +
+          `<text class="${cls ?? ""}" x="118" y="${30 + i * 27}">${value}</text>`,
+      )
+      .join("")}`,
+  );
+
+const FIG_SIGNUP = listFig("What each messenger asks for at sign-up; hqChat asks for a username", [
+  ["hqChat", "a username", "g"],
+  ["SimpleX", "nothing"],
+  ["iMessage", "an Apple Account"],
+  ["Signal", "a phone number"],
+  ["WhatsApp", "a phone number"],
+  ["Telegram", "a phone number"],
+]);
+
+const FIG_PQ = listFig("Post-quantum key agreement in each messenger; hqChat uses HQC-256 alone", [
+  ["hqChat", "HQC-256 alone", "g"],
+  ["Signal", "hybrid"],
+  ["iMessage", "hybrid"],
+  ["SimpleX", "hybrid"],
+  ["WhatsApp", "not announced"],
+  ["Telegram", "no"],
+]);
+
+const mark = (x, y, has, label) =>
+  `<rect class="${has ? "hot" : "no"}" x="${x}" y="${y - 9}" width="10" height="10"/><text class="${has ? "w" : ""}" x="${x + 18}" y="${y}">${label}</text>`;
+const FIG_HAS = fig(
+  "What hqChat has and what it does not: one-to-one chats, photos and your own server; no groups, calls or audit",
+  `<text x="20" y="26">it has</text><text x="172" y="26">it does not</text>
+<path class="rule" d="M20 36H300"/>
+${mark(20, 66, true, "one-to-one chats")}${mark(172, 66, false, "group chats")}
+${mark(20, 102, true, "photos, videos")}${mark(172, 102, false, "calls")}
+${mark(20, 138, true, "your own server")}${mark(172, 138, false, "an outside audit")}`,
+);
+
+/* ── The wire view: every frame of one exchange, between the two phones ──────
+ * The front page's "tail -f". Each entry is one frame as the spec lays it out:
+ * its direction, its kind, its size, and its parts in order, marked as header
+ * (readable by the server, authenticated), public key material, or sealed.
+ * /live.js plays the entries one at a time and sends a packet across the lane
+ * for each; without it they are all listed, which is the same content.
+ */
+const FRAME_PART = { h: "header: the server reads it", id: "identity", pub: "public key material", enc: "sealed" };
+/** The colour a frame travels in: what most of it is. */
+const FRAME_HUE = { init: "pub", challenge: "pub", proof: "id", receipt: "enc", msg: "enc", "msg + step": "pub" };
+const FRAMES = [
+  {
+    dir: "out",
+    kind: "init",
+    size: "58 kB",
+    weight: 5,
+    key: "root",
+    parts: [
+      ["h", "header 96 B"],
+      ["id", "your record 7,277 B"],
+      ["pub", `ctId ${HQC_CT}`],
+      ["pub", `ctMt ${HQC_CT}`],
+      ["pub", `ctOt ${HQC_CT}`],
+      ["pub", `rk ${HQC_PK}`],
+      ["enc", "text, padded to 256 B"],
+    ],
+    note:
+      "Three encapsulations open the conversation: to their identity key, to week 14 of their 512 weekly keys, " +
+      "and to a one-time key. Your phone checked that weekly key against their id first.",
+    tree: true,
+  },
+  {
+    dir: "in",
+    kind: "challenge",
+    size: "14.5 kB",
+    weight: 4,
+    key: "id",
+    parts: [
+      ["h", "HQCH header 102 B"],
+      ["pub", `ciphertext ${HQC_CT}`],
+    ],
+    note: "Their phone asks yours to prove it holds your identity key, before it trusts the init.",
+  },
+  {
+    dir: "out",
+    kind: "proof",
+    size: "134 B",
+    weight: 1,
+    key: "id",
+    parts: [
+      ["h", "HQCH header 102 B"],
+      ["id", "proof 32 B"],
+    ],
+    note: "Bound to this exact init, so it cannot vouch for a forged one.",
+  },
+  {
+    dir: "in",
+    kind: "receipt",
+    size: "130 B",
+    weight: 1,
+    key: "msg",
+    parts: [
+      ["h", "header"],
+      ["enc", "iv 12 B"],
+      ["enc", "tag 16 B"],
+    ],
+    note: "Delivered. A receipt is sealed like a message, with nothing inside.",
+  },
+  {
+    dir: "out",
+    kind: "msg",
+    size: "390 B",
+    weight: 2,
+    key: "msg",
+    parts: [
+      ["h", "header"],
+      ["enc", "iv 12 B"],
+      ["enc", "tag 16 B"],
+      ["enc", "text, padded to 256 B"],
+    ],
+    note: 'mk = HKDF(ck, "hqchat/v2/msg"). One key, one message.',
+  },
+  {
+    dir: "in",
+    kind: "msg + step",
+    size: "22 kB",
+    weight: 4,
+    key: "root",
+    parts: [
+      ["h", "header"],
+      ["pub", `rk ${HQC_PK}`],
+      ["pub", `kemCt ${HQC_CT}`],
+      ["enc", "text, padded to 256 B"],
+    ],
+    note:
+      'Their turn to step: a new key pair and a fresh encapsulation, about 21.7 kB more. root′ = HKDF(root ‖ ss, "hqchat/v2/root"), ' +
+      "and keys copied from their phone before the step open nothing after it.",
+  },
+  {
+    dir: "out",
+    kind: "receipt",
+    size: "130 B",
+    weight: 1,
+    key: "msg",
+    parts: [
+      ["h", "header"],
+      ["enc", "iv 12 B"],
+      ["enc", "tag 16 B"],
+    ],
+    note: "Sealed with the first key of the new chain.",
+  },
+];
+
+const frameBar = (parts) =>
+  `<div class="fbar">${parts.map(([cls, label]) => `<i class="${cls}">${label}</i>`).join("")}</div>`;
+const FRAME_LEGEND = `<p class="fleg">${Object.entries(FRAME_PART)
+  .map(([cls, label]) => `<span><i class="${cls}"></i>${label}</span>`)
+  .join("")}</p>`;
+const MINI_TREE = `<svg class="pv mini" viewBox="0 0 120 54" role="img" aria-label="Week 14's key and its path to the root of their id">${tree(
+  3,
+  5,
+  { x0: 4, x1: 116, y0: 8, y1: 46, leaf: 6, dot: 3, root: 4 },
+)}</svg>`;
+
+const frameItem = (
+  frame,
+) => `<li class="c-${FRAME_HUE[frame.kind]}" data-fly="${frame.dir} s${frame.weight} c-${FRAME_HUE[frame.kind]}${frame.key ? ` k-${frame.key}` : ""}">
+          <div class="fl"><span class="dir">${frame.dir === "out" ? "→" : "←"}</span><b>${frame.kind}</b><span class="sz">${frame.size}</span></div>
+          ${frameBar(frame.parts)}
+          <div class="fnote">${frame.tree ? MINI_TREE : ""}<small>${frame.note}</small></div>
+        </li>`;
+/** The three frames a reader of the wire format wants side by side: a message, one that steps, and an init. */
+const FRAME_SHEET = `<div class="trace sheet"><ol class="frames">${["msg", "msg + step", "init"]
+  .map((kind) => frameItem(FRAMES.find((frame) => frame.kind === kind)))
+  .join("")}</ol>${FRAME_LEGEND}</div>`;
+
+const keyChips = `<span class="keys"><i class="kc id">id</i><i class="kc root">root</i><i class="kc ck">chain</i><i class="kc mk">msg</i></span>`;
+const WIRE_VIEW = `<div class="trace" id="trace">
+      <p class="trace-bar"><span><b>hqchat</b>:<i>~/wire</i>$ tail -f</span><span>a replay, nobody's traffic</span></p>
+      <div class="lane">
+        <div class="node"><i class="dev ph"></i><b>your phone</b>${keyChips}</div>
+        <div class="node"><i class="dev sv"></i><b>server</b><small>no key</small></div>
+        <div class="node"><i class="dev ph"></i><b>their phone</b>${keyChips}</div>
+        <i class="pkt"></i>
+      </div>
+      <div class="ctl">
+        <button type="button" data-go="-1" aria-label="previous frame">‹</button>
+        <button type="button" data-go="0" aria-label="pause or play the replay"><span class="pz">pause</span><span class="pl">play</span></button>
+        <button type="button" data-go="1" aria-label="next frame">›</button>
+        <span class="dots">${FRAMES.map(() => "<i></i>").join("")}</span>
+      </div>
+      <ol class="frames">
+        ${FRAMES.map(frameItem).join("\n        ")}
+      </ol>
+      ${FRAME_LEGEND}
+      <p class="trace-wire"><span>on the wire</span><code data-wire>9f 3a c1 07 e2 5b 88 d4 16 a9 3c f0 72 0e b5 41 dd 68 2a 97 c3 1f 84 e6 5d 0b</code></p>
+    </div>`;
+
+/** Where the mark of the visitor's own system goes, once a request says which system that is. */
+const OS_SLOT = "<!--os-->";
+
+/**
+ * The two things a visitor does first: get the app for the device in hand, or
+ * read the code. /download picks the store, and the button carries the mark of
+ * the system it picked for: Apple's, Android's, or none when it is neither.
+ */
+const FIRST_CAPS = `<a class="cap go" href="/download" rel="nofollow" aria-label="download ${APP_STORE_NAME} for this device">${OS_SLOT}download</a>
+      <a class="cap" href="${ORG_URL}">${brand("github")}source code</a>`;
+
+/** The facts a visitor wants before reading anything, as a strip. */
+const HUD = `<dl class="hud">
+      <div><dt>key agreement</dt><dd>HQC-256</dd></div>
+      <div><dt>messages</dt><dd>AES-256-GCM</dd></div>
+      <div><dt>sign-up</dt><dd>a username</dd></div>
+      <div><dt>price</dt><dd>free</dd></div>
+    </dl>`;
+
+/** The download panel, for the foot of a page a visitor reads. */
+const getBand = () => `
+<section class="final" id="get">
+  <h2>Get hqChat</h2>
+  <p class="lede">On the App Store today. Android is next.</p>
+  ${downloadBlock()}
+</section>`;
+
 const HOME_LD = ld({
   "@graph": [
     {
@@ -791,6 +1607,9 @@ const HOME_LD = ld({
         "encrypted with post-quantum HQC-256 key agreement, and no phone number or email address.",
       applicationCategory: "SocialNetworkingApplication",
       applicationSubCategory: "Encrypted messenger",
+      keywords:
+        "post-quantum messenger, quantum-resistant encryption, end-to-end encrypted chat, private messaging, " +
+        "no phone number, open source, HQC-256, forward secrecy",
       operatingSystem: `iOS ${APP_MIN_IOS} or later`,
       url: `${SITE_ORIGIN}/`,
       image: OG_IMAGE_URL,
@@ -884,17 +1703,17 @@ ${
 <meta name="twitter:description" content="${attr(desc)}">
 <meta name="twitter:image" content="${OG_IMAGE_URL}">
 ${structured ? `${structured}\n` : ""}<style>${CSS}</style>
-</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${FOOTER}</main></body></html>`;
+</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${FOOTER}${path === "" ? LIVE_TAG : ""}</main></body></html>`;
 };
 
 const FOOTER = `<footer>
   <nav aria-label="site">
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number.</p></div>
     <div><b>hqchat</b><a href="/security">security</a><a href="/compare">compare</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
-    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/crypto">the protocol</a></div>
-    <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a><a href="${REPORT_PATH}">report abuse</a></div>
-    <div><b>legal</b><a href="/privacy">privacy</a><a href="/terms">terms</a><a href="/eula">eula</a></div>
+    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
+    <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a></div>
   </nav>
+  <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a></p>
   <p>The server and the cryptographic core are open source under AGPL-3.0; the apps' source is
   published to be read and built.</p>
   <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
@@ -929,6 +1748,13 @@ const donateNote = () =>
  * at /android is for invited testers and stays unlisted. The Mac build has no
  * store record, so nothing here offers the App Store link as a way to get it.
  */
+/**
+ * What an app that carries messages between strangers owes whoever installs it,
+ * said where they install it: the licence they accept, what is collected, and
+ * where to report abuse. Each is named in full, so nobody has to guess a link.
+ */
+const LEGAL_LINE = `<p class="note legal">before you install: the <a href="/eula">end-user licence agreement (EULA)</a>, the <a href="/privacy">privacy policy</a>, and how to <a href="${REPORT_PATH}">report abuse</a>.</p>`;
+
 const downloadBlock = () => `<ul class="group get">
   <li><h3>iPhone and iPad</h3><p>Free on the App Store, for iOS ${APP_MIN_IOS} or later. Every feature is in it and
     there is nothing to buy inside it.</p>
@@ -939,7 +1765,8 @@ const downloadBlock = () => `<ul class="group get">
   <li><h3>Mac, Windows and Linux</h3><p>Not released. The Mac app is in the repository and builds from source;
     there is no web version.</p>
     <a class="cap" href="/open-source">build it from source</a></li>
-</ul>`;
+</ul>
+${LEGAL_LINE}`;
 
 /* ── diagrams ────────────────────────────────────────────────────────────── */
 
@@ -1090,7 +1917,7 @@ const TOPOLOGY = `<pre>   iOS / macOS app
    QoS-1 session — up to 1000 messages, for two hours offline — and nothing
    else does; there is no message table anywhere.</pre>`;
 
-/* ── shared prose blocks, used on / and on /crypto ───────────────────────── */
+/* ── shared prose blocks, used on / and on /security ───────────────────────── */
 
 const PRIMITIVES_TABLE = scroll(`<table>
 <thead><tr><th>role</th><th>primitive</th><th>detail</th></tr></thead>
@@ -1221,6 +2048,229 @@ const LIMITS = `
  * when the server is slow, down or says something odd, the page goes out
  * without the line rather than late or wrong.
  */
+/**
+ * The front page's one script. It draws the field behind the hero (WebGL: rings
+ * of bits that shift like the rows of a quasi-cyclic code) and plays the trace
+ * in the "wire" section line by line. It requests nothing and stores nothing:
+ * the policy gives it no `connect-src`, and test/live.test.mjs reads it for
+ * anything that would. Without it the page is whole: the ground stays as it is
+ * and the trace is printed in full.
+ */
+const LIVE_TAG = '<script src="/live.js" defer></script>';
+const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front page. It draws; it
+   requests nothing, stores nothing and reads nothing about the visitor. */
+(function () {
+  "use strict";
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ── the field: a tunnel of bit rings, each one shifting like a row of a quasi-cyclic code ── */
+  var RINGS = 52, CELLS = 72, GAP = 0.25;
+  var VERT = [
+    "attribute vec4 a;",
+    "uniform float t,dpr,aspect,side,up,zoom,lo,hi;",
+    "uniform vec2 tilt;",
+    "varying vec4 c; varying float f;",
+    "float h(float x){return fract(sin(x*127.1)*43758.5453);}",
+    "void main(){",
+    " float k=a.x,i=a.y,hk=h(k+3.7);",
+    /* Each ring turns a whole number of cells at a time, like a row of the code being shifted. */
+    " float dir=hk<0.5?-1.0:1.0;",
+    " float u=t*(0.14+0.18*h(k*1.9))+hk*7.0;",
+    " float sh=(floor(u)+smoothstep(0.72,1.0,fract(u)))*dir*(1.0+floor(h(k*5.3)*3.0));",
+    " float th=6.2831853*(i+sh)/" + CELLS + ".0;",
+    /* The rings come towards the eye and start again at the far end. */
+    " float len=" + RINGS + ".0*" + GAP + ";",
+    " float d=0.55+mod(k*" + GAP + "-t*0.22,len);",
+    " vec2 bend=vec2(sin(d*0.21+t*0.11),cos(d*0.16+t*0.08))*0.045*d;",
+    " vec3 p=vec3(cos(th)+bend.x,sin(th)+bend.y,-d);",
+    " float ry=tilt.x,rx=tilt.y;",
+    " p=vec3(p.x*cos(ry)+p.z*sin(ry),p.y,-p.x*sin(ry)+p.z*cos(ry));",
+    " p=vec3(p.x,p.y*cos(rx)-p.z*sin(rx),p.y*sin(rx)+p.z*cos(rx));",
+    " float w=zoom/-p.z;",
+    " vec2 s=vec2(p.x*w/aspect+side,p.y*w+up);",
+    " gl_Position=vec4(s,0.0,1.0);",
+    " float depth=clamp(d/len,0.0,1.0);",
+    " float al=mix(1.0,0.3,depth)*(a.z>0.5?1.0:0.55);",
+    " al*=smoothstep(0.55,1.3,d)*smoothstep(1.0,0.86,depth);",
+    " vec3 col=vec3(0.93,0.95,0.97);",
+    " if(a.w>1.5)col=vec3(0.67,0.46,1.0);else if(a.w>0.5)col=vec3(0.11,0.88,0.48);",
+    " if(a.w>0.5)al=min(1.0,al*2.0*(0.7+0.3*sin(t*2.2+k*1.3+i)));",
+    " al*=mix(lo,hi,smoothstep(-0.12,0.5,s.x));",
+    " gl_PointSize=dpr*clamp(7.3*zoom/d,1.5,13.0);",
+    " c=vec4(col*al,al); f=max(a.z,step(0.5,a.w));",
+    "}"
+  ].join("\n");
+  var FRAG = [
+    "precision mediump float;",
+    "varying vec4 c; varying float f;",
+    "void main(){",
+    " vec2 q=abs(gl_PointCoord-0.5); float d=max(q.x,q.y);",
+    " float m=f>0.5?step(d,0.4):step(d,0.4)*step(0.24,d);",
+    " gl_FragColor=c*m;",
+    "}"
+  ].join("\n");
+
+  function field(canvas) {
+    var gl = canvas.getContext("webgl", { alpha: true, antialias: false, powerPreference: "low-power" });
+    if (!gl) return;
+    function shader(type, src) {
+      var s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    }
+    var vs = shader(gl.VERTEX_SHADER, VERT), fs = shader(gl.FRAGMENT_SHADER, FRAG);
+    if (!vs || !fs) return;
+    var prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+    gl.useProgram(prog);
+
+    /* One point per cell: ring, cell, bit, colour. The bits come from a fixed seed, so the picture is the same for everyone. */
+    var seed = 0x9e3779b9;
+    function rnd() {
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+      return (seed >>> 0) / 4294967296;
+    }
+    var data = new Float32Array(RINGS * CELLS * 4), n = 0;
+    for (var k = 0; k < RINGS; k++) {
+      for (var i = 0; i < CELLS; i++) {
+        var r = rnd();
+        data[n++] = k;
+        data[n++] = i;
+        data[n++] = rnd() < 0.5 ? 1 : 0;
+        data[n++] = r > 0.99 ? 2 : r > 0.955 ? 1 : 0;
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    var loc = gl.getAttribLocation(prog, "a");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 0, 0);
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.clearColor(0, 0, 0, 0);
+    var U = {};
+    ["t", "dpr", "aspect", "side", "up", "zoom", "lo", "hi", "tilt"].forEach(function (name) {
+      U[name] = gl.getUniformLocation(prog, name);
+    });
+
+    var dpr = 1, wide = true, tx = 0, ty = 0, cx = 0, cy = 0, seen = true, raf = 0;
+    function fit() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var w = canvas.clientWidth, h = canvas.clientHeight;
+      canvas.width = Math.max(1, Math.round(w * dpr));
+      canvas.height = Math.max(1, Math.round(h * dpr));
+      wide = w >= 900;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform1f(U.dpr, dpr);
+      gl.uniform1f(U.aspect, w / h);
+      /* Beside the words on a wide screen; behind them, dimmed by the page, on a narrow one. */
+      gl.uniform1f(U.side, wide ? 0.46 : 0.5);
+      gl.uniform1f(U.up, wide ? 0.16 : 0.52);
+      gl.uniform1f(U.zoom, wide ? 1.3 : 0.6);
+      gl.uniform1f(U.lo, wide ? 0.1 : 0.4);
+      gl.uniform1f(U.hi, wide ? 1 : 0.4);
+    }
+    function draw(ms) {
+      cx += (tx - cx) * 0.05;
+      cy += (ty - cy) * 0.05;
+      gl.uniform1f(U.t, ms / 1000);
+      gl.uniform2f(U.tilt, cx, cy);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.POINTS, 0, RINGS * CELLS);
+    }
+    function loop(ms) {
+      draw(ms);
+      raf = seen && !document.hidden ? requestAnimationFrame(loop) : 0;
+    }
+    function wake() {
+      if (!raf && !still && seen && !document.hidden) raf = requestAnimationFrame(loop);
+    }
+    fit();
+    canvas.className = "on";
+    if (still) { draw(41000); return; }
+    window.addEventListener("resize", function () { fit(); if (!raf) draw(performance.now()); });
+    window.addEventListener("pointermove", function (e) {
+      tx = (e.clientX / window.innerWidth - 0.5) * 0.12;
+      ty = (e.clientY / window.innerHeight - 0.5) * -0.08;
+    }, { passive: true });
+    document.addEventListener("visibilitychange", wake);
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (entries) {
+        seen = entries[0].isIntersecting;
+        wake();
+      }).observe(canvas);
+    }
+    wake();
+  }
+
+  /* ── the wire view: open one frame at a time, and send its packet across ── */
+  function hex(count) {
+    var bytes = new Uint8Array(count), out = [];
+    window.crypto.getRandomValues(bytes);
+    for (var i = 0; i < count; i++) out.push((bytes[i] < 16 ? "0" : "") + bytes[i].toString(16));
+    return out.join(" ");
+  }
+  /* Seven seconds a frame: long enough to read its parts. A reader can hold it and step. */
+  var FRAME_MS = 7000, LAST_MS = 11000;
+  function trace(root) {
+    var lane = root.querySelector(".lane");
+    var frames = root.querySelectorAll(".frames li");
+    var dots = root.querySelectorAll(".dots i");
+    var wire = root.querySelector("[data-wire]");
+    var at = -1, shown = false, held = false, timer = 0;
+    function mark(el, k) {
+      if (!el) return;
+      el.classList.toggle("was", k < at);
+      el.classList.toggle("on", k === at);
+    }
+    function show(n) {
+      at = (n + frames.length) % frames.length;
+      for (var k = 0; k < frames.length; k++) { mark(frames[k], k); mark(dots[k], k); }
+      /* Dropping the class and reading the width starts the packet's flight again. */
+      lane.className = "lane";
+      void lane.offsetWidth;
+      lane.className = "lane " + frames[at].getAttribute("data-fly");
+    }
+    function wait() {
+      clearTimeout(timer);
+      timer = 0;
+      if (!shown || held) return;
+      if (at < 0) show(0);
+      timer = setTimeout(function () { show(at + 1); wait(); }, at === frames.length - 1 ? LAST_MS : FRAME_MS);
+    }
+    root.addEventListener("click", function (event) {
+      var button = event.target.closest("[data-go]");
+      if (!button) return;
+      var go = Number(button.getAttribute("data-go"));
+      /* Stepping by hand holds the replay, so the frame stays until the reader moves on. */
+      held = go ? true : !held;
+      if (go) show(at + go);
+      root.classList.toggle("held", held);
+      wait();
+    });
+    root.classList.add("run");
+    setInterval(function () {
+      if (shown && !held && wire && !document.hidden) wire.textContent = hex(26);
+    }, 260);
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(function (entries) {
+        shown = entries[0].isIntersecting;
+        wait();
+      }, { threshold: 0.2 }).observe(root);
+    } else { shown = true; wait(); }
+  }
+
+  var canvas = document.getElementById("field");
+  if (canvas) field(canvas);
+  var log = document.getElementById("trace");
+  if (log && !still) trace(log);
+})();`;
+
 const ONLINE_SLOT = "<!--online-->";
 const ONLINE_TIMEOUT_MS = 1500;
 const ONLINE_CACHE_S = 60;
@@ -1452,24 +2502,35 @@ const homePage = shell(
   },
   `
 <section class="hero">
-  <div>
-    <h1>The open-source messenger with <em>post-quantum encryption</em> and <i>no phone number</i></h1>
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div class="hero-copy">
+    <h1>The open-source messenger with <em>post-quantum encryption</em> and <em>no phone number</em></h1>
     <p class="lede">hqChat is a free app for private one-to-one conversations. Messages, photos and
     videos are end-to-end encrypted, you sign up with a username and nothing else, and all of the
     code is on GitHub.</p>
     <div class="caps">
-      <a class="cap go" href="${DOWNLOAD_URL}">get ${APP_STORE_NAME} on the app store</a>
-      <a class="cap" href="${ORG_URL}">the code on github</a>
+      ${FIRST_CAPS}
     </div>
     <p class="note">free, for iPhone and iPad with iOS ${APP_MIN_IOS} or later. android is coming to
     google play.</p>
+    ${LEGAL_LINE}
     ${ONLINE_SLOT}
-  </div>
-  <div class="phones">
-    ${shot("chats", "The hqChat chat list: four conversations, each one end-to-end encrypted.", true)}
-    ${shot("conversation", "An hqChat conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.", true)}
+    ${HUD}
   </div>
 </section>
+
+${block(
+  "wire",
+  "What leaves your phone",
+  `
+  <div class="wire">
+    ${shot("conversation", "An hqChat conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
+    ${WIRE_VIEW}
+  </div>
+  <p class="more"><a href="/security#protocol">the whole protocol, byte by byte</a></p>`,
+  "On the left, what you see. On the right, every frame that crosses between the two phones to make it " +
+    "happen, with the protocol's real names and sizes.",
+)}
 
 ${block(
   "about",
@@ -1479,7 +2540,9 @@ ${block(
     <div>
       <p>hqChat is a messenger for conversations that should stay between two people. There is
       no phone number to hand over, no address book to upload and no profile to fill in: you
-      pick a username, your phone makes a key pair, and that key is your identity.</p>
+      pick a username, your phone makes a key pair, and that key is your identity. In the words
+      people search with, it is a secure, end-to-end encrypted chat app for private messaging
+      without a phone number or an email address.</p>
       <p>It is built and run by one independent developer, Martin Rougeron, with no company, no
       investor and no advertiser behind it. It started as a question: can a whole messenger,
       from the key exchange up to the apps, be built on post-quantum cryptography alone and be
@@ -1574,8 +2637,9 @@ ${block(
           person's. The server passes along ciphertext it has no key for.</p></li>
         <li><h3>Post-quantum from the first message</h3>
           <p>Keys are agreed with HQC-256, an algorithm NIST selected for standardisation, so a
-          recording of today's traffic is not something a future quantum computer can open. The
-          keys keep changing as you talk, which limits what one stolen key can reveal.</p></li>
+          recording of today's traffic is not something a future quantum computer can open. That
+          is post-quantum encryption, also called quantum-resistant or quantum-safe encryption.
+          The keys keep changing as you talk, which limits what one stolen key can reveal.</p></li>
         <li><h3>The server knows little, and we say what</h3>
           <p>It sees your username, who your contacts are, and when data moves. It never sees
           what you write.</p></li>
@@ -1595,6 +2659,33 @@ ${block(
 )}
 
 ${block(
+  "protocol",
+  "How a conversation is keyed",
+  `
+  ${HUES}
+  ${figs(
+    figure(
+      FIG_THREE,
+      "Three keys open a conversation",
+      "Your phone encapsulates to their identity key, to this week's key and to a one-time key when the server has one left. The secrets are hashed into the first one you share.",
+    ),
+    figure(
+      FIG_TURNS,
+      "New keys at every turn",
+      "As the conversation goes back and forth, each side makes a new HQC key pair and the keys move on. Earlier messages stay closed, and a stolen key stops working after the next exchange.",
+    ),
+    figure(
+      FIG_TREE,
+      "512 weekly keys, fixed on day one",
+      "HQC cannot sign, so nothing could vouch for a key later. Your id commits to ten years of weekly keys up front. A key comes with the hashes that tie it to that root, so the server can only hand out the one that was promised.",
+    ),
+  )}
+  <p class="more"><a href="/security#hqc">how HQC works, in pictures</a> · <a href="/security#protocol">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
+  "In a conversation, every key agreement is an HQC-256 encapsulation. There is no Diffie-Hellman to fall back on, " +
+    "so each of these had to be built another way.",
+)}
+
+${block(
   "open-source",
   "Open source, on GitHub",
   `
@@ -1604,6 +2695,8 @@ ${block(
       use them, change them, run your own.</p>
       <p>The apps' source is published so anyone can read it, build it and compare it with what
       we say; its licence does not allow redistributing the apps.</p>
+      <p>For an encrypted messenger that is the point of open source: the end-to-end encryption
+      is code you can read, and the server is one you can self-host.</p>
       <div class="caps"><a class="cap" href="${ORG_URL}">HQChat/HQCHAT on github</a></div>
       <p class="more"><a href="/open-source">what is in the repository, and its licences</a></p>
     </div>
@@ -1643,9 +2736,7 @@ ${block(
     </div>
     <div class="card">
       <span class="lbl">the monthly bill</span>
-      <table class="costs">
-        ${COSTS.map(([what, amount]) => `<tr><td>${what}</td><td>${amount}</td></tr>`).join("")}
-      </table>
+      ${COST_MAP}
       <p class="note">${COSTS_TOTAL}, and roughly fixed: more people cost capacity, not money.</p>
     </div>
   </div>`,
@@ -1662,29 +2753,50 @@ ${block(
 
 /* ── /security ───────────────────────────────────────────────────────────────
  * The plain-language account of what protects a message, for someone deciding
- * whether to trust the app. /crypto is the same subject for someone who wants
- * the byte layout; this page links there instead of repeating it. The table of
- * what the server holds and the list of limits live here, in full.
+ * whether to trust the app, and then the same subject for someone who wants the
+ * byte layout: the protocol write-up is the page's last part. The table of what
+ * the server holds and the list of limits are in the first part, once.
  */
-const securityPage = shell(
-  {
-    title: "How hqChat protects your messages",
-    path: "security",
-    desc:
-      "What hqChat encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
-      "AES-256-GCM, what the server can see, and the limits you should know.",
-  },
-  `<div class="doc">
+const securityPageOf = (protocol) =>
+  shell(
+    {
+      title: "hqChat security: post-quantum end-to-end encryption",
+      path: "security",
+      desc:
+        "What hqChat encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
+        "AES-256-GCM, what the server can see, and the limits you should know.",
+    },
+    `<div class="doc">
   <h1>How hqChat protects your messages</h1>
   <p class="lede">The short version: only you and the person you are talking to can read what
-  you send. This page says how, what the server can still see, and where the protection stops.</p>
+  you send. This page says how, what the server can still see, and where the protection stops.
+  It ends with <a href="#protocol">the protocol in full</a>, byte by byte.</p>
 </div>
+
+${figs(
+  figure(
+    FIG_RELAY,
+    "Sealed on your phone, opened on theirs",
+    'The server in the middle passes a message on and holds no key that opens it. <a href="#server">What it can still see</a> is listed below.',
+  ),
+  figure(
+    FIG_HARVEST,
+    "Recorded today, attacked later",
+    "Traffic saved now can wait for a quantum computer, and a classical key exchange opens then. Every key agreement in a conversation here is HQC-256, which is built so that it does not.",
+  ),
+  figure(
+    FIG_TURNS,
+    "Keys that do not stay",
+    "Each side replaces its keys as the conversation goes back and forth, so a key taken from a phone stops working after the next exchange.",
+  ),
+)}
 
 ${block(
   "end-to-end",
   "Encrypted on your device, opened on theirs",
   `
-  <p>hqChat is end-to-end encrypted. Every message, photo and video is encrypted on your device
+  <p>hqChat is end-to-end encrypted (E2EE) by default, in every conversation, with nothing to
+  switch on. Every message, photo and video is encrypted on your device
   with AES-256-GCM, under a key that exists only on your device and on your contact's. The
   server in the middle relays ciphertext. It holds no key that opens it, and never has.</p>
   <p>Notifications carry no content either: the push service is told that something arrived,
@@ -1700,8 +2812,10 @@ ${block(
   such computer exists today, but encrypted traffic can be recorded now and decrypted when one
   does. That is the “harvest now, decrypt later” problem, and it matters for anything that
   should still be private in ten or twenty years.</p>
-  <p>hqChat agrees on every key with <strong>HQC-256</strong>, a post-quantum
-  key-encapsulation mechanism built on error-correcting codes. NIST selected HQC for
+  <p>Post-quantum cryptography, also called quantum-resistant or quantum-safe cryptography, is
+  the answer: mathematics that neither today's computers nor a quantum computer is known to
+  break. hqChat agrees on every key with <strong>HQC-256</strong>, a post-quantum
+  key-encapsulation mechanism (KEM) from code-based cryptography, built on error-correcting codes. NIST selected HQC for
   standardisation in March 2025, and hqChat uses its strongest parameter set.</p>
   ${NOT_HYBRID}`,
 )}
@@ -1715,7 +2829,9 @@ ${block(
   further along a chain and then discarded, which gives <strong>forward secrecy</strong>: a key
   stolen today does not open yesterday's messages.</p>
   <p>The two devices also run a fresh HQC-256 exchange as the conversation goes on, which gives
-  <strong>post-compromise security</strong>: a conversation heals after a key has leaked.</p>`,
+  <strong>post-compromise security</strong>: a conversation heals after a key has leaked.
+  Cryptographers call this design a double ratchet; hqChat's is a post-quantum ratchet, turned
+  by HQC-256 where others use Diffie-Hellman.</p>`,
 )}
 
 ${block(
@@ -1767,16 +2883,17 @@ ${block(
   "more",
   "Check it yourself",
   `
-  <p>Everything above describes code you can read. The <a href="/crypto">protocol write-up</a>
-  has the handshake, the ratchet and the wire format in detail, and the
+  <p>Everything above describes code you can read. <a href="#protocol">The protocol in full</a>,
+  just below, has the handshake, the ratchet and the wire format in detail, and the
   <a href="${ORG_URL}">repository</a> has the code itself.</p>
   <p>Found a security problem? Report it privately through a
   <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>, or by email to
   <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. Research done in good faith is
   welcome.</p>`,
 )}
+${protocol}${getBand()}
 `,
-);
+  );
 
 /* ── /open-source ────────────────────────────────────────────────────────────
  * The page for the repository: what is in it, under which licence, and how to
@@ -1791,7 +2908,7 @@ ${block(
  */
 const openSourcePage = shell(
   {
-    title: "hqChat is open source on GitHub",
+    title: "hqChat: open-source encrypted messenger on GitHub",
     path: "open-source",
     desc:
       "All of hqChat's code is in one public GitHub repository: an AGPL-3.0 server and Rust " +
@@ -1811,11 +2928,32 @@ const openSourcePage = shell(
   <h1>hqChat is open source, in one public repository</h1>
   <p class="lede">A private messenger asks for trust it cannot earn with words. So all of the
   code is public: the apps, the server, the cryptography and the infrastructure.</p>
+  <p class="lede">That makes hqChat an open-source encrypted messenger in the plain sense: the
+  post-quantum end-to-end encryption is Rust code you can read on GitHub, the apps build from
+  source, and the server is free software you can self-host.</p>
   <div class="caps">
     <a class="cap go" href="${ORG_URL}">HQChat/HQCHAT on github</a>
     <a class="cap" href="${ORG_URL}/issues">report an issue</a>
   </div>
 </div>
+
+${figs(
+  figure(
+    FIG_REPO,
+    "One repository, two licences",
+    "The server, the Rust core, the HQC wrapper, the infrastructure, this site and the docs are AGPL-3.0, which is open source. The two app folders are PolyForm Strict: anyone can read and build them.",
+  ),
+  figure(
+    FIG_CORE,
+    "The same core everywhere",
+    "The protocol and HQC-256 live in one Rust core. Every app and the server run that same code.",
+  ),
+  figure(
+    FIG_BUILD,
+    "Build it and run your own",
+    "A store build cannot be tied to the source yet. If that matters to you, build the app from the repository; one environment pins every tool.",
+  ),
+)}
 
 ${block(
   "contents",
@@ -1894,13 +3032,13 @@ ${block(
   `
   <ul>
     <li><strong>Read it.</strong> A second pair of eyes on the protocol is the most useful thing
-    this project can receive. The <a href="/crypto">protocol write-up</a> is the place to start.</li>
+    this project can receive. The <a href="/security#protocol">protocol write-up</a> is the place to start.</li>
     <li><strong>Report what you find.</strong> Bugs go to
     <a href="${ORG_URL}/issues">GitHub issues</a>; security problems go to a private
     <a href="${ORG_URL}/security/advisories/new">security advisory</a>.</li>
     <li><strong>Star the repository</strong> if you want others to find it.</li>
   </ul>`,
-)}
+)}${getBand()}
 `,
 );
 
@@ -1926,7 +3064,28 @@ const comparePage = shell(
   <h1>hqChat compared with other messengers</h1>
   <p class="lede">This page is here to help you choose, including when the right choice is not
   hqChat. For many people it will not be: it is young, small and one-to-one only.</p>
+  <p class="lede">If you are looking for a Signal alternative or a WhatsApp alternative, these
+  are the things worth weighing in any secure messaging app: sign-up without a phone number,
+  end-to-end encryption by default, post-quantum key exchange, and open-source code.</p>
 </div>
+
+${figs(
+  figure(
+    FIG_SIGNUP,
+    "What you hand over to start",
+    "hqChat asks for a username and nothing else: no phone number, no email, no address book.",
+  ),
+  figure(
+    FIG_PQ,
+    "Post-quantum, and not a hybrid",
+    "hqChat uses HQC-256 alone. Signal, iMessage and SimpleX pair a post-quantum algorithm with a classical one, which is the more cautious design.",
+  ),
+  figure(
+    FIG_HAS,
+    "What is missing",
+    "No group chats, no calls and no independent audit. If you need any of them, another messenger on this page is the better choice.",
+  ),
+)}
 
 ${block(
   "table",
@@ -2022,7 +3181,7 @@ ${block(
  */
 const faqPage = shell(
   {
-    title: "hqChat questions and answers",
+    title: "hqChat FAQ: privacy, encryption and open source",
     path: "faq",
     desc:
       "Answers about hqChat: is it free, do you need a phone number, what post-quantum " +
@@ -2038,7 +3197,10 @@ const faqPage = shell(
   },
   `<div class="doc faq">
   <h1>hqChat questions and answers</h1>
-  <p class="lede">Short answers. Where a subject has its own page, the answer links to it.</p>
+  <p class="lede">Short answers about hqChat, the post-quantum encrypted messenger: privacy,
+  end-to-end encryption, the open-source code, and what the app does and does not do. Where a
+  subject has its own page, the answer links to it.</p>
+  ${HUD}
   ${FAQ.map(
     (group) =>
       `<h2>${group.title}</h2>\n  ${group.items.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  ")}`,
@@ -2046,6 +3208,10 @@ const faqPage = shell(
   <h2>Something else?</h2>
   <p>Write to <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>, or see
   <a href="/support">support</a>.</p>
+  <div class="caps">
+    ${FIRST_CAPS}
+  </div>
+  ${LEGAL_LINE}
 </div>`,
 );
 
@@ -2065,6 +3231,7 @@ const LLMS_TXT = `# hqChat
 - Price: free. No ads, no in-app purchases, no paid tier. Donations unlock nothing.
 - Sign-up: a username only. No phone number, no email address, no contact upload.
 - Encryption: end-to-end. Key agreement is HQC-256 (a post-quantum key-encapsulation mechanism selected by NIST for standardisation in March 2025), messages are AES-256-GCM, with a ratchet for forward secrecy and post-compromise security.
+- Also described as: a post-quantum (quantum-resistant, quantum-safe) messenger; an end-to-end encrypted (E2EE) chat app; private messaging without a phone number; an open-source secure messaging app.
 - Not a hybrid: the message layer uses HQC-256 alone, with no classical algorithm beside it.
 - Features: one-to-one text, photos and videos; safety numbers and QR code verification; Face ID or passcode lock; block and report; an optional @helper account whose AI replies (Claude Haiku, by Anthropic) are off until the user turns them on.
 - Not available: group chats, voice and video calls, voice notes, read receipts, several devices per account.
@@ -2076,7 +3243,7 @@ const LLMS_TXT = `# hqChat
 
 - [Home](${SITE_ORIGIN}/): what hqChat is, what the app does, and the project's three promises
 - [Security](${SITE_ORIGIN}/security): how messages are protected, what the server sees, and the limits
-- [The protocol](${SITE_ORIGIN}/crypto): the handshake, the ratchet and the wire format in detail
+- [The protocol](${SITE_ORIGIN}/security#protocol): the handshake, the ratchet and the wire format in detail
 - [Open source](${SITE_ORIGIN}/open-source): the repository, the licences, building the app, running a server
 - [Comparison](${SITE_ORIGIN}/compare): hqChat beside Signal, WhatsApp, Telegram, iMessage and SimpleX
 - [Questions and answers](${SITE_ORIGIN}/faq)
@@ -2111,30 +3278,49 @@ const AUTH_FLOW = `<pre>  app                                                   
   possession instead: the client never returns ss or any decrypted bytes, only a
   derived value, so there is nothing here that works as a decryption oracle.</pre>`;
 
-const cryptoPage = shell(
-  {
-    title: "How hqChat's post-quantum encryption protocol works",
-    path: "crypto",
-    desc:
-      "How hqChat encrypts a message: HQC-256 encapsulation to an identity key and two " +
-      "prekeys, a challenge-response first contact, and a re-keying ratchet.",
-  },
-  `
+/* The long version, as the last part of /security: the same subject without the shortening. */
+const PROTOCOL = `
 ${sec(
   "cat crypto/README <em># the long version</em>",
   `
-  <h1>how hqchat encrypts a message</h1>
-  <p class="lede ui">The short version is on <a href="/security">the security page</a>. This is
-  the same thing without the shortening, including the parts that are unresolved.</p>`,
+  <h2 id="protocol">The protocol in full</h2>
+  <p class="lede ui">Everything above, without the shortening: what it is built from, the
+  handshake, the ratchet and the wire format, including the parts that are unresolved.</p>
+  ${HUES}`,
 )}
-
-<hr>
 
 ${sec(
   "cat crypto/primitives",
   `
   <h2>what it is built from</h2>
   ${PRIMITIVES_TABLE}
+  <h3 id="hqc">HQC-256 in three pictures</h3>
+  <p>HQC is a code-based scheme. Breaking it means decoding a random quasi-cyclic code with no
+  hint about where the errors are. The drawings use rows of 30 bits and a toy code; the real
+  rows are ${HQC_N} bits long.</p>
+  ${figs(
+    figure(
+      FIG_HQC_KEY,
+      "A key is two sparse secrets under a scramble",
+      `The private key is two rows, x and y, that are almost all zeros: ${HQC_KEY_ONES} ones in ${HQC_N} bits each. The public key is a random row h and s = x + h·y. Multiplying by y adds up copies of h, each turned by a different amount, which is what the rings on the front page are doing. Getting x and y back out of s is the hard problem.`,
+    ),
+    figure(
+      FIG_HQC_SEAL,
+      "Sealing buries a codeword in noise",
+      `The sender spreads 32 random bytes over a codeword of ${HQC_CODE_BITS} bits, then adds noise made from the public key and three sparse rows of its own, ${HQC_SEAL_ONES} ones each. The result, v, looks random. It travels with u and a salt: ${HQC_CT} in all.`,
+    ),
+    figure(
+      FIG_HQC_OPEN,
+      "Opening subtracts, then corrects",
+      "Only the holder of y can subtract u·y from v. What is left is the codeword with a large share of its bits wrong, though well under half, and the code has enough redundancy to put them right: Reed-Muller blocks inside a Reed-Solomon code. Both sides hash the result into the same 32-byte secret.",
+    ),
+  )}
+  <p class="note">hqc-256, from the pinned reference implementation: rows of ${HQC_N} bits;
+  ${HQC_KEY_ONES} ones in each of x and y; ${HQC_SEAL_ONES} in each of r1, r2 and e; a
+  Reed-Solomon code of length 90 over Reed-Muller blocks of 640 bits; a decoding failure rate
+  designed below 2<sup>-256</sup>; public key ${HQC_PK}, ciphertext ${HQC_CT}, shared secret
+  32 B. a ciphertext that was tampered with decapsulates to a random secret instead of an error
+  (implicit rejection).</p>
   <h3>where HQC comes from</h3>
   <p>The implementation is the official reference implementation, pinned to a specific
   upstream commit and compiled into the app. It is deliberately held one commit behind
@@ -2168,6 +3354,23 @@ ${sec(
   "cat crypto/handshake.txt <em># two devices agreeing on a key</em>",
   `
   <h2>The handshake: two devices agreeing on a key</h2>
+  ${figs(
+    figure(
+      FIG_THREE,
+      "Three encapsulations, one root",
+      "ctId, to the identity key, authenticates the other side. ctMt, to this week's key, and ctOt, to a one-time key, give forward secrecy. The secrets are hashed into the first root.",
+    ),
+    figure(
+      FIG_TREE_PROOF,
+      "Why the weekly key can be trusted",
+      "An id is a hash over the identity key and the root of this tree. A weekly key arrives with its 9 sibling hashes; hashing up from the leaf must give that root, or the key is refused.",
+    ),
+    figure(
+      FIG_PROOF,
+      "A forged init gets no answer",
+      "Before a new conversation is accepted, the receiver challenges the sender's identity key. The proof covers a hash of the whole init, so it cannot be replayed for another one.",
+    ),
+  )}
   <p>The second handshake, and the one that matters for confidentiality. The server is not a
   participant in it.</p>
   ${scroll(HANDSHAKE)}
@@ -2216,6 +3419,23 @@ ${sec(
   "cat crypto/ratchet.txt",
   `
   <h2>The ratchet: keys that keep changing</h2>
+  ${figs(
+    figure(
+      FIG_TURNS,
+      "Taking turns",
+      "The two sides step in turn. A side may step once the other's step has arrived, and does when its chain has carried 32 messages or lived 15 minutes.",
+    ),
+    figure(
+      FIG_CHAIN,
+      "One key per message",
+      "Inside a chain, each message key is derived from the chain key and used once. The chain key then moves on through a one-way function, so an earlier one cannot be recomputed from it.",
+    ),
+    figure(
+      FIG_HEAL,
+      "A step mixes in a new secret",
+      "A step encapsulates to the other side's newest key and hashes the result into the root. Keys copied from the stepping phone do not include that secret, so they open nothing after it.",
+    ),
+  )}
   ${scroll(RATCHET)}
   <h3>messages that arrive late, or out of order</h3>
   <p>The receiver ratchets forward to the message it was handed and caches every key it
@@ -2249,6 +3469,9 @@ ${sec(
   "cat crypto/wire.txt <em># the bytes two clients actually exchange</em>",
   `
   <h2>The wire format</h2>
+  <p>Three frames with their parts in order: a message, a message that steps, and the init
+  that opens a conversation.</p>
+  ${FRAME_SHEET}
   <p>The ratchet decides what a key is. The wire format decides what the two implementations
   agree they are looking at — and for a protocol written twice, once in Swift and once in
   TypeScript, that second question is where the bugs live.</p>
@@ -2335,10 +3558,9 @@ ${sec(
 )}
 
 ${sec(
-  "cat server/what-it-sees",
+  "cat server/topics",
   `
-  <h2>What the server sees</h2>
-  ${SERVER_TABLE}
+  <h2>The topics the server routes by</h2>
   ${scroll(TOPOLOGY)}
   <p>Conversation topics — and the handshake topic beside each one — are random ids the
   server mints when a friendship is made: 64 hex characters from two random UUIDs, so 244
@@ -2351,18 +3573,9 @@ ${sec(
   derived, and never shown to anyone but its two members — and why the threat model treats
   the ids as secrets.</p>`,
 )}
+`;
 
-${sec("cat threat-model/limits", LIMITS)}
-
-${sec(
-  "./support",
-  `
-  <h2>Support the project</h2>${DONATE_FORM}${donateNote()}
-  <p class="note">or read the whole thing first —
-  <a href="${CLIENT_REPO}">the app</a> and <a href="${SERVER_REPO}">the server</a>.</p>`,
-)}
-`,
-);
+const securityPage = securityPageOf(PROTOCOL);
 
 /* ── legal pages ─────────────────────────────────────────────────────────────
  * Ported from the previous apps/web Worker, with three statements corrected
@@ -2735,6 +3948,9 @@ const supportPage = shell(
   `<div class="doc">
   <h1>support</h1>
   <p class="updated">happy to help.</p>
+  <p>Help with hqChat, the private, end-to-end encrypted messenger for iPhone and iPad: how to
+  reach a person, report abuse, keep your identity through a reinstall, delete your account or
+  stop a donation.</p>
 
   <h2>contact</h2>
   <p>Email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and we will get back to you.</p>
@@ -2781,7 +3997,7 @@ const supportPage = shell(
  */
 const donatePage = shell(
   {
-    title: "Donate to hqChat",
+    title: "Donate to hqChat, a free open-source messenger",
     path: "donate",
     desc:
       "hqchat is free for everyone and sells nothing. Here is the itemised hosting bill it " +
@@ -2797,6 +4013,8 @@ ${sec(
   ratchet, the broker authorization, the infrastructure, the apps. It is a demonstration of
   what I can build, and it is also a real product that really works, which is the only kind of
   demonstration worth anything.</p>
+  <p>A donation keeps a free, open-source, private messenger online: no ads, no investors and
+  no tracking, with the servers and the hosting bill below paid by one person.</p>
 
   <div class="grid">
     <div class="card acc"><i></i>
@@ -2829,9 +4047,7 @@ ${sec(
   <p>Roughly fixed, every month, whether five people use it or five thousand. Users cost
   capacity rather than money, which is why the product is free rather than metered — and why
   the honest ask is for help with a standing bill rather than a price per head.</p>
-  <table class="costs">
-    ${COSTS.map(([what, amount]) => `<tr><td>${what}</td><td>${amount}</td></tr>`).join("")}
-  </table>
+  ${COST_MAP}
   <p class="note">${COSTS_TOTAL}. Approximate and rounded: an exact figure here would be stale
   within a billing cycle and worse for being wrong. It does not count the time, which is the
   largest cost and is not for sale.</p>`,
@@ -2889,13 +4105,12 @@ ${sec(
  * from the origin, so it is not this Worker's to list. /android is unlisted.
  */
 const SITEMAP = [
-  ["/", "2026-12-21"],
-  ["/security", "2026-12-21"],
-  ["/open-source", "2026-12-21"],
-  ["/compare", "2026-12-21"],
-  ["/faq", "2026-12-21"],
-  ["/crypto", "2026-12-21"],
-  ["/donate", "2026-12-21"],
+  ["/", "2026-12-22"],
+  ["/security", "2026-12-22"],
+  ["/open-source", "2026-12-22"],
+  ["/compare", "2026-12-22"],
+  ["/faq", "2026-12-22"],
+  ["/donate", "2026-12-22"],
   ["/support", "2026-12-21"],
   ["/privacy", "2026-12-21"],
   ["/terms", "2026-12-19"],
@@ -2944,6 +4159,7 @@ Allow: /
 # Not pages. /donate/checkout is POST-only and mints a Stripe session; the rest
 # is the API on the same host. Crawling any of them costs someone money or
 # produces a 405, and indexes nothing either way.
+Disallow: /download
 Disallow: /donate/checkout
 Disallow: /donate/thanks
 Disallow: /donate/cancelled
@@ -3535,6 +4751,27 @@ function page(html) {
   return res;
 }
 
+/**
+ * The system a request came from, as far as its User-Agent says: "apple" for an
+ * iPhone, iPad or Mac, "android", or "" for anything else. Read here because
+ * no page runs a script that could tell. Android is asked first: its browsers
+ * name Safari and "like Mac OS X" nowhere, but the order costs nothing.
+ */
+function deviceOf(request) {
+  const agent = request.headers.get("user-agent") ?? "";
+  if (/Android/i.test(agent)) return "android";
+  if (/iPhone|iPad|iPod|Macintosh|Mac OS X/i.test(agent)) return "apple";
+  return "";
+}
+
+/** A page with a download button: the button gets the mark of the system that asked for the page. */
+function pageFor(request, html) {
+  const device = deviceOf(request);
+  const res = page(html.replaceAll(OS_SLOT, device ? brand(device) : ""));
+  res.headers.set("vary", "user-agent");
+  return res;
+}
+
 /** A file held in this source as base64: the icons, the social card, the fonts and the app screens. */
 function respondImage(base64, contentType) {
   return new Response(
@@ -3576,6 +4813,32 @@ function respondText(body, contentType) {
  * campaign tags arrive on links other people wrote, and dropping them turns
  * somebody's attribution into direct traffic.
  */
+/**
+ * A page that became part of another one. Permanent, so its links and its place
+ * in a search index follow it; cached for an hour for the reason given above.
+ * The address is relative, so a preview forwards to itself and not to production.
+ */
+function movedTo(path) {
+  return new Response(null, {
+    status: 301,
+    headers: { ...HEADERS, location: path, "cache-control": "public, max-age=3600" },
+  });
+}
+
+/**
+ * "Download", for the device that asked: an iPhone, iPad or Mac goes to the App
+ * Store, an Android phone to the Android page, and anything else to the list of
+ * platforms on the front page. Temporary and never cached: the answer
+ * depends on who asks, and the Android address changes when the Play listing opens.
+ */
+function downloadFor(request) {
+  const to = { apple: DOWNLOAD_URL, android: "/android" }[deviceOf(request)] ?? "/#get";
+  return new Response(null, {
+    status: 302,
+    headers: { ...HEADERS, location: to, "cache-control": "no-store", vary: "user-agent", "x-robots-tag": "noindex" },
+  });
+}
+
 function redirectToCanonical(url) {
   return new Response(null, {
     status: 301,
@@ -3600,7 +4863,7 @@ export default {
 
     switch (url.pathname) {
       case "/":
-        return page(homePage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
+        return pageFor(request, homePage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
       case "/security":
         return page(securityPage);
       case "/open-source":
@@ -3608,9 +4871,9 @@ export default {
       case "/compare":
         return page(comparePage);
       case "/faq":
-        return page(faqPage);
+        return pageFor(request, faqPage);
       case "/crypto":
-        return page(cryptoPage);
+        return movedTo("/security#protocol");
       case "/donate":
         return page(donatePage);
       case "/privacy":
@@ -3623,6 +4886,8 @@ export default {
         return page(supportPage);
       case "/android":
         return page(androidPage);
+      case "/download":
+        return downloadFor(request);
       case "/robots.txt":
         return respondText(ROBOTS_TXT, "text/plain");
       case "/sitemap.xml":
@@ -3635,6 +4900,14 @@ export default {
         return respondImage(TOUCH_ICON_PNG, "image/png");
       case "/og.png":
         return respondImage(OG_PNG, "image/png");
+      case "/live.js":
+        return new Response(LIVE_JS, {
+          headers: {
+            ...HEADERS,
+            "content-type": "text/javascript; charset=utf-8",
+            "cache-control": "public, max-age=300",
+          },
+        });
       case "/fonts/inter.woff2":
         return respondImage(INTER_WOFF2, "font/woff2");
       case "/fonts/mono.woff2":
