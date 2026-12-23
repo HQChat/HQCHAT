@@ -11,21 +11,26 @@
 //! typed     = 0xFF ‖ u8(type) ‖ content
 //!   type 1  = media: a MediaPointer
 //!   type 2  = open: empty; starts a session, shown nowhere
+//!   type 3  = group: a GroupBody
 //! ```
 //!
 //! A type this version does not know is kept as [`Body::Unsupported`], so
 //! the ratchet still advances and a later version can read it. So is a media
-//! pointer of a later version or kind ([`MediaPointer::is_newer`]).
+//! pointer of a later version or kind ([`MediaPointer::is_newer`]) and a
+//! group body of a later kind ([`GroupBody::is_newer`]).
 
 use crate::Error;
+use crate::group::GroupBody;
 use crate::media::MediaPointer;
 use crate::wire::Reader;
 
 /// The first byte of every body that is not text. Never valid in UTF-8.
 pub const TYPED: u8 = 0xff;
-const RESERVED: u8 = 0;
-const MEDIA: u8 = 1;
-const OPEN: u8 = 2;
+/// The type byte of a group body.
+pub const GROUP: u8 = 3;
+pub(crate) const RESERVED: u8 = 0;
+pub(crate) const MEDIA: u8 = 1;
+pub(crate) const OPEN: u8 = 2;
 
 /// A message's content.
 #[derive(Debug)]
@@ -37,6 +42,8 @@ pub enum Body {
     /// Starts a session without saying anything: sent when media is the first
     /// thing for a contact, since media never rides an unanswered init.
     Open,
+    /// A message, roster or leave for one member of a group.
+    Group(GroupBody),
     /// A typed body this version cannot read, kept as it came.
     Unsupported {
         /// Its type byte.
@@ -59,9 +66,20 @@ impl Body {
                 Ok(out)
             }
             Body::Open => Ok(vec![TYPED, OPEN]),
+            Body::Group(group) => {
+                let g = group.encode()?;
+                let mut out = Vec::with_capacity(g.len().saturating_add(2));
+                out.extend_from_slice(&[TYPED, GROUP]);
+                out.extend_from_slice(&g);
+                Ok(out)
+            }
             Body::Unsupported { kind, bytes } => {
-                let newer_media = *kind == MEDIA && MediaPointer::is_newer(bytes);
-                if matches!(*kind, RESERVED | MEDIA | OPEN) && !newer_media {
+                let newer = match *kind {
+                    MEDIA => MediaPointer::is_newer(bytes),
+                    GROUP => GroupBody::is_newer(bytes),
+                    _ => false,
+                };
+                if matches!(*kind, RESERVED | MEDIA | OPEN | GROUP) && !newer {
                     return Err(Error::Invalid("body: a known type sent as unsupported"));
                 }
                 let mut out = Vec::with_capacity(bytes.len().saturating_add(2));
@@ -74,7 +92,8 @@ impl Body {
 
     /// Reads an opened plaintext. Refuses text that is not UTF-8, a typed
     /// body without its type, the reserved type 0, a malformed pointer of
-    /// this version and an open body with content.
+    /// this version, an open body with content and a group body that breaks
+    /// a rule of [`crate::group`].
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         if bytes.first() != Some(&TYPED) {
             return core::str::from_utf8(bytes)
@@ -97,6 +116,16 @@ impl Body {
                 }
             }
             OPEN => r.finish().map(|()| Body::Open),
+            GROUP => {
+                let rest = r.rest();
+                Ok(match GroupBody::decode(rest)? {
+                    Some(group) => Body::Group(group),
+                    None => Body::Unsupported {
+                        kind: GROUP,
+                        bytes: rest.to_vec(),
+                    },
+                })
+            }
             kind => Ok(Body::Unsupported {
                 kind,
                 bytes: r.rest().to_vec(),
