@@ -27,6 +27,8 @@ const SHARE_GROUP = process.env.PUSH_SHARE_GROUP || "pushbridge";
 /** What the bridge needs from the database and the push services, injectable for tests. */
 export interface PushDeps {
   getTopicMembers: (convoId: string) => Promise<string[]>;
+  /** The member whose group mailbox is `gm/{mailboxId}`, or null when nobody's is. */
+  getMailboxOwner: (mailboxId: string) => Promise<string | null>;
   send: (id: string, title: string, body: string) => Promise<WakeOutcome>;
 }
 
@@ -81,8 +83,12 @@ export function createPushBridge(deps: PushDeps, presence: Set<string> = new Set
   const maxTracked = opts.maxTracked ?? MAX_TRACKED;
   /** Recipients woken within the interval. */
   const recentlyWoken = new ExpiringSet(maxTracked);
-  /** Conversation ids no friendship held when last asked. */
-  const unknownConvos = new ExpiringSet(maxTracked);
+  /**
+   * Topics nobody held when last asked: a conversation id no friendship has,
+   * a mailbox id no member has. Keyed by the whole topic, so an id tried as
+   * one kind says nothing about the other.
+   */
+  const unknownTopics = new ExpiringSet(maxTracked);
 
   /** Wakes an offline recipient, at most once per interval. */
   async function wake(id: string): Promise<void> {
@@ -103,28 +109,37 @@ export function createPushBridge(deps: PushDeps, presence: Set<string> = new Set
       }
       const inbox = topic.match(/^u\/([0-9a-f]{64})\/inbox$/);
       if (inbox?.[1]) return await wake(inbox[1]);
-      const convo = topic.match(/^cv\/([0-9a-f]{64})$/);
-      if (!convo?.[1]) return;
-      if (unknownConvos.has(convo[1], now())) return;
-      const members = await deps.getTopicMembers(convo[1]);
+      const held = topic.match(/^(cv|gm)\/([0-9a-f]{64})$/);
+      const [kind, id] = [held?.[1], held?.[2]];
+      if (!kind || !id) return;
+      if (unknownTopics.has(topic, now())) return;
+      // A conversation wakes both friends (the sender is online, so only the
+      // other one is). A group mailbox is one member's: a group message is a
+      // frame on each member's own mailbox, and each wakes its owner.
+      const owner = kind === "gm" ? await deps.getMailboxOwner(id) : null;
+      const members = kind === "gm" ? (owner ? [owner] : []) : await deps.getTopicMembers(id);
       if (members.length === 0) {
-        unknownConvos.add(convo[1], now() + unknownTtlMs, now());
-        sayOnce(`convo:${convo[1]}`, `[push] no friendship holds ${short(convo[1])}; nobody to wake`);
+        unknownTopics.add(topic, now() + unknownTtlMs, now());
+        // A mailbox that stopped existing is routine (ids change whenever
+        // someone leaves, and members who have not read the new roster still
+        // publish to the old ones); a conversation nobody holds is not.
+        if (kind === "cv") sayOnce(`convo:${id}`, `[push] no friendship holds ${short(id)}; nobody to wake`);
         return;
       }
-      for (const id of members) await wake(id);
+      for (const member of members) await wake(member);
     } catch (e) {
       logger.error(`[push] handling ${topic}: ${(e as Error).message}`);
     }
   }
-  return { handleMessage, presence, tracked: () => ({ woken: recentlyWoken.size, unknown: unknownConvos.size }) };
+  return { handleMessage, presence, tracked: () => ({ woken: recentlyWoken.size, unknown: unknownTopics.size }) };
 }
 
-/** Presence unshared (every replica needs all of it), conversations and inboxes shared. */
+/** Presence unshared (every replica needs all of it); conversations, group mailboxes and inboxes shared. */
 export function pushSubscriptions(shareGroup: string = SHARE_GROUP): Array<{ topic: string; qos: 0 | 1 }> {
   return [
     { topic: "u/+/presence", qos: 0 },
     { topic: `$share/${shareGroup}/cv/+`, qos: 1 },
+    { topic: `$share/${shareGroup}/gm/+`, qos: 1 },
     { topic: `$share/${shareGroup}/u/+/inbox`, qos: 1 },
   ];
 }
@@ -144,6 +159,7 @@ export function startPushBridge(opts: { brokerUrl: string; username: string; sec
   const bridge = createPushBridge(
     {
       getTopicMembers: (convoId) => DB.getTopicMembers(convoId),
+      getMailboxOwner: (mailboxId) => DB.getMailboxOwner(mailboxId),
       send: (id, title, body) => sendWake(id, title, body),
     },
     presence,

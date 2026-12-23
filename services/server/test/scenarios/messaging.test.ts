@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as crypto from "node:crypto";
 import { test } from "node:test";
 import { ApiError, identityFromSeed, newSeed } from "../reference/client";
 import { encodeFrame } from "../reference/protocol/envelope";
@@ -102,12 +103,28 @@ test("the broker refuses wildcards and other clients' private topics", async (t)
   const { a, b } = await friends();
   const { client: stranger } = await signedUp("sx");
   await stranger.connect();
-  for (const filter of ["#", "cv/+", "cv/#", "hs/+", "u/+/presence", "+/+", `u/${b.id}/inbox`, `u/${b.id}/graph`]) {
+  const refused = ["#", "cv/+", "cv/#", "hs/+", "gm/+", "gm/#", "u/+/presence", "+/+", `u/${b.id}/inbox`, `u/${b.id}/graph`];
+  for (const filter of refused) {
     assert.deepEqual(await stranger.subscribe([filter]), [filter], `${filter} was granted`);
   }
   await stranger.publish(inboxTopic(b.id), "not a frame");
   await a.send(b.id, "still working");
   assert.equal((await b.next(a.id)).text, "still working");
+});
+
+test("a group mailbox delivers to whoever subscribes by its id, from whoever publishes by it", async (t) => {
+  // The mailbox id is the permission, as a conversation id is: the server
+  // gives it to the group's members and to nobody else.
+  if (!(await stackUp(t))) return;
+  const { a, b } = await friends();
+  const mailbox = `gm/${crypto.randomBytes(32).toString("hex")}`;
+  assert.deepEqual(await b.subscribe([mailbox]), [], "the broker refused a mailbox named by its id");
+  await a.publish(mailbox, "not a frame");
+  for (let i = 0; i < 60 && !b.drops.some((d) => d.includes(mailbox)); i++) await pause(50);
+  assert.ok(
+    b.drops.some((d) => d.includes(mailbox)),
+    "nothing arrived on the mailbox",
+  );
 });
 
 test("a peer's record is served under its id and verifies; an unknown id is a 404", async (t) => {
