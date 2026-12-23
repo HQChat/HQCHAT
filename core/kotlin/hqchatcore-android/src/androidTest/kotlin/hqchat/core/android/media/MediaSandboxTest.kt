@@ -9,24 +9,16 @@ import hqchat.core.MediaException
 import hqchat.core.MediaJob
 import hqchat.core.MediaOutput
 import hqchat.core.MediaPart
-import hqchat.core.VideoWant
-import hqchat.core.mediaAudio
-import hqchat.core.mediaAudioInput
 import hqchat.core.mediaDefaultLimits
 import hqchat.core.mediaImageInput
 import hqchat.core.mediaSendLimits
-import hqchat.core.mediaVideoDecodeInput
 import hqchat.core.mediaVideoFile
-import hqchat.core.mediaVideoHeadBytes
 import hqchat.core.mediaVideoInfo
 import hqchat.core.mediaVideoLimits
-import hqchat.core.mediaVideoRanges
-import hqchat.core.mediaVideoRangesInput
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 import kotlin.test.fail
 import org.junit.runner.RunWith
 
@@ -86,56 +78,24 @@ class MediaSandboxTest {
     }
 
     @Test
-    fun aVideoIsProbedAndPlayedInRunsInAnIsolatedProcess() {
-        val clip = whole(fixture("clip.mp4"))
+    fun aVideoFileIsCheckedInAnIsolatedProcess() {
         val video = MediaSandbox(instrumentation.targetContext, mediaVideoLimits())
-        val probe = video.run(MediaJob.PROBE_VIDEO, clip)
-        if (probe !is MediaOutput.Bytes) fail("$probe")
-        val info = mediaVideoInfo(probe.bytes) ?: fail("no info")
+        val checked = video.run(MediaJob.CHECK_VIDEO, whole(fixture("h264.mp4")))
+        if (checked !is MediaOutput.Bytes) fail("$checked")
+        val info = mediaVideoInfo(checked.bytes) ?: fail("no info")
         assertEquals(Triple(96u, 64u, 10u), Triple(info.width, info.height, info.frames))
-        val run = video.run(MediaJob.DECODE_VIDEO, mediaVideoDecodeInput(4u, 3u, clip))
-        if (run !is MediaOutput.Video) fail("$run")
-        assertEquals(listOf(400_000uL, 500_000uL, 600_000uL), run.timesUs)
-        assertEquals(96 * 64 * 4 * 3, run.pixels.size)
-        val keys = video.run(MediaJob.VIDEO_KEYFRAMES, clip)
-        if (keys !is MediaOutput.Video) fail("$keys")
-        assertEquals(listOf(0uL, 500_000uL), keys.timesUs)
-        assertFailsWith<MediaException.Unsupported> { video.run(MediaJob.PROBE_VIDEO, whole(fixture("clip444.mp4"))) }
-    }
-
-    @Test
-    fun aVideosSoundDecodesFromOnlyTheBytesItNeeds() {
-        val bytes = fixture("clip-sound.mp4")
-        val video = MediaSandbox(instrumentation.targetContext, mediaVideoLimits())
-        val headLen = minOf(bytes.size.toULong(), mediaVideoHeadBytes()).toInt()
-        val head = mediaVideoFile(bytes.size.toULong(), listOf(MediaPart(0u, bytes.copyOf(headLen))))
-        val probe = video.run(MediaJob.PROBE_VIDEO, head)
-        if (probe !is MediaOutput.Bytes) fail("$probe")
-        val info = mediaVideoInfo(probe.bytes) ?: fail("no info")
         assertEquals(48_000u to 1.toUByte(), info.audioRate to info.audioChannels)
-        // The sound of the first half second, from the head and the ranges named.
-        val want = video.run(MediaJob.VIDEO_RANGES, mediaVideoRangesInput(VideoWant.Audio(0u, 500_000u), head))
-        if (want !is MediaOutput.Bytes) fail("$want")
-        val ranges = mediaVideoRanges(want.bytes) ?: fail("no ranges")
-        val parts =
-            (listOf(0uL to headLen.toULong()) + ranges.map { it.start to it.len })
-                .sortedBy { it.first }
-                .fold(mutableListOf<Pair<ULong, ULong>>()) { acc, (start, len) ->
-                    val last = acc.lastOrNull()
-                    if (last != null && start <= last.first + last.second) {
-                        acc[acc.size - 1] = last.first to maxOf(last.second, start + len - last.first)
-                    } else {
-                        acc += start to len
-                    }
-                    acc
-                }
-                .map { (start, len) -> MediaPart(start, bytes.copyOfRange(start.toInt(), (start + len).toInt())) }
-        val file = mediaVideoFile(bytes.size.toULong(), parts)
-        val sound = video.run(MediaJob.DECODE_AUDIO, mediaAudioInput(0u, 500_000u, file))
-        if (sound !is MediaOutput.Bytes) fail("$sound")
-        val pcm = mediaAudio(sound.bytes) ?: fail("no pcm")
-        assertEquals(0uL, pcm.startUs)
-        assertTrue(pcm.samples.size >= 48_000, "half a second of 16-bit mono")
+        val av1 = video.run(MediaJob.CHECK_VIDEO, whole(fixture("av1.mp4")))
+        if (av1 !is MediaOutput.Bytes) fail("$av1")
+        assertEquals(0u, mediaVideoInfo(av1.bytes)?.audioRate)
+        for (refused in listOf("h264-444.mp4", "av1-444.mp4", "h264-text-track.mp4")) {
+            assertFailsWith<MediaException.Unsupported>(refused) {
+                video.run(MediaJob.CHECK_VIDEO, whole(fixture(refused)))
+            }
+        }
+        // A file cut short: its samples are not all there.
+        val cut = fixture("h264.mp4").let { it.copyOf(it.size - 1) }
+        assertFailsWith<MediaException> { video.run(MediaJob.CHECK_VIDEO, whole(cut)) }
     }
 
     @Test

@@ -17,12 +17,9 @@ import hqchat.app.Chat
 import hqchat.app.ChatState
 import hqchat.app.ui.Shown
 import hqchat.core.MediaKind
-import hqchat.core.MediaPart
-import hqchat.core.MediaRange
 import hqchat.core.Message
 import hqchat.core.SafetyTier
 import hqchat.core.UnlockReason
-import hqchat.core.mediaVideoFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -72,26 +69,6 @@ class AndroidMediaTest {
         override suspend fun setVerified(peer: String, verified: Boolean) = Unit
 
         override fun mediaContent(peer: String, msgId: String): ByteArray? = content
-
-        /** A video the "core" streams, and every set of ranges asked for. */
-        var streamed: ByteArray? = null
-        val asked = mutableListOf<List<MediaRange>>()
-
-        override suspend fun streamMedia(peer: String, msgId: String, ranges: List<MediaRange>): Boolean {
-            synchronized(asked) { asked += ranges }
-            return streamed != null
-        }
-
-        override fun mediaParts(peer: String, msgId: String, ranges: List<MediaRange>): ByteArray? {
-            val bytes = streamed ?: return null
-            val merged = mutableListOf<Pair<Long, Long>>()
-            for (r in ranges.map { it.start.toLong() to minOf(bytes.size.toLong(), (it.start + it.len).toLong()) }.sortedBy { it.first }) {
-                val last = merged.lastOrNull()
-                if (last != null && r.first <= last.second) merged[merged.size - 1] = last.first to maxOf(last.second, r.second) else merged += r
-            }
-            val parts = merged.filter { it.second > it.first }.map { (a, b) -> MediaPart(a.toULong(), bytes.copyOfRange(a.toInt(), b.toInt())) }
-            return mediaVideoFile(bytes.size.toULong(), parts)
-        }
     }
 
     /** A 3000 × 2000 photo, larger than what is sent, as a file the picker could hand over. */

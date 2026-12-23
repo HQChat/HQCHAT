@@ -21,9 +21,6 @@ public protocol MediaTransfer: Sendable {
     func upload(url: String, headers: [Header], body: Data) async -> UInt16
     /// GETs the blob, at most `maxBytes`.
     func download(url: String, maxBytes: UInt64) async -> MediaAnswer
-    /// GETs `len` bytes from `start`. A 206 must be exactly that range; a 200
-    /// (a server that ignored the range) is the whole blob, at most `maxBytes`.
-    func downloadRange(url: String, start: UInt64, len: UInt64, maxBytes: UInt64) async -> MediaAnswer
 }
 
 /// [`MediaTransfer`] through its own URLSession: the home server's pinned
@@ -70,29 +67,6 @@ public final class URLSessionMediaTransfer: MediaTransfer, @unchecked Sendable {
         return Self.successful(answer)
     }
 
-    public func downloadRange(url: String, start: UInt64, len: UInt64, maxBytes: UInt64) async -> MediaAnswer {
-        guard let target = Self.https(url) else { return .failed }
-        guard len > 0, len <= maxBytes, start <= UInt64.max - len else { return .failed }
-        let last = start + len - 1
-        var request = URLRequest(url: target)
-        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        request.setValue("bytes=\(start)-\(last)", forHTTPHeaderField: "Range")
-        let answer = await CappedTransfer.run(session: session, request: request, upload: nil, cap: maxBytes)
-        switch answer.status {
-        case 206:
-            // Exactly the bytes asked for, from where they were asked.
-            guard answer.contentRange?.hasPrefix("bytes \(start)-\(last)/") == true,
-                  UInt64(answer.body.count) == len
-            else { return .failed }
-            return MediaAnswer(status: 206, body: answer.body)
-        case 200:
-            // A server that ignored the range: the whole blob, capped.
-            return Self.successful(answer)
-        default:
-            return answer.overflowed ? .failed : MediaAnswer(status: answer.status, body: Data())
-        }
-    }
-
     private static func https(_ url: String) -> URL? {
         guard let u = URL(string: url), u.scheme?.lowercased() == "https", u.host != nil else { return nil }
         return u
@@ -111,7 +85,6 @@ final class CappedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     struct Answer {
         var status: UInt16 = 0
         var body = Data()
-        var contentRange: String?
         var overflowed = false
     }
 
@@ -146,7 +119,6 @@ final class CappedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         let tooLong = declared > 0 && UInt64(declared) > cap
         lock.withLock {
             answer.status = UInt16(clamping: http.statusCode)
-            answer.contentRange = http.value(forHTTPHeaderField: "Content-Range")
             if tooLong { answer.overflowed = true }
         }
         completionHandler(tooLong ? .cancel : .allow)

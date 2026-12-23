@@ -5,7 +5,7 @@
 use std::io::{self, Read, Write};
 
 use crate::frame::{Confinement, Job, JobError, Output, Request, Response, request_cap};
-use crate::{encode, jpeg, playable, text, video};
+use crate::{encode, jpeg, playable, text};
 
 /// Runs one job on its input, within the request's caps.
 pub fn run(request: Request) -> Result<Output, JobError> {
@@ -21,16 +21,11 @@ pub fn run(request: Request) -> Result<Output, JobError> {
         Job::DecodeJpeg => jpeg::decode(&input, max_width, max_height, max_output_bytes)?,
         Job::EncodeJpeg => encode::encode(&input, max_width, max_height, max_output_bytes)?,
         Job::CleanText => Output::Bytes(text::clean(&input).map_err(JobError::from)?.into_bytes()),
-        Job::ProbeVideo => video::probe(&input, max_width, max_height)?,
-        Job::DecodeVideo => video::decode(&input, max_width, max_height, max_output_bytes)?,
-        Job::VideoKeyframes => video::keyframes(&input, max_width, max_height, max_output_bytes)?,
-        Job::VideoRanges => video::ranges(&input, max_width, max_height)?,
-        Job::DecodeAudio => video::decode_audio(&input, max_width, max_height, max_output_bytes)?,
         Job::CheckVideo => playable::check(&input, max_width, max_height)?,
     };
     let len = match &output {
         Output::Bytes(bytes) => bytes.len(),
-        Output::Image { pixels, .. } | Output::Video { pixels, .. } => pixels.len(),
+        Output::Image { pixels, .. } => pixels.len(),
     };
     if u32::try_from(len).map_or(true, |n| n > max_output_bytes) {
         return Err(JobError::TooLarge);

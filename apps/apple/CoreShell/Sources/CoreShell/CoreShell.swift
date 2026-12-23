@@ -143,8 +143,6 @@ public actor CoreShell {
             }
         case let .download(job, url, maxBytes):
             fetch(job) { await $0.download(url: url, maxBytes: maxBytes) }
-        case let .downloadRange(job, url, start, len, maxBytes):
-            fetch(job) { await $0.downloadRange(url: url, start: start, len: len, maxBytes: maxBytes) }
         default:
             break
         }

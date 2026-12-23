@@ -30,7 +30,86 @@ use mp4parse::{AudioCodecSpecific, CodecType, SampleEntry, Track, TrackType, Vid
 
 use crate::frame::{JobError, Output};
 use crate::sparse::Sparse;
-use crate::video::{AUDIO_RATES, MAX_AUDIO_FRAMES, MAX_FRAMES, VideoInfo};
+
+/// The most frames a video may have: three minutes at 60 fps.
+pub const MAX_FRAMES: u32 = 3 * 60 * 60;
+
+/// The most AAC frames a sound track may have: three minutes at 48 kHz.
+pub const MAX_AUDIO_FRAMES: u32 = 8_438;
+
+/// The sample rates a sound track may have: AAC's own, up to 48 kHz.
+pub const AUDIO_RATES: [u32; 9] = [
+    48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+];
+
+/// Bytes of a [`check`] answer.
+pub const INFO_BYTES: usize = 25;
+
+/// What [`check`] reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoInfo {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Number of frames.
+    pub frames: u32,
+    /// Duration in microseconds, from the first frame's start to the last
+    /// one's end.
+    pub duration_us: u64,
+    /// The sound's sample rate, or 0 for a silent video.
+    pub audio_rate: u32,
+    /// The sound's channels, 1 or 2, or 0 for a silent video.
+    pub audio_channels: u8,
+}
+
+impl VideoInfo {
+    /// The [`INFO_BYTES`] it travels as.
+    pub fn to_bytes(self) -> [u8; INFO_BYTES] {
+        let mut out = [0; INFO_BYTES];
+        let parts = self
+            .width
+            .to_be_bytes()
+            .into_iter()
+            .chain(self.height.to_be_bytes())
+            .chain(self.frames.to_be_bytes())
+            .chain(self.duration_us.to_be_bytes())
+            .chain(self.audio_rate.to_be_bytes())
+            .chain([self.audio_channels]);
+        for (slot, byte) in out.iter_mut().zip(parts) {
+            *slot = byte;
+        }
+        out
+    }
+
+    /// Reads [`Self::to_bytes`] back; `None` unless exactly that long.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let bytes: &[u8; INFO_BYTES] = bytes.try_into().ok()?;
+        let (width, rest) = bytes.split_first_chunk::<4>()?;
+        let (height, rest) = rest.split_first_chunk::<4>()?;
+        let (frames, rest) = rest.split_first_chunk::<4>()?;
+        let (duration, rest) = rest.split_first_chunk::<8>()?;
+        let (rate, rest) = rest.split_first_chunk::<4>()?;
+        let [channels] = rest else { return None };
+        Some(Self {
+            width: u32::from_be_bytes(*width),
+            height: u32::from_be_bytes(*height),
+            frames: u32::from_be_bytes(*frames),
+            duration_us: u64::from_be_bytes(*duration),
+            audio_rate: u32::from_be_bytes(*rate),
+            audio_channels: *channels,
+        })
+    }
+
+    /// Whether the sound fields describe no sound or a sound HQChat plays.
+    pub fn audio_is_valid(&self) -> bool {
+        match (self.audio_rate, self.audio_channels) {
+            (0, 0) => true,
+            (rate, 1 | 2) => AUDIO_RATES.contains(&rate),
+            _ => false,
+        }
+    }
+}
 
 /// The largest `moov` read: the sample tables of the longest video are a
 /// fraction of this.
