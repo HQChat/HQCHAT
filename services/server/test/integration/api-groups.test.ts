@@ -65,7 +65,8 @@ const emqxStub = {
 // Required AFTER the stub, so the handler closes over it.
 const { createApiHandler } = require("../../src/server/api") as typeof import("../../src/server/api");
 const { DB } = require("../../src/server/db/api") as typeof import("../../src/server/db/api");
-const { testIdentity } = require("../helpers/fixtures") as typeof import("../helpers/fixtures");
+const { currentPeriod, TestSchedule, testIdentity } =
+  require("../helpers/fixtures") as typeof import("../helpers/fixtures");
 
 // --- harness -----------------------------------------------------------------------
 
@@ -89,6 +90,27 @@ async function account(opts: { named?: boolean } = {}): Promise<Account> {
   if (opts.named !== false) await DB.setUsername(id, username);
   created.push(id);
   return { id, token: await DB.mintSessionToken(id), username };
+}
+
+/** An account with a prekey bundle on file: a medium-term key and one one-time key. */
+async function keyed(): Promise<Account> {
+  const schedule = new TestSchedule();
+  const { id, record: identity } = testIdentity(crypto.randomBytes(64).toString("hex"), schedule.root);
+  const username = `g${crypto.randomBytes(6).toString("hex")}`;
+  await DB.ensureUser(id, identity);
+  await DB.setUsername(id, username);
+  created.push(id);
+  const token = await DB.mintSessionToken(id);
+  const oneTime = [{ id: 1, prekey: "b1".repeat(7237) }];
+  const up = await call("POST", "/prekeys", { medium: [schedule.entry(currentPeriod())], oneTime }, token);
+  assert.equal(up.status, 200, up.text);
+  return { id, token, username };
+}
+
+/** What `who` gets when it claims `peer`'s prekeys: the status and the error, if any. */
+async function claim(who: Account, peer: Account): Promise<[number, string | undefined]> {
+  const res = await call("POST", "/prekeys/claim", { peer: peer.id }, who.token);
+  return [res.status, res.body?.error];
 }
 
 const hex64 = () => crypto.randomBytes(32).toString("hex");
@@ -190,6 +212,8 @@ async function cleanup(): Promise<void> {
         OR id IN (SELECT group_id FROM group_members WHERE user_id = ANY($1::text[]))
         OR id IN (SELECT group_id FROM group_invites WHERE to_id = ANY($1::text[]) OR from_id = ANY($1::text[]))`,
     `DELETE FROM sessions WHERE id = ANY($1::text[])`,
+    `DELETE FROM prekeys_onetime WHERE id = ANY($1::text[])`,
+    `DELETE FROM prekeys_medium WHERE id = ANY($1::text[])`,
     `DELETE FROM invites WHERE from_id = ANY($1::text[]) OR to_id = ANY($1::text[])`,
     `DELETE FROM friendships WHERE id_lo = ANY($1::text[]) OR id_hi = ANY($1::text[])`,
     `DELETE FROM ended_friendships WHERE id_lo = ANY($1::text[]) OR id_hi = ANY($1::text[])`,
@@ -931,4 +955,108 @@ test("the group routes need a session", async () => {
     assert.equal(res.status, 401, `${path} ${res.text}`);
   }
   assert.equal((await call("GET", "/groups")).status, 401);
+});
+
+// --- reach: members of one group open sessions with each other ------------------------
+
+test("a member claims a co-member's prekeys without being their friend, and a stranger does not", async () => {
+  // A group message is sealed once per member on a pairwise session, and a
+  // session starts from the other side's prekeys. Friendship was the only
+  // permission to claim them; sharing a group is the second.
+  const [a, b, c, stranger] = [await account(), await keyed(), await keyed(), await account()];
+  await groupOf(a, b, c);
+  assert.equal(await DB.areFriends(b.id, c.id), false, "the two are friends of the admin only");
+
+  const res = await call("POST", "/prekeys/claim", { peer: b.id }, c.token);
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.body.medium.index, currentPeriod());
+  assert.deepEqual(res.body.oneTime, { id: 1, prekey: "b1".repeat(7237) });
+  assert.deepEqual(await claim(b, c), [200, undefined], "and the other way");
+
+  assert.deepEqual(await claim(stranger, b), [403, "NOT_FRIENDS"]);
+  assert.deepEqual(await claim(b, b), [403, "NOT_FRIENDS"], "being in a group is no reason to claim one's own");
+});
+
+test("someone invited who has not accepted reaches no member, and no member reaches them", async () => {
+  // An invitation is not membership: until it is accepted the invitee is
+  // nobody's co-member, whatever the admin's friendship lets the admin do.
+  const [a, b, invitee] = [await account(), await keyed(), await keyed()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, invitee.id);
+  const sent = await call("POST", "/groups/invite", { group: gid, to: invitee.id, version: 2 }, a.token);
+  assert.equal(sent.status, 200, sent.text);
+
+  assert.deepEqual(await claim(invitee, b), [403, "NOT_FRIENDS"]);
+  assert.deepEqual(await claim(b, invitee), [403, "NOT_FRIENDS"]);
+
+  assert.equal((await call("POST", "/groups/accept", { group: gid }, invitee.token)).status, 200);
+  assert.deepEqual(await claim(invitee, b), [200, undefined]);
+});
+
+test("a member who was removed, or who left, no longer reaches the others", async () => {
+  const [a, b, c, d] = [await account(), await keyed(), await keyed(), await keyed()];
+  const gid = await groupOf(a, b, c, d);
+  assert.deepEqual(await claim(c, b), [200, undefined]);
+
+  const removed = await call("POST", "/groups/remove", { group: gid, member: c.id, version: 4 }, a.token);
+  assert.equal(removed.status, 200, removed.text);
+  assert.deepEqual(await claim(c, b), [403, "NOT_FRIENDS"]);
+  assert.deepEqual(await claim(b, c), [403, "NOT_FRIENDS"]);
+
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, d.token)).status, 200);
+  assert.deepEqual(await claim(d, b), [403, "NOT_FRIENDS"]);
+  assert.deepEqual(await claim(b, d), [403, "NOT_FRIENDS"]);
+});
+
+test("a block either way stops co-members reaching each other, and lifting it restores them", async () => {
+  // Blocking a friend ends the friendship, which ends the reach. A co-member
+  // stays in the group, so the block itself must be what stops them.
+  const [a, b, c] = [await account(), await keyed(), await keyed()];
+  await groupOf(a, b, c);
+  assert.equal((await call("POST", "/friends/block", { peer: c.id }, b.token)).status, 200);
+
+  assert.deepEqual(await claim(c, b), [403, "NOT_FRIENDS"]);
+  assert.deepEqual(await claim(b, c), [403, "NOT_FRIENDS"], "the blocker does not open a session either");
+  assert.equal(
+    (await call("GET", "/prekeys/count", undefined, b.token)).body.remaining,
+    1,
+    "the refused claim consumed a key anyway",
+  );
+
+  assert.equal((await call("POST", "/friends/unblock", { peer: c.id }, b.token)).status, 200);
+  assert.deepEqual(await claim(c, b), [200, undefined]);
+});
+
+test("a co-member's claims are held to the same per-pair allowance as a friend's", async () => {
+  // Sharing a group must not be a cheaper way to drain a pool than friendship is.
+  const [a, b, c] = [await account(), await keyed(), await keyed()];
+  await groupOf(a, b, c);
+  await q(
+    `INSERT INTO prekeys_onetime (id, key_id, prekey)
+     SELECT $1, i, repeat('c2', 7237) FROM generate_series(2, 12) i`,
+    [b.id],
+  );
+  let withOneTime = 0;
+  for (let i = 0; i < 8; i++) {
+    const res = await call("POST", "/prekeys/claim", { peer: b.id }, c.token);
+    assert.equal(res.status, 200, res.text);
+    if (res.body.oneTime) withOneTime++;
+  }
+  const left = (await call("GET", "/prekeys/count", undefined, b.token)).body.remaining;
+  assert.equal(left, 12 - withOneTime);
+  assert.ok(withOneTime < 8 && left > 0, `${withOneTime} of 8 claims took a one-time key`);
+});
+
+test("a mailbox names its owner for the push bridge, until it is retired", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b, c);
+  const before = (await view(a, gid))!.members;
+  for (const m of before) assert.equal(await DB.getMailboxOwner(m.mailbox_id), m.id);
+  assert.equal(await DB.getMailboxOwner(hex64()), null, "an id nobody holds");
+
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, c.token)).status, 200);
+  for (const m of before) {
+    assert.equal(await DB.getMailboxOwner(m.mailbox_id), null, "a retired mailbox wakes nobody");
+  }
+  for (const m of (await view(a, gid))!.members) assert.equal(await DB.getMailboxOwner(m.mailbox_id), m.id);
 });
