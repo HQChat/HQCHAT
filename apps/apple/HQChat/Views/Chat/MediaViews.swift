@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import HQChatCore
 import SwiftUI
 
@@ -52,15 +54,13 @@ struct MediaBlock: View {
     let allow: (MediaKind) -> Void
     let fetch: () -> Void
 
-    @State private var tapped = false
-
     var body: some View {
         let kind = summary.kind
         if !message.isOutgoing, !contact.mediaAllowed.contains(kind) {
             OptInCard(name: contact.username, kind: kind) { allow(kind) }
-        } else if !message.isOutgoing, kind == .video, state != .ready, !tapped {
-            // A tap streams it: the player opens as soon as the head and keyframes are checked.
-            TapToLoad(summary: summary, state: state) { tapped = true }
+        } else if !message.isOutgoing, kind == .video, state != .ready {
+            // A tap fetches it whole: it is checked and opened once it is here.
+            TapToLoad(summary: summary, state: state, fetch: fetch)
         } else {
             FileView(message: message, summary: summary, state: state, media: media, fetch: fetch)
         }
@@ -142,18 +142,11 @@ private struct FileView: View {
     @State private var shown: Shown?
     @State private var preview: CGImage?
     @State private var confirming = false
-    /// A video streams, so its arrival in full changes nothing; it opens
-    /// again only on a retry.
-    @State private var retry = 0
-
     private var isVideo: Bool { summary.kind == .video }
 
-    /// What opens the file again: a fetch landing (or failing) for a
-    /// picture, a retry for a video, and "show anyway" for both.
-    private var openKey: String {
-        let trigger = isVideo ? "\(retry)" : String(describing: state)
-        return "\(message.id):\(trigger):\(clear)"
-    }
+    /// What opens the file again: a fetch landing (or failing), and "show
+    /// anyway".
+    private var openKey: String { "\(message.id):\(String(describing: state)):\(clear)" }
 
     var body: some View {
         content
@@ -189,6 +182,8 @@ private struct FileView: View {
                 .background(HQColor.surface)
                 .overlay(Rectangle().stroke(HQColor.surfaceBorder, lineWidth: 1))
                 .accessibilityIdentifier("text-file")
+        case .unplayable:
+            Note(text: "video · this device can't play its format")
         case .notYet:
             Note(text: "\(MediaWords.label(summary.kind)) · this version can't open it yet")
         case .refused:
@@ -205,7 +200,7 @@ private struct FileView: View {
             "loading \(MediaWords.label(summary.kind)) · \(MediaWords.size(summary.blobLen))"
         }
         let canRetry: Bool = if case let .failed(reason) = state { reason != .gone } else { false }
-        return Button(action: { isVideo ? (retry += 1) : fetch() }) {
+        return Button(action: fetch) {
             ZStack {
                 HQColor.surface
                 if let preview {
@@ -293,116 +288,82 @@ private struct Flagged: View {
     }
 }
 
-/// A video: its poster until tapped, then its frames at their times, decoded
-/// a run ahead so the next run is ready when the current one ends. The
-/// sound, when there is one, is the clock the frames follow; the seek bar
-/// starts both again from any point. A flagged video plays blurred, every
-/// frame, until "show anyway".
+/// A video: its poster until tapped, then the system's player with its own
+/// controls (play, pause, seek, full screen), reading the checked bytes from
+/// memory. A flagged video shows a blurred poster and does not play until
+/// "show anyway". The player and the bytes go when the bubble leaves the
+/// screen.
 private struct VideoView: View {
     let clip: Clip
     let neverShow: Bool
     let showAnyway: () -> Void
 
-    @State private var playing = false
-    @State private var frame: CGImage?
+    @State private var player: AVPlayer?
     @State private var failed = false
-    /// Where play starts, and where it is, in microseconds.
-    @State private var from: Int64 = 0
-    @State private var at: Int64 = 0
-    @State private var seeking: Double?
 
     var body: some View {
-        VStack(spacing: 4) {
-            ZStack(alignment: .bottom) {
-                Image(frame ?? clip.poster.image, scale: 1, label: Text(clip.poster.blurred ? "blurred video" : "video"))
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 260, height: 260 / ratio(clip.poster.image))
-                    .clipped()
-                if !playing {
-                    VStack(spacing: 8) {
-                        if !failed { HQIconCap(systemName: "play.fill", tint: HQColor.green) }
-                        Text(failed ? "couldn't play it safely" : MediaWords.time(from > 0 ? from : clip.durationUs))
-                            .font(HQFont.mono(13, weight: .medium))
-                            .foregroundColor(HQColor.textPrimary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Color.black.opacity(0.6))
-                    }
-                    .frame(maxHeight: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("play")
-                }
-                if clip.poster.blurred {
-                    Flagged(tier: clip.poster.tier, neverShow: neverShow, showAnyway: showAnyway)
-                }
-            }
-            .frame(width: 260, height: 260 / ratio(clip.poster.image))
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if playing { from = at }
-                playing.toggle()
-            }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier(clip.poster.blurred ? "video-blurred" : "video")
-            if clip.durationUs > 0 {
-                Slider(value: Binding(
-                    get: { seeking ?? min(max(Double(playing ? at : from) / Double(clip.durationUs), 0), 1) },
-                    set: { seeking = $0 }
-                ), onEditingChanged: { editing in
-                    guard !editing, let s = seeking else { return }
-                    from = min(max(Int64(s * Double(clip.durationUs)), 0), clip.durationUs - 1)
-                    seeking = nil
-                    playing = true
-                })
-                .tint(HQColor.green)
-                .accessibilityIdentifier("seek")
+        ZStack(alignment: .bottom) {
+            if let player {
+                VideoPlayer(player: player)
+                    .accessibilityIdentifier("video-player")
+            } else {
+                poster
             }
         }
-        .frame(width: 260)
-        .task(id: "\(playing):\(from)") { await play() }
+        .frame(width: 260, height: 260 / ratio(clip.poster.image))
+        .clipped()
+        .onDisappear(perform: stop)
     }
 
-    private func play() async {
-        guard playing else { return }
-        failed = false
-        let sound = clip.sound?()
-        defer { sound?.stop() }
-        do {
-            let total = max(clip.frames, 1)
-            var first = Int(min(max(from * Int64(total) / max(clip.durationUs, 1), 0), Int64(total - 1)))
-            let start = first
-            var next = Task { try await clip.play(start, min(clip.perRun, clip.frames - start)) }
-            try await sound?.start(fromUs: from)
-            let started = Date()
-            let origin = from
-            // The sound's position when it plays; the wall clock from where play started otherwise.
-            let now = { sound?.positionUs() ?? (origin + Int64(Date().timeIntervalSince(started) * 1_000_000)) }
-            while first < clip.frames {
-                let run = try await next.value
-                if run.isEmpty { break }
-                first += run.count
-                if first < clip.frames {
-                    let f = first
-                    next = Task { try await clip.play(f, min(clip.perRun, clip.frames - f)) }
-                }
-                for f in run {
-                    let wait = f.atUs - now()
-                    if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait) * 1000) }
-                    frame = f.image
-                    at = f.atUs
-                }
+    private var poster: some View {
+        ZStack(alignment: .bottom) {
+            Image(clip.poster.image, scale: 1, label: Text(clip.poster.blurred ? "blurred video" : "video"))
+                .resizable()
+                .scaledToFill()
+                .frame(width: 260, height: 260 / ratio(clip.poster.image))
+                .clipped()
+            VStack(spacing: 8) {
+                if !failed, !clip.poster.blurred { HQIconCap(systemName: "play.fill", tint: HQColor.green) }
+                Text(failed ? "couldn't play it" : MediaWords.time(clip.durationUs))
+                    .font(HQFont.mono(13, weight: .medium))
+                    .foregroundColor(HQColor.textPrimary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.6))
             }
-            next.cancel()
-            from = 0
-            at = 0
-        } catch is CancellationError {
-            return
-        } catch {
-            failed = true
+            .frame(maxHeight: .infinity)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("play")
+            if clip.poster.blurred {
+                Flagged(tier: clip.poster.tier, neverShow: neverShow, showAnyway: showAnyway)
+            }
         }
-        frame = nil
-        playing = false
+        .contentShape(Rectangle())
+        .onTapGesture(perform: start)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(clip.poster.blurred ? "video-blurred" : "video")
+    }
+
+    private func start() {
+        guard !clip.poster.blurred else { return }
+        guard let video = clip.open() else {
+            failed = true
+            return
+        }
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
+        let player = AVPlayer(playerItem: AVPlayerItem(asset: video.asset))
+        // The bytes are in this app's memory: nothing to hand to another screen.
+        player.allowsExternalPlayback = false
+        self.player = player
+        player.play()
+    }
+
+    private func stop() {
+        player?.pause()
+        player = nil
     }
 }
 

@@ -24,15 +24,15 @@ use std::thread;
 /// [`WasmError::Unavailable`].
 pub const AVAILABLE: bool = cfg!(hq_media_wasm);
 
-/// Loop iterations a job may run per second of CPU its limits allow. The
-/// media jobs burn about 220 million a second on an Apple M-series core
-/// (720p AV1, its keyframes, AAC), so a job gets roughly its CPU limit of
-/// time there, and longer on a slower phone. A real job is far inside it:
-/// 30 frames of 720p take 114 million, 2% of a video job's 20 s.
+/// Loop iterations a job may run per second of CPU its limits allow. A
+/// decoding loop burns about 220 million a second on an Apple M-series
+/// core, so a job gets roughly its CPU limit of time there, and longer on a
+/// slower phone. A real job is far inside it.
 pub const FUEL_PER_CPU_SECOND: u64 = 250_000_000;
 
 /// The stack the job's thread gets: the translated worker's calls run on it,
-/// up to 500 deep, and rav1d's frames are large.
+/// up to 500 deep. Far more than a job uses; it is address space, touched
+/// only as deep as the calls go.
 const STACK_BYTES: usize = 64 * 1024 * 1024;
 
 /// Why a job produced no answer.

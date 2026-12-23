@@ -19,10 +19,6 @@ pub struct Engine {
     core: Mutex<Core>,
 }
 
-/// A video's length and the content bytes at each offset, as
-/// [`Engine::media_parts`] reads them.
-pub type MediaParts = (u64, Vec<(u64, Vec<u8>)>);
-
 impl Engine {
     /// An engine for one profile, loading what the store holds for it.
     pub fn new(
@@ -139,7 +135,6 @@ impl Engine {
     pub fn lock(&self) -> Vec<Effect> {
         let mut core = self.core();
         core.unlocked = None;
-        core.drop_streams();
         Vec::new()
     }
 
@@ -215,40 +210,6 @@ impl Engine {
     pub fn fetch_media(&self, peer: String, msg_id: String) -> Result<Vec<Effect>, CoreError> {
         let peer = hqchat_protocol::PeerId::parse(&peer)?;
         self.run(|c| c.fetch_media(&peer, &msg_id))
-    }
-
-    /// Asks for content bytes of a video, `(start, len)` ranges, fetching the
-    /// segments that cover them: `MediaRangesReady` with `ticket` follows,
-    /// or `MediaFailed`. The rest of the file follows in the background.
-    pub fn stream_media(
-        &self,
-        peer: String,
-        msg_id: String,
-        ticket: u64,
-        ranges: Vec<(u64, u64)>,
-    ) -> Result<Vec<Effect>, CoreError> {
-        let peer = hqchat_protocol::PeerId::parse(&peer)?;
-        self.run(|c| c.stream_media(&peer, &msg_id, ticket, &ranges))
-    }
-
-    /// A video's length and the content bytes covering `ranges`, merged
-    /// where they touch, each from a segment that authenticated: hand them
-    /// to the sandbox, never to a platform decoder.
-    pub fn media_parts(
-        &self,
-        peer: String,
-        msg_id: String,
-        ranges: Vec<(u64, u64)>,
-    ) -> Result<MediaParts, CoreError> {
-        let peer = hqchat_protocol::PeerId::parse(&peer)?;
-        self.read(|c| {
-            c.media_parts(&peer, &msg_id, &ranges).map(|(len, parts)| {
-                (
-                    len,
-                    parts.into_iter().map(|(at, b)| (at, b.to_vec())).collect(),
-                )
-            })
-        })?
     }
 
     /// The file of a message, opened from the sealed copy on this device:

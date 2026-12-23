@@ -757,13 +757,6 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func mediaContent(peer: String, msgId: String) throws  -> Data
     
     /**
-     * A video's parts covering `ranges`, as a sandbox job takes its file
-     * (see `media_video_file`): every byte from a segment that
-     * authenticated. Fails if a range is not here yet.
-     */
-    func mediaParts(peer: String, msgId: String, ranges: [MediaRange]) throws  -> Data
-    
-    /**
      * This profile's client id, once unlocked.
      */
     func myId()  -> String?
@@ -882,14 +875,6 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * Starts (and resumes): signs in, connects, re-reads what changed.
      */
     func start(now: Int64, network: NetworkInfo)  -> [Effect]
-    
-    /**
-     * Asks for content bytes of a video: the segments covering `ranges`
-     * are fetched and checked, then `MediaRangesReady` with `ticket`
-     * follows, or `MediaFailed`. The rest of the file follows in the
-     * background, and is kept as a download is.
-     */
-    func streamMedia(peer: String, msgId: String, ticket: UInt64, ranges: [MediaRange]) throws  -> [Effect]
     
     /**
      * A timer fired, or the app resumed.
@@ -1220,23 +1205,6 @@ open func mediaContent(peer: String, msgId: String)throws  -> Data  {
 }
     
     /**
-     * A video's parts covering `ranges`, as a sandbox job takes its file
-     * (see `media_video_file`): every byte from a segment that
-     * authenticated. Fails if a range is not here yet.
-     */
-open func mediaParts(peer: String, msgId: String, ranges: [MediaRange])throws  -> Data  {
-    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_method_engine_media_parts(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(peer),
-        FfiConverterString.lower(msgId),
-        FfiConverterSequenceTypeMediaRange.lower(ranges),uniffiCallStatus
-    )
-})
-}
-    
-    /**
      * This profile's client id, once unlocked.
      */
 open func myId() -> String?  {
@@ -1559,25 +1527,6 @@ open func start(now: Int64, network: NetworkInfo) -> [Effect]  {
             self.uniffiCloneHandle(),
         FfiConverterInt64.lower(now),
         FfiConverterTypeNetworkInfo_lower(network),uniffiCallStatus
-    )
-})
-}
-    
-    /**
-     * Asks for content bytes of a video: the segments covering `ranges`
-     * are fetched and checked, then `MediaRangesReady` with `ticket`
-     * follows, or `MediaFailed`. The rest of the file follows in the
-     * background, and is kept as a download is.
-     */
-open func streamMedia(peer: String, msgId: String, ticket: UInt64, ranges: [MediaRange])throws  -> [Effect]  {
-    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_method_engine_stream_media(
-            self.uniffiCloneHandle(),
-        FfiConverterString.lower(peer),
-        FfiConverterString.lower(msgId),
-        FfiConverterUInt64.lower(ticket),
-        FfiConverterSequenceTypeMediaRange.lower(ranges),uniffiCallStatus
     )
 })
 }
@@ -2531,241 +2480,6 @@ public func FfiConverterTypeStore_lower(_ value: Store) -> UInt64 {
 
 
 
-
-
-/**
- * An encode in progress. Frames go in one at a time, in order; `finish`
- * returns the MP4 and ends it.
- */
-public protocol VideoEncoderProtocol: AnyObject, Sendable {
-    
-    /**
-     * The MP4 of every frame kept, and the first frame for the preview.
-     */
-    func finish() throws  -> EncodedVideo
-    
-    /**
-     * Whether the video is as long as a sent video can be.
-     */
-    func full()  -> Bool
-    
-    /**
-     * Encodes `frame`, unless it would be dropped.
-     */
-    func push(frame: SourceFrame) throws 
-    
-    /**
-     * Adds the next AAC frame, which the platform's encoder put at `at_us`.
-     */
-    func pushAudio(frame: Data, atUs: UInt64) throws 
-    
-    /**
-     * Gives the video sound: the platform AAC-LC encoder's two-byte
-     * AudioSpecificConfig (mono or stereo, 8 to 48 kHz).
-     */
-    func setAudio(config: Data) throws 
-    
-    /**
-     * Whether a frame at `at_us` would be kept; skip copying it if not.
-     */
-    func wants(atUs: UInt64)  -> Bool
-    
-}
-/**
- * An encode in progress. Frames go in one at a time, in order; `finish`
- * returns the MP4 and ends it.
- */
-open class VideoEncoder: VideoEncoderProtocol, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_hqchat_ffi_fn_clone_videoencoder(self.handle, $0) }
-    }
-    /**
-     * An encoder for frames of `width × height` that turn `rotation`
-     * degrees clockwise to stand upright (0, 90, 180 or 270).
-     */
-public convenience init(width: UInt32, height: UInt32, rotation: UInt32)throws  {
-    let handle =
-        try rustCallWithError(FfiConverterTypeMediaError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_constructor_videoencoder_new(
-        FfiConverterUInt32.lower(width),
-        FfiConverterUInt32.lower(height),
-        FfiConverterUInt32.lower(rotation),uniffiCallStatus
-    )
-}
-    self.init(unsafeFromHandle: handle)
-}
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_hqchat_ffi_fn_free_videoencoder(handle, $0) }
-    }
-
-    
-
-    
-    /**
-     * The MP4 of every frame kept, and the first frame for the preview.
-     */
-open func finish()throws  -> EncodedVideo  {
-    return try  FfiConverterTypeEncodedVideo_lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_method_videoencoder_finish(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
-}
-    
-    /**
-     * Whether the video is as long as a sent video can be.
-     */
-open func full() -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_method_videoencoder_full(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
-}
-    
-    /**
-     * Encodes `frame`, unless it would be dropped.
-     */
-open func push(frame: SourceFrame)throws   {try rustCallWithError(FfiConverterTypeMediaError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_method_videoencoder_push(
-            self.uniffiCloneHandle(),
-        FfiConverterTypeSourceFrame_lower(frame),uniffiCallStatus
-    )
-}
-}
-    
-    /**
-     * Adds the next AAC frame, which the platform's encoder put at `at_us`.
-     */
-open func pushAudio(frame: Data, atUs: UInt64)throws   {try rustCallWithError(FfiConverterTypeMediaError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_method_videoencoder_push_audio(
-            self.uniffiCloneHandle(),
-        FfiConverterData.lower(frame),
-        FfiConverterUInt64.lower(atUs),uniffiCallStatus
-    )
-}
-}
-    
-    /**
-     * Gives the video sound: the platform AAC-LC encoder's two-byte
-     * AudioSpecificConfig (mono or stereo, 8 to 48 kHz).
-     */
-open func setAudio(config: Data)throws   {try rustCallWithError(FfiConverterTypeMediaError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_method_videoencoder_set_audio(
-            self.uniffiCloneHandle(),
-        FfiConverterData.lower(config),uniffiCallStatus
-    )
-}
-}
-    
-    /**
-     * Whether a frame at `at_us` would be kept; skip copying it if not.
-     */
-open func wants(atUs: UInt64) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_method_videoencoder_wants(
-            self.uniffiCloneHandle(),
-        FfiConverterUInt64.lower(atUs),uniffiCallStatus
-    )
-})
-}
-    
-
-    
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeVideoEncoder: FfiConverter {
-    typealias FfiType = UInt64
-    typealias SwiftType = VideoEncoder
-
-    public static func lift(_ handle: UInt64) throws -> VideoEncoder {
-        return VideoEncoder(unsafeFromHandle: handle)
-    }
-
-    public static func lower(_ value: VideoEncoder) -> UInt64 {
-        return value.uniffiCloneHandle()
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VideoEncoder {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: VideoEncoder, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVideoEncoder_lift(_ handle: UInt64) throws -> VideoEncoder {
-    return try FfiConverterTypeVideoEncoder.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVideoEncoder_lower(_ value: VideoEncoder) -> UInt64 {
-    return FfiConverterTypeVideoEncoder.lower(value)
-}
-
-
-
-
 /**
  * How the engine is set up.
  */
@@ -2878,105 +2592,6 @@ public func FfiConverterTypeConfig_lift(_ buf: RustBuffer) throws -> Config {
 #endif
 public func FfiConverterTypeConfig_lower(_ value: Config) -> RustBuffer {
     return FfiConverterTypeConfig.lower(value)
-}
-
-
-/**
- * A finished video, ready to send.
- */
-public struct EncodedVideo: Equatable, Hashable {
-    /**
-     * The MP4.
-     */
-    public var mp4: Data
-    /**
-     * Width in pixels.
-     */
-    public var width: UInt32
-    /**
-     * Height in pixels.
-     */
-    public var height: UInt32
-    /**
-     * Length in milliseconds.
-     */
-    public var durationMs: UInt32
-    /**
-     * The first frame as RGBA8, `width × height`, for the preview.
-     */
-    public var poster: Data
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * The MP4.
-         */mp4: Data, 
-        /**
-         * Width in pixels.
-         */width: UInt32, 
-        /**
-         * Height in pixels.
-         */height: UInt32, 
-        /**
-         * Length in milliseconds.
-         */durationMs: UInt32, 
-        /**
-         * The first frame as RGBA8, `width × height`, for the preview.
-         */poster: Data) {
-        self.mp4 = mp4
-        self.width = width
-        self.height = height
-        self.durationMs = durationMs
-        self.poster = poster
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension EncodedVideo: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeEncodedVideo: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> EncodedVideo {
-        return
-            try EncodedVideo(
-                mp4: FfiConverterData.read(from: &buf), 
-                width: FfiConverterUInt32.read(from: &buf), 
-                height: FfiConverterUInt32.read(from: &buf), 
-                durationMs: FfiConverterUInt32.read(from: &buf), 
-                poster: FfiConverterData.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: EncodedVideo, into buf: inout [UInt8]) {
-        FfiConverterData.write(value.mp4, into: &buf)
-        FfiConverterUInt32.write(value.width, into: &buf)
-        FfiConverterUInt32.write(value.height, into: &buf)
-        FfiConverterUInt32.write(value.durationMs, into: &buf)
-        FfiConverterData.write(value.poster, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeEncodedVideo_lift(_ buf: RustBuffer) throws -> EncodedVideo {
-    return try FfiConverterTypeEncodedVideo.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeEncodedVideo_lower(_ value: EncodedVideo) -> RustBuffer {
-    return FfiConverterTypeEncodedVideo.lower(value)
 }
 
 
@@ -4606,164 +4221,6 @@ public func FfiConverterTypeMediaPart_lower(_ value: MediaPart) -> RustBuffer {
 
 
 /**
- * A span of sound, as [`MediaJob::DecodeAudio`] answers it.
- */
-public struct MediaPcm: Equatable, Hashable {
-    /**
-     * Sample rate.
-     */
-    public var rate: UInt32
-    /**
-     * Channels, 1 or 2.
-     */
-    public var channels: UInt8
-    /**
-     * When the first PCM frame plays, in microseconds.
-     */
-    public var startUs: UInt64
-    /**
-     * Interleaved signed 16-bit little-endian samples.
-     */
-    public var samples: Data
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * Sample rate.
-         */rate: UInt32, 
-        /**
-         * Channels, 1 or 2.
-         */channels: UInt8, 
-        /**
-         * When the first PCM frame plays, in microseconds.
-         */startUs: UInt64, 
-        /**
-         * Interleaved signed 16-bit little-endian samples.
-         */samples: Data) {
-        self.rate = rate
-        self.channels = channels
-        self.startUs = startUs
-        self.samples = samples
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension MediaPcm: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMediaPcm: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaPcm {
-        return
-            try MediaPcm(
-                rate: FfiConverterUInt32.read(from: &buf), 
-                channels: FfiConverterUInt8.read(from: &buf), 
-                startUs: FfiConverterUInt64.read(from: &buf), 
-                samples: FfiConverterData.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: MediaPcm, into buf: inout [UInt8]) {
-        FfiConverterUInt32.write(value.rate, into: &buf)
-        FfiConverterUInt8.write(value.channels, into: &buf)
-        FfiConverterUInt64.write(value.startUs, into: &buf)
-        FfiConverterData.write(value.samples, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaPcm_lift(_ buf: RustBuffer) throws -> MediaPcm {
-    return try FfiConverterTypeMediaPcm.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaPcm_lower(_ value: MediaPcm) -> RustBuffer {
-    return FfiConverterTypeMediaPcm.lower(value)
-}
-
-
-/**
- * Bytes of a file, from its offset.
- */
-public struct MediaRange: Equatable, Hashable {
-    /**
-     * The first byte.
-     */
-    public var start: UInt64
-    /**
-     * How many.
-     */
-    public var len: UInt64
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * The first byte.
-         */start: UInt64, 
-        /**
-         * How many.
-         */len: UInt64) {
-        self.start = start
-        self.len = len
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension MediaRange: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeMediaRange: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaRange {
-        return
-            try MediaRange(
-                start: FfiConverterUInt64.read(from: &buf), 
-                len: FfiConverterUInt64.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: MediaRange, into buf: inout [UInt8]) {
-        FfiConverterUInt64.write(value.start, into: &buf)
-        FfiConverterUInt64.write(value.len, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaRange_lift(_ buf: RustBuffer) throws -> MediaRange {
-    return try FfiConverterTypeMediaRange.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeMediaRange_lower(_ value: MediaRange) -> RustBuffer {
-    return FfiConverterTypeMediaRange.lower(value)
-}
-
-
-/**
  * What the app sends at most: the longest side of an image or PDF page in
  * pixels, the pages of a PDF, and the bytes of a text file.
  */
@@ -4964,7 +4421,7 @@ public func FfiConverterTypeMediaSummary_lower(_ value: MediaSummary) -> RustBuf
 
 
 /**
- * A video as [`MediaJob::ProbeVideo`] reports it.
+ * A video as [`MediaJob::CheckVideo`] reports it.
  */
 public struct MediaVideoInfo: Equatable, Hashable {
     /**
@@ -5706,247 +5163,49 @@ public func FfiConverterTypeSentInviteView_lower(_ value: SentInviteView) -> Rus
 
 
 /**
- * A decoded 4:2:0 frame and when it shows.
- */
-public struct SourceFrame: Equatable, Hashable {
-    /**
-     * Visible width, in luma samples: the size the encoder was made for.
-     */
-    public var width: UInt32
-    /**
-     * Visible height, in luma samples.
-     */
-    public var height: UInt32
-    /**
-     * Left edge of the visible rectangle in the planes.
-     */
-    public var left: UInt32
-    /**
-     * Top edge of the visible rectangle in the planes.
-     */
-    public var top: UInt32
-    /**
-     * Luma.
-     */
-    public var y: SourcePlane
-    /**
-     * Blue-difference chroma, at half resolution.
-     */
-    public var u: SourcePlane
-    /**
-     * Red-difference chroma, at half resolution.
-     */
-    public var v: SourcePlane
-    /**
-     * When the frame shows, in microseconds.
-     */
-    public var atUs: UInt64
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * Visible width, in luma samples: the size the encoder was made for.
-         */width: UInt32, 
-        /**
-         * Visible height, in luma samples.
-         */height: UInt32, 
-        /**
-         * Left edge of the visible rectangle in the planes.
-         */left: UInt32, 
-        /**
-         * Top edge of the visible rectangle in the planes.
-         */top: UInt32, 
-        /**
-         * Luma.
-         */y: SourcePlane, 
-        /**
-         * Blue-difference chroma, at half resolution.
-         */u: SourcePlane, 
-        /**
-         * Red-difference chroma, at half resolution.
-         */v: SourcePlane, 
-        /**
-         * When the frame shows, in microseconds.
-         */atUs: UInt64) {
-        self.width = width
-        self.height = height
-        self.left = left
-        self.top = top
-        self.y = y
-        self.u = u
-        self.v = v
-        self.atUs = atUs
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension SourceFrame: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeSourceFrame: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SourceFrame {
-        return
-            try SourceFrame(
-                width: FfiConverterUInt32.read(from: &buf), 
-                height: FfiConverterUInt32.read(from: &buf), 
-                left: FfiConverterUInt32.read(from: &buf), 
-                top: FfiConverterUInt32.read(from: &buf), 
-                y: FfiConverterTypeSourcePlane.read(from: &buf), 
-                u: FfiConverterTypeSourcePlane.read(from: &buf), 
-                v: FfiConverterTypeSourcePlane.read(from: &buf), 
-                atUs: FfiConverterUInt64.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: SourceFrame, into buf: inout [UInt8]) {
-        FfiConverterUInt32.write(value.width, into: &buf)
-        FfiConverterUInt32.write(value.height, into: &buf)
-        FfiConverterUInt32.write(value.left, into: &buf)
-        FfiConverterUInt32.write(value.top, into: &buf)
-        FfiConverterTypeSourcePlane.write(value.y, into: &buf)
-        FfiConverterTypeSourcePlane.write(value.u, into: &buf)
-        FfiConverterTypeSourcePlane.write(value.v, into: &buf)
-        FfiConverterUInt64.write(value.atUs, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeSourceFrame_lift(_ buf: RustBuffer) throws -> SourceFrame {
-    return try FfiConverterTypeSourceFrame.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeSourceFrame_lower(_ value: SourceFrame) -> RustBuffer {
-    return FfiConverterTypeSourceFrame.lower(value)
-}
-
-
-/**
- * One plane of a decoded frame as the platform lays it out.
- */
-public struct SourcePlane: Equatable, Hashable {
-    /**
-     * The plane's bytes, from its first row.
-     */
-    public var bytes: Data
-    /**
-     * Bytes from one row to the next.
-     */
-    public var rowStride: UInt32
-    /**
-     * Bytes from one sample to the next in a row (2 when U and V are
-     * interleaved).
-     */
-    public var pixelStride: UInt32
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(
-        /**
-         * The plane's bytes, from its first row.
-         */bytes: Data, 
-        /**
-         * Bytes from one row to the next.
-         */rowStride: UInt32, 
-        /**
-         * Bytes from one sample to the next in a row (2 when U and V are
-         * interleaved).
-         */pixelStride: UInt32) {
-        self.bytes = bytes
-        self.rowStride = rowStride
-        self.pixelStride = pixelStride
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension SourcePlane: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeSourcePlane: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SourcePlane {
-        return
-            try SourcePlane(
-                bytes: FfiConverterData.read(from: &buf), 
-                rowStride: FfiConverterUInt32.read(from: &buf), 
-                pixelStride: FfiConverterUInt32.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: SourcePlane, into buf: inout [UInt8]) {
-        FfiConverterData.write(value.bytes, into: &buf)
-        FfiConverterUInt32.write(value.rowStride, into: &buf)
-        FfiConverterUInt32.write(value.pixelStride, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeSourcePlane_lift(_ buf: RustBuffer) throws -> SourcePlane {
-    return try FfiConverterTypeSourcePlane.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeSourcePlane_lower(_ value: SourcePlane) -> RustBuffer {
-    return FfiConverterTypeSourcePlane.lower(value)
-}
-
-
-/**
  * What a sent video may be at most.
  */
 public struct VideoSendLimits: Equatable, Hashable {
     /**
-     * The longest video, in milliseconds.
+     * The longest video, in milliseconds: a longer pick is refused, and an
+     * export keeps what comes before.
      */
     public var maxDurationMs: UInt32
     /**
-     * Most frames a second.
+     * The short side of the picture, in pixels: a larger pick is scaled
+     * down to it, a smaller one stays as it is.
      */
-    public var maxFps: UInt32
+    public var shortSide: UInt32
     /**
-     * The bitrate to ask the platform's AAC-LC encoder for, per channel.
+     * Bits a second, picture and sound together.
      */
-    public var audioBitratePerChannel: UInt32
+    public var bitrate: UInt32
+    /**
+     * Of those, the sound's bits a second.
+     */
+    public var audioBitrate: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * The longest video, in milliseconds.
+         * The longest video, in milliseconds: a longer pick is refused, and an
+         * export keeps what comes before.
          */maxDurationMs: UInt32, 
         /**
-         * Most frames a second.
-         */maxFps: UInt32, 
+         * The short side of the picture, in pixels: a larger pick is scaled
+         * down to it, a smaller one stays as it is.
+         */shortSide: UInt32, 
         /**
-         * The bitrate to ask the platform's AAC-LC encoder for, per channel.
-         */audioBitratePerChannel: UInt32) {
+         * Bits a second, picture and sound together.
+         */bitrate: UInt32, 
+        /**
+         * Of those, the sound's bits a second.
+         */audioBitrate: UInt32) {
         self.maxDurationMs = maxDurationMs
-        self.maxFps = maxFps
-        self.audioBitratePerChannel = audioBitratePerChannel
+        self.shortSide = shortSide
+        self.bitrate = bitrate
+        self.audioBitrate = audioBitrate
     }
 
     
@@ -5966,15 +5225,17 @@ public struct FfiConverterTypeVideoSendLimits: FfiConverterRustBuffer {
         return
             try VideoSendLimits(
                 maxDurationMs: FfiConverterUInt32.read(from: &buf), 
-                maxFps: FfiConverterUInt32.read(from: &buf), 
-                audioBitratePerChannel: FfiConverterUInt32.read(from: &buf)
+                shortSide: FfiConverterUInt32.read(from: &buf), 
+                bitrate: FfiConverterUInt32.read(from: &buf), 
+                audioBitrate: FfiConverterUInt32.read(from: &buf)
         )
     }
 
     public static func write(_ value: VideoSendLimits, into buf: inout [UInt8]) {
         FfiConverterUInt32.write(value.maxDurationMs, into: &buf)
-        FfiConverterUInt32.write(value.maxFps, into: &buf)
-        FfiConverterUInt32.write(value.audioBitratePerChannel, into: &buf)
+        FfiConverterUInt32.write(value.shortSide, into: &buf)
+        FfiConverterUInt32.write(value.bitrate, into: &buf)
+        FfiConverterUInt32.write(value.audioBitrate, into: &buf)
     }
 }
 
@@ -7062,44 +6323,6 @@ public enum Effect: Equatable, Hashable {
          */maxBytes: UInt64
     )
     /**
-     * GET bytes `start..start + len` of `url` with a `Range` header, no
-     * cookie and no authorization; answer with `on_downloaded`: 206 and
-     * exactly those bytes, or 200 and the whole blob from a server that
-     * ignores ranges.
-     */
-    case downloadRange(
-        /**
-         * Correlates the answer.
-         */job: UInt64, 
-        /**
-         * An `https://` URL on the media domain.
-         */url: String, 
-        /**
-         * The first byte.
-         */start: UInt64, 
-        /**
-         * How many bytes.
-         */len: UInt64, 
-        /**
-         * The whole blob's length: status 0 for a 200 past it.
-         */maxBytes: UInt64
-    )
-    /**
-     * The ranges asked for with `stream_media` under `ticket` are here and
-     * checked: read them with `media_parts`.
-     */
-    case mediaRangesReady(
-        /**
-         * The friend.
-         */peer: String, 
-        /**
-         * The message carrying the video.
-         */msgId: String, 
-        /**
-         * The app's ticket.
-         */ticket: UInt64
-    )
-    /**
      * A file is on this device and checked: read it with `media_content`.
      */
     case mediaReady(
@@ -7211,16 +6434,10 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         case 23: return .download(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 24: return .downloadRange(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), start: try FfiConverterUInt64.read(from: &buf), len: try FfiConverterUInt64.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
+        case 24: return .mediaReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf)
         )
         
-        case 25: return .mediaRangesReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), ticket: try FfiConverterUInt64.read(from: &buf)
-        )
-        
-        case 26: return .mediaReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf)
-        )
-        
-        case 27: return .mediaFailed(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), reason: try FfiConverterTypeMediaFailure.read(from: &buf)
+        case 25: return .mediaFailed(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), reason: try FfiConverterTypeMediaFailure.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -7358,30 +6575,14 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             FfiConverterUInt64.write(maxBytes, into: &buf)
             
         
-        case let .downloadRange(job,url,start,len,maxBytes):
-            writeInt(&buf, Int32(24))
-            FfiConverterUInt64.write(job, into: &buf)
-            FfiConverterString.write(url, into: &buf)
-            FfiConverterUInt64.write(start, into: &buf)
-            FfiConverterUInt64.write(len, into: &buf)
-            FfiConverterUInt64.write(maxBytes, into: &buf)
-            
-        
-        case let .mediaRangesReady(peer,msgId,ticket):
-            writeInt(&buf, Int32(25))
-            FfiConverterString.write(peer, into: &buf)
-            FfiConverterString.write(msgId, into: &buf)
-            FfiConverterUInt64.write(ticket, into: &buf)
-            
-        
         case let .mediaReady(peer,msgId):
-            writeInt(&buf, Int32(26))
+            writeInt(&buf, Int32(24))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterString.write(msgId, into: &buf)
             
         
         case let .mediaFailed(peer,msgId,reason):
-            writeInt(&buf, Int32(27))
+            writeInt(&buf, Int32(25))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterString.write(msgId, into: &buf)
             FfiConverterTypeMediaFailure.write(reason, into: &buf)
@@ -7732,30 +6933,11 @@ public enum MediaJob: Equatable, Hashable {
      */
     case encodeJpeg
     /**
-     * An AV1 video's size, frame count and duration: read the answer's
+     * A whole video file, as [`media_video_file`] gives it from one part,
+     * checked before the platform's player reads it: read the answer's
      * bytes with [`media_video_info`].
      */
-    case probeVideo
-    /**
-     * A run of an AV1 video's frames, from [`media_video_decode_input`], to
-     * RGBA8.
-     */
-    case decodeVideo
-    /**
-     * An AV1 video's keyframes, scaled to fit 448 pixels, for the safety
-     * engine to rate before the video plays.
-     */
-    case videoKeyframes
-    /**
-     * The byte ranges of a video a job needs, from [`media_video_ranges_input`]:
-     * read the answer with [`media_video_ranges`].
-     */
-    case videoRanges
-    /**
-     * A span of a video's sound, from [`media_audio_input`], to 16-bit PCM:
-     * read the answer with [`media_audio`].
-     */
-    case decodeAudio
+    case checkVideo
 
 
 
@@ -7785,15 +6967,7 @@ public struct FfiConverterTypeMediaJob: FfiConverterRustBuffer {
         
         case 4: return .encodeJpeg
         
-        case 5: return .probeVideo
-        
-        case 6: return .decodeVideo
-        
-        case 7: return .videoKeyframes
-        
-        case 8: return .videoRanges
-        
-        case 9: return .decodeAudio
+        case 5: return .checkVideo
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -7819,24 +6993,8 @@ public struct FfiConverterTypeMediaJob: FfiConverterRustBuffer {
             writeInt(&buf, Int32(4))
         
         
-        case .probeVideo:
+        case .checkVideo:
             writeInt(&buf, Int32(5))
-        
-        
-        case .decodeVideo:
-            writeInt(&buf, Int32(6))
-        
-        
-        case .videoKeyframes:
-            writeInt(&buf, Int32(7))
-        
-        
-        case .videoRanges:
-            writeInt(&buf, Int32(8))
-        
-        
-        case .decodeAudio:
-            writeInt(&buf, Int32(9))
         
         }
     }
@@ -7870,7 +7028,7 @@ public enum MediaKind: Equatable, Hashable {
      */
     case image
     /**
-     * AV1 and AAC in fragmented MP4.
+     * H.264 and AAC in an MP4, or AV1 from an HQChat that encoded it itself.
      */
     case video
     /**
@@ -7992,24 +7150,6 @@ public enum MediaOutput: Equatable, Hashable {
          * The bytes.
          */bytes: Data
     )
-    /**
-     * A run of video frames, each `width × height × 4` RGBA8 bytes, one
-     * after the other.
-     */
-    case video(
-        /**
-         * Pixels across.
-         */width: UInt32, 
-        /**
-         * Pixels down.
-         */height: UInt32, 
-        /**
-         * Each frame's presentation time, in microseconds.
-         */timesUs: [UInt64], 
-        /**
-         * The frames' pixels.
-         */pixels: Data
-    )
 
 
 
@@ -8037,9 +7177,6 @@ public struct FfiConverterTypeMediaOutput: FfiConverterRustBuffer {
         case 2: return .bytes(bytes: try FfiConverterData.read(from: &buf)
         )
         
-        case 3: return .video(width: try FfiConverterUInt32.read(from: &buf), height: try FfiConverterUInt32.read(from: &buf), timesUs: try FfiConverterSequenceUInt64.read(from: &buf), pixels: try FfiConverterData.read(from: &buf)
-        )
-        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -8058,14 +7195,6 @@ public struct FfiConverterTypeMediaOutput: FfiConverterRustBuffer {
         case let .bytes(bytes):
             writeInt(&buf, Int32(2))
             FfiConverterData.write(bytes, into: &buf)
-            
-        
-        case let .video(width,height,timesUs,pixels):
-            writeInt(&buf, Int32(3))
-            FfiConverterUInt32.write(width, into: &buf)
-            FfiConverterUInt32.write(height, into: &buf)
-            FfiConverterSequenceUInt64.write(timesUs, into: &buf)
-            FfiConverterData.write(pixels, into: &buf)
             
         }
     }
@@ -8819,111 +7948,6 @@ public func FfiConverterTypeVaultError_lower(_ value: VaultError) -> RustBuffer 
     return FfiConverterTypeVaultError.lower(value)
 }
 
-
-/**
- * What a [`MediaJob::VideoRanges`] job is asked for.
- */
-
-public enum VideoWant: Equatable, Hashable {
-    
-    /**
-     * Every keyframe, for the safety scan.
-     */
-    case keyframes
-    /**
-     * A run of frames, as [`MediaJob::DecodeVideo`] reads it.
-     */
-    case run(
-        /**
-         * The first frame.
-         */first: UInt32, 
-        /**
-         * How many.
-         */count: UInt32
-    )
-    /**
-     * The sound of a span, as [`MediaJob::DecodeAudio`] reads it.
-     */
-    case audio(
-        /**
-         * Start, in microseconds.
-         */fromUs: UInt64, 
-        /**
-         * End, in microseconds.
-         */untilUs: UInt64
-    )
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension VideoWant: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeVideoWant: FfiConverterRustBuffer {
-    typealias SwiftType = VideoWant
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VideoWant {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .keyframes
-        
-        case 2: return .run(first: try FfiConverterUInt32.read(from: &buf), count: try FfiConverterUInt32.read(from: &buf)
-        )
-        
-        case 3: return .audio(fromUs: try FfiConverterUInt64.read(from: &buf), untilUs: try FfiConverterUInt64.read(from: &buf)
-        )
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: VideoWant, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .keyframes:
-            writeInt(&buf, Int32(1))
-        
-        
-        case let .run(first,count):
-            writeInt(&buf, Int32(2))
-            FfiConverterUInt32.write(first, into: &buf)
-            FfiConverterUInt32.write(count, into: &buf)
-            
-        
-        case let .audio(fromUs,untilUs):
-            writeInt(&buf, Int32(3))
-            FfiConverterUInt64.write(fromUs, into: &buf)
-            FfiConverterUInt64.write(untilUs, into: &buf)
-            
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVideoWant_lift(_ buf: RustBuffer) throws -> VideoWant {
-    return try FfiConverterTypeVideoWant.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeVideoWant_lower(_ value: VideoWant) -> RustBuffer {
-    return FfiConverterTypeVideoWant.lower(value)
-}
-
-
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -9143,30 +8167,6 @@ fileprivate struct FfiConverterOptionTypeImportSessionData: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterOptionTypeMediaPcm: FfiConverterRustBuffer {
-    typealias SwiftType = MediaPcm?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterTypeMediaPcm.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterTypeMediaPcm.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterOptionTypeMediaVideoInfo: FfiConverterRustBuffer {
     typealias SwiftType = MediaVideoInfo?
 
@@ -9257,55 +8257,6 @@ fileprivate struct FfiConverterOptionTypeDelivery: FfiConverterRustBuffer {
         case 1: return try FfiConverterTypeDelivery.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterOptionSequenceTypeMediaRange: FfiConverterRustBuffer {
-    typealias SwiftType = [MediaRange]?
-
-    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
-        guard let value = value else {
-            writeInt(&buf, Int8(0))
-            return
-        }
-        writeInt(&buf, Int8(1))
-        FfiConverterSequenceTypeMediaRange.write(value, into: &buf)
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
-        switch try readInt(&buf) as Int8 {
-        case 0: return nil
-        case 1: return try FfiConverterSequenceTypeMediaRange.read(from: &buf)
-        default: throw UniffiInternalError.unexpectedOptionalTag
-        }
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceUInt64: FfiConverterRustBuffer {
-    typealias SwiftType = [UInt64]
-
-    public static func write(_ value: [UInt64], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterUInt64.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt64] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [UInt64]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterUInt64.read(from: &buf))
-        }
-        return seq
     }
 }
 
@@ -9612,31 +8563,6 @@ fileprivate struct FfiConverterSequenceTypeMediaPart: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeMediaRange: FfiConverterRustBuffer {
-    typealias SwiftType = [MediaRange]
-
-    public static func write(_ value: [MediaRange], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeMediaRange.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MediaRange] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [MediaRange]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeMediaRange.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
 fileprivate struct FfiConverterSequenceTypeMessage: FfiConverterRustBuffer {
     typealias SwiftType = [Message]
 
@@ -9771,31 +8697,6 @@ public func mediaAnswerCap(limits: MediaLimits) -> UInt64  {
 })
 }
 /**
- * Reads the bytes of an accepted [`MediaJob::DecodeAudio`] answer.
- */
-public func mediaAudio(bytes: Data) -> MediaPcm?  {
-    return try!  FfiConverterOptionTypeMediaPcm.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_func_media_audio(
-        FfiConverterData.lower(bytes),uniffiCallStatus
-    )
-})
-}
-/**
- * A [`MediaJob::DecodeAudio`] input: the sound of `from_us..until_us` of a
- * video, from the parts `Engine::media_parts` gave.
- */
-public func mediaAudioInput(fromUs: UInt64, untilUs: UInt64, file: Data)throws  -> Data  {
-    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_func_media_audio_input(
-        FfiConverterUInt64.lower(fromUs),
-        FfiConverterUInt64.lower(untilUs),
-        FfiConverterData.lower(file),uniffiCallStatus
-    )
-})
-}
-/**
  * The default caps: 8192 × 8192 pixels, 256 MiB of output, 15 seconds.
  */
 public func mediaDefaultLimits() -> MediaLimits  {
@@ -9885,21 +8786,6 @@ public func mediaSendLimits() -> MediaSendLimits  {
 })
 }
 /**
- * A [`MediaJob::DecodeVideo`] input: frames `first` to `first + count - 1`
- * of the video `file`, as [`media_video_file`] gives it. Fails when it
- * would be over the largest a worker takes.
- */
-public func mediaVideoDecodeInput(first: UInt32, count: UInt32, file: Data)throws  -> Data  {
-    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_func_media_video_decode_input(
-        FfiConverterUInt32.lower(first),
-        FfiConverterUInt32.lower(count),
-        FfiConverterData.lower(file),uniffiCallStatus
-    )
-})
-}
-/**
  * A video's parts as a sandbox job takes its file: `len` bytes long, each
  * part at its offset. The worker refuses parts out of order or touching.
  */
@@ -9913,18 +8799,7 @@ public func mediaVideoFile(len: UInt64, parts: [MediaPart])throws  -> Data  {
 })
 }
 /**
- * How many bytes of a video to fetch before anything else: its index
- * ends within them.
- */
-public func mediaVideoHeadBytes() -> UInt64  {
-    return try!  FfiConverterUInt64.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_func_media_video_head_bytes(uniffiCallStatus
-    )
-})
-}
-/**
- * Reads the bytes of an accepted [`MediaJob::ProbeVideo`] answer; `None`
+ * Reads the bytes of an accepted [`MediaJob::CheckVideo`] answer; `None`
  * if they are not one.
  */
 public func mediaVideoInfo(bytes: Data) -> MediaVideoInfo?  {
@@ -9936,37 +8811,13 @@ public func mediaVideoInfo(bytes: Data) -> MediaVideoInfo?  {
 })
 }
 /**
- * The caps for video jobs: 1920 pixels a side, 128 MiB of frames per run
- * (34 frames at 720p), 30 seconds.
+ * The caps for the check of a video file: a picture up to 1920 pixels a
+ * side, an answer of a few bytes, 30 seconds.
  */
 public func mediaVideoLimits() -> MediaLimits  {
     return try!  FfiConverterTypeMediaLimits_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_func_media_video_limits(uniffiCallStatus
-    )
-})
-}
-/**
- * Reads the bytes of an accepted [`MediaJob::VideoRanges`] answer.
- */
-public func mediaVideoRanges(bytes: Data) -> [MediaRange]?  {
-    return try!  FfiConverterOptionSequenceTypeMediaRange.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_func_media_video_ranges(
-        FfiConverterData.lower(bytes),uniffiCallStatus
-    )
-})
-}
-/**
- * A [`MediaJob::VideoRanges`] input: what is wanted, and the video's
- * head as `Engine::media_parts` gave it.
- */
-public func mediaVideoRangesInput(want: VideoWant, file: Data)throws  -> Data  {
-    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeMediaError_lift) {
-        uniffiCallStatus in
-    uniffi_hqchat_ffi_fn_func_media_video_ranges_input(
-        FfiConverterTypeVideoWant_lower(want),
-        FfiConverterData.lower(file),uniffiCallStatus
     )
 })
 }
@@ -10022,7 +8873,7 @@ public func safetyBlur(width: UInt32, height: UInt32, rgba: Data)throws  -> Data
 }
 /**
  * What a sent video may be at most: the app refuses a longer pick before
- * decoding it.
+ * it exports anything, and gives the rest to the platform's exporter.
  */
 public func videoSendLimits() -> VideoSendLimits  {
     return try!  FfiConverterTypeVideoSendLimits_lift(try! rustCall() {
@@ -10056,12 +8907,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_func_media_answer_cap() != 42897) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_func_media_audio() != 45991) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_func_media_audio_input() != 12854) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_hqchat_ffi_checksum_func_media_default_limits() != 48587) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10083,25 +8928,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_func_media_send_limits() != 6983) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_func_media_video_decode_input() != 13754) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_hqchat_ffi_checksum_func_media_video_file() != 40666) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_func_media_video_head_bytes() != 15179) {
+    if (uniffi_hqchat_ffi_checksum_func_media_video_info() != 17482) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_func_media_video_info() != 35721) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_func_media_video_limits() != 29850) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_func_media_video_ranges() != 15118) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_func_media_video_ranges_input() != 619) {
+    if (uniffi_hqchat_ffi_checksum_func_media_video_limits() != 25096) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_func_media_wasm_available() != 58371) {
@@ -10116,7 +8949,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_func_safety_blur() != 1418) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_func_video_send_limits() != 7179) {
+    if (uniffi_hqchat_ffi_checksum_func_video_send_limits() != 17303) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_accept() != 6408) {
@@ -10171,9 +9004,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_media_content() != 3585) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_method_engine_media_parts() != 49045) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_my_id() != 20658) {
@@ -10245,9 +9075,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_start() != 40654) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_method_engine_stream_media() != 41113) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_hqchat_ffi_checksum_method_engine_tick() != 31361) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10287,31 +9114,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_safetyengine_review() != 58104) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_method_videoencoder_finish() != 46361) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_method_videoencoder_full() != 53909) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_method_videoencoder_push() != 16855) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_method_videoencoder_push_audio() != 37329) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_method_videoencoder_set_audio() != 22727) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_method_videoencoder_wants() != 43961) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_hqchat_ffi_checksum_constructor_engine_new() != 60145) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_constructor_safetyengine_new() != 2123) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_hqchat_ffi_checksum_constructor_videoencoder_new() != 43060) {
         return InitializationResult.apiChecksumMismatch
     }
 

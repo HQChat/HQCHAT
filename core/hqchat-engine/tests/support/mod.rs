@@ -131,8 +131,6 @@ pub struct FakeServer {
     pub media: HashMap<String, Blob>,
     /// Answer every PUT with this status instead.
     pub fail_put: Option<u16>,
-    /// The media domain answers a ranged GET with the whole blob.
-    pub ignore_ranges: bool,
 }
 
 /// One upload slot and what was PUT to it.
@@ -659,20 +657,6 @@ impl FakeServer {
         200
     }
 
-    /// A ranged GET on the media domain: 206 and the bytes, or the whole
-    /// blob when it ignores ranges.
-    pub fn media_get_range(&self, url: &str, start: u64, len: u64) -> (u16, Vec<u8>) {
-        let (status, body) = self.media_get(url);
-        if status != 200 || self.ignore_ranges {
-            return (status, body);
-        }
-        let end = start.saturating_add(len).min(body.len() as u64) as usize;
-        match body.get(start as usize..end) {
-            Some(part) if !part.is_empty() => (206, part.to_vec()),
-            _ => (416, Vec::new()),
-        }
-    }
-
     /// A GET on the media domain.
     pub fn media_get(&self, url: &str) -> (u16, Vec<u8>) {
         match blob_id_of(url, "https://media.test/")
@@ -904,28 +888,6 @@ impl Client {
                         self.seen.push(Effect::Download {
                             job,
                             url,
-                            max_bytes,
-                        });
-                        queue.extend(self.engine.on_downloaded(job, status, body));
-                    }
-                    Effect::DownloadRange {
-                        job,
-                        url,
-                        start,
-                        len,
-                        max_bytes,
-                    } => {
-                        let (status, body) = self.server.borrow().media_get_range(&url, start, len);
-                        let (status, body) = if body.len() as u64 > max_bytes {
-                            (0, Vec::new())
-                        } else {
-                            (status, body)
-                        };
-                        self.seen.push(Effect::DownloadRange {
-                            job,
-                            url,
-                            start,
-                            len,
                             max_bytes,
                         });
                         queue.extend(self.engine.on_downloaded(job, status, body));

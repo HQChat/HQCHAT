@@ -507,7 +507,7 @@ fn content(stream: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
 pub enum MediaKind {
     /// A JPEG picture.
     Image,
-    /// AV1 and AAC in fragmented MP4.
+    /// H.264 and AAC in an MP4, or AV1 from an HQChat that encoded it itself.
     Video,
     /// An AAC-LC voice note.
     Audio,

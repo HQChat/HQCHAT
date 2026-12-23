@@ -4,13 +4,13 @@
 
 package hqchat.app.android
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import hqchat.app.ui.Clip
 import hqchat.app.ui.MediaSupport
 import hqchat.app.ui.Picture
 import hqchat.app.ui.Shown
-import hqchat.app.ui.VideoFrame
 import hqchat.core.MediaKind
 import hqchat.core.MediaSummary
 import hqchat.core.Message
@@ -26,8 +26,6 @@ class FakeMedia(
     /** Every message opened, and whether clear. */
     val opened = mutableListOf<Pair<String, Boolean>>()
 
-    /** Every run of video frames asked for: first frame, count. */
-    val played = mutableListOf<Pair<Int, Int>>()
     private val anyway = mutableSetOf<String>()
 
     override suspend fun show(
@@ -40,14 +38,8 @@ class FakeMedia(
         val picture = Picture(ImageBitmap(64, 48), tier, blurred)
         return when (kind) {
             MediaKind.IMAGE -> Shown.Image(picture)
-            // Ten frames a tenth of a second apart, in runs of four.
-            MediaKind.VIDEO ->
-                Shown.Video(
-                    Clip(picture, frames = 10, durationUs = 1_000_000, perRun = 4, play = { first, count ->
-                        synchronized(played) { played += first to count }
-                        List(count) { VideoFrame((first + it) * 100_000L, ImageBitmap(64, 48)) }
-                    }),
-                )
+            // A second long; an empty box stands for the phone's player, and a blurred video has none.
+            MediaKind.VIDEO -> Shown.Video(Clip(picture, durationUs = 1_000_000, player = if (blurred) null else ({ modifier -> Box(modifier) })))
             else -> Shown.NotYet
         }
     }
