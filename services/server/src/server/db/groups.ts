@@ -252,6 +252,35 @@ export async function leaveAllGroups(c: PoolClient, userId: string): Promise<Gro
 /** Group rosters: who is in which group, held for routing only. */
 export const groups = {
   /**
+   * Whether `a` may open a session with `b`: they are friends, or members of
+   * one group with no block either way. Blocking a friend ends the
+   * friendship; a co-member stays in the group, so there the block decides.
+   * Someone invited who has not accepted is no member, and nobody reaches
+   * themself.
+   */
+  async canReach(a: string, b: string): Promise<boolean> {
+    const res = await q<{ ok: boolean }>(
+      `SELECT $1::text <> $2::text
+              AND (EXISTS (SELECT 1 FROM friendships f
+                            WHERE (f.id_lo = $1 AND f.id_hi = $2) OR (f.id_lo = $2 AND f.id_hi = $1))
+                   OR (EXISTS (SELECT 1 FROM group_members x
+                                 JOIN group_members y ON y.group_id = x.group_id
+                                WHERE x.user_id = $1 AND y.user_id = $2)
+                       AND NOT EXISTS (SELECT 1 FROM blocks k
+                                        WHERE (k.blocker_id = $1 AND k.blocked_id = $2)
+                                           OR (k.blocker_id = $2 AND k.blocked_id = $1)))) AS ok`,
+      [a, b],
+    );
+    return res.rows[0]?.ok === true;
+  },
+
+  /** The member whose topic is `gm/{mailboxId}`, or null when no mailbox has that id now. */
+  async getMailboxOwner(mailboxId: string): Promise<string | null> {
+    const res = await q<{ user_id: string }>(`SELECT user_id FROM group_members WHERE mailbox_id = $1`, [mailboxId]);
+    return res.rows[0]?.user_id ?? null;
+  },
+
+  /**
    * Creates a group with `creatorId` as its admin and only member, unless
    * they are already in `cap` groups. The account is locked for the check
    * and the insert, so concurrent creates and accepts cannot overshoot.

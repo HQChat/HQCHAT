@@ -495,7 +495,10 @@ const authenticated: Record<string, Route> = {
       return send(res, 429, { error: "RATE_LIMITED", limit: PREKEY_CLAIMS_PER_HOUR });
     }
     const peer = await peerArg(req, "peer");
-    if (!peer || !(await DB.areFriends(id, peer))) return send(res, 403, { error: "NOT_FRIENDS" });
+    // A session starts from the other side's prekeys, so a claim is allowed to
+    // whoever may open one: a friend, or a member of a group the two share.
+    // The answer to anyone else keeps the name clients already know.
+    if (!peer || !(await DB.canReach(id, peer))) return send(res, 403, { error: "NOT_FRIENDS" });
     // One friend cannot drain another's pool: past the per-pair allowance a
     // claim still gets the medium-term key, and the one-time keys stay for others.
     const record = await DB.identityRecord(peer);
