@@ -98,6 +98,7 @@ test("a fresh database migrates, and every migration is recorded", async () => {
         "013_report_evidence.sql",
         "014_report_evidence_video.sql",
         "015_media_uploads_grant.sql",
+        "016_sim_reports_read.sql",
       ],
     );
   });
@@ -169,7 +170,7 @@ test("the sim role gets sim_reports when it exists, and its absence does not sto
   }
 });
 
-test("the server's role can read and write every table but the sim's", async () => {
+test("the server's role can read and write every table, and only read the sim's", async () => {
   // In production the migrations run as the database's admin and the server as
   // APP_ROLE: a table created without its grant works in every test that
   // connects as one user, and refuses the server.
@@ -189,7 +190,8 @@ test("the server's role can read and write every table but the sim's", async () 
           WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT has_table_privilege('${role}', c.oid, p)
           GROUP BY 1 ORDER BY 1`,
       );
-      assert.deepEqual(closed, [{ name: "sim_reports", missing: "DELETE, INSERT, SELECT, UPDATE" }]);
+      // The dashboard's Sims page reads the reports; only the sim node writes them.
+      assert.deepEqual(closed, [{ name: "sim_reports", missing: "DELETE, INSERT, UPDATE" }]);
     });
   } finally {
     await root.query(`DROP ROLE IF EXISTS ${role}`);
