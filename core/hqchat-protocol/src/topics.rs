@@ -40,6 +40,13 @@ pub fn handshake_topic(handshake: &TopicId) -> String {
     format!("hs/{}", handshake.0)
 }
 
+/// `gm/{mailboxId}`: one member's mailbox for one group. The other members
+/// publish what they seal for that member there, group frames and the
+/// handshake frames between two members alike.
+pub fn mailbox_topic(mailbox: &TopicId) -> String {
+    format!("gm/{}", mailbox.0)
+}
+
 /// `u/{id}/inbox`: `init` frames, queued while the client is offline.
 pub fn inbox_topic(id: &PeerId) -> String {
     format!("u/{id}/inbox")
@@ -62,6 +69,8 @@ pub enum Route {
     Conversation(TopicId),
     /// `hs/{id}`.
     Handshake(TopicId),
+    /// `gm/{id}`.
+    Mailbox(TopicId),
     /// `u/{id}/inbox`.
     Inbox(PeerId),
     /// `u/{id}/presence`.
@@ -77,6 +86,7 @@ pub fn route(topic: &str) -> Option<Route> {
     match parts.as_slice() {
         ["cv", id] => TopicId::parse(id).ok().map(Route::Conversation),
         ["hs", id] => TopicId::parse(id).ok().map(Route::Handshake),
+        ["gm", id] => TopicId::parse(id).ok().map(Route::Mailbox),
         ["u", id, kind] => {
             let id = PeerId::parse(id).ok()?;
             match *kind {
@@ -90,13 +100,14 @@ pub fn route(topic: &str) -> Option<Route> {
     }
 }
 
-/// A topic as logs and diagnostics may show it. A conversation or handshake
-/// id is the permission to read that topic, so none of it is shown; a client
+/// A topic as logs and diagnostics may show it. A conversation, handshake or
+/// mailbox id is the permission to read that topic, so none of it is shown; a client
 /// id is public and is cut to its first 8 characters.
 pub fn redacted(topic: &str) -> String {
     match route(topic) {
         Some(Route::Conversation(_)) => "cv/…".into(),
         Some(Route::Handshake(_)) => "hs/…".into(),
+        Some(Route::Mailbox(_)) => "gm/…".into(),
         Some(Route::Inbox(id)) => format!("u/{}…/inbox", short(&id)),
         Some(Route::Presence(id)) => format!("u/{}…/presence", short(&id)),
         Some(Route::Graph(id)) => format!("u/{}…/graph", short(&id)),
@@ -117,7 +128,11 @@ mod tests {
     fn a_redacted_topic_shows_no_topic_id() {
         let t = TopicId::parse(T).unwrap();
         let id = PeerId::parse(A).unwrap();
-        for topic in [conversation_topic(&t), handshake_topic(&t)] {
+        for topic in [
+            conversation_topic(&t),
+            handshake_topic(&t),
+            mailbox_topic(&t),
+        ] {
             assert!(!redacted(&topic).contains(&T[..4]), "{topic}");
         }
         assert_eq!(redacted(&inbox_topic(&id)), "u/f25f3361…/inbox");
@@ -133,6 +148,7 @@ mod tests {
         let t = TopicId::parse(T).unwrap();
         assert_eq!(conversation_topic(&t), format!("cv/{T}"));
         assert_eq!(handshake_topic(&t), format!("hs/{T}"));
+        assert_eq!(mailbox_topic(&t), format!("gm/{T}"));
         assert_eq!(inbox_topic(&id), format!("u/{A}/inbox"));
         assert_eq!(presence_topic(&id), format!("u/{A}/presence"));
         assert_eq!(graph_topic(&id), format!("u/{A}/graph"));
@@ -146,7 +162,11 @@ mod tests {
             route(&conversation_topic(&t)),
             Some(Route::Conversation(t.clone()))
         );
-        assert_eq!(route(&handshake_topic(&t)), Some(Route::Handshake(t)));
+        assert_eq!(
+            route(&handshake_topic(&t)),
+            Some(Route::Handshake(t.clone()))
+        );
+        assert_eq!(route(&mailbox_topic(&t)), Some(Route::Mailbox(t)));
         assert_eq!(route(&inbox_topic(&id)), Some(Route::Inbox(id.clone())));
         assert_eq!(
             route(&presence_topic(&id)),
@@ -161,6 +181,9 @@ mod tests {
             "#",
             "cv/+",
             "cv/#",
+            "gm/+",
+            "gm/#",
+            "gm/not-an-id",
             "u/+/presence",
             &format!("cv/{}", T.to_uppercase()),
             &format!("cv/{T}/extra"),

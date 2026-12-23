@@ -2,7 +2,8 @@
  * MQTT topic names (the broker's policy is infra/emqx/acl.conf).
  *
  * `cv/{convoId}` and `hs/{handshakeId}` are capabilities: random ids minted per
- * friendship and given only to its two members. `u/{id}/…` topics are addressed
+ * friendship and given only to its two members; `gm/{mailboxId}` is one per
+ * (group, member), given to that group's members. `u/{id}/…` topics are addressed
  * by client id: presence is owner-publish, inbox and graph owner-subscribe.
  */
 
@@ -15,6 +16,11 @@ export function conversationTopic(convoId: string): string {
 
 export function handshakeTopic(handshakeId: string): string {
   return `hs/${handshakeId}`;
+}
+
+/** One member's mailbox for one group: what the other members seal for them. */
+export function mailboxTopic(mailboxId: string): string {
+  return `gm/${mailboxId}`;
 }
 
 export function presenceTopic(id: string): string {
