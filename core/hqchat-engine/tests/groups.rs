@@ -374,6 +374,18 @@ fn a_member_who_leaves_is_dropped_from_the_admins_roster() {
         action: Action::GroupLeave
     }));
     assert_eq!(member_ids(&a, &gid), vec![a.id()]);
+
+    // The roster itself dropped Bo: a server that lists him again does not
+    // bring him back.
+    {
+        let mut s = server.borrow_mut();
+        let mailbox = s.topic_id();
+        let g = s.groups.get_mut(&gid).unwrap();
+        g.members.push((b.id(), mailbox));
+        g.version += 1;
+    }
+    sync(&mut a);
+    assert_eq!(member_ids(&a, &gid), vec![a.id()]);
 }
 
 #[test]
