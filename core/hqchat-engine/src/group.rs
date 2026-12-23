@@ -1471,6 +1471,14 @@ mod tests {
             .unwrap();
         assert!(taken.added.is_none() && taken.receipt.is_none());
         assert_eq!(texts(&core, &gid(1)).len(), 1);
+
+        // A member the roster names whom the server lists no more (the
+        // account is gone): the admin's next roster drops them.
+        core.groups.get_mut(&gid(1)).unwrap().mailboxes.remove(&bo);
+        let gone = body_of(held(&core), 2, words("still me"));
+        let taken = core.take_group_body(&bo, "m5", gone, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert_eq!(texts(&core, &gid(1)).len(), 1);
     }
 
     #[test]
@@ -1610,6 +1618,19 @@ mod tests {
         let taken = core.take_group_body(&ana, "l2", leave, None, NOW).unwrap();
         assert!(taken.moved.is_none());
         assert!(held(&core).members().contains(&ana));
+
+        // Someone the server lists and the roster does not name has nothing
+        // to leave: nothing is noted of it.
+        let zed = peer("0f");
+        core.groups
+            .get_mut(&gid(1))
+            .unwrap()
+            .mailboxes
+            .insert(zed.clone(), mailbox("77"));
+        let leave = body_of(held(&core), 0, GroupContent::Leave);
+        let taken = core.take_group_body(&zed, "l3", leave, None, NOW).unwrap();
+        assert!(taken.moved.is_none());
+        assert!(held(&core).left.is_empty());
     }
 
     #[test]
@@ -1749,6 +1770,38 @@ mod tests {
             "one copy that failed can be sent again"
         );
         assert_eq!(status(&[Sending, Failed]), (Some(Sending), (0, 2)));
+    }
+
+    #[test]
+    fn a_copy_confirmed_stays_confirmed_and_only_a_recipient_confirms() {
+        let (ana, bo, zed) = (peer("0a"), peer("0b"), peer("0f"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        core.send_group_text(&gid(1), "hi", NOW).unwrap();
+        let sent = |core: &Core| core.history(&gid(1), None, 5).unwrap().remove(0);
+        let msg_id = sent(&core).msg_id;
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (0, 2));
+
+        core.on_receipt(&bo, &msg_id, NOW);
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (1, 2));
+        // What comes late about a copy already confirmed (an earlier frame
+        // of it timing out) does not take the confirmation back.
+        core.set_recipient(&gid(1), &bo, &msg_id, Some(Delivery::Failed));
+        core.set_recipient(&gid(1), &bo, &msg_id, Some(Delivery::Sent));
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (1, 2));
+        assert_ne!(sent(&core).delivery, Some(Delivery::Failed));
+
+        // Someone it was not sealed for confirms nothing.
+        core.groups
+            .get_mut(&gid(1))
+            .unwrap()
+            .mailboxes
+            .insert(zed.clone(), mailbox("77"));
+        core.on_receipt(&zed, &msg_id, NOW);
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (1, 2));
+
+        core.on_receipt(&ana, &msg_id, NOW);
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (2, 2));
+        assert_eq!(sent(&core).delivery, Some(Delivery::Delivered));
     }
 
     #[test]
