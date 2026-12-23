@@ -214,10 +214,19 @@ impl Core {
             }
         }
         for (id, (username, convo, handshake)) in live {
-            let peer = self
-                .peers
-                .entry(id.clone())
-                .or_insert_with(|| Peer::new(id.clone()));
+            if !self.peers.contains_key(&id) {
+                let mut friend = Peer::new(id.clone());
+                // Known until now through a group: what was pinned and
+                // verified is about their key, and comes along.
+                if let Some(member) = self.members.remove(&id) {
+                    friend.pinned = member.pinned;
+                    friend.verified = member.verified;
+                }
+                self.peers.insert(id.clone(), friend);
+            }
+            let Some(peer) = self.peers.get_mut(&id) else {
+                continue;
+            };
             // Listed again: a sync that missed them, not a vanished identity.
             if peer.vanished_at.take().is_some() {
                 peer.convo = None;
@@ -303,11 +312,15 @@ impl Core {
         }
     }
 
-    /// Removes a friend from this device: the peer, the session and every
-    /// message with them.
+    /// Removes a friend from this device: the peer and every message with
+    /// them, and the session unless a group still reaches them. Then they
+    /// stay as a co-member, with no conversation.
     pub fn forget_peer(&mut self, id: &PeerId) {
-        self.peers.remove(id);
-        self.forget_session(id);
+        let friend = self.peers.remove(id);
+        match friend {
+            Some(friend) if self.shares_group(id) => self.keep_as_member(friend),
+            _ => self.forget_session(id),
+        }
         for slot in self.message_slots(id) {
             self.store.delete(slot);
         }

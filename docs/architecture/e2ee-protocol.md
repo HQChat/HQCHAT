@@ -284,9 +284,9 @@ app sees opaque blobs under opaque names.
 
 | Slot | Sealed with | Holds |
 |---|---|---|
-| `state` | P-256 ECDH with the device key, joined with the vault's 256-bit state secret, through HKDF-SHA256, then AES-256-GCM | the identity, prekey secrets, the friend directory, the outbox, the data key |
+| `state` | P-256 ECDH with the device key, joined with the vault's 256-bit state secret, through HKDF-SHA256, then AES-256-GCM | the identity, prekey secrets, the friend directory, the groups (the roster believed, each member's mailbox id) and the people reached only through one, the outbox, the data key |
 | `session/{peer tag}` | AES-256-GCM under the data key | one ratchet session |
-| `msg/{peer tag}/{time}/{id tag}` | AES-256-GCM under the data key | one message |
+| `msg/{chat tag}/{time}/{id tag}` | AES-256-GCM under the data key | one message. A chat is a friend or a group: a group's messages sit under the group's one tag, whoever wrote them |
 | `pending/{seq}` | ECIES to the device key | a frame that arrived while locked (ratchet ciphertext already) |
 
 The device key is a P-256 key that never leaves the hardware (the Secure
@@ -296,8 +296,8 @@ sits in the Keychain beside it, so a future break of P-256 alone does not open
 in the background are stored sealed; opening anything needs the hardware
 ECDH. Every blob is bound to its slot name as AAD. A tag is an HMAC under a
 key derived from the data key, so a copy of the store does not list who the
-user talks to or the message ids the server saw; the time stays in clear to
-order the history. Deleting a profile deletes its key pair and state secret,
+user talks to, which chats are groups, or the message ids the server saw; the
+time stays in clear to order the history. Deleting a profile deletes its key pair and state secret,
 which makes its blobs permanently unreadable.
 
 ## Properties to know

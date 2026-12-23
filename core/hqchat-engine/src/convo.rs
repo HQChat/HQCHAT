@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use hqc::{Ciphertext, PublicKey, SecretKey};
 use hqchat_protocol::body::Body;
 use hqchat_protocol::envelope::{self, Frame, Header, InitFields, Kind, OneTime};
+use hqchat_protocol::group::GroupId;
 use hqchat_protocol::handshake::{self, HandshakeFrame};
 use hqchat_protocol::identity::IdentityRecord;
 use hqchat_protocol::media::MediaPointer;
@@ -78,8 +79,12 @@ const MAX_AWAITING_STEP_BYTES_TOTAL: usize = 4 * 1024 * 1024;
 /// An outgoing message the broker has not acknowledged yet.
 #[derive(Debug, Clone)]
 pub(crate) struct Outgoing {
+    /// Who this copy is sealed for.
     pub peer: PeerId,
     pub msg_id: String,
+    /// The group the message belongs to: it is kept once, under the group,
+    /// and has one entry per member. None for a one-to-one message.
+    pub group: Option<GroupId>,
     /// Published on the current link, waiting for its PUBACK.
     pub in_flight: bool,
 }
@@ -347,6 +352,7 @@ impl Core {
         self.convo.outbox.push(Outgoing {
             peer: peer.clone(),
             msg_id,
+            group: None,
             in_flight: false,
         });
         self.save_state()?;
@@ -375,6 +381,7 @@ impl Core {
             self.convo.outbox.push(Outgoing {
                 peer: peer.clone(),
                 msg_id: msg_id.to_owned(),
+                group: None,
                 in_flight: false,
             });
             self.save_state()?;
@@ -1612,6 +1619,7 @@ impl Core {
                 self.convo.outbox.push(Outgoing {
                     peer: peer.clone(),
                     msg_id: m.msg_id,
+                    group: None,
                     in_flight: false,
                 });
             }

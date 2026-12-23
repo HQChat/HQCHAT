@@ -252,6 +252,7 @@ fn message_of(m: ImportMessage) -> Result<(PeerId, StoredMessage, bool), CoreErr
             at: m.at,
             delivery: m.delivery.map(persist::delivery_byte),
             attachment: None,
+            group: None,
         },
         m.read,
     ))

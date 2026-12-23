@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use hqc::{KeyPair, PublicKey, SecretKey};
+use hqchat_protocol::group::GroupId;
 use hqchat_protocol::identity::IdentityRecord;
 use hqchat_protocol::prekey_schedule::{ChainState, Hash, PrekeyTree, epoch_for};
 use hqchat_protocol::ratchet::{PrekeySecrets, SessionState};
@@ -13,9 +14,10 @@ use hqchat_protocol::{HqcKem, PeerId};
 use zeroize::Zeroizing;
 
 use crate::effect::Effect;
+use crate::group::{CoMember, Group};
 use crate::persist::{
-    self, StoredFormat, StoredMessage, StoredPeer, StoredPrekeys, StoredSchedule, StoredSession,
-    StoredState, StoredStateV1,
+    self, ChatRef, StoredFormat, StoredMessage, StoredOutgoing, StoredPeer, StoredPrekeys,
+    StoredSchedule, StoredSession, StoredState, StoredStateV1,
 };
 use crate::ports::{KeyVault, Store, Tier};
 use crate::schedule::Schedule;
@@ -141,6 +143,11 @@ pub(crate) struct Core {
     pub me: Option<PeerId>,
     pub unlocked: Option<Unlocked>,
     pub peers: BTreeMap<PeerId, Peer>,
+    /// The groups this user is in, or left and still keeps the history of.
+    pub groups: BTreeMap<GroupId, Group>,
+    /// The people this user shares a group with and is not friends with.
+    /// Nobody is both here and in `peers`.
+    pub members: BTreeMap<PeerId, CoMember>,
     pub convo: crate::convo::Convo,
     /// The last message time handed out: stamps are strictly increasing, so
     /// two messages in one millisecond keep their order at rest.
@@ -182,6 +189,8 @@ impl Core {
             me: None,
             unlocked: None,
             peers: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            members: BTreeMap::new(),
             convo: Default::default(),
             last_stamp: 0,
             auth: Default::default(),
@@ -306,8 +315,14 @@ impl Core {
                 .convo
                 .outbox
                 .iter()
-                .map(|o| (o.peer.to_string(), o.msg_id.clone()))
+                .map(|o| StoredOutgoing {
+                    peer: o.peer.to_string(),
+                    msg_id: o.msg_id.clone(),
+                    group: o.group.as_ref().map(|g| *g.as_bytes()),
+                })
                 .collect(),
+            groups: self.groups.values().map(Group::stored).collect(),
+            members: self.members.values().map(CoMember::stored).collect(),
         };
         let plain = persist::encode(&state)?;
         let blob = persist::seal_state(self.vault.as_ref(), &plain)?;
@@ -353,10 +368,7 @@ impl Core {
         if format.format == 1 {
             return self.upgrade_v2(&plain, now);
         }
-        let state: StoredState = persist::decode(persist::STATE, &plain)?;
-        if state.format != persist::FORMAT {
-            return Err(CoreError::State(format!("state format {}", state.format)));
-        }
+        let state: StoredState = persist::decode_state(&plain)?;
         let bad = |e: hqc::Error| CoreError::State(e.to_string());
         let identity = KeyPair {
             public: PublicKey::from_bytes(&state.identity_pk).map_err(bad)?,
@@ -401,8 +413,23 @@ impl Core {
                 },
             );
         }
+        let mut groups = BTreeMap::new();
+        for g in &state.groups {
+            let group = Group::from_stored(g)?;
+            groups.insert(group.id, group);
+        }
+        let mut members = BTreeMap::new();
+        for m in &state.members {
+            let member = CoMember::from_stored(m)?;
+            // A friend is held as a friend, and nowhere else.
+            if !peers.contains_key(&member.id) {
+                members.insert(member.id.clone(), member);
+            }
+        }
         self.me = Some(PeerId::of_record(&schedule.record(&identity.public)?));
         self.peers = peers;
+        self.groups = groups;
+        self.members = members;
         self.sent = state
             .sent
             .iter()
@@ -414,10 +441,11 @@ impl Core {
         self.convo.outbox = state
             .outbox
             .iter()
-            .filter_map(|(peer, msg_id)| {
+            .filter_map(|o| {
                 Some(crate::convo::Outgoing {
-                    peer: PeerId::parse(peer).ok()?,
-                    msg_id: msg_id.clone(),
+                    peer: PeerId::parse(&o.peer).ok()?,
+                    msg_id: o.msg_id.clone(),
+                    group: o.group.map(GroupId::from_bytes),
                     in_flight: false,
                 })
             })
@@ -513,6 +541,8 @@ impl Core {
             })
             .collect();
         self.convo.outbox.clear();
+        self.groups.clear();
+        self.members.clear();
         self.names = Some(persist::SlotNames::of(&state.data_key));
         self.unlocked = Some(Unlocked {
             identity,
@@ -580,6 +610,8 @@ impl Core {
         self.me = Some(PeerId::of_record(&schedule.record(&identity.public)?));
         self.sent.clear();
         self.convo.outbox.clear();
+        self.groups.clear();
+        self.members.clear();
         self.names = Some(persist::SlotNames::of(&state.data_key));
         self.unlocked = Some(Unlocked {
             identity,
@@ -607,17 +639,17 @@ impl Core {
             .ok_or(CoreError::Vault(crate::ports::VaultError::Locked))
     }
 
-    /// The prefix of every message slot with `peer`.
-    pub fn messages_prefix(&self, peer: &PeerId) -> Result<String, CoreError> {
+    /// The prefix of every message slot of a chat: a friend, or a group.
+    pub fn messages_prefix<'a>(&self, chat: impl Into<ChatRef<'a>>) -> Result<String, CoreError> {
         self.names
             .as_ref()
-            .map(|n| n.messages_prefix(peer))
+            .map(|n| n.messages_prefix(chat))
             .ok_or(CoreError::Vault(crate::ports::VaultError::Locked))
     }
 
-    /// Every message slot with `peer`, oldest first; none before an unlock.
-    pub fn message_slots(&self, peer: &PeerId) -> Vec<String> {
-        self.messages_prefix(peer)
+    /// Every message slot of a chat, oldest first; none before an unlock.
+    pub fn message_slots<'a>(&self, chat: impl Into<ChatRef<'a>>) -> Vec<String> {
+        self.messages_prefix(chat)
             .map(|p| self.store.list(p))
             .unwrap_or_default()
     }
@@ -694,7 +726,20 @@ impl Core {
         self.last_stamp
     }
 
-    pub fn put_message(&self, peer: &PeerId, m: &StoredMessage) -> Result<(), CoreError> {
+    /// Keeps a message with its chat: a one-to-one message with the friend,
+    /// a group's message under the group, whoever wrote it. One kind is
+    /// never kept as the other.
+    pub fn put_message<'a>(
+        &self,
+        chat: impl Into<ChatRef<'a>>,
+        m: &StoredMessage,
+    ) -> Result<(), CoreError> {
+        let chat = chat.into();
+        if matches!(chat, ChatRef::Group(_)) != m.group.is_some() {
+            return Err(CoreError::State(
+                "a group's message is kept under its group, and nothing else is".into(),
+            ));
+        }
         let u = self.unlocked()?;
         let names = self
             .names
@@ -703,15 +748,19 @@ impl Core {
         persist::put_data(
             self.store.as_ref(),
             &u.data_key,
-            &names.message(peer, m.at, &m.msg_id),
+            &names.message(chat, m.at, &m.msg_id),
             m,
         )
     }
 
-    /// The slot of the message `msg_id` with `peer`, found by key alone.
-    pub fn message_slot_of(&self, peer: &PeerId, msg_id: &str) -> Option<String> {
+    /// The slot of the message `msg_id` in a chat, found by key alone.
+    pub fn message_slot_of<'a>(
+        &self,
+        chat: impl Into<ChatRef<'a>>,
+        msg_id: &str,
+    ) -> Option<String> {
         let suffix = format!("/{}", self.names.as_ref()?.message_tag(msg_id));
-        self.message_slots(peer)
+        self.message_slots(chat)
             .into_iter()
             .find(|k| k.ends_with(&suffix))
     }
@@ -721,14 +770,17 @@ impl Core {
         persist::get_message(self.store.as_ref(), &u.data_key, slot)
     }
 
-    pub fn history(
+    /// A page of a chat's messages, oldest first: the `limit` latest ones
+    /// before `before`.
+    pub fn history<'a>(
         &self,
-        peer: &PeerId,
+        chat: impl Into<ChatRef<'a>>,
         before: Option<i64>,
         limit: u32,
     ) -> Result<Vec<Message>, CoreError> {
         self.unlocked()?;
-        let prefix = self.messages_prefix(peer)?;
+        let chat = chat.into();
+        let prefix = self.messages_prefix(chat)?;
         let mut slots = self.store.list(prefix.clone());
         if let Some(before) = before {
             let cut = format!("{prefix}{:020}", before.max(0));
@@ -745,9 +797,12 @@ impl Core {
                 Err(e @ CoreError::Vault(_)) => return Err(e),
                 Err(_) => None,
             };
-            if let Some(m) = m {
-                out.push(self.view_of(peer, &m));
-            }
+            let shown = match (chat, m) {
+                (ChatRef::Peer(peer), Some(m)) => Some(self.view_of(peer, &m)),
+                (ChatRef::Group(group), Some(m)) => m.group_view(group),
+                (_, None) => None,
+            };
+            out.extend(shown);
         }
         Ok(out)
     }
