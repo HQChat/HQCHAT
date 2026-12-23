@@ -121,6 +121,32 @@
       "nameHex": "207ec2a0d89be2808de280a9e280afe281a5e281aa",
       "prevHash": "ce1ae0785fb0dd8cc339d0199005ba113ac1fa4ba08ad4c4c741c7fb2316ec8f",
       "hash": "5ec82d086c50d8edb4c07b23f4407d69f15f2535eb3605defa93d8652442fdb6"
+    },
+    {
+      "label": "a name with a slash",
+      "gid": "3907d738c898a38a790b449c7f957bd038a02ac0b780ebde10c1c18e79d2e1dc",
+      "version": 6,
+      "admin": "0096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3",
+      "members": [
+        "0096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3"
+      ],
+      "name": "Famille / Amis",
+      "nameHex": "46616d696c6c65202f20416d6973",
+      "prevHash": "ce1ae0785fb0dd8cc339d0199005ba113ac1fa4ba08ad4c4c741c7fb2316ec8f",
+      "hash": "323403a4c52a3e98a68b377e393430c545c56cc80a57da6e24eec0ed32f59104"
+    },
+    {
+      "label": "a name with a backslash",
+      "gid": "3907d738c898a38a790b449c7f957bd038a02ac0b780ebde10c1c18e79d2e1dc",
+      "version": 7,
+      "admin": "0096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3",
+      "members": [
+        "0096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3"
+      ],
+      "name": "Famille \\ Amis",
+      "nameHex": "46616d696c6c65205c20416d6973",
+      "prevHash": "ce1ae0785fb0dd8cc339d0199005ba113ac1fa4ba08ad4c4c741c7fb2316ec8f",
+      "hash": "b2975d6ee8478336d16ff9031f4c71e8d3b2d1f3172908e39bffa90b7cb3b11f"
     }
   ],
   "accepted": [
@@ -307,6 +333,42 @@
         ],
         "name": " ~ ؛‍  ⁥⁪",
         "nameHex": "207ec2a0d89be2808de280a9e280afe281a5e281aa",
+        "prevHash": "ce1ae0785fb0dd8cc339d0199005ba113ac1fa4ba08ad4c4c741c7fb2316ec8f"
+      }
+    },
+    {
+      "label": "a roster: a name with a slash",
+      "hex": "ff033907d738c898a38a790b449c7f957bd038a02ac0b780ebde10c1c18e79d2e1dc00000006323403a4c52a3e98a68b377e393430c545c56cc80a57da6e24eec0ed32f5910400000006010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d300010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d30000000e46616d696c6c65202f20416d6973ce1ae0785fb0dd8cc339d0199005ba113ac1fa4ba08ad4c4c741c7fb2316ec8f",
+      "gid": "3907d738c898a38a790b449c7f957bd038a02ac0b780ebde10c1c18e79d2e1dc",
+      "version": 6,
+      "rosterHash": "323403a4c52a3e98a68b377e393430c545c56cc80a57da6e24eec0ed32f59104",
+      "seq": 6,
+      "kind": "roster",
+      "roster": {
+        "admin": "0096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3",
+        "members": [
+          "0096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3"
+        ],
+        "name": "Famille / Amis",
+        "nameHex": "46616d696c6c65202f20416d6973",
+        "prevHash": "ce1ae0785fb0dd8cc339d0199005ba113ac1fa4ba08ad4c4c741c7fb2316ec8f"
+      }
+    },
+    {
+      "label": "a roster: a name with a backslash",
+      "hex": "ff033907d738c898a38a790b449c7f957bd038a02ac0b780ebde10c1c18e79d2e1dc00000007b2975d6ee8478336d16ff9031f4c71e8d3b2d1f3172908e39bffa90b7cb3b11f00000007010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d300010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d30000000e46616d696c6c65205c20416d6973ce1ae0785fb0dd8cc339d0199005ba113ac1fa4ba08ad4c4c741c7fb2316ec8f",
+      "gid": "3907d738c898a38a790b449c7f957bd038a02ac0b780ebde10c1c18e79d2e1dc",
+      "version": 7,
+      "rosterHash": "b2975d6ee8478336d16ff9031f4c71e8d3b2d1f3172908e39bffa90b7cb3b11f",
+      "seq": 7,
+      "kind": "roster",
+      "roster": {
+        "admin": "0096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3",
+        "members": [
+          "0096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3"
+        ],
+        "name": "Famille \\ Amis",
+        "nameHex": "46616d696c6c65205c20416d6973",
         "prevHash": "ce1ae0785fb0dd8cc339d0199005ba113ac1fa4ba08ad4c4c741c7fb2316ec8f"
       }
     },
@@ -511,16 +573,6 @@
       "rule": "name",
       "label": "a bidirectional isolate, U+2069",
       "hex": "ff033907d738c898a38a790b449c7f957bd038a02ac0b780ebde10c1c18e79d2e1dc00000001fa9772987656c6c654c607cc5fbf1c98d1ddc81433f7b449f0b542cf37a7a43400000001010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d300010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d30000000a4c6573e281a9416d69730000000000000000000000000000000000000000000000000000000000000000"
-    },
-    {
-      "rule": "name",
-      "label": "a path separator, U+002F",
-      "hex": "ff033907d738c898a38a790b449c7f957bd038a02ac0b780ebde10c1c18e79d2e1dc00000001506bebfcfa316805a8f61cd460a418a22eb79649c51e2c0bf9f5814e61c2f86f00000001010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d300010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3000000084c65732f416d69730000000000000000000000000000000000000000000000000000000000000000"
-    },
-    {
-      "rule": "name",
-      "label": "a path separator, U+005C",
-      "hex": "ff033907d738c898a38a790b449c7f957bd038a02ac0b780ebde10c1c18e79d2e1dc000000012c58664e273acda879d1c64959175bd3f1b86d8b4766a4443fbd04e7dccd865b00000001010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d300010096a8c4868eea8d27aa68f76a9e4a90f67a0a1bd6a8c243d7db32615ca0e5d3000000084c65735c416d69730000000000000000000000000000000000000000000000000000000000000000"
     },
     {
       "rule": "prevHash",

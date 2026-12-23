@@ -354,21 +354,22 @@ fn the_name_is_utf8_of_at_most_64_bytes_and_may_be_empty() {
     refused(&lying, "a length past the end");
 }
 
-/// One of each class a name may not hold, and its nearest neighbours that
-/// it may.
-const NOT_IN_A_NAME: [char; 20] = [
+/// One of each class a name may not hold, and what it may: the nearest
+/// neighbours of each, and the path separators, which mean nothing in the
+/// name of a group.
+const NOT_IN_A_NAME: [char; 18] = [
     '\u{0}', '\n', '\u{1f}', '\u{7f}', '\u{85}', '\u{9f}', // control
     '\u{61c}', '\u{200e}', '\u{200f}', // bidirectional marks
     '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', // embeddings and overrides
     '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', // isolates
-    '/', '\\', // path separators
 ];
-const IN_A_NAME: [char; 10] = [
-    ' ', '~', '\u{a0}', '\u{61b}', '\u{200d}', '\u{2029}', '\u{202f}', '\u{2065}', '\u{206a}', '👋',
+const IN_A_NAME: [char; 12] = [
+    ' ', '~', '\u{a0}', '\u{61b}', '\u{200d}', '\u{2029}', '\u{202f}', '\u{2065}', '\u{206a}',
+    '👋', '/', '\\',
 ];
 
 #[test]
-fn the_name_holds_what_a_media_file_name_may_hold() {
+fn the_name_holds_nothing_unsafe_to_display_and_may_hold_a_path_separator() {
     let named =
         |name: &str| raw_roster_body(1, &raw_roster(&id(1), 1, &[id(1)], name.as_bytes(), &ZERO));
     for c in NOT_IN_A_NAME {
@@ -392,6 +393,11 @@ fn the_name_holds_what_a_media_file_name_may_hold() {
     }
     for c in IN_A_NAME {
         round_trips(&named(&format!("Les{c}Amis")));
+    }
+    for name in ["Famille / Amis", "Famille \\ Amis", "/", "\\"] {
+        round_trips(&named(name));
+        let roster = roster_of(1, &[1], name, ZERO);
+        assert!(roster_hash(&GroupId::from_bytes(GID), 1, &roster).is_ok());
     }
 }
 

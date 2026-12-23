@@ -70,16 +70,23 @@ function layoutExists(blobLen: bigint, segments: number): boolean {
   return padme(stream) === stream && Math.ceil(stream / SEGMENT_BYTES) === segments;
 }
 
-/** Whether `name` may be shown as a name, of a file or of a group: no
- *  control characters, no bidirectional overrides, no path separators. */
-export function nameAllowed(name: string): boolean {
+/** Whether `name` is safe to show as it is, whatever it names: no control
+ *  characters, and no bidirectional marks, embeddings, overrides or isolates
+ *  that could make it read as something else. */
+export function safeToDisplay(name: string): boolean {
   for (const ch of name) {
     const c = ch.codePointAt(0) ?? 0;
     if (c <= 0x1f || (c >= 0x7f && c <= 0x9f)) return false;
-    if (c === 0x2f || c === 0x5c || c === 0x061c || c === 0x200e || c === 0x200f) return false;
+    if (c === 0x061c || c === 0x200e || c === 0x200f) return false;
     if ((c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)) return false;
   }
   return true;
+}
+
+/** Whether `name` may be shown as a file name: safe to display, and no path
+ *  separators, which in a file name could point somewhere else. */
+function nameAllowed(name: string): boolean {
+  return safeToDisplay(name) && !name.includes("/") && !name.includes("\\");
 }
 
 export function encodeMediaPointer(p: MediaPointer): Buffer | null {

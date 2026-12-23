@@ -220,8 +220,9 @@ function mutate(seed: Buffer, pool: Buffer[], rng: Rng): Buffer {
   }
 }
 
-/** The ends of each range a name may not hold: control characters,
- *  bidirectional marks, embeddings, overrides and isolates, path separators. */
+/** The ends of each range a name may not hold (control characters,
+ *  bidirectional marks, embeddings, overrides and isolates) and the path
+ *  separators, which a file name may not hold and a group name may. */
 const NAME_EDGES = [
   0x00, 0x0a, 0x1f, 0x7f, 0x85, 0x9f, 0x061c, 0x200e, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069, 0x2f, 0x5c,
 ];
@@ -232,7 +233,7 @@ function someName(rng: Rng): Buffer {
   switch (rng.int(7)) {
     case 5:
     case 6: {
-      // A character a name may not hold, or one right beside it that it may.
+      // A character at one of those edges, or one right beside it.
       const c = rng.pick(NAME_EDGES) + rng.pick([-1, 0, 0, 1]);
       const at = rng.pick(["", "Les", "Les Amis"]);
       return Buffer.from(`${at}${String.fromCodePoint(Math.max(0, c))}${rng.bool() ? "Amis" : ""}`, "utf8");
@@ -342,8 +343,21 @@ function builtRoster(s: Seeds, rng: Rng): Buffer {
   ]);
 }
 
+/** A media body, alone or in a group message, whose file name is one of
+ *  `someName`: a path separator is refused there and allowed in a group's name. */
+function namedMedia(s: Seeds, rng: Rng): Buffer {
+  const name = someName(rng).subarray(0, 255);
+  // The pointer ends with u8(len) ‖ name.
+  const fixed = s.pointer.subarray(0, s.pointer.length - 1 - (s.pointer[s.pointer.length - 10] ?? 0));
+  const media = Buffer.concat([Buffer.from([0xff, 1]), fixed, Buffer.from([name.length]), name]);
+  if (rng.bool()) return media;
+  const header = Buffer.concat([Buffer.from([0xff, 3]), randomBytes(rng, 32), u32(1), randomBytes(rng, 32), u32(0)]);
+  return Buffer.concat([header, Buffer.from([0]), media]);
+}
+
 function decodeInput(s: Seeds, rng: Rng): Buffer {
   if (rng.int(3) === 0) return builtRoster(s, rng);
+  if (rng.int(8) === 0) return namedMedia(s, rng);
   let body = mutate(rng.pick(s.bodies), s.bodies, rng);
   if (rng.int(4) === 0) body = mutate(body, s.bodies, rng);
   return rng.bool() ? rehash(body) : body;

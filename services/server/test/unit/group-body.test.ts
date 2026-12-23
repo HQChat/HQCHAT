@@ -135,7 +135,7 @@ const unsendable: Array<[string, Body]> = [
   ["an id that is not an id", rosterBody(1, { admin: a, members: [a, b.toUpperCase()], name: "", prevHash: ZERO })],
   ["a 65-byte name", rosterBody(1, { admin: a, members: [a], name: "a".repeat(65), prevHash: ZERO })],
   ["a name with a lone surrogate", rosterBody(1, { admin: a, members: [a], name: "\ud800", prevHash: ZERO })],
-  ...[0x0a, 0x7f, 0x9f, 0x061c, 0x200f, 0x202e, 0x2066, 0x2f, 0x5c].map((c): [string, Body] => [
+  ...[0x0a, 0x7f, 0x9f, 0x061c, 0x200f, 0x202e, 0x2066].map((c): [string, Body] => [
     `a name holding U+${c.toString(16).toUpperCase().padStart(4, "0")}`,
     rosterBody(1, { admin: a, members: [a], name: `Les${String.fromCodePoint(c)}Amis`, prevHash: ZERO }),
   ]),
@@ -187,12 +187,22 @@ test("every class of character a name may not hold has a refused vector", () => 
     "a bidirectional mark",
     "a bidirectional embedding or override",
     "a bidirectional isolate",
-    "a path separator",
   ]) {
     assert.ok(
       labels.some((l: string) => l.startsWith(what)),
       what,
     );
+  }
+});
+
+test("a path separator means nothing in a group name and is accepted", () => {
+  for (const separator of ["/", "\\"]) {
+    const v = vectors.accepted.find((c: any) => c.kind === "roster" && c.roster.name.includes(separator));
+    assert.ok(v, `an accepted roster named with ${separator}`);
+    assert.equal(decodeBody(bytes(v.hex))?.type, "group");
+    const roster = { admin: a, members: [a], name: `Famille ${separator} Amis`, prevHash: ZERO };
+    assert.ok(rosterHash(gid, 1, roster));
+    assert.ok(encodeBody(rosterBody(1, roster)));
   }
 });
 

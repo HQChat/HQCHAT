@@ -69,6 +69,9 @@ const rosterCases = [
     version: 5,
     roster: { ...alone, name: neighbours, prevHash: someHash },
   },
+  // A path separator is refused in a file name and means nothing in a group's.
+  { label: "a name with a slash", version: 6, roster: { ...alone, name: "Famille / Amis", prevHash: someHash } },
+  { label: "a name with a backslash", version: 7, roster: { ...alone, name: "Famille \\ Amis", prevHash: someHash } },
 ];
 
 const rosterFields = (r: Roster) => ({
@@ -209,13 +212,12 @@ const lyingNameLength = Buffer.concat([hex(a), u16(1), hex(a), u32(0xffffffff), 
 const oneBit = Buffer.alloc(32);
 oneBit[31] = 1;
 
-/** What a media file name may not hold, and so a group name may not either. */
+/** What is unsafe to display, in a group name as in a media file name. */
 const notInAName: Array<[string, number[]]> = [
   ["a control character", [0x00, 0x0a, 0x1f, 0x7f, 0x85, 0x9f]],
   ["a bidirectional mark", [0x061c, 0x200e, 0x200f]],
   ["a bidirectional embedding or override", [0x202a, 0x202b, 0x202c, 0x202d, 0x202e]],
   ["a bidirectional isolate", [0x2066, 0x2067, 0x2068, 0x2069]],
-  ["a path separator", [0x2f, 0x5c]],
 ];
 const codePoint = (c: number) => `U+${c.toString(16).toUpperCase().padStart(4, "0")}`;
 const named = (name: string) => rosterBody(1, rawRoster(a, 1, [a], text(name), ZERO));

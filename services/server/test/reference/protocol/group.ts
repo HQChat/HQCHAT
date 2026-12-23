@@ -13,9 +13,9 @@
  * A reader refuses a version of 0; a roster without members or with more
  * than 32, with members out of ascending order (so none twice), with an
  * admin who is not a member, with a name that is not UTF-8, longer than 64
- * bytes or holding what a media file name may not (control characters,
- * bidirectional overrides, path separators), with a previous hash at version
- * 1 or none after it, or under a hash that is not its own; a message holding
+ * bytes or unsafe to display (control characters, bidirectional marks,
+ * embeddings, overrides and isolates), with a previous hash at version 1 or
+ * none after it, or under a hash that is not its own; a message holding
  * anything but text or media; a leave with content; and bytes cut short or
  * left over. The encoder refuses the same.
  *
@@ -33,7 +33,7 @@ import {
   encodeMediaPointer,
   isNewerMediaPointer,
   type MediaPointer,
-  nameAllowed,
+  safeToDisplay,
 } from "./media-pointer";
 import { isBytes, isU32, Reader, reading, u16, u32, utf8, utf8Bytes } from "./wire";
 
@@ -59,7 +59,7 @@ export interface Roster {
   admin: string;
   /** Every member, the admin included, ascending. */
   members: string[];
-  /** May be empty; holds nothing a media file name may not. */
+  /** May be empty; holds nothing unsafe to display. A path separator is allowed. */
   name: string;
   /** The hash of the roster one version before; zeros at version 1. */
   prevHash: Buffer;
@@ -93,7 +93,7 @@ function rosterHolds(roster: Roster, version: number): boolean {
   if (!roster.members.every((m, i) => i === 0 || (roster.members[i - 1] ?? "") < m)) return false;
   if (!roster.members.includes(roster.admin)) return false;
   const name = utf8Bytes(roster.name);
-  if (!name || name.length > GROUP_MAX_NAME_BYTES || !nameAllowed(roster.name)) return false;
+  if (!name || name.length > GROUP_MAX_NAME_BYTES || !safeToDisplay(roster.name)) return false;
   if (!isBytes(roster.prevHash, 32)) return false;
   return (version === 1) === roster.prevHash.equals(NO_PREVIOUS);
 }

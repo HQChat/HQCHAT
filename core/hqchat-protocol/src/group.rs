@@ -23,10 +23,10 @@
 //! A reader refuses a version of 0; a roster without members or with more
 //! than [`MAX_MEMBERS`], with members out of ascending order (so none
 //! twice), with an admin who is not a member, with a name that is not UTF-8,
-//! longer than [`MAX_NAME_BYTES`] or holding what a media file name may not
-//! (control characters, bidirectional overrides, path separators), with a
-//! previous hash at version 1 or none after it, or under a hash that is not
-//! its own; a message holding
+//! longer than [`MAX_NAME_BYTES`] or unsafe to display (control characters,
+//! bidirectional marks, embeddings, overrides and isolates), with a previous
+//! hash at version 1 or none after it, or under a hash that is not its own;
+//! a message holding
 //! anything but text or media; a leave with content; and bytes cut short or
 //! left over. [`GroupBody::encode`] refuses the same, so whatever is read
 //! encodes back to the bytes it came from.
@@ -44,7 +44,7 @@ use core::fmt;
 use sha2::{Digest, Sha256};
 
 use crate::body::{GROUP, MEDIA, OPEN, RESERVED, TYPED};
-use crate::media::{MediaPointer, name_allowed};
+use crate::media::{MediaPointer, safe_to_display};
 use crate::wire::{Reader, len_u16, len_u32, usize_from};
 use crate::{Error, PeerId};
 
@@ -98,7 +98,8 @@ pub struct Roster {
     /// Every member, the admin included, in ascending order of their ids.
     pub members: Vec<PeerId>,
     /// The group's name; may be empty. Shown to every member, so it holds
-    /// nothing a media file name may not.
+    /// nothing unsafe to display. A path separator means nothing here and
+    /// is allowed.
     pub name: String,
     /// The hash of the roster one version before; zeros at version 1.
     pub prev_hash: [u8; 32],
@@ -128,8 +129,8 @@ impl Roster {
         if self.name.len() > MAX_NAME_BYTES {
             return Some("group roster: name too long");
         }
-        if !name_allowed(&self.name) {
-            return Some("group roster: name not allowed");
+        if !safe_to_display(&self.name) {
+            return Some("group roster: name not safe to display");
         }
         if (version == 1) != (self.prev_hash == NO_PREVIOUS) {
             return Some("group roster: only the first roster has no previous one");

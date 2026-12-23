@@ -217,8 +217,22 @@ fn every_class_of_character_a_name_may_not_hold_has_a_refused_vector() {
         "a bidirectional mark",
         "a bidirectional embedding or override",
         "a bidirectional isolate",
-        "a path separator",
     ] {
         assert!(labels.iter().any(|l| l.starts_with(what)), "{what}");
+    }
+}
+
+#[test]
+fn a_path_separator_in_a_name_is_accepted() {
+    let v = vectors();
+    for separator in ['/', '\\'] {
+        let c = cases(&v, "accepted")
+            .iter()
+            .find(|c| c["kind"] == "roster" && s(&c["roster"]["name"]).contains(separator))
+            .unwrap_or_else(|| panic!("no accepted roster named with {separator:?}"));
+        assert!(matches!(
+            Body::decode(&bytes(&c["hex"])),
+            Ok(Body::Group(_))
+        ));
     }
 }
