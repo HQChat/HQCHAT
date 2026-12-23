@@ -70,8 +70,25 @@ impl FakeServer {
             Some(Route::Inbox(id) | Route::Graph(id)) => id.as_str() == me,
             Some(Route::Presence(id)) => self.friends(me, id.as_str()),
             Some(Route::Conversation(t) | Route::Handshake(t)) => self.member_of(me, t.as_str()),
+            // Knowing a mailbox id is the permission, as for `cv/` and `hs/`.
+            Some(Route::Mailbox(t)) => self.mailbox_in_use(t.as_str()),
             None => false,
         }
+    }
+
+    fn mailbox_in_use(&self, mailbox: &str) -> bool {
+        self.groups
+            .values()
+            .any(|g| g.members.iter().any(|(_, m)| m == mailbox))
+    }
+
+    /// The topics `client_id` is subscribed to.
+    pub fn subscriptions(&self, client_id: &str) -> Vec<String> {
+        self.broker
+            .sessions
+            .get(client_id)
+            .map(|s| s.subs.iter().map(|(f, _)| f.clone()).collect())
+            .unwrap_or_default()
     }
 
     fn may_publish(&self, me: &str, topic: &str) -> bool {
@@ -79,6 +96,7 @@ impl FakeServer {
             Some(Route::Presence(id)) => id.as_str() == me,
             Some(Route::Inbox(id)) => self.friends(me, id.as_str()),
             Some(Route::Conversation(t) | Route::Handshake(t)) => self.member_of(me, t.as_str()),
+            Some(Route::Mailbox(t)) => self.mailbox_in_use(t.as_str()),
             _ => false,
         }
     }

@@ -116,7 +116,7 @@ pub struct Engine {
 }
 
 fn effects(e: Vec<core::Effect>) -> Vec<Effect> {
-    e.into_iter().map(Into::into).collect()
+    e.into_iter().filter_map(Effect::of).collect()
 }
 
 #[uniffi::export]

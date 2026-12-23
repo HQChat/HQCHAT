@@ -432,6 +432,9 @@ pub(crate) struct StoredGroup {
     pub id: [u8; 32],
     /// The roster this client believes; none until the first one arrives.
     pub roster: Option<StoredRoster>,
+    /// The roster by which this user handed the role over, while it is
+    /// still owed to someone.
+    pub handed: Option<StoredRoster>,
     /// The friend whose invitation this user accepted.
     pub invited_by: Option<String>,
     /// Each member's mailbox id, as the server last listed them: (member, id).
@@ -440,6 +443,16 @@ pub(crate) struct StoredGroup {
     pub read_until: i64,
     /// When this user left or was removed: the history is kept, read-only.
     pub left_at: Option<i64>,
+    /// The server's count of changes to its list: what an admin's request
+    /// says it has seen. Not the roster's version.
+    pub server_version: u64,
+    /// The server says the admin's account is gone.
+    pub frozen: bool,
+    /// As admin: who this user invited and no roster names yet, and
+    /// whether the server has listed the invitation since.
+    pub asked: Vec<(String, bool)>,
+    /// Who has not confirmed the roster this user sealed last.
+    pub owed: Vec<String>,
 }
 
 /// A roster and the version it is, as its admin sealed it.
@@ -1648,20 +1661,30 @@ mod tests {
                 name: "Famille / Amis".into(),
                 prev_hash: [6; 32],
             }),
+            handed: None,
             invited_by: Some("ab".repeat(32)),
             mailboxes: vec![("cd".repeat(32), "12".repeat(32))],
             unread: 3,
             read_until: 40,
             left_at: None,
+            server_version: 9,
+            frozen: false,
+            asked: vec![("ef".repeat(32), true)],
+            owed: vec!["cd".repeat(32)],
         };
         let waiting = StoredGroup {
             id: [8; 32],
             roster: None,
+            handed: None,
             invited_by: Some("ab".repeat(32)),
             mailboxes: Vec::new(),
             unread: 0,
             read_until: 0,
             left_at: Some(77),
+            server_version: 0,
+            frozen: true,
+            asked: Vec::new(),
+            owed: Vec::new(),
         };
         let member = StoredMember {
             id: "cd".repeat(32),

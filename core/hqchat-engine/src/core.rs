@@ -159,6 +159,11 @@ pub(crate) struct Core {
     pub started: bool,
     pub network: Option<crate::types::NetworkInfo>,
     pub invites: Vec<crate::types::InviteView>,
+    /// The invitations to groups waiting for an answer, from friends only.
+    pub group_invites: Vec<crate::types::GroupInviteView>,
+    /// The groups whose invitation is being accepted: the server's list may
+    /// not name them yet.
+    pub joining: std::collections::BTreeSet<GroupId>,
     /// Requests this user sent that are not answered yet.
     pub sent: Vec<crate::types::SentInviteView>,
     /// Friends whose key is being fetched for pinning.
@@ -199,6 +204,8 @@ impl Core {
             started: false,
             network: None,
             invites: Vec::new(),
+            group_invites: Vec::new(),
+            joining: std::collections::BTreeSet::new(),
             sent: Vec::new(),
             key_fetches: Default::default(),
             net: Default::default(),

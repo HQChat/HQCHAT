@@ -68,6 +68,22 @@ pub enum Action {
     RegisterPush,
     /// Publishing prekeys.
     PublishPrekeys,
+    /// Creating a group.
+    GroupCreate,
+    /// Inviting a friend to a group.
+    GroupInvite,
+    /// Withdrawing an invitation to a group.
+    GroupCancel,
+    /// Accepting an invitation to a group.
+    GroupAccept,
+    /// Declining one.
+    GroupDecline,
+    /// Removing a member from a group.
+    GroupRemove,
+    /// Handing a group over to another member.
+    GroupHandOver,
+    /// Leaving a group.
+    GroupLeave,
 }
 
 /// Why the engine needs the user to unlock.
@@ -154,6 +170,10 @@ pub enum Effect {
     /// The pending invites changed, either way; read `Engine::invites` and
     /// `Engine::sent_invites`.
     InvitesChanged,
+    /// A group changed, or the list of them; read `Engine::groups`.
+    GroupsChanged,
+    /// The invitations to groups changed; read `Engine::group_invites`.
+    GroupInvitesChanged,
     /// A user action the server accepted.
     ActionDone {
         /// Which action.
