@@ -259,8 +259,8 @@ sender key and no period; they are refused like any unknown version.
 
 Approximate sizes: a plain message is about 130 bytes plus its text; a
 stepping message, and each later carrier of the step until it is confirmed
-(frame 1, then every eighth), adds about 21.7 kB; an `init` with a one-time
-prekey is about 58 kB.
+(frame 1, then every eighth), adds about 21.7 kB;
+an `init` with a one-time prekey is about 58 kB.
 
 ## Routing rules on receipt
 
