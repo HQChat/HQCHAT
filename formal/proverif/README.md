@@ -51,6 +51,7 @@ waits on it.
 | `hqn.pv`, `hqn_weak.pv` (+ `lib/noise.pvl`, `lib/hqn.pvl`) | The hqn/1 transport, Noise pqNK hybrid: H1–H13, and the controls without a pinned key. Results and write-up: [hqn.md](hqn.md) | `noise.rs`, `services/server/src/gateway/` |
 | `at_rest.pv`, `at_rest_tags.pv` (+ `lib/device.pvl`) | Storage at rest against the device attackers D1–D5: S1–S11, and the slot tags T1. Results and write-up: [README-at-rest.md](README-at-rest.md) | `persist.rs`, `core.rs`, `convo.rs` |
 | `media.pv` | **M** media blobs and pointers: secrecy, integrity after a pointer leak, one content per blob (key commitment), with controls | `media.rs`, `body.rs`, `services/server/src/server/media.ts` |
+| `groups.pv` | **G** groups by pairwise fan-out: who wrote what in which group, who may add a member, who reads a message, with controls | the groups plan; `group.rs` and the engine's group code, to come |
 
 P1, P2 and P4 share one model because they share one key: the HQC identity key
 is the target of the init (`ss_id`), of a peer's handshake challenge, and of
@@ -149,6 +150,39 @@ attacker can build one ciphertext that opens under two keys to two contents.
 The controls run as receiver kinds beside the real one, on the same pointers
 and blobs, so each attack is the one the dropped check closes.
 
+### Groups (`groups.pv`)
+
+A group message is sealed once per member on the pairwise ratchet; there is
+no group key. The ratchet is a private table here, one session per pair,
+shared by every group the two are in. The attacker is the server and the
+broker: it mints group ids, tells a client who invited it to what, chooses
+who an honest admin is told has accepted, and delivers or withholds anything.
+It also owns accounts that honest users befriend and honest admins add. A
+roster is the admin and two other members, over three versions: enough to
+join at any of them, to remove a member, and for an admin named by a
+handover to act in turn.
+
+The model was written before the code, from the plan: it is what the
+engine's group tests are held to.
+
+| # | Property | Result |
+|---|---|---|
+| G1, G4 | A message shown as s's in group g is one s sent in g: nobody writes in a member's name, and a message sent in one group is not shown in another, though both ride one pairwise session | true |
+| G4c | **Control: a client that takes the group from the mailbox a frame arrived on shows it under another group** (the broker chooses the mailbox) | **false** |
+| G2 | Only the admin adds: whoever a client comes to believe is a member, while the admin it listens to is honest, that admin named at that version | true |
+| G2c | **Control: a client that takes a later roster from any member believes in whoever a dishonest member lists** | **false** |
+| G2d | **Control: a client that takes the server's roster believes in whoever the server lists** (the ghost member) | **false** |
+| G3 | A message sealed under a roster of honest members reaches nobody else: not the server, and not an account that an earlier roster listed | true |
+
+G3 is close to what the abstraction says by itself: a sender seals for the
+members of a roster it holds, and the ratchet keeps each copy secret. Its
+weight comes from G2, which says that roster is one its admins made.
+
+The rules G2 rests on are the ones the engine must implement exactly: a
+first roster only from the friend whose invitation was accepted; each later
+roster only as the next version, from the admin the held roster names; and
+a client holds a roster only while it is listed in it.
+
 ## Assumptions
 
 - **The KEM is ideal.** The shared secret binds both the public key and the
@@ -186,6 +220,14 @@ and blobs, so each attack is the one the dropped check closes.
   Drawn before it, two sessions that differ only by id share them, and a
   leaked pointer in one would count against the other: a false attack on M1
   and M2.
+- **An attacker's account is a term, `evil(z)`, not a table lookup that
+  fails.** Honest ids are fresh names, so none is one, and a body sealed for
+  such an account is output in the clear. Telling the two apart with an
+  `else` on the table of honest ids would not work, for the reason above.
+- **A client's rosters are a table, which only grows.** Which roster a
+  client took after which is exact (a version follows the one before it),
+  but a sender in the model may still seal under an older roster it holds.
+  That a sender uses its latest roster is a test of the engine.
 - **The salamander destructor uses `otherwise`.** When both keys are equal it
   opens to the first content only, as a real AEAD would, so M4 is not lost to
   a destructor with two results for one input.
@@ -208,6 +250,12 @@ differential fuzzers:
   reordering and relabelling are refused in `hqchat-protocol/tests/media.rs`),
   and the delete token: the server issues it, so against this attacker it
   guards nothing;
+- in groups: the order in time of a client's own rosters; removals that the
+  server or a leaving member announces (they only shrink the set a sender
+  seals for); the roster hash and the per-sender sequence number (they show
+  that a member is behind or a message was lost, and authenticate nothing);
+  the group's name; and transcript consistency, which is not claimed: a
+  member can send different words to different members;
 - hqn/1 (the Noise transport) and storage at rest, which are separate models
   (`formal/README.md`).
 

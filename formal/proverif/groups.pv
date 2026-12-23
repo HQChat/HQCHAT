@@ -1,0 +1,259 @@
+(* G: groups by pairwise fan-out.
+
+   Sources: the groups plan (approved 2026-12-22): the group body, who is in
+   a group, and the mailbox topics. The code is not written yet; this model
+   is the specification its engine tests are held to
+   (core/hqchat-protocol/src/group.rs, core/hqchat-engine, to come).
+
+   A group message is sealed once per member on the pairwise ratchet the
+   sender shares with that member. There is no group key. The body names its
+   group inside the seal:
+     message body = (msg, gid, m)
+     roster body  = (roster, gid, version, admin, members)
+   A roster is the admin and two other members: three slots stand for the 32,
+   since every rule below is per member. Versions are v1, v2 and v3: enough
+   for a member to join at any of them, for a removal, and for an admin named
+   by a handover to act in turn.
+
+   What a client believes about a group:
+     - its first roster only from the friend whose invitation it accepted;
+     - each later roster only as the next version, and only from the admin
+       its current roster names;
+     - itself a member only while a roster it accepted lists it.
+   It seals a message for the members of a roster it holds and for nobody
+   else, and shows a message under a group only when the sealed body names
+   that group and the sender is in a roster it holds for it.
+
+   The ratchet is abstracted: a body from an honest sender reaches its honest
+   receiver secret and unaltered, the properties ratchet.pv proves (R1-R14).
+   It is a private table, keyed by receiver and sender: one session per pair,
+   shared by every group the two are in, which is what makes G4 a question.
+
+   The attacker is the server and the broker: it mints group ids, tells a
+   client who invited it to what, chooses who is put in a roster an honest
+   admin seals (the server relays who accepted), and delivers or withholds
+   anything. It also owns accounts, evil(z), which honest users befriend and
+   honest admins add: a body sealed for such an account is the attacker's,
+   and a roster from one says whatever the attacker likes.
+
+   Four kinds of client run side by side on the same groups:
+     full        as specified
+     nogid       control: shows a message under the group of the mailbox it
+                 arrived on (the broker's choice), not the one in the body
+     anymember   control: takes a later roster from any member, not the admin
+     server      control: takes a later roster from the server
+   Each control must find the attack the real rule closes.
+
+   Expected results: expected/groups.txt.
+
+   Not modelled (README): the order of a client's own rosters in time (a
+   table only grows, so a sender here may still use an older roster it holds:
+   that a sender uses its latest is the engine's test, not this model's);
+   removals the server or a leaving member announces (they only shrink the
+   set a sender seals for); the roster hash and seq (they detect a member
+   who is behind or a lost message, they authenticate nothing); the group's
+   name; receipts; that a member can send different words to different
+   members (no transcript consistency is claimed); compromise of a ratchet
+   session (ratchet.pv). *)
+
+const v1: bitstring.
+const v2: bitstring.
+const v3: bitstring.
+const roster_k: bitstring.                       (* body kind 1 *)
+const msg_k: bitstring.                          (* body kind 0 *)
+const full: bitstring.
+const nogid: bitstring.
+const anymember: bitstring.
+const server: bitstring.
+
+(* An account the attacker owns. Honest ids are fresh names, so none is one. *)
+fun evil(bitstring): bitstring.
+reduc forall z: bitstring; unevil(evil(z)) = z.
+
+table honest(bitstring).
+table ratchet(bitstring, bitstring, bitstring).  (* receiver, sender, body *)
+(* kind, client, gid, version, admin, member, member: a roster the client accepted *)
+table holds(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring, bitstring).
+
+event AdminNamed(bitstring, bitstring, bitstring, bitstring).                        (* admin, gid, version, member *)
+event OnAdminsWord(bitstring, bitstring, bitstring, bitstring, bitstring, bitstring). (* kind, b, gid, version, the honest admin b listens to, member *)
+event Sent(bitstring, bitstring, bitstring).                                         (* sender, gid, m *)
+event SentAmongHonest(bitstring, bitstring, bitstring).                              (* sender, gid, m *)
+event Recv(bitstring, bitstring, bitstring, bitstring, bitstring).                   (* kind, b, sender, gid, m *)
+
+(* ── Sanity: the model runs to its end (each reported false). *)
+query b: bitstring, s: bitstring, g: bitstring, m: bitstring;
+  event(Recv(full, b, s, g, m)).
+query b: bitstring, g: bitstring, a: bitstring, x: bitstring;
+  event(OnAdminsWord(full, b, g, v3, a, x)).
+query b: bitstring, g: bitstring, m: bitstring;
+  event(SentAmongHonest(b, g, m)).
+(* ... and a message sealed for a roster with an attacker's account in it
+   does reach the attacker: the leak G3 rules out elsewhere is live here. *)
+query s: bitstring, g: bitstring, m: bitstring;
+  event(Sent(s, g, m)) && attacker(m) ==> false.
+
+(* ── Authenticity *)
+
+(* G1, G4. A message b shows as s's in group g is one s sent in g: nobody
+   writes in a member's name, and a message sent in one group is not shown
+   in another, though both ride the same pairwise session. *)
+query b: bitstring, s: bitstring, g: bitstring, m: bitstring;
+  event(Recv(full, b, s, g, m)) ==> event(Sent(s, g, m)).
+
+(* G4c. EXPECTED ATTACK (control). A client that trusts the mailbox for the
+   group shows what s said in one group under another: the broker delivers
+   the frame to the other mailbox, and the session opens it all the same. *)
+query b: bitstring, s: bitstring, g: bitstring, m: bitstring;
+  event(Recv(nogid, b, s, g, m)) ==> event(Sent(s, g, m)).
+
+(* ── Membership *)
+
+(* G2. Only the admin adds. Whoever b comes to believe is a member, at a
+   version whose roster b took while listening to an honest admin (the
+   friend who invited it, or the admin of the roster it held), that admin
+   named at that version. Not the server, and not another member. *)
+query b: bitstring, g: bitstring, v: bitstring, a: bitstring, x: bitstring;
+  event(OnAdminsWord(full, b, g, v, a, x)) ==> event(AdminNamed(a, g, v, x)).
+
+(* G2c. EXPECTED ATTACK (control). A client that takes a later roster from
+   any member believes in whoever a dishonest member lists. *)
+query b: bitstring, g: bitstring, v: bitstring, a: bitstring, x: bitstring;
+  event(OnAdminsWord(anymember, b, g, v, a, x)) ==> event(AdminNamed(a, g, v, x)).
+
+(* G2d. EXPECTED ATTACK (control). A client that takes the server's roster
+   believes in whoever the server lists: the ghost member. *)
+query b: bitstring, g: bitstring, v: bitstring, a: bitstring, x: bitstring;
+  event(OnAdminsWord(server, b, g, v, a, x)) ==> event(AdminNamed(a, g, v, x)).
+
+(* ── Secrecy *)
+
+(* G3. A message sealed under a roster of honest members reaches nobody
+   else: not the server, and not an account that was in an earlier roster
+   and has been removed. With G2, the roster a sender holds is one its admins
+   made, so removing a member is all it takes: there is no key to rotate. *)
+query b: bitstring, g: bitstring, m: bitstring;
+  event(SentAmongHonest(b, g, m)) && attacker(m) ==> false.
+
+(* ── Processes *)
+
+(* Seals `body` for x on the pairwise session: to an honest member through
+   the ratchet, to an attacker's account in the clear. Anything else is no
+   account at all. *)
+let Deliver(x: bitstring, s: bitstring, body: bitstring) =
+    (get honest(=x) in insert ratchet(x, s, body))
+  | (let z = unevil(x) in out(c, body)).
+
+(* b accepts a roster it is listed in, on the word of the honest `auth`. *)
+let Take(kind: bitstring, b: bitstring, g: bitstring, v: bitstring, auth: bitstring,
+         adm: bitstring, x1: bitstring, x2: bitstring) =
+  if b = adm || b = x1 || b = x2 then
+  event OnAdminsWord(kind, b, g, v, auth, adm);
+  event OnAdminsWord(kind, b, g, v, auth, x1);
+  event OnAdminsWord(kind, b, g, v, auth, x2);
+  insert holds(kind, b, g, v, adm, x1, x2).
+
+(* ... and on the word of an attacker's account, which vouches for nothing. *)
+let TakeUnvouched(kind: bitstring, b: bitstring, g: bitstring, v: bitstring,
+                  adm: bitstring, x1: bitstring, x2: bitstring) =
+  if b = adm || b = x1 || b = x2 then
+  insert holds(kind, b, g, v, adm, x1, x2).
+
+(* The roster of version v for g, from the one b listens to: over the ratchet
+   when that is an honest account, whatever the attacker says when it is one
+   of the attacker's. *)
+let FromAuthority(kind: bitstring, b: bitstring, g: bitstring, v: bitstring, auth: bitstring) =
+    (get ratchet(=b, =auth, (=roster_k, =g, =v, adm: bitstring, x1: bitstring, x2: bitstring)) in
+     Take(kind, b, g, v, auth, adm, x1, x2))
+  | (let z = unevil(auth) in
+     in(c, (adm: bitstring, x1: bitstring, x2: bitstring));
+     TakeUnvouched(kind, b, g, v, adm, x1, x2)).
+
+(* The controls' mistake: a roster off the network while b's admin is honest. *)
+let FromNetwork(kind: bitstring, b: bitstring, g: bitstring, v: bitstring, auth: bitstring) =
+  in(c, (adm: bitstring, x1: bitstring, x2: bitstring));
+  get honest(=auth) in
+  Take(kind, b, g, v, auth, adm, x1, x2).
+
+(* The server tells b that friend i invited it to g; b accepts, and takes
+   its first roster, of whichever version, from i alone. *)
+let Join(kind: bitstring, b: bitstring) =
+  in(c, (g: bitstring, i: bitstring));
+  ( FromAuthority(kind, b, g, v1, i)
+  | FromAuthority(kind, b, g, v2, i)
+  | FromAuthority(kind, b, g, v3, i) ).
+
+(* Holding version v, b takes version vn from the admin v names. *)
+let Later(kind: bitstring, b: bitstring, v: bitstring, vn: bitstring) =
+  get holds(=kind, =b, g: bitstring, =v, hadm: bitstring, hx1: bitstring, hx2: bitstring) in
+  ( FromAuthority(kind, b, g, vn, hadm)
+  | (if kind = server then FromNetwork(kind, b, g, vn, hadm))
+  | (if kind = anymember then
+       ( (let z1 = unevil(hx1) in FromNetwork(kind, b, g, vn, hadm))
+       | (let z2 = unevil(hx2) in FromNetwork(kind, b, g, vn, hadm)) )) ).
+
+(* b creates a group: the server mints its id and relays who accepted. *)
+let Create(b: bitstring) =
+  in(c, (g: bitstring, x1: bitstring, x2: bitstring));
+  event AdminNamed(b, g, v1, b);
+  event AdminNamed(b, g, v1, x1);
+  event AdminNamed(b, g, v1, x2);
+  insert holds(full, b, g, v1, b, x1, x2);
+  let r = (roster_k, g, v1, b, x1, x2) in
+  ( Deliver(x1, b, r) | Deliver(x2, b, r) ).
+
+(* b, admin at version v, seals version vn: members added or removed, or the
+   role handed to adm. b learns its own roster as the others do. *)
+let Reseal(b: bitstring, v: bitstring, vn: bitstring) =
+  get holds(=full, =b, g: bitstring, =v, =b, hx1: bitstring, hx2: bitstring) in
+  in(c, (adm: bitstring, y1: bitstring, y2: bitstring));
+  event AdminNamed(b, g, vn, adm);
+  event AdminNamed(b, g, vn, y1);
+  event AdminNamed(b, g, vn, y2);
+  let r = (roster_k, g, vn, adm, y1, y2) in
+  ( Deliver(adm, b, r) | Deliver(y1, b, r) | Deliver(y2, b, r) ).
+
+(* b writes in a group, sealing for the members of a roster it holds. The
+   content is drawn after the roster is chosen, so that two messages under
+   different rosters are never one name to ProVerif. *)
+let Say(b: bitstring) =
+  get holds(=full, =b, g: bitstring, v: bitstring, adm: bitstring, x1: bitstring, x2: bitstring) in
+  new m: bitstring;
+  event Sent(b, g, m);
+  let body = (msg_k, g, m) in
+  ( Deliver(adm, b, body) | Deliver(x1, b, body) | Deliver(x2, b, body)
+  | (get honest(=adm) in get honest(=x1) in get honest(=x2) in
+     event SentAmongHonest(b, g, m)) ).
+
+(* b opens a message from member s of group g. The control takes the group
+   from where the frame arrived, which the broker chooses: any group. *)
+let HearFrom(kind: bitstring, b: bitstring, g: bitstring, s: bitstring) =
+    (if kind = nogid then
+     get ratchet(=b, =s, (=msg_k, g2: bitstring, m: bitstring)) in
+     event Recv(kind, b, s, g, m))
+  | (if kind <> nogid then
+     get ratchet(=b, =s, (=msg_k, =g, m: bitstring)) in
+     event Recv(kind, b, s, g, m)).
+
+let Hear(kind: bitstring, b: bitstring) =
+  get holds(=kind, =b, g: bitstring, v: bitstring, adm: bitstring, x1: bitstring, x2: bitstring) in
+  ( HearFrom(kind, b, g, adm) | HearFrom(kind, b, g, x1) | HearFrom(kind, b, g, x2) ).
+
+let Member(kind: bitstring, b: bitstring) =
+    (! Join(kind, b))
+  | (! Later(kind, b, v1, v2))
+  | (! Later(kind, b, v2, v3))
+  | (! Hear(kind, b)).
+
+process
+  ! new id: bitstring;
+    out(c, id);
+    insert honest(id);
+    ( (! Create(id))
+    | (! Reseal(id, v1, v2))
+    | (! Reseal(id, v2, v3))
+    | (! Say(id))
+    | Member(full, id)
+    | Member(nogid, id)
+    | Member(anymember, id)
+    | Member(server, id) )
