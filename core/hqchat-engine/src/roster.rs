@@ -751,7 +751,7 @@ fn as_admin(g: &mut Group, me: &PeerId, l: &Listed) -> bool {
         .roster
         .members
         .iter()
-        .filter(|m| !g.mailboxes.contains_key(m) || g.left.contains_key(m))
+        .filter(|m| !g.mailboxes.contains_key(m))
         .cloned()
         .collect();
     if (!joined.is_empty() || !gone.is_empty())

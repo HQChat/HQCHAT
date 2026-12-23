@@ -1390,6 +1390,7 @@ mod tests {
     use hqchat_protocol::body::Body;
     use hqchat_protocol::group::{GroupBody, GroupContent};
 
+    use crate::effect::Effect;
     use crate::types::Delivery;
 
     fn body_of(g: &Group, seq: u32, content: GroupContent) -> GroupBody {
@@ -1703,11 +1704,7 @@ mod tests {
             .unwrap();
         assert!(taken.added.is_none() && taken.receipt.is_none());
         assert!(core.message_slots(&bo).is_empty());
-        assert!(
-            core.out
-                .iter()
-                .any(|e| matches!(e, crate::effect::Effect::Dropped { .. }))
-        );
+        assert!(core.out.iter().any(|e| matches!(e, Effect::Dropped { .. })));
     }
 
     #[test]
@@ -1736,6 +1733,20 @@ mod tests {
         let said = body_of(held(&core), 1, words("hello?"));
         let taken = core.take_group_body(&bo, "m2", said, None, NOW).unwrap();
         assert!(taken.added.is_none() && taken.receipt.is_none());
+        // Nor outside the group: they are held as a friend, blocked.
+        let taken = core
+            .take_body(&bo, "m3", Body::Text("psst".into()), None, NOW)
+            .unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+
+        // A message written now never counts them among its recipients.
+        core.out.clear();
+        core.send_group_text(&gid(1), "for Ana", NOW).unwrap();
+        let shown = core.out.iter().find_map(|e| match e {
+            Effect::MessageAdded(m) => Some(m.recipients),
+            _ => None,
+        });
+        assert_eq!(shown, Some(1));
     }
 
     #[test]
@@ -1813,6 +1824,10 @@ mod tests {
         }
         assert!(!core.pace(NOW + 999), "the thirty-first waits");
         assert_eq!(core.fanout.wake, Some(NOW + 1000));
+        assert!(
+            core.out.contains(&Effect::Timer { at: NOW + 1000 }),
+            "and a tick is asked for when the second is over"
+        );
         assert!(core.pace(NOW + 1000), "a new second");
         // Large frames: the bytes run out before the count.
         for _ in 0..4 {
