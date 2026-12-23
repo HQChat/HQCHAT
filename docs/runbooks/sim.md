@@ -50,7 +50,7 @@ was.
 |---|---|
 | Droplet | `sizes.sim` in the environment file (`s-1vcpu-1gb` in production); only an environment that sizes it has one |
 | Inbound | SSH only, as the app host's (`adminSshSources`, rate-limited, keys only); no service port |
-| Outbound | HTTPS (to `https://<apiHost>` through Cloudflare, WSS at `/mqtt` there, hqn/1 to the broker's public address the server offers), DNS, NTP, and its database pool in the VPC; nothing else, and nothing else in the VPC. It is not on the WireGuard link |
+| Outbound | HTTPS (to `https://<apiHost>` through Cloudflare, WSS at `/mqtt` there, hqn/1 to the broker's public address the server offers), NTP, and in the VPC its database pool and DNS (DigitalOcean's resolver has a VPC address); nothing else, and nothing else in the VPC. It is not on the WireGuard link |
 | Database | Its own transaction pool, `hqchat_sim`, as `hqcat_sim`, with TLS verified against the cluster CA. That role may `SELECT` and `INSERT` on `sim_reports` and nothing else (`005_sim_reports.sql`; the app host's `hqcat-db-migrate` repeats the grant on every run) |
 | Unit | `hqcat-sim` (`infra/nixos/modules/sim.nix`), in the same sandbox as the server's units, with state in `/var/lib/hqcat-sim` (each sim's core state, and the real users who declined) |
 | Secrets | The `sim` bundle: `sim_seeds`, `database_url_sim`, `pg_ca_cert`, `bot_id`. The unit does not start without them |
