@@ -10,6 +10,7 @@
 //! hqchat-verdict handshake <decode|encode|round> <batch.jsonl>
 //! hqchat-verdict noise <frames|msg2> <batch.jsonl> <noise-hqn-vectors.json>
 //! hqchat-verdict prekey-proof <batch.jsonl>
+//! hqchat-verdict body <decode|encode|hash> <batch>
 //! ```
 //!
 //! The formats are documented beside each mode below and in the Swift files
@@ -21,8 +22,11 @@ use std::process::ExitCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use hqc::{Ciphertext, KeyPair, PublicKey, SecretKey, SharedSecret};
+use hqchat_protocol::body::Body;
 use hqchat_protocol::envelope::{self, Frame, Header, InitFields, Kind, OneTime};
+use hqchat_protocol::group::{GroupBody, GroupContent, GroupId, GroupMessage, Roster, roster_hash};
 use hqchat_protocol::handshake::{self, HandshakeFrame};
+use hqchat_protocol::media::{MediaKind, MediaPointer};
 use hqchat_protocol::noise::{FrameReader, HqnInitiator, ServerStaticPublic};
 use hqchat_protocol::{Entropy, Error, Kem, PeerId};
 use serde_json::{Map, Value};
@@ -45,6 +49,9 @@ fn main() -> ExitCode {
             read(file).and_then(|raw| noise_verdicts(mode, &raw, vectors))
         }
         ["prekey-proof", file] => read(file).map(|raw| prekey_proof_verdicts(&raw)),
+        ["body", mode @ ("decode" | "encode" | "hash"), file] => {
+            read(file).map(|raw| body_verdicts(mode, &raw))
+        }
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -62,7 +69,8 @@ fn main() -> ExitCode {
 
 const USAGE: &str = "usage: hqchat-verdict envelope-v4 <batch> | envelope-v4-encode <batch> \
                      | handshake <decode|encode|round> <batch> \
-                     | noise <frames|msg2> <batch> <vectors.json> | prekey-proof <batch>";
+                     | noise <frames|msg2> <batch> <vectors.json> | prekey-proof <batch> \
+                     | body <decode|encode|hash> <batch>";
 
 fn read(path: &str) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
@@ -509,4 +517,173 @@ fn prekey_proof(line: &str) -> Option<bool> {
     Some(hqchat_protocol::prekey_schedule::verify(
         index, &prekey, &path?, &root,
     ))
+}
+
+// ── body ────────────────────────────────────────────────────────────────────
+//
+// decode  in: one hex body per line; an empty line is the empty body
+//         out: `A <what was read>` in the words of `describe_body`, `R`, or
+//              `F` when what was read does not encode back to its bytes
+// encode  in: a group body per line, `{gid, version, rosterHash, seq, kind,
+//             text? | pointer? | roster?}`: bytes as hex, ids as 64 hex
+//             characters, `roster` as `{admin, members, name, prevHash}`
+//         out: `A <bodyHex>` or `R`, also for fields the typed API cannot hold
+// hash    in: `{gid, version, roster}` per line
+//         out: `A <rosterHashHex>` or `R`
+
+fn body_verdicts(mode: &str, raw: &str) -> String {
+    let mut out = String::new();
+    for line in raw.split('\n') {
+        let verdict = match mode {
+            "decode" => body_decode(line),
+            "encode" => match group_of(line).and_then(|g| Body::Group(g).encode().ok()) {
+                Some(bytes) => format!("A {}", hex::encode(bytes)),
+                None => "R".to_owned(),
+            },
+            _ => match hash_of(line) {
+                Some(hash) => format!("A {}", hex::encode(hash)),
+                None => "R".to_owned(),
+            },
+        };
+        out.push_str(&verdict);
+        out.push('\n');
+    }
+    out
+}
+
+fn body_decode(line: &str) -> String {
+    let Ok(bytes) = hex::decode(line) else {
+        return "R".to_owned();
+    };
+    match Body::decode(&bytes) {
+        Err(_) => "R".to_owned(),
+        Ok(body) => match body.encode() {
+            Ok(again) if again == bytes => format!("A {}", describe_body(&body)),
+            _ => "F".to_owned(),
+        },
+    }
+}
+
+/// Every decoded field, as `body-differential.ts` spells it.
+fn describe_body(body: &Body) -> String {
+    match body {
+        Body::Text(text) => describe_text(text),
+        Body::Media(pointer) => describe_pointer(pointer),
+        Body::Open => "open".to_owned(),
+        Body::Unsupported { kind, bytes } => {
+            format!("unsupported {kind} {} {}", sha_hex(bytes), bytes.len())
+        }
+        Body::Group(g) => {
+            let content = match &g.content {
+                GroupContent::Message(GroupMessage::Text(text)) => describe_text(text),
+                GroupContent::Message(GroupMessage::Media(pointer)) => describe_pointer(pointer),
+                GroupContent::Roster(roster) => describe_roster(&g.gid, g.version, roster),
+                GroupContent::Leave => "leave".to_owned(),
+            };
+            format!(
+                "group {} {} {} {} {content}",
+                g.gid,
+                g.version,
+                hex::encode(g.roster_hash),
+                g.seq
+            )
+        }
+    }
+}
+
+fn describe_text(text: &str) -> String {
+    format!("text {} {}", sha_hex(text.as_bytes()), text.len())
+}
+
+fn describe_pointer(p: &MediaPointer) -> String {
+    let kind = match p.kind {
+        MediaKind::Image => "image",
+        MediaKind::Video => "video",
+        MediaKind::Audio => "audio",
+        MediaKind::Document => "document",
+        MediaKind::Text => "text",
+    };
+    let mut fixed = Sha256::new();
+    fixed.update(p.blob_id);
+    fixed.update(p.secret.as_bytes());
+    fixed.update(p.blob.hash);
+    fixed.update(p.delete_token.as_ref());
+    format!(
+        "media {kind} {} {} {} {} {} {} {} {} {}",
+        hex::encode(fixed.finalize()),
+        p.blob.blob_len,
+        p.blob.segments,
+        p.width,
+        p.height,
+        p.duration_ms,
+        sha_hex(&p.preview),
+        p.preview.len(),
+        sha_hex(p.name.as_bytes())
+    )
+}
+
+fn describe_roster(gid: &GroupId, version: u32, roster: &Roster) -> String {
+    let members: Vec<&str> = roster.members.iter().map(PeerId::as_str).collect();
+    let hash = roster_hash(gid, version, roster)
+        .map(hex::encode)
+        .unwrap_or_else(|_| "none".to_owned());
+    format!(
+        "roster {} {} {} {} {} {} {hash}",
+        roster.admin,
+        roster.members.len(),
+        sha_hex(members.join(",").as_bytes()),
+        sha_hex(roster.name.as_bytes()),
+        roster.name.len(),
+        hex::encode(roster.prev_hash)
+    )
+}
+
+fn hex32(v: &Value, key: &str) -> Option<[u8; 32]> {
+    hex::decode(v.get(key)?.as_str()?).ok()?.try_into().ok()
+}
+
+fn uint32(v: &Value, key: &str) -> Option<u32> {
+    u32::try_from(v.get(key)?.as_u64()?).ok()
+}
+
+fn roster_of(v: &Value) -> Option<Roster> {
+    let id = |field: &Value| PeerId::parse(field.as_str()?).ok();
+    Some(Roster {
+        admin: id(v.get("admin")?)?,
+        members: v
+            .get("members")?
+            .as_array()?
+            .iter()
+            .map(id)
+            .collect::<Option<Vec<PeerId>>>()?,
+        name: String::from_utf8(hex::decode(v.get("name")?.as_str()?).ok()?).ok()?,
+        prev_hash: hex32(v, "prevHash")?,
+    })
+}
+
+fn group_of(line: &str) -> Option<GroupBody> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let bytes = |key: &str| hex::decode(v.get(key)?.as_str()?).ok();
+    let content = match v.get("kind")?.as_str()? {
+        "roster" => GroupContent::Roster(roster_of(v.get("roster")?)?),
+        "leave" => GroupContent::Leave,
+        "message" => GroupContent::Message(match bytes("pointer") {
+            Some(pointer) => GroupMessage::Media(MediaPointer::decode(&pointer).ok()?),
+            None => GroupMessage::Text(String::from_utf8(bytes("text")?).ok()?),
+        }),
+        _ => return None,
+    };
+    Some(GroupBody {
+        gid: GroupId::from_bytes(hex32(&v, "gid")?),
+        version: uint32(&v, "version")?,
+        roster_hash: hex32(&v, "rosterHash")?,
+        seq: uint32(&v, "seq")?,
+        content,
+    })
+}
+
+fn hash_of(line: &str) -> Option<[u8; 32]> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let gid = GroupId::from_bytes(hex32(&v, "gid")?);
+    roster_hash(&gid, uint32(&v, "version")?, &roster_of(v.get("roster")?)?).ok()
 }

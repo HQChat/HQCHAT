@@ -4,6 +4,7 @@
 //! back to what it read. A stable-toolchain stand-in for cargo-fuzz, which
 //! needs nightly; deterministic, so a failure reproduces.
 
+use hqchat_protocol::body::Body;
 use hqchat_protocol::{envelope, handshake, mqtt, mqtt_proof, noise};
 use serde_json::Value;
 
@@ -178,4 +179,30 @@ fn the_hqn_frame_reader_survives_any_stream() {
         }
         assert!(r.pending() <= 2 + noise::MAX_FRAME);
     }
+}
+
+#[test]
+fn the_body_decoder_survives_mutations_of_every_group_vector() {
+    let seeds = vector_bytes("group-body-vectors.json", |v| {
+        ["accepted", "kept", "refused"]
+            .iter()
+            .flat_map(|list| v[*list].as_array().unwrap())
+            .map(|c| c["hex"].as_str().unwrap().to_owned())
+            .collect()
+    });
+    assert!(seeds.len() >= 40);
+    let mut rng = Rng(0x5eed_0006);
+    let mut accepted = 0;
+    for seed in &seeds {
+        for m in mutations(seed, &mut rng, 400) {
+            if let Ok(body) = Body::decode(&m) {
+                accepted += 1;
+                assert_eq!(body.encode().unwrap(), m, "re-encoding changed the body");
+            }
+        }
+    }
+    assert!(
+        accepted > 500,
+        "some mutations are still bodies: {accepted}"
+    );
 }
