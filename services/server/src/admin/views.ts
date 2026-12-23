@@ -63,7 +63,7 @@ export function ago(d: Date, now: Date): string {
   return `${Math.floor(s / 86_400)} d ago`;
 }
 
-function time(d: Date, now: Date): Html {
+export function time(d: Date, now: Date): Html {
   return html`<time datetime="${d.toISOString()}" title="${when(d)}">${ago(d, now)}</time>`;
 }
 
@@ -88,16 +88,20 @@ export interface Page {
   flash?: { kind: "ok" | "warn"; message: string } | undefined;
 }
 
-function layout(p: Page, active: "reports" | "users" | "bans", body: Html): Html {
-  const tab = (key: typeof active, href: string, label: string, n: number) =>
-    html`<a href="${href}" class="${key === active ? "on" : ""}">${label} <span class="n">${n}</span></a>`;
+export type Tab = "reports" | "users" | "bans" | "sim";
+
+/** The page frame. `refresh` reloads the page every so many seconds, without script. */
+export function layout(p: Page, active: Tab, body: Html, opts: { refresh?: number } = {}): Html {
+  const tab = (key: Tab, href: string, label: string, n?: number) =>
+    html`<a href="${href}" class="${key === active ? "on" : ""}">${label}${n === undefined ? "" : html` <span class="n">${n}</span>`}</a>`;
+  const refresh = opts.refresh ? html`<meta http-equiv="refresh" content="${opts.refresh}">\n` : "";
   return html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
-<title>${p.title} · hqchat admin</title>
+${refresh}<title>${p.title} · hqchat admin</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -107,6 +111,7 @@ function layout(p: Page, active: "reports" | "users" | "bans", body: Html): Html
     ${tab("reports", "/reports", "Reports", p.stats.openReports)}
     ${tab("users", "/users", "Users", p.stats.users)}
     ${tab("bans", "/bans", "Bans", p.stats.bans)}
+    ${tab("sim", "/sim", "Sims")}
   </nav>
 </header>
 <main>
@@ -324,7 +329,7 @@ export interface Confirmation {
 }
 
 /** The page every destructive action goes through: a second post with `confirm=yes`. */
-export function confirmPage(p: Page, tab: "reports" | "users" | "bans", c: Confirmation): Html {
+export function confirmPage(p: Page, tab: Tab, c: Confirmation): Html {
   return layout(
     p,
     tab,
@@ -337,7 +342,7 @@ ${button(p, c.action, c.confirmLabel, { cls: "danger", fields: { ...c.fields, co
   );
 }
 
-export function messagePage(p: Page, tab: "reports" | "users" | "bans", title: string, message: string): Html {
+export function messagePage(p: Page, tab: Tab, title: string, message: string): Html {
   return layout(p, tab, html`<h1>${title}</h1><p>${message}</p><p><a href="/${tab}">Back</a></p>`);
 }
 
@@ -369,6 +374,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 blockquote { margin:.25rem 0 .75rem; padding:.5rem .75rem; border-left:3px solid var(--line); white-space:pre-wrap; overflow-wrap:anywhere; }
 blockquote.excerpt { border-left-color:var(--warn); background:var(--warn-bg); }
 .tag { display:inline-block; font-size:12px; padding:.05rem .5rem; border-radius:99px; background:var(--bg); border:1px solid var(--line); }
+.tag.ok { color:var(--ok); background:var(--ok-bg); border-color:transparent; }
 .tag.bad, .cat-csae, .cat-sexual, .cat-violence { color:var(--bad); background:var(--bad-bg); border-color:transparent; }
 .actions { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; margin-top:.75rem; }
 td.actions { margin:0; justify-content:flex-end; }
@@ -392,6 +398,11 @@ form.search input { flex:1; font:inherit; padding:.4rem .6rem; border-radius:6px
 .pager { display:flex; justify-content:space-between; }
 dl { display:grid; grid-template-columns:max-content 1fr; gap:.3rem 1.25rem; }
 dt { color:var(--muted); } dd { margin:0; overflow-wrap:anywhere; }
+table + h2, table + h3 { margin-top:2rem; }
+h3 { font-size:.95rem; margin:1.25rem 0 .4rem; }
+td.bad { color:var(--bad); font-weight:600; }
+.nowrap { white-space:nowrap; }
+.objectives { display:flex; gap:.4rem; flex-wrap:wrap; margin:.5rem 0 1rem; }
 .consequences li { margin:.3rem 0; }
 .cancel { margin-left:.5rem; }
 `;
