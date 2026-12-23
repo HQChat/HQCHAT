@@ -98,6 +98,31 @@ impl<'a> From<&'a GroupId> for ChatRef<'a> {
     }
 }
 
+impl ChatRef<'_> {
+    pub(crate) fn to_chat(self) -> Chat {
+        match self {
+            ChatRef::Peer(peer) => Chat::Peer(peer.clone()),
+            ChatRef::Group(group) => Chat::Group(*group),
+        }
+    }
+}
+
+/// A chat, owned: what a list or a request in flight remembers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Chat {
+    Peer(PeerId),
+    Group(GroupId),
+}
+
+impl Chat {
+    pub(crate) fn as_ref(&self) -> ChatRef<'_> {
+        match self {
+            Chat::Peer(peer) => ChatRef::Peer(peer),
+            Chat::Group(group) => ChatRef::Group(group),
+        }
+    }
+}
+
 /// Names slots by keyed tags of a friend's id, of a group's id and of
 /// message ids. Derived from `data_key`, and kept after a lock: a friend can
 /// be forgotten, and the list can tell who has a session, while locked.
@@ -162,16 +187,13 @@ impl SlotNames {
         self.tag("hqchat/v1/slot/message", msg_id)
     }
 
-    pub(crate) fn media_prefix(&self, peer: &PeerId) -> String {
-        format!(
-            "{MEDIA_PREFIX}{}/",
-            self.tag("hqchat/v1/slot/peer", peer.as_str())
-        )
+    pub(crate) fn media_prefix<'a>(&self, chat: impl Into<ChatRef<'a>>) -> String {
+        format!("{MEDIA_PREFIX}{}/", self.chat_tag(chat.into()))
     }
 
     /// The blob a message carries, kept sealed under its file secret.
-    pub(crate) fn media(&self, peer: &PeerId, msg_id: &str) -> String {
-        format!("{}{}", self.media_prefix(peer), self.message_tag(msg_id))
+    pub(crate) fn media<'a>(&self, chat: impl Into<ChatRef<'a>>, msg_id: &str) -> String {
+        format!("{}{}", self.media_prefix(chat), self.message_tag(msg_id))
     }
 }
 
@@ -909,12 +931,7 @@ impl StoredMessage {
     /// not say who wrote it, which is no group message.
     pub fn group_view(&self, group: &GroupId) -> Option<Message> {
         let part = self.group.as_ref()?;
-        let mut attachment = self.attachment_view();
-        // A member's preview is untrusted until this user allows their
-        // media, which a group has no way to say yet.
-        if let (false, Some(Attachment::Media(summary))) = (self.outgoing, attachment.as_mut()) {
-            summary.preview.clear();
-        }
+        let attachment = self.attachment_view();
         Some(Message {
             msg_id: self.msg_id.clone(),
             peer: part.sender.clone(),

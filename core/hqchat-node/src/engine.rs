@@ -269,7 +269,7 @@ fn js(effect: Effect) -> JsEffect {
             url: Some(url),
             ..k("download")
         },
-        Effect::MediaReady { peer, msg_id } => JsEffect {
+        Effect::MediaReady { peer, msg_id, .. } => JsEffect {
             peer: Some(peer),
             msg_id: Some(msg_id),
             ..k("mediaReady")
@@ -278,6 +278,7 @@ fn js(effect: Effect) -> JsEffect {
             peer,
             msg_id,
             reason,
+            ..
         } => JsEffect {
             peer: Some(peer),
             msg_id: Some(msg_id),

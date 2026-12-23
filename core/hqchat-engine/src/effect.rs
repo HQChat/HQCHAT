@@ -278,15 +278,19 @@ pub enum Effect {
     /// A file is on this device and checked: read it with
     /// `Engine::media_content`.
     MediaReady {
-        /// The friend.
+        /// The friend; for a file of a group, the member who sent it.
         peer: String,
+        /// The group, for a file of one.
+        group: Option<String>,
         /// The message carrying it.
         msg_id: String,
     },
     /// A file could not be fetched.
     MediaFailed {
-        /// The friend.
+        /// The friend; for a file of a group, the member who sent it.
         peer: String,
+        /// The group, for a file of one.
+        group: Option<String>,
         /// The message carrying it.
         msg_id: String,
         /// Why.

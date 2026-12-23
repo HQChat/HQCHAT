@@ -595,6 +595,7 @@ impl Core {
         for slot in self.message_slots(gid) {
             self.store.delete(slot);
         }
+        self.forget_group_media(gid);
         self.convo.outbox.retain(|o| o.group.as_ref() != Some(gid));
         self.drop_unshared_members();
     }
@@ -1747,6 +1748,88 @@ mod tests {
             _ => None,
         });
         assert_eq!(shown, Some(1));
+    }
+
+    /// A sealed photo as a member sends it: its pointer, here with a
+    /// delete token, and its blob.
+    fn sealed_photo() -> (hqchat_protocol::media::MediaPointer, Vec<u8>) {
+        use hqchat_protocol::media::{self, MediaKind, MediaPointer};
+        let (secret, sealed) = media::seal(&[7u8; 5000], &mut hqchat_protocol::OsEntropy).unwrap();
+        let pointer = MediaPointer {
+            kind: MediaKind::Image,
+            blob_id: [9; 32],
+            secret,
+            blob: sealed.blob_ref(),
+            delete_token: zeroize::Zeroizing::new([5; 32]),
+            width: 4,
+            height: 3,
+            duration_ms: 0,
+            preview: vec![1; 20],
+            name: String::new(),
+        };
+        (pointer, sealed.blob)
+    }
+
+    #[test]
+    fn nobody_deletes_a_groups_file_whatever_token_its_pointer_carries() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        core.config.media_url = Some("https://media.test".into());
+        core.set_media_allowed(&bo, hqchat_protocol::media::MediaKind::Image, true, NOW)
+            .unwrap();
+        let (pointer, blob) = sealed_photo();
+        // A pointer cannot be copied: it is read twice from its bytes.
+        let bytes = pointer.encode().unwrap();
+        let pointer = || hqchat_protocol::media::MediaPointer::decode(&bytes).unwrap();
+
+        // As it arrives, the token is not kept.
+        let file = GroupContent::Message(GroupMessage::Media(pointer()));
+        let sent = body_of(held(&core), 1, file);
+        let taken = core.take_group_body(&bo, "m1", sent, None, NOW).unwrap();
+        let (_, record) = taken.added.unwrap();
+        assert_eq!(*record.pointer().unwrap().delete_token, [0; 32]);
+
+        // One kept with its token all the same is fetched and not deleted.
+        let old = StoredMessage::of_group(
+            "m2".into(),
+            false,
+            &bo,
+            GroupMessage::Media(pointer()),
+            2,
+            NOW,
+            None,
+        )
+        .unwrap();
+        core.put_message(&gid(1), &old).unwrap();
+        core.out.clear();
+        core.fetch_media((&gid(1)).into(), "m2").unwrap();
+        let job = core
+            .out
+            .iter()
+            .find_map(|e| match e {
+                Effect::Download { job, .. } => Some(*job),
+                _ => None,
+            })
+            .unwrap();
+        core.on_downloaded(job, 200, &blob);
+        assert!(core.out.iter().any(|e| matches!(
+            e,
+            Effect::MediaReady { group: Some(_), msg_id, .. } if msg_id == "m2"
+        )));
+        assert!(
+            !core
+                .out
+                .iter()
+                .any(|e| matches!(e, Effect::Http { path, .. } if path == "/media/delete")),
+            "the other members have yet to fetch it"
+        );
+
+        // Blocked since: nothing more is fetched from them.
+        let mut blocked = Peer::new(bo.clone());
+        blocked.blocked_at = Some(NOW);
+        core.members.remove(&bo);
+        core.peers.insert(bo.clone(), blocked);
+        assert!(core.fetch_media((&gid(1)).into(), "m1").is_err());
     }
 
     #[test]

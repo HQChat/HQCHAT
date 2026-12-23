@@ -809,7 +809,7 @@ impl Core {
             };
             let shown = match (chat, m) {
                 (ChatRef::Peer(peer), Some(m)) => Some(self.view_of(peer, &m)),
-                (ChatRef::Group(group), Some(m)) => m.group_view(group),
+                (ChatRef::Group(group), Some(m)) => self.group_view_of(group, &m),
                 (_, None) => None,
             };
             out.extend(shown);
