@@ -117,14 +117,6 @@ struct SettingsView: View {
                 }
             }
         }
-        // Something (usually a banner) asked for Account. On iOS this view is
-        // alive in the tab bar when the flag flips; on macOS the flag is set
-        // before the sheet exists, so both hooks are needed.
-        .onAppear { consumeAccountRequest() }
-        .onChange(of: appState.openAccountSettings) { _, wanted in
-            guard wanted else { return }
-            consumeAccountRequest()
-        }
     }
 
     /// A group of pushed screens. Lowercase, like the rest of the app's own chrome.
@@ -141,15 +133,6 @@ struct SettingsView: View {
     private func row(_ entry: Entry, trailing: HQNavRow.Trailing = .chevron) -> some View {
         HQNavRow(icon: entry.icon, tint: entry.tint, title: entry.title,
                  subtitle: entry.subtitle, trailing: trailing)
-    }
-
-    /// Push Account if something asked for it, and clear the request so it is
-    /// honoured once rather than on every appearance.
-    private func consumeAccountRequest() {
-        guard appState.openAccountSettings else { return }
-        if !path.isEmpty { path = NavigationPath() }
-        path.append(Route.account)
-        appState.openAccountSettings = false
     }
 
     /// The handle in force right now: the server's answer if we have it, else

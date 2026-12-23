@@ -8,6 +8,7 @@ import hqchat.app.ChatStore
 import hqchat.app.Deployment
 import hqchat.app.Profile
 import hqchat.app.Profiles
+import hqchat.app.UsernameClaim
 import hqchat.app.ui.Account
 import hqchat.app.ui.AccountActions
 import hqchat.core.Action
@@ -125,36 +126,47 @@ class AppModel(
     ) {
         when {
             effect is Effect.Connection && effect.state == ConnState.CONNECTED -> claimUsername(s)
+            // The server holds no username for this account: asked for again.
+            effect is Effect.ActionFailed && effect.code == "USERNAME_REQUIRED" -> {
+                usernames(s).lost(s.profile.id)
+                refreshAccount()
+            }
             effect is Effect.ActionFailed && effect.action == Action.SIGN_IN && effect.status.toInt() == 426 -> _updateRequired.value = true
         }
     }
 
-    /** The username asked for at onboarding, claimed at the first sign-in; a taken one is reported once. */
+    private fun usernames(s: Session) = UsernameClaim(profiles) { s.store.setUsername(it) }
+
+    /**
+     * The username asked for at onboarding, claimed at the first sign-in. One
+     * the server will never give leaves the profile needing a username, which
+     * the app asks for before anything else.
+     */
     private suspend fun claimUsername(s: Session) {
-        val profile = profiles.all().firstOrNull { it.id == s.profile.id } ?: return
-        val desired = profile.desiredUsername ?: return
         if (claiming) return
         claiming = true
         try {
-            s.store.setUsername(desired)
-            profiles.update(profile.copy(username = desired, desiredUsername = null))
-        } catch (e: AppError) {
-            // Anything but a taken name is transient: tried again at the next sign-in.
-            if (e.isUsernameTaken) {
-                profiles.update(profile.copy(desiredUsername = null))
-                _account.update { it.copy(usernameRejected = desired) }
-            }
+            usernames(s).atSignIn(s.profile.id)?.let { refused -> _account.update { it.copy(usernameRejected = refused) } }
         } finally {
             claiming = false
             refreshAccount()
         }
     }
 
+    override suspend fun chooseUsername(name: String) {
+        val s = session ?: return
+        usernames(s).choose(s.profile.id, name)
+        _account.update { it.copy(usernameRejected = null) }
+        refreshAccount()
+    }
+
     private fun refreshAccount() {
         val s = session ?: return
         val profile = profiles.all().firstOrNull { it.id == s.profile.id }
         val (protection, softwareOnly) = s.protection()
-        _account.update { it.copy(username = profile?.username, protection = protection, softwareOnly = softwareOnly) }
+        _account.update {
+            it.copy(username = profile?.username, needsUsername = profile?.needsUsername == true, protection = protection, softwareOnly = softwareOnly)
+        }
     }
 
     fun foreground() {

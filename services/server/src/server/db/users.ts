@@ -248,6 +248,11 @@ export const users = {
     return row?.id ?? null;
   },
 
+  /** Whether `id` holds a username: what the friend graph asks of an account first. */
+  async hasUsername(id: string): Promise<boolean> {
+    return (await one(`SELECT 1 FROM users WHERE id = $1 AND username IS NOT NULL`, [id])) !== null;
+  },
+
   /** Resolves an identifier that is either a client id or a username. */
   async resolveToId(identifier: string): Promise<string | null> {
     if (!identifier) return null;

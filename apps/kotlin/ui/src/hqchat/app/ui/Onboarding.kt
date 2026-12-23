@@ -22,12 +22,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hqchat.app.Deployment
 import hqchat.app.UsernameRule
+import hqchat.core.ConnState
 import kotlinx.coroutines.launch
 
 /** The first screen (WelcomeHero.swift, CreateProfileSheet.swift): pick a username, and a profile is made. */
@@ -81,6 +83,63 @@ fun Onboarding(onCreate: suspend (String) -> Unit) {
                     error = null
                     scope.launch {
                         error = runCatching { onCreate(UsernameRule.normalized(name)) }.exceptionOrNull()?.let { it.message ?: "The profile couldn't be made." }
+                        busy = false
+                    }
+                },
+                enabled = !busy && UsernameRule.isValid(name),
+                modifier = Modifier.padding(horizontal = HQMetric.gutter).padding(top = 8.dp, bottom = 16.dp),
+            )
+        }
+    }
+}
+
+/**
+ * A profile the server holds no username for: the one asked for was not
+ * available, or the profile is from before a username was required. One is
+ * claimed here before anything else shows.
+ */
+@Composable
+fun ChooseUsername(
+    /** The name asked for, which the server would not give. */
+    rejected: String?,
+    connection: ConnState,
+    /** Claims the name; throws what the server answered when it does not give it. */
+    onClaim: suspend (String) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val reason = UsernameRule.rejectionReason(name).takeIf { name.isNotEmpty() }
+
+    Backdrop {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().testTag("choose-username")) {
+            PromptHeader("username") { StatusChip(connection) }
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = HQMetric.gutter).padding(top = 24.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    if (rejected != null) "@$rejected isn't available" else "choose a username",
+                    style = ui(22.sp, FontWeight.Bold, HQColor.textPrimary),
+                )
+                Text(
+                    "Everyone on hqchat has a username: it's how people find and add you. Pick one to continue.",
+                    style = ui(15.sp, color = HQColor.textSecond),
+                )
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    FieldLabel("username", Modifier.padding(bottom = 9.dp))
+                    UsernameField(name, { name = it; error = null }, reason)
+                }
+                ErrorText(error, inset = 0.dp)
+            }
+            PrimaryButton(
+                if (busy) "claiming…" else "claim username",
+                onClick = {
+                    busy = true
+                    error = null
+                    scope.launch {
+                        error = runCatching { onClaim(UsernameRule.normalized(name)) }.exceptionOrNull()?.let { it.message ?: "The username couldn't be claimed." }
                         busy = false
                     }
                 },

@@ -36,8 +36,10 @@ data class Account(
     /** The key is kept in software: warned about. */
     val softwareOnly: Boolean,
     val keepConnected: Boolean,
-    /** A username the server refused at sign-in (taken meanwhile). */
+    /** The username asked for, which the server will never give (taken meanwhile). */
     val usernameRejected: String? = null,
+    /** The server holds no username for this profile: asked for before anything else. */
+    val needsUsername: Boolean = false,
     /** Pictures the safety engine flags stay blurred, with no "show anyway". */
     val neverShowSensitive: Boolean = false,
 )
@@ -54,6 +56,9 @@ interface AccountActions {
 
     /** Never show a picture the safety engine flags: no "show anyway". */
     fun setNeverShowSensitive(on: Boolean) {}
+
+    /** Claims [name] for this profile; throws what the server answered when it does not give it. */
+    suspend fun chooseUsername(name: String) {}
 }
 
 private sealed interface Route {
@@ -90,6 +95,11 @@ fun ChatApp(
     // one you came from goes back to it, so they never pile up.
     val go = { r: Route -> stack = if (stack.dropLast(1).lastOrNull() == r) stack.dropLast(1) else stack + r }
     val state by chat.state.collectAsState()
+    // A username is required: nothing else shows until the server has given one.
+    if (account.needsUsername) {
+        ChooseUsername(account.usernameRejected, state.connection, actions::chooseUsername)
+        return
+    }
     SystemBack(enabled = stack.isNotEmpty()) { pop() }
 
     Backdrop {

@@ -42,10 +42,12 @@ class AppState: ObservableObject {
     @Published var showingSettings = false
     /// iOS: the selected tab (the root banners need to change it).
     @Published var selectedTab: AppTab = AppTab.initialFromEnvironment
-    /// A username the server refused as taken; drives the banner offering another.
+    /// The username asked for, which the server would not give; named on the
+    /// screen that asks for another.
     @Published var usernameRejected: String?
-    /// Set to push Settings → Account (the banner's "choose another" action).
-    @Published var openAccountSettings = false
+    /// The active profile holds no username and none is waiting to be claimed:
+    /// the app asks for one before anything else shows.
+    @Published private(set) var usernameNeeded = false
     /// The active profile's conversations and actions.
     @Published private(set) var chat: ChatStore?
     /// A profile whose identity predates HQC v5.1, waiting for the user to
@@ -83,16 +85,6 @@ class AppState: ObservableObject {
         /// No network path at all (`.error` means the server was unreachable).
         case offline
         case error(String)
-    }
-
-    /// Opens Settings → Account: a tab switch on iOS, a sheet on macOS.
-    func showAccountSettings() {
-        #if os(iOS)
-        selectedTab = .settings
-        #else
-        showingSettings = true
-        #endif
-        openAccountSettings = true
     }
 
     #if DEBUG
@@ -178,7 +170,11 @@ class AppState: ObservableObject {
         // Demo mode: show the seeded UI without biometrics or a server.
         if PersistenceController.isDemo {
             hasActiveProfile = true
-            if chat == nil { chat = PersistenceController.demoStore() }
+            if chat == nil {
+                chat = PersistenceController.demoStore()
+                // DEMO_USERNAME=needed opens on the screen that asks for a username.
+                usernameNeeded = ProcessInfo.processInfo.environment["DEMO_USERNAME"] == "needed"
+            }
             isAuthenticated = true
             connectionStatus = .authenticated
             return
@@ -189,7 +185,9 @@ class AppState: ObservableObject {
             return
         }
         hasActiveProfile = true
+        usernameNeeded = profile.usernameClaim == .needed
         if chat?.profileID != profile.id {
+            usernameRejected = nil
             await closeChat()
             do {
                 chat = try open(profile)
@@ -210,6 +208,10 @@ class AppState: ObservableObject {
             if case .connection = effect { self?.updateStatus() }
             if case let .actionFailed(action, status, _) = effect, action == .signIn, status == 426 {
                 self?.updateRequired = true
+            }
+            // The server holds no username for this account: asked for again.
+            if case let .actionFailed(_, _, code) = effect, code == "USERNAME_REQUIRED" {
+                self?.usernameLost()
             }
         }
         store.onLegacyIdentity = { [weak self] in self?.migration = .legacy(.core) }
@@ -273,6 +275,7 @@ class AppState: ObservableObject {
             // The server freed the handle: claimed again once signed in, with
             // the banner offering another if someone took it meanwhile.
             if !profile.username.isEmpty { profile.desiredUsername = profile.username }
+            usernameNeeded = profile.usernameClaim == .needed
             profile.clientID = chat.myID
             try? context.save()
             migration = .none
@@ -380,22 +383,52 @@ class AppState: ObservableObject {
         self.announcement = nil
     }
 
-    /// Claims the username chosen at profile creation. A refusal drops the
-    /// request and sets `usernameRejected` for the banner.
+    /// Claims the username the profile is waiting for: the one chosen at
+    /// profile creation, or the one a profile from before the rule shows. A
+    /// name the server will never give leaves the profile needing a username;
+    /// any other failure is tried again at the next sign-in.
     func claimDesiredUsername() async {
-        guard let profile = profileManager?.currentProfile,
-              let desired = profile.desiredUsername, !desired.isEmpty, let chat else { return }
+        guard let profile = profileManager?.currentProfile, let chat,
+              case let .pending(desired) = profile.usernameClaim else { return }
         do {
             try await chat.setUsername(desired)
-            profile.desiredUsername = nil
-            usernameRejected = nil
-            try? modelContext?.save()
+            usernameConfirmed(desired)
         } catch {
-            guard ChatStore.isUsernameTaken(error) else { return }  // transient — retry next connect
+            guard UsernameClaim.isRefusal(error) else { return }
             usernameRejected = desired
-            profile.desiredUsername = nil                           // stop re-firing it
+            profile.desiredUsername = nil
+            profile.usernameClaimed = false
             try? modelContext?.save()
+            usernameNeeded = true
         }
+    }
+
+    /// Claims the user's own pick; throws what the server answered when it
+    /// does not give it.
+    func chooseUsername(_ name: String) async throws {
+        guard let chat else { return }
+        try await chat.setUsername(name)
+        usernameConfirmed(name)
+    }
+
+    /// The server gave the active profile `name`.
+    func usernameConfirmed(_ name: String) {
+        usernameRejected = nil
+        usernameNeeded = false
+        guard let profile = profileManager?.currentProfile else { return }
+        profile.username = name
+        profile.desiredUsername = nil
+        profile.usernameClaimed = true
+        try? modelContext?.save()
+    }
+
+    /// The server holds no username for this account any more.
+    private func usernameLost() {
+        guard let profile = profileManager?.currentProfile else { return }
+        profile.desiredUsername = nil
+        profile.usernameClaimed = false
+        try? modelContext?.save()
+        usernameNeeded = true
     }
 
     func disconnectSession() async {

@@ -413,6 +413,34 @@ final class HQChatUITests: XCTestCase {
         XCTAssertTrue(landedAgain, "Relaunch should go straight back into the app")
     }
 
+    // MARK: - Username
+
+    /// A profile the server holds no username for is asked for one before
+    /// anything else shows, and enters the app once one is claimed.
+    func testAProfileWithNoUsernameIsAskedForOneFirst() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DEMO_MODE"] = "1"
+        app.launchEnvironment["DEMO_USERNAME"] = "needed"
+        app.launch()
+
+        let claim = app.buttons["claim-username"].firstMatch
+        XCTAssertTrue(claim.waitForExistence(timeout: 30), "the app should ask for a username")
+        XCTAssertFalse(app.tabBars.buttons["chats"].exists, "nothing else shows until a username is claimed")
+        XCTAssertFalse(claim.isEnabled, "no claim without a username the rule accepts")
+
+        let field = app.textFields["handle"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("ab")
+        XCTAssertFalse(claim.isEnabled, "two characters are not a username")
+        field.typeText("_name")
+        XCTAssertTrue(claim.isEnabled)
+        claim.tap()
+
+        XCTAssertTrue(app.tabBars.buttons["chats"].waitForExistence(timeout: 30),
+                      "a claimed username should enter the app")
+    }
+
     // MARK: - Settings
 
     /// Settings is a tab, and the technical detail sits behind Security rather

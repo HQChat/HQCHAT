@@ -36,6 +36,9 @@ async function coreUser(): Promise<{ client: CoreClient; messages: CoreMessage[]
   client.run(() => client.engine.createIdentity(Date.now()));
   client.start();
   await until(() => effects.some((e) => e.kind === "connection" && e.state === "connected"), "connected");
+  // A username comes before the first invite.
+  client.run(() => client.engine.setUsername(`co_${tag()}`));
+  await until(() => effects.some((e) => e.kind === "actionDone" && e.action === "setUsername"), "a username");
   return { client, messages, effects };
 }
 

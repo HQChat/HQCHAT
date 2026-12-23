@@ -49,8 +49,20 @@ class AppErrorTest {
     }
 
     @Test
-    fun aTakenUsernameIsKnownByItsCode() {
-        assertTrue(AppError.of(Action.SET_USERNAME, 409u, "USERNAME_TAKEN").isUsernameTaken)
-        assertFalse(AppError.of(Action.SET_USERNAME, 0u, "").isUsernameTaken)
+    fun aUsernameTheServerWillNeverGiveIsKnownByItsCode() {
+        assertTrue(AppError.of(Action.SET_USERNAME, 409u, "USERNAME_TAKEN").isUsernameRefused)
+        assertTrue(AppError.of(Action.SET_USERNAME, 400u, "USERNAME_RESERVED").isUsernameRefused)
+        assertTrue(AppError.of(Action.SET_USERNAME, 400u, "INVALID_USERNAME").isUsernameRefused)
+        assertFalse(AppError.of(Action.SET_USERNAME, 0u, "").isUsernameRefused)
+        assertFalse(AppError.of(Action.SET_USERNAME, 429u, "RATE_LIMITED").isUsernameRefused)
+    }
+
+    @Test
+    fun theUsernameRefusalsAreSaidInWords() {
+        assertEquals("That username is reserved. Try another.", AppError.of(Action.SET_USERNAME, 400u, "USERNAME_RESERVED").message)
+        assertEquals("That username isn't allowed. Try another.", AppError.of(Action.SET_USERNAME, 400u, "INVALID_USERNAME").message)
+        val required = AppError.of(Action.INVITE, 403u, "USERNAME_REQUIRED")
+        assertEquals("Choose a username first.", required.message)
+        assertTrue(required.isUsernameRequired)
     }
 }

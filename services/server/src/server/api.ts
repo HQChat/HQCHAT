@@ -80,6 +80,15 @@ async function friendCapReached(id: string): Promise<boolean> {
   return (await DB.countFriends(id)) >= FRIEND_CAP;
 }
 
+/**
+ * A username is required: an account without one makes no friends, so it has
+ * no conversation, and every account an operator is asked about has a name.
+ * Friendships made before the rule stay; so does the way out (`/username`).
+ */
+async function requireUsername(id: string): Promise<void> {
+  if (!(await DB.hasUsername(id))) throw new HttpError(403, "USERNAME_REQUIRED", "Choose a username first");
+}
+
 /** C0 except tab and newline, DEL, C1. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the purpose
 const REPORT_TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
@@ -156,6 +165,7 @@ const authenticated: Record<string, Route> = {
   "GET /friends/invites": async ({ res, id }) => send(res, 200, { invites: await DB.getMyInvites(id) }),
 
   "POST /friends/invite": async ({ req, res, id }) => {
+    await requireUsername(id);
     if (await friendCapReached(id)) return send(res, 409, { error: "FRIEND_LIMIT", limit: FRIEND_CAP });
     if (!(await withinDailyLimit(`invite:day:${id}`, INVITES_PER_DAY))) {
       return send(res, 429, { error: "RATE_LIMITED", limit: INVITES_PER_DAY });
@@ -178,6 +188,7 @@ const authenticated: Record<string, Route> = {
   },
 
   "POST /friends/accept": async ({ req, res, id }) => {
+    await requireUsername(id);
     if (await friendCapReached(id)) return send(res, 409, { error: "FRIEND_LIMIT", limit: FRIEND_CAP });
     const fromId = await peerArg(req, "from");
     if (!fromId) return send(res, 400, { ok: false });

@@ -43,10 +43,7 @@ fun SettingsScreen(
         Row(Modifier.card(HQColor.green), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Avatar(account.username ?: "?", 52.dp, glow = HQColor.green)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(account.username?.let { "@$it" } ?: "no username yet", style = mono(18.sp, FontWeight.SemiBold, HQColor.textPrimary))
-                account.usernameRejected?.let {
-                    Text("@$it was taken before you could claim it. Pick another from a new profile.", style = ui(13.sp, color = HQColor.dangerLight))
-                }
+                Text(account.username?.let { "@$it" } ?: "claiming your username…", style = mono(18.sp, FontWeight.SemiBold, HQColor.textPrimary))
             }
         }
 

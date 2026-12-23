@@ -232,18 +232,10 @@ struct AccountSettingsView: View {
             do {
                 try await chat.setUsername(name)
                 isEditingUsername = false
-                // This screen is where a refused handle gets fixed, so a handle
-                // that lands here clears the banner that sent the user over.
-                appState.usernameRejected = nil
-                if let profile = profileManager?.currentProfile {
-                    profile.desiredUsername = nil
-                    profile.username = name
-                    try? modelContext.save()
-                }
+                appState.usernameConfirmed(name)
             } catch {
                 // Server rejections (taken, length, reserved) are shown, not swallowed.
                 appError = .from(error)
-                if ChatStore.isUsernameTaken(error) { appState.usernameRejected = name }
             }
         }
     }

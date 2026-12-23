@@ -139,7 +139,7 @@ echo "── Pure rules (username filter, error text) ───"
 MAIN="$(stage PureHelpersTests.swift)"
 xcrun swiftc -O $COV_FLAGS \
   "$MAIN" TestSupport.swift \
-  "$HELPERS/UsernameRule.swift" "$MODELS/AppError.swift" \
+  "$HELPERS/UsernameRule.swift" "$HELPERS/UsernameClaim.swift" "$MODELS/AppError.swift" \
   "$LOG_SWIFT" \
   -o "$BINDIR/pureHelpersTests"
 "$BINDIR/pureHelpersTests"

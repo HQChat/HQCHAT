@@ -27,6 +27,9 @@ struct ContentView: View {
                 LoadingView(message: "making your new identity…")
             } else if case let .legacy(kind) = appState.migration {
                 RenewIdentityView(keepsHistory: kind == .core)
+            } else if appState.usernameNeeded, appState.chat != nil {
+                // A username is required: nothing else shows until the server has given one.
+                ChooseUsernameView()
             } else if let chat = appState.chat {
                 // The app shows while signing in; banners carry the connection state.
                 MainAppView(profileManager: appState.profileManager)

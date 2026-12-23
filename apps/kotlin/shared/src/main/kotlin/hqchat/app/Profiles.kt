@@ -11,7 +11,10 @@ data class Profile(
     val desiredUsername: String? = null,
     /** The core's id for it, once made. */
     val clientId: String? = null,
-)
+) {
+    /** No username confirmed and none waiting to be claimed: the app asks for one before anything else. */
+    val needsUsername: Boolean get() = username == null && desiredUsername == null
+}
 
 /**
  * The profiles on this device, one current, in the app's private preferences.

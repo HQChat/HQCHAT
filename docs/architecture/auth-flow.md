@@ -22,9 +22,11 @@ public key.
   commits to its key and its whole prekey schedule (anyone can check a record
   against it) and proves nothing on its own (anyone holding the record can
   compute it).
-- **Handle:** an optional username, 3–32 characters of `[A-Za-z0-9_]`, unique
+- **Handle:** the username, 3–32 characters of `[A-Za-z0-9_]`, unique
   case-insensitively, with reserved names refused. Claimed after the first
-  sign-in with `POST /username`.
+  sign-in with `POST /username`. It is required: until an account holds one,
+  `POST /friends/invite` and `POST /friends/accept` answer 403
+  `USERNAME_REQUIRED`, and the apps ask for one before showing anything else.
 
 ## Sign-in
 
