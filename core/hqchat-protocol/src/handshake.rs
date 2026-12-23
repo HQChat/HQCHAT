@@ -177,6 +177,12 @@ pub fn encode(frame: &HandshakeFrame) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
+/// A cheap check of the magic: a handshake frame, not a message frame. A
+/// group mailbox carries both.
+pub fn is_frame(raw: &[u8]) -> bool {
+    raw.starts_with(MAGIC)
+}
+
 /// Decodes a handshake frame; never panics on what the network sends.
 pub fn decode(raw: &[u8]) -> Result<HandshakeFrame, Error> {
     if raw.len() < OFF_BODY || !raw.starts_with(MAGIC) {
@@ -251,6 +257,16 @@ mod tests {
         for frame in [challenge, proof_frame()] {
             assert_eq!(decode(&encode(&frame).unwrap()).unwrap(), frame);
         }
+    }
+
+    #[test]
+    fn a_handshake_frame_is_told_from_a_message_frame_by_its_magic() {
+        let frame = encode(&proof_frame()).unwrap();
+        assert!(is_frame(&frame));
+        assert!(!is_frame(b"HQCE\x02 and the rest of an envelope"));
+        assert!(!is_frame(&frame[1..]), "the magic comes first");
+        assert!(!is_frame(b"HQ"));
+        assert!(!is_frame(b""));
     }
 
     #[test]

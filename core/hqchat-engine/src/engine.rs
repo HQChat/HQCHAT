@@ -427,9 +427,14 @@ impl Engine {
     }
 
     /// Renames a group this user is the admin of.
-    pub fn rename_group(&self, group: String, name: String) -> Result<Vec<Effect>, CoreError> {
+    pub fn rename_group(
+        &self,
+        group: String,
+        name: String,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
         let group = group_id(&group)?;
-        self.run(|c| c.rename_group(&group, &name))
+        self.run(|c| c.rename_group(&group, &name, now))
     }
 
     /// Invites a friend to a group this user is the admin of.
@@ -487,9 +492,39 @@ impl Engine {
     }
 
     /// Leaves a group. Its history stays on this device, read-only.
-    pub fn leave_group(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+    pub fn leave_group(&self, group: String, now: i64) -> Result<Vec<Effect>, CoreError> {
         let group = group_id(&group)?;
-        self.run(|c| c.leave_group(&group))
+        self.run(|c| c.leave_group(&group, now))
+    }
+
+    /// Sends `text` to a group: it is kept once and sealed for each member
+    /// on the session this user has with them, opened first where there is
+    /// none. Its status is every member's folded into one.
+    pub fn send_group_text(
+        &self,
+        group: String,
+        text: String,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.send_group_text(&group, &text, now))
+    }
+
+    /// A page of a group's messages, newest last, opened under the unlock.
+    pub fn group_history(
+        &self,
+        group: String,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<Message>, CoreError> {
+        let group = group_id(&group)?;
+        self.read(|c| c.history(&group, before, limit))?
+    }
+
+    /// Marks a group's messages read.
+    pub fn mark_group_read(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.mark_group_read(&group))
     }
 
     /// Removes from this device a group this user left or was removed from.

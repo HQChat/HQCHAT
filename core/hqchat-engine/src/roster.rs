@@ -258,6 +258,9 @@ impl Core {
             self.on_topics_changed(subscribe, unsubscribe);
         }
         self.fetch_missing_keys();
+        // A roster sealed above goes to its members, and one that was never
+        // confirmed goes again when it is due.
+        self.flush_all(now);
     }
 
     /// Holds as a co-member everyone a group reaches who is neither this
@@ -432,7 +435,14 @@ impl Core {
         Ok(())
     }
 
-    pub fn on_group_admin(&mut self, action: Action, gid: &GroupId, peer: &PeerId, a: &Answer) {
+    pub fn on_group_admin(
+        &mut self,
+        action: Action,
+        gid: &GroupId,
+        peer: &PeerId,
+        a: &Answer,
+        now: i64,
+    ) {
         if !a.ok() {
             self.fail(action, a);
             // The list moved on: read it, so the next try carries its version.
@@ -469,12 +479,14 @@ impl Core {
         self.persist_state();
         self.emit(Effect::GroupsChanged);
         self.emit(Effect::ActionDone { action });
+        // The roster just sealed goes to those it names.
+        self.flush_group(gid, now);
         self.sync_groups();
     }
 
-    /// Renames a group: the admin seals a roster with the new name. The
-    /// server holds no name and is not asked.
-    pub fn rename_group(&mut self, gid: &GroupId, name: &str) -> Result<(), CoreError> {
+    /// Renames a group: the admin seals a roster with the new name and
+    /// sends it to every member. The server holds no name and is not asked.
+    pub fn rename_group(&mut self, gid: &GroupId, name: &str, now: i64) -> Result<(), CoreError> {
         self.unlocked()?;
         self.administered(gid)?;
         let me = self.me.clone().ok_or(CoreError::NoIdentity)?;
@@ -483,6 +495,7 @@ impl Core {
         }
         self.save_state()?;
         self.emit(Effect::GroupsChanged);
+        self.flush_group(gid, now);
         Ok(())
     }
 
@@ -577,11 +590,31 @@ impl Core {
 
     /// Leaves a group. Its admin hands it over first, unless they are alone
     /// in it; the server refuses otherwise.
-    pub fn leave_group(&mut self, gid: &GroupId) -> Result<(), CoreError> {
-        self.groups
+    pub fn leave_group(&mut self, gid: &GroupId, now: i64) -> Result<(), CoreError> {
+        let g = self
+            .groups
             .get(gid)
             .filter(|g| !g.is_read_only())
             .ok_or_else(|| CoreError::State("not a group this user is in".into()))?;
+        // The server refuses an admin who leaves others behind: nothing is
+        // said to the members before the role is handed over.
+        let alone = g
+            .roster
+            .as_ref()
+            .is_none_or(|r| r.roster.members.len() <= 1);
+        if !alone && self.me.as_ref().is_some_and(|me| g.is_admin(me)) && !g.frozen {
+            self.emit(Effect::ActionFailed {
+                action: Action::GroupLeave,
+                status: 0,
+                code: "ADMIN_MUST_HAND_OVER".into(),
+            });
+            return Ok(());
+        }
+        // The members hear it from this user first, while their mailboxes
+        // are still the ones held here.
+        if self.unlocked.is_some() && self.link_up() {
+            self.say_leave(gid, now);
+        }
         self.request(
             Method::Post,
             "/groups/leave",
@@ -670,7 +703,7 @@ impl Core {
                         sent_at: i.sent_at,
                     })
                     .collect(),
-                unread: g.unread,
+                unread: g.unread.saturating_add(g.waiting),
                 left: g.is_read_only(),
                 frozen: g.frozen,
             })

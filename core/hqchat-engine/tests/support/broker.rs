@@ -94,7 +94,10 @@ impl FakeServer {
     fn may_publish(&self, me: &str, topic: &str) -> bool {
         match topics::route(topic) {
             Some(Route::Presence(id)) => id.as_str() == me,
-            Some(Route::Inbox(id)) => self.friends(me, id.as_str()),
+            // An init goes to a friend, or to a member of a shared group.
+            Some(Route::Inbox(id)) => {
+                self.friends(me, id.as_str()) || self.share_group(me, id.as_str())
+            }
             Some(Route::Conversation(t) | Route::Handshake(t)) => self.member_of(me, t.as_str()),
             Some(Route::Mailbox(t)) => self.mailbox_in_use(t.as_str()),
             _ => false,

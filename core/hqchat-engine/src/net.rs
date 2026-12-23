@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use hqchat_protocol::group::GroupId;
 use hqchat_protocol::mqtt::{self, Decoder, Packet, QoS, Will};
 use hqchat_protocol::noise::{self, FrameReader, HqnInitiator, ServerStaticPublic, Transport};
 use hqchat_protocol::topics::{self, Route};
@@ -46,6 +47,11 @@ pub(crate) enum InFlight {
     Message {
         peer: PeerId,
         msg_id: String,
+    },
+    /// A group's roster, sealed for `peer`.
+    Roster {
+        group: GroupId,
+        peer: PeerId,
     },
     Other,
 }
@@ -344,8 +350,12 @@ impl Core {
                     .conn
                     .as_mut()
                     .and_then(|c| c.inflight.remove(&packet_id));
-                if let Some(InFlight::Message { peer, msg_id }) = settled {
-                    self.on_puback(&peer, &msg_id, now);
+                match settled {
+                    Some(InFlight::Message { peer, msg_id }) => self.on_puback(&peer, &msg_id, now),
+                    Some(InFlight::Roster { group, peer }) => {
+                        self.on_roster_puback(&group, &peer, now);
+                    }
+                    Some(InFlight::Other) | None => {}
                 }
             }
             Packet::Suback { codes, .. } if codes.contains(&0x80) => {
@@ -403,12 +413,12 @@ impl Core {
                 }
             }
             Some(Route::Graph(_)) => self.sync_directory(),
-            Some(Route::Inbox(_) | Route::Conversation(_) | Route::Handshake(_)) => {
+            Some(
+                Route::Inbox(_) | Route::Conversation(_) | Route::Handshake(_) | Route::Mailbox(_),
+            ) => {
                 self.on_frame(topic, payload, now);
             }
-            // What members seal for this user in a group: read by the
-            // fan-out, which is not here yet.
-            Some(Route::Mailbox(_)) | None => self.emit(Effect::Dropped {
+            None => self.emit(Effect::Dropped {
                 reason: format!("publish on {}", topics::redacted(topic)),
             }),
         }
@@ -651,6 +661,7 @@ impl Core {
             self.connect(now);
         }
         self.resend_unanswered(now);
+        self.pace_tick(now);
         self.keep_schedule(now);
         self.schedule(now);
     }
@@ -675,6 +686,9 @@ impl Core {
         }
         for (t, _) in self.convo.unanswered.values() {
             at(*t);
+        }
+        if let Some(t) = self.fanout.wake {
+            at(t);
         }
         // Only while linked: a shell with nothing else armed may stop, and
         // the next sign-in moves the schedule anyway.

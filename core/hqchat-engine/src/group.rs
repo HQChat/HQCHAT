@@ -16,7 +16,7 @@
 //! friend, is a [`CoMember`]: a pinned identity and a session, and no
 //! conversation. Nobody is held both as a friend and as a co-member.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use hqchat_protocol::PeerId;
 use hqchat_protocol::group::{GroupId, Roster, roster_hash};
@@ -70,8 +70,9 @@ pub(crate) struct Group {
     pub asked: BTreeMap<PeerId, bool>,
     /// The members who have not confirmed receiving the roster this user
     /// sealed last: `handed` when there is one, the roster held otherwise.
-    /// It is sent again until they have.
-    pub owed: BTreeSet<PeerId>,
+    /// It is sent again until they have. With each, when the broker last
+    /// took it for them: 0 while it has not.
+    pub owed: BTreeMap<PeerId, i64>,
     /// The roster by which this user handed the role over, while someone is
     /// still owed it: a member takes the new admin's rosters only once they
     /// hold this one, and only the former admin can give it to them.
@@ -79,6 +80,29 @@ pub(crate) struct Group {
     /// As admin: the invitations the server holds and nobody answered. Read
     /// again at every sync, not kept.
     pub pending: Vec<Invitee>,
+    /// Members who said they leave, and the roster version held then:
+    /// nothing is sealed for them, whatever the server lists, until a later
+    /// roster of the admin names them.
+    pub left: BTreeMap<PeerId, u32>,
+    /// This user's count of the messages they sent to the group.
+    pub seq: u32,
+    /// The highest count seen from each member, to tell when one was skipped.
+    pub seen: BTreeMap<PeerId, u32>,
+    /// Frames for the group that came while locked, not opened yet. Not kept.
+    pub waiting: u32,
+    /// Messages from members no roster held names yet, until the roster
+    /// that adds them arrives. Bounded, and not kept.
+    pub early: Vec<Early>,
+}
+
+/// A message of a group whose writer the roster held does not name yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Early {
+    pub from: PeerId,
+    /// The roster version its writer held.
+    pub version: u32,
+    /// The message, as it will be kept.
+    pub record: crate::persist::StoredMessage,
 }
 
 /// Someone invited to a group who has not answered, as the server lists them.
@@ -123,10 +147,6 @@ pub(crate) struct RosterChange {
 
 impl RosterChange {
     /// The roster was the one already held.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "a sealed roster is received in the fan-out step")
-    )]
     pub fn is_none(&self) -> bool {
         *self == RosterChange::default()
     }
@@ -145,9 +165,14 @@ impl Group {
             server_version: 0,
             frozen: false,
             asked: BTreeMap::new(),
-            owed: BTreeSet::new(),
+            owed: BTreeMap::new(),
             handed: None,
             pending: Vec::new(),
+            left: BTreeMap::new(),
+            seq: 0,
+            seen: BTreeMap::new(),
+            waiting: 0,
+            early: Vec::new(),
         }
     }
 
@@ -157,17 +182,89 @@ impl Group {
     }
 
     /// The members a message is sealed for and taken from: those the roster
-    /// held names and the server lists a mailbox for. The roster alone says
-    /// who is a member; the server's list can only take someone out.
+    /// held names and the server lists a mailbox for, less whoever said they
+    /// leave. The roster alone says who is a member; the server's list and a
+    /// member's own word can only take someone out.
     pub fn members(&self) -> Vec<PeerId> {
         self.roster.as_ref().map_or_else(Vec::new, |r| {
             r.roster
                 .members
                 .iter()
                 .filter(|m| self.is_read_only() || self.mailboxes.contains_key(m))
+                .filter(|m| self.is_read_only() || !self.left.contains_key(m))
                 .cloned()
                 .collect()
         })
+    }
+
+    /// Whether a message is sealed for `id` and taken from them.
+    pub fn has_member(&self, id: &PeerId) -> bool {
+        !self.is_read_only()
+            && self.mailboxes.contains_key(id)
+            && !self.left.contains_key(id)
+            && self
+                .roster
+                .as_ref()
+                .is_some_and(|r| r.roster.members.contains(id))
+    }
+
+    /// The roster a member in `owed` is owed: the handover while there is
+    /// one, the roster held otherwise.
+    pub fn roster_owed(&self) -> Option<&HeldRoster> {
+        self.handed.as_ref().or(self.roster.as_ref())
+    }
+
+    /// `from` confirmed the roster of `version`: nothing is owed to them
+    /// when that is the one owed. True when something changed.
+    pub fn confirmed(&mut self, from: &PeerId, version: u32) -> bool {
+        if self.roster_owed().map(|r| r.version) != Some(version) {
+            return false;
+        }
+        let changed = self.owed.remove(from).is_some();
+        if self.owed.is_empty() {
+            self.handed = None;
+        }
+        changed
+    }
+
+    /// `from` says they leave. Nothing is sealed for them any more; as
+    /// admin, the next roster is sealed without them. True when it changed
+    /// something.
+    pub fn take_leave(&mut self, me: &PeerId, from: &PeerId) -> bool {
+        let Some(held) = self.roster.as_ref() else {
+            return false;
+        };
+        if self.is_read_only() || !held.roster.members.contains(from) {
+            return false;
+        }
+        if held.roster.admin == *from {
+            // The admin hands the role over before leaving: the server
+            // refuses otherwise, so this is not a leave to act on.
+            return false;
+        }
+        if held.roster.admin == *me && !self.frozen {
+            return self
+                .seal_next(me, |r| r.members.retain(|m| m != from))
+                .is_ok();
+        }
+        self.left.insert(from.clone(), held.version).is_none()
+    }
+
+    /// Notes the count `seq` of a message from `from`, and says how many of
+    /// their messages before it never came. Nothing is known to be missed
+    /// before the first count seen from them.
+    pub fn note_seq(&mut self, from: &PeerId, seq: u32) -> u32 {
+        match self.seen.get(from).copied() {
+            Some(last) if seq > last => {
+                self.seen.insert(from.clone(), seq);
+                seq.saturating_sub(last).saturating_sub(1)
+            }
+            Some(_) => 0,
+            None => {
+                self.seen.insert(from.clone(), seq);
+                0
+            }
+        }
     }
 
     /// Takes a roster that arrived sealed from `from`, if the rules allow:
@@ -179,10 +276,6 @@ impl Group {
     ///
     /// A roster that names another admin is a handover; one that does not
     /// name this user is their removal, and the group becomes read-only.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "a sealed roster is received in the fan-out step")
-    )]
     pub fn take_roster(
         &mut self,
         me: &PeerId,
@@ -250,6 +343,10 @@ impl Group {
             change.removed_me = true;
             self.left_at = Some(now);
         }
+        // What a member said before this roster was sealed, its admin has
+        // answered: the roster names them or it does not.
+        self.left.retain(|_, heard_at| *heard_at >= version);
+        self.seen.retain(|m, _| roster.members.contains(m));
         self.roster = Some(HeldRoster { version, roster });
         Ok(change)
     }
@@ -284,8 +381,9 @@ impl Group {
             .members
             .iter()
             .filter(|m| *m != me)
-            .cloned()
+            .map(|m| (m.clone(), 0))
             .collect();
+        self.left.clear();
         let sealed = HeldRoster { version, roster };
         // A handover is the last roster this user seals: it is kept apart,
         // to send again, whatever the new admin seals after it.
@@ -341,7 +439,22 @@ impl Group {
                 .iter()
                 .map(|(id, listed)| (id.to_string(), *listed))
                 .collect(),
-            owed: self.owed.iter().map(PeerId::to_string).collect(),
+            owed: self
+                .owed
+                .iter()
+                .map(|(id, at)| (id.to_string(), *at))
+                .collect(),
+            left: self
+                .left
+                .iter()
+                .map(|(id, version)| (id.to_string(), *version))
+                .collect(),
+            seq: self.seq,
+            seen: self
+                .seen
+                .iter()
+                .map(|(id, seq)| (id.to_string(), *seq))
+                .collect(),
         }
     }
 
@@ -387,9 +500,26 @@ impl Group {
                 .iter()
                 .map(|(id, listed)| Ok((peer(id)?, *listed)))
                 .collect::<Result<_, CoreError>>()?,
-            owed: s.owed.iter().map(peer).collect::<Result<_, _>>()?,
+            owed: s
+                .owed
+                .iter()
+                .map(|(id, at)| Ok((peer(id)?, *at)))
+                .collect::<Result<_, CoreError>>()?,
             handed,
             pending: Vec::new(),
+            left: s
+                .left
+                .iter()
+                .map(|(id, version)| Ok((peer(id)?, *version)))
+                .collect::<Result<_, CoreError>>()?,
+            seq: s.seq,
+            seen: s
+                .seen
+                .iter()
+                .map(|(id, seq)| Ok((peer(id)?, *seq)))
+                .collect::<Result<_, CoreError>>()?,
+            waiting: 0,
+            early: Vec::new(),
         })
     }
 }
@@ -534,6 +664,11 @@ mod tests {
         PeerId::parse(&byte.repeat(32)).unwrap()
     }
 
+    fn sorted(mut ids: Vec<PeerId>) -> Vec<PeerId> {
+        ids.sort();
+        ids
+    }
+
     fn gid(byte: u8) -> GroupId {
         GroupId::from_bytes([byte; 32])
     }
@@ -616,7 +751,7 @@ mod tests {
         family.server_version = 12;
         family.asked.insert(peer("c3"), true);
         family.asked.insert(peer("d4"), false);
-        family.owed.insert(bo.clone());
+        family.owed.insert(bo.clone(), 7);
         let mut left = group_of(gid(9), "old", &[&bo, &me]);
         left.left_at = Some(77);
         left.frozen = true;
@@ -677,14 +812,9 @@ mod tests {
         core.put_message(&gid(7), &mine).unwrap();
         said(&core, &gid(8), "x1", &ana, "another group", 15);
         // Ana is also a friend: what she says to this user alone is apart.
-        let direct = StoredMessage::of_body(
-            "d1".into(),
-            false,
-            hqchat_protocol::body::Body::Text("just us".into()),
-            12,
-            None,
-        )
-        .unwrap();
+        let direct =
+            StoredMessage::of_body("d1".into(), false, Body::Text("just us".into()), 12, None)
+                .unwrap();
         core.put_message(&ana, &direct).unwrap();
 
         assert_eq!(
@@ -718,14 +848,8 @@ mod tests {
         let (core, _, store) = core();
         let ana = peer("a1");
         let before = store.list(String::new()).len();
-        let direct = StoredMessage::of_body(
-            "d".into(),
-            false,
-            hqchat_protocol::body::Body::Text("hi".into()),
-            1,
-            None,
-        )
-        .unwrap();
+        let direct =
+            StoredMessage::of_body("d".into(), false, Body::Text("hi".into()), 1, None).unwrap();
         let grouped = StoredMessage::of_group(
             "g".into(),
             false,
@@ -830,14 +954,9 @@ mod tests {
             fake_session(&core, &store, &ana),
             fake_session(&core, &store, &dee),
         );
-        let direct = StoredMessage::of_body(
-            "d1".into(),
-            false,
-            hqchat_protocol::body::Body::Text("just us".into()),
-            12,
-            None,
-        )
-        .unwrap();
+        let direct =
+            StoredMessage::of_body("d1".into(), false, Body::Text("just us".into()), 12, None)
+                .unwrap();
         core.put_message(&ana, &direct).unwrap();
         said(&core, &gid(7), "m1", &ana, "to all", 13);
 
@@ -1156,7 +1275,10 @@ mod tests {
         assert_eq!(held.version, 2);
         assert_eq!(held.roster.prev_hash, first_hash);
         assert!(held.roster.members.is_sorted());
-        assert_eq!(g.owed, BTreeSet::from([bo.clone(), cy.clone()]));
+        assert_eq!(
+            g.owed.keys().cloned().collect::<Vec<_>>(),
+            sorted(vec![bo.clone(), cy.clone()])
+        );
         assert_eq!(g.handed, None);
 
         // A member takes exactly what was sealed.
@@ -1196,7 +1318,10 @@ mod tests {
         g.seal_next(&me, |r| r.admin = bo.clone()).unwrap();
         let handover = g.roster.clone();
         assert_eq!(g.handed, handover);
-        assert_eq!(g.owed, BTreeSet::from([bo.clone(), cy.clone()]));
+        assert_eq!(
+            g.owed.keys().cloned().collect::<Vec<_>>(),
+            sorted(vec![bo.clone(), cy.clone()])
+        );
         assert!(g.asked.is_empty(), "the invitations went with the role");
 
         // Bo renames the group before Cy has the handover.
@@ -1205,7 +1330,7 @@ mod tests {
         let v3 = bos.roster.clone().unwrap();
         g.take_roster(&me, &bo, v3.version, v3.roster, NOW).unwrap();
         assert_eq!(g.handed, handover, "Cy can only get it from this user");
-        assert!(g.owed.contains(&cy));
+        assert!(g.owed.contains_key(&cy));
     }
 
     #[test]
@@ -1258,5 +1383,492 @@ mod tests {
         ] {
             assert!(Group::from_stored(&record).is_err(), "{what}");
         }
+    }
+
+    // ── What is taken from a member, and what is sealed for one ─────────────
+
+    use hqchat_protocol::body::Body;
+    use hqchat_protocol::group::{GroupBody, GroupContent};
+
+    use crate::effect::Effect;
+    use crate::types::Delivery;
+
+    fn body_of(g: &Group, seq: u32, content: GroupContent) -> GroupBody {
+        let held = g.roster.as_ref().unwrap();
+        GroupBody {
+            gid: g.id,
+            version: held.version,
+            roster_hash: roster_hash(&g.id, held.version, &held.roster).unwrap(),
+            seq,
+            content,
+        }
+    }
+
+    fn words(text: &str) -> GroupContent {
+        GroupContent::Message(GroupMessage::Text(text.into()))
+    }
+
+    /// A core in the group `gid(1)` with `others`, the first of whom is its
+    /// admin. Each is held as a co-member.
+    fn in_group(others: &[&PeerId]) -> (Core, PeerId) {
+        let (mut core, _vault, _store) = core();
+        let me = core.me.clone().unwrap();
+        let mut all: Vec<&PeerId> = others.to_vec();
+        all.push(&me);
+        for o in others {
+            core.members.insert((*o).clone(), co_member(o, "someone"));
+        }
+        core.groups.insert(gid(1), group_of(gid(1), "trip", &all));
+        (core, me)
+    }
+
+    fn held(core: &Core) -> &Group {
+        &core.groups[&gid(1)]
+    }
+
+    #[test]
+    fn a_message_is_kept_from_a_member_and_from_nobody_else() {
+        let (ana, bo, zed) = (peer("0a"), peer("0b"), peer("0f"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+
+        let said = body_of(held(&core), 1, words("hello"));
+        let taken = core.take_group_body(&bo, "m1", said, None, NOW).unwrap();
+        assert!(taken.added.is_some());
+        assert_eq!(taken.receipt, Some(Some(gid(1))), "confirmed to its group");
+        assert_eq!(
+            texts(&core, &gid(1)),
+            vec![(bo.to_string(), "hello".into())]
+        );
+
+        // The same message again is confirmed and not kept twice.
+        let again = body_of(held(&core), 1, words("hello"));
+        let taken = core.take_group_body(&bo, "m1", again, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_some());
+        assert_eq!(texts(&core, &gid(1)).len(), 1);
+
+        // Someone the server does not list in the group.
+        let stranger = body_of(held(&core), 1, words("let me in"));
+        let taken = core
+            .take_group_body(&zed, "m2", stranger, None, NOW)
+            .unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+
+        // Someone the server lists and the roster held does not name.
+        core.groups
+            .get_mut(&gid(1))
+            .unwrap()
+            .mailboxes
+            .insert(zed.clone(), mailbox("77"));
+        let ghost = body_of(held(&core), 1, words("the server added me"));
+        let taken = core.take_group_body(&zed, "m3", ghost, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert!(held(&core).early_ids().is_empty(), "nothing waits for them");
+
+        // A group this user is not in.
+        let mut elsewhere = body_of(held(&core), 1, words("wrong group"));
+        elsewhere.gid = gid(9);
+        let taken = core
+            .take_group_body(&bo, "m4", elsewhere, None, NOW)
+            .unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert_eq!(texts(&core, &gid(1)).len(), 1);
+
+        // A member the roster names whom the server lists no more (the
+        // account is gone): the admin's next roster drops them.
+        core.groups.get_mut(&gid(1)).unwrap().mailboxes.remove(&bo);
+        let gone = body_of(held(&core), 2, words("still me"));
+        let taken = core.take_group_body(&bo, "m5", gone, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert_eq!(texts(&core, &gid(1)).len(), 1);
+    }
+
+    #[test]
+    fn a_message_from_someone_not_named_yet_waits_for_the_roster_that_names_them() {
+        let (ana, bo, zed) = (peer("0a"), peer("0b"), peer("0f"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        core.groups
+            .get_mut(&gid(1))
+            .unwrap()
+            .mailboxes
+            .insert(zed.clone(), mailbox("77"));
+        let (version, roster) = next(held(&core), |r| r.members.push(zed.clone()));
+
+        // Zed already holds the roster that adds them; this user does not.
+        let early = GroupBody {
+            gid: gid(1),
+            version,
+            roster_hash: roster_hash(&gid(1), version, &roster).unwrap(),
+            seq: 1,
+            content: words("first!"),
+        };
+        let taken = core.take_group_body(&zed, "m1", early, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert_eq!(held(&core).early_ids(), vec!["m1"]);
+        assert!(texts(&core, &gid(1)).is_empty());
+
+        // A roster from someone who is not the admin changes nothing.
+        let forged = GroupBody::of_roster(gid(1), version, 0, roster.clone()).unwrap();
+        let taken = core.take_group_body(&bo, "r0", forged, None, NOW).unwrap();
+        assert!(taken.moved.is_none() && taken.receipt.is_none());
+        assert_eq!(held(&core).early_ids(), vec!["m1"]);
+
+        let sealed = GroupBody::of_roster(gid(1), version, 0, roster).unwrap();
+        let taken = core.take_group_body(&ana, "r1", sealed, None, NOW).unwrap();
+        assert_eq!(taken.moved, Some(gid(1)));
+        assert_eq!(taken.receipt, Some(Some(gid(1))));
+        core.group_moved(&gid(1), NOW);
+        assert!(held(&core).early_ids().is_empty());
+        assert_eq!(
+            texts(&core, &gid(1)),
+            vec![(zed.to_string(), "first!".into())]
+        );
+        assert_eq!(held(&core).unread, 1);
+    }
+
+    #[test]
+    fn what_waits_for_a_roster_is_bounded_and_dropped_when_the_roster_names_someone_else() {
+        let (ana, bo, zed, yan) = (peer("0a"), peer("0b"), peer("0f"), peer("0e"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        for (who, id) in [(&zed, "77"), (&yan, "78")] {
+            core.groups
+                .get_mut(&gid(1))
+                .unwrap()
+                .mailboxes
+                .insert(who.clone(), mailbox(id));
+        }
+        // The server lists Zed and Yan; a roster this user never saw is said
+        // to name them.
+        let (version, with_zed) = next(held(&core), |r| r.members.push(zed.clone()));
+        let hash = roster_hash(&gid(1), version, &with_zed).unwrap();
+        for i in 0..70_u32 {
+            let early = GroupBody {
+                gid: gid(1),
+                version,
+                roster_hash: hash,
+                seq: i + 1,
+                content: words("flood"),
+            };
+            core.take_group_body(&zed, &format!("m{i}"), early, None, NOW)
+                .unwrap();
+        }
+        let waiting = held(&core).early_ids();
+        assert_eq!(waiting.len(), 64, "the oldest make room");
+        assert_eq!((waiting[0], waiting[63]), ("m6", "m69"));
+
+        // The admin's roster of that version names Yan, not Zed: what Zed
+        // wrote under it is dropped, and nothing of it is kept.
+        let (_, with_yan) = next(held(&core), |r| r.members.push(yan.clone()));
+        let sealed = GroupBody::of_roster(gid(1), version, 0, with_yan).unwrap();
+        let taken = core.take_group_body(&ana, "r1", sealed, None, NOW).unwrap();
+        assert_eq!(taken.moved, Some(gid(1)));
+        core.group_moved(&gid(1), NOW);
+        assert!(held(&core).early_ids().is_empty());
+        assert!(texts(&core, &gid(1)).is_empty());
+    }
+
+    #[test]
+    fn a_roster_whose_hash_is_not_the_one_its_body_names_is_not_taken() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        let (version, roster) = next(held(&core), |r| r.name = "renamed".into());
+        let mut sealed = GroupBody::of_roster(gid(1), version, 0, roster).unwrap();
+        sealed.roster_hash = [7; 32];
+        let taken = core.take_group_body(&ana, "r1", sealed, None, NOW).unwrap();
+        assert!(taken.moved.is_none() && taken.receipt.is_none());
+        assert_eq!(held(&core).roster.as_ref().unwrap().roster.name, "trip");
+    }
+
+    #[test]
+    fn a_member_who_says_they_leave_is_sealed_nothing_more() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, me) = in_group(&[&ana, &bo]);
+        let record = StoredMessage::of_group(
+            "m1".into(),
+            true,
+            &me,
+            GroupMessage::Text("for everyone".into()),
+            1,
+            NOW,
+            None,
+        )
+        .unwrap();
+        assert!(core.group_plain(&gid(1), &bo, &record).is_some());
+
+        let leave = body_of(held(&core), 0, GroupContent::Leave);
+        let taken = core.take_group_body(&bo, "l1", leave, None, NOW).unwrap();
+        assert_eq!(taken.moved, Some(gid(1)));
+        assert_eq!(held(&core).members(), sorted(vec![ana.clone(), me.clone()]));
+        assert!(
+            core.group_plain(&gid(1), &bo, &record).is_none(),
+            "a copy written before they left is not sealed after"
+        );
+        let after = body_of(held(&core), 2, words("still here?"));
+        let taken = core.take_group_body(&bo, "m2", after, None, NOW).unwrap();
+        assert!(taken.added.is_none(), "and nothing is taken from them");
+
+        // The admin's word comes after: a later roster that names them
+        // counts, one that does not removes them for good.
+        let (version, roster) = next(held(&core), |r| r.members.retain(|m| *m != bo));
+        let sealed = GroupBody::of_roster(gid(1), version, 0, roster).unwrap();
+        core.take_group_body(&ana, "r1", sealed, None, NOW).unwrap();
+        assert!(held(&core).left.is_empty());
+        assert_eq!(held(&core).members(), sorted(vec![ana.clone(), me]));
+
+        // The admin does not leave this way: the role is handed over first.
+        let leave = body_of(held(&core), 0, GroupContent::Leave);
+        let taken = core.take_group_body(&ana, "l2", leave, None, NOW).unwrap();
+        assert!(taken.moved.is_none());
+        assert!(held(&core).members().contains(&ana));
+
+        // Someone the server lists and the roster does not name has nothing
+        // to leave: nothing is noted of it.
+        let zed = peer("0f");
+        core.groups
+            .get_mut(&gid(1))
+            .unwrap()
+            .mailboxes
+            .insert(zed.clone(), mailbox("77"));
+        let leave = body_of(held(&core), 0, GroupContent::Leave);
+        let taken = core.take_group_body(&zed, "l3", leave, None, NOW).unwrap();
+        assert!(taken.moved.is_none());
+        assert!(held(&core).left.is_empty());
+    }
+
+    #[test]
+    fn the_admin_seals_the_next_roster_without_a_member_who_leaves() {
+        let (bo, cy) = (peer("0b"), peer("0c"));
+        let (mut core, _vault, _store) = core();
+        let me = core.me.clone().unwrap();
+        core.groups
+            .insert(gid(1), group_of(gid(1), "trip", &[&me, &bo, &cy]));
+
+        let leave = body_of(held(&core), 0, GroupContent::Leave);
+        let taken = core.take_group_body(&cy, "l1", leave, None, NOW).unwrap();
+        assert_eq!(taken.moved, Some(gid(1)));
+        let g = held(&core);
+        let roster = g.roster.as_ref().unwrap();
+        assert_eq!(roster.version, 2);
+        assert_eq!(roster.roster.members, sorted(vec![me, bo.clone()]));
+        assert_eq!(g.owed.keys().collect::<Vec<_>>(), vec![&bo]);
+    }
+
+    #[test]
+    fn a_message_written_under_another_roster_of_the_same_version_is_dropped() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        let mut other = body_of(held(&core), 1, words("to a group you cannot see"));
+        other.roster_hash = [9; 32];
+        let taken = core.take_group_body(&bo, "m1", other, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert!(texts(&core, &gid(1)).is_empty());
+    }
+
+    #[test]
+    fn a_members_counts_tell_how_many_of_their_messages_never_came() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        for (id, seq) in [("m1", 3), ("m2", 6), ("m3", 4), ("m4", 7)] {
+            let said = body_of(held(&core), seq, words(id));
+            core.take_group_body(&bo, id, said, None, NOW).unwrap();
+        }
+        let from_ana = body_of(held(&core), 40, words("m5"));
+        core.take_group_body(&ana, "m5", from_ana, None, NOW)
+            .unwrap();
+        let missed: Vec<(String, u32)> = core
+            .history(&gid(1), None, 50)
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.text, m.missed))
+            .collect();
+        assert_eq!(
+            missed,
+            vec![
+                // Nothing is known to be missed before the first count seen.
+                ("m1".into(), 0),
+                ("m2".into(), 2),
+                // One that comes late is not a gap, and fills none.
+                ("m3".into(), 0),
+                ("m4".into(), 0),
+                // Each member counts for themselves.
+                ("m5".into(), 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_message_outside_any_group_is_taken_from_a_friend_only() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        let taken = core
+            .take_body(&bo, "m1", Body::Text("psst".into()), None, NOW)
+            .unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert!(core.message_slots(&bo).is_empty());
+        assert!(core.out.iter().any(|e| matches!(e, Effect::Dropped { .. })));
+    }
+
+    #[test]
+    fn nothing_is_sealed_for_or_taken_from_someone_this_user_blocked() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, me) = in_group(&[&ana, &bo]);
+        core.members.remove(&bo);
+        let mut blocked = Peer::new(bo.clone());
+        blocked.blocked_at = Some(NOW);
+        core.peers.insert(bo.clone(), blocked);
+
+        let record = StoredMessage::of_group(
+            "m1".into(),
+            true,
+            &me,
+            GroupMessage::Text("not for bo".into()),
+            1,
+            NOW,
+            None,
+        )
+        .unwrap();
+        assert!(core.group_plain(&gid(1), &ana, &record).is_some());
+        assert!(core.group_plain(&gid(1), &bo, &record).is_none());
+        assert!(core.rosters_due(&bo, NOW).is_empty());
+
+        let said = body_of(held(&core), 1, words("hello?"));
+        let taken = core.take_group_body(&bo, "m2", said, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        // Nor outside the group: they are held as a friend, blocked.
+        let taken = core
+            .take_body(&bo, "m3", Body::Text("psst".into()), None, NOW)
+            .unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+
+        // A message written now never counts them among its recipients.
+        core.out.clear();
+        core.send_group_text(&gid(1), "for Ana", NOW).unwrap();
+        let shown = core.out.iter().find_map(|e| match e {
+            Effect::MessageAdded(m) => Some(m.recipients),
+            _ => None,
+        });
+        assert_eq!(shown, Some(1));
+    }
+
+    #[test]
+    fn every_members_copy_folds_into_one_status() {
+        let me = peer("0e");
+        let status = |copies: &[Delivery]| {
+            let mut m = StoredMessage::of_group(
+                "m1".into(),
+                true,
+                &me,
+                GroupMessage::Text("x".into()),
+                1,
+                NOW,
+                None,
+            )
+            .unwrap();
+            m.group.as_mut().unwrap().recipients = copies
+                .iter()
+                .map(|d| ("ab".repeat(32), crate::persist::delivery_byte(*d)))
+                .collect();
+            m.fold_recipients();
+            (m.delivery.map(crate::persist::delivery_of), m.receipts())
+        };
+        use Delivery::{Delivered, Failed, Sending, Sent};
+        assert_eq!(status(&[]), (Some(Sent), (0, 0)), "a group of one");
+        assert_eq!(status(&[Sending, Delivered]), (Some(Sending), (1, 2)));
+        assert_eq!(status(&[Sent, Delivered]), (Some(Sent), (1, 2)));
+        assert_eq!(status(&[Delivered, Delivered]), (Some(Delivered), (2, 2)));
+        assert_eq!(
+            status(&[Delivered, Failed]),
+            (Some(Failed), (1, 2)),
+            "one copy that failed can be sent again"
+        );
+        assert_eq!(status(&[Sending, Failed]), (Some(Sending), (0, 2)));
+    }
+
+    #[test]
+    fn a_copy_confirmed_stays_confirmed_and_only_a_recipient_confirms() {
+        let (ana, bo, zed) = (peer("0a"), peer("0b"), peer("0f"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        core.send_group_text(&gid(1), "hi", NOW).unwrap();
+        let sent = |core: &Core| core.history(&gid(1), None, 5).unwrap().remove(0);
+        let msg_id = sent(&core).msg_id;
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (0, 2));
+
+        core.on_receipt(&bo, &msg_id, NOW);
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (1, 2));
+        // What comes late about a copy already confirmed (an earlier frame
+        // of it timing out) does not take the confirmation back.
+        core.set_recipient(&gid(1), &bo, &msg_id, Some(Delivery::Failed));
+        core.set_recipient(&gid(1), &bo, &msg_id, Some(Delivery::Sent));
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (1, 2));
+        assert_ne!(sent(&core).delivery, Some(Delivery::Failed));
+
+        // Someone it was not sealed for confirms nothing.
+        core.groups
+            .get_mut(&gid(1))
+            .unwrap()
+            .mailboxes
+            .insert(zed.clone(), mailbox("77"));
+        core.on_receipt(&zed, &msg_id, NOW);
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (1, 2));
+
+        core.on_receipt(&ana, &msg_id, NOW);
+        assert_eq!((sent(&core).delivered, sent(&core).recipients), (2, 2));
+        assert_eq!(sent(&core).delivery, Some(Delivery::Delivered));
+    }
+
+    #[test]
+    fn the_pace_lets_thirty_copies_or_six_hundred_kilobytes_go_each_second() {
+        let (mut core, _vault, _store) = core();
+        for _ in 0..30 {
+            assert!(core.pace(NOW));
+            core.paced(2_000);
+        }
+        assert!(!core.pace(NOW + 999), "the thirty-first waits");
+        assert_eq!(core.fanout.wake, Some(NOW + 1000));
+        assert!(
+            core.out.contains(&Effect::Timer { at: NOW + 1000 }),
+            "and a tick is asked for when the second is over"
+        );
+        assert!(core.pace(NOW + 1000), "a new second");
+        // Large frames: the bytes run out before the count.
+        for _ in 0..4 {
+            assert!(core.pace(NOW + 1000));
+            core.paced(160 * 1024);
+        }
+        assert!(!core.pace(NOW + 1500));
+        assert_eq!(core.fanout.wake, Some(NOW + 2000));
+        assert!(core.pace(NOW + 2000));
+    }
+
+    #[test]
+    fn a_roster_is_owed_until_confirmed_and_due_again_only_after_a_while() {
+        let (bo, cy) = (peer("0b"), peer("0c"));
+        let (mut core, _vault, _store) = core();
+        let me = core.me.clone().unwrap();
+        let mut g = group_of(gid(1), "trip", &[&me, &bo, &cy]);
+        g.seal_next(&me, |r| r.name = "Lisbon".into()).unwrap();
+        core.groups.insert(gid(1), g);
+
+        assert_eq!(core.rosters_due(&bo, NOW), vec![gid(1)]);
+        // The broker took it: not again for a while.
+        core.on_roster_puback(&gid(1), &bo, NOW);
+        assert!(core.rosters_due(&bo, NOW + 60_000).is_empty());
+        assert_eq!(
+            core.rosters_due(&bo, NOW + crate::fanout::ROSTER_RESEND_MS),
+            vec![gid(1)]
+        );
+        // A confirmation of another version changes nothing.
+        let g = core.groups.get_mut(&gid(1)).unwrap();
+        assert!(!g.confirmed(&bo, 1));
+        assert!(g.confirmed(&bo, 2));
+        assert!(!g.confirmed(&bo, 2));
+        assert!(
+            core.rosters_due(&bo, NOW + crate::fanout::ROSTER_RESEND_MS)
+                .is_empty()
+        );
+        assert_eq!(
+            core.rosters_due(&cy, NOW),
+            vec![gid(1)],
+            "each member apart"
+        );
     }
 }

@@ -1,8 +1,8 @@
 //! Groups against the server: creating one, invitations, what its admin
 //! asks, and what the server's list can and cannot change.
 //!
-//! Until the fan-out, no roster travels: a member who is not the admin
-//! holds the group without a name or members.
+//! The roster the admin seals reaches a member on the session the two
+//! share; what is written to a group is in `group_messages.rs`.
 
 mod support;
 
@@ -155,12 +155,14 @@ fn an_invitation_reaches_a_friend_and_accepting_puts_them_in_the_next_roster() {
     settle(&mut [&mut a, &mut b]);
 
     assert!(b.engine.group_invites().is_empty());
+    // Who is in it and what it is called come from the admin's roster,
+    // sealed once the server lists the newcomer.
+    sync(&mut a);
+    settle(&mut [&mut a, &mut b]);
     let joined = group(&b, &gid);
-    assert_eq!(
-        (joined.name, joined.members.len()),
-        (None, 0),
-        "who is in it and what it is called come from the admin's roster"
-    );
+    assert_eq!(joined.name.as_deref(), Some("trip"));
+    assert_eq!(joined.admin, Some(a.id()));
+    assert_eq!(member_ids(&b, &gid), sorted(vec![a.id(), b.id()]));
     assert!(
         server
             .borrow()
@@ -200,7 +202,11 @@ fn only_the_admin_invites_and_only_a_friend_who_is_not_in_the_group() {
         "not the admin"
     );
     assert!(b.engine.remove_from_group(gid.clone(), a.id()).is_err());
-    assert!(b.engine.rename_group(gid.clone(), "mine".into()).is_err());
+    assert!(
+        b.engine
+            .rename_group(gid.clone(), "mine".into(), support::NOW)
+            .is_err()
+    );
     assert!(
         a.engine.remove_from_group(gid.clone(), c.id()).is_err(),
         "not a member"
@@ -337,8 +343,8 @@ fn removing_a_member_takes_them_out_and_moves_everyone_to_a_new_mailbox() {
         action: Action::GroupRemove
     }));
     assert!(
-        c.engine.groups().is_empty(),
-        "no roster ever came: nothing to keep"
+        group(&c, &gid).left,
+        "the one removed keeps what was said, read-only"
     );
     let s = server.borrow();
     for (who, was) in [(&a, &old[0]), (&b, &old[1])] {
@@ -365,11 +371,11 @@ fn a_member_who_leaves_is_dropped_from_the_admins_roster() {
     let gid = create(&mut a, "trip");
     join(&mut a, &mut b, &gid);
 
-    let e = b.engine.leave_group(gid.clone());
+    let e = b.engine.leave_group(gid.clone(), support::NOW);
     run(&mut b, e);
     settle(&mut [&mut a, &mut b]);
 
-    assert!(b.engine.groups().is_empty());
+    assert!(group(&b, &gid).left, "what was said stays, read-only");
     assert!(b.seen.contains(&Effect::ActionDone {
         action: Action::GroupLeave
     }));
@@ -397,7 +403,7 @@ fn the_admin_hands_the_group_over_before_leaving_it() {
     let gid = create(&mut a, "trip");
     join(&mut a, &mut b, &gid);
 
-    let e = a.engine.leave_group(gid.clone());
+    let e = a.engine.leave_group(gid.clone(), support::NOW);
     run(&mut a, e);
     assert!(failed(&a, Action::GroupLeave, "ADMIN_MUST_HAND_OVER"));
     assert!(!group(&a, &gid).left);
@@ -410,9 +416,13 @@ fn the_admin_hands_the_group_over_before_leaving_it() {
         a.engine.invite_to_group(gid.clone(), b.id()).is_err(),
         "no longer the admin"
     );
-    assert!(a.engine.rename_group(gid.clone(), "mine".into()).is_err());
+    assert!(
+        a.engine
+            .rename_group(gid.clone(), "mine".into(), support::NOW)
+            .is_err()
+    );
 
-    let e = a.engine.leave_group(gid.clone());
+    let e = a.engine.leave_group(gid.clone(), support::NOW);
     run(&mut a, e);
     let g = group(&a, &gid);
     assert!(g.left, "what was said stays on the device, read-only");
@@ -425,7 +435,10 @@ fn the_admin_hands_the_group_over_before_leaving_it() {
             .any(|t| t.starts_with("gm/"))
     );
 
-    assert!(a.engine.leave_group(gid.clone()).is_err(), "already left");
+    assert!(
+        a.engine.leave_group(gid.clone(), support::NOW).is_err(),
+        "already left"
+    );
     let e = a.engine.forget_group(gid.clone());
     run(&mut a, e);
     assert!(a.engine.groups().is_empty());
@@ -437,7 +450,7 @@ fn a_group_is_removed_from_the_device_only_once_left() {
     let mut a = Client::signed_in(&server, "a");
     let gid = create(&mut a, "solo");
     assert!(a.engine.forget_group(gid.clone()).is_err());
-    let e = a.engine.leave_group(gid.clone());
+    let e = a.engine.leave_group(gid.clone(), support::NOW);
     run(&mut a, e);
     assert!(
         server.borrow().groups.is_empty(),
@@ -452,13 +465,15 @@ fn the_admin_renames_the_group_without_asking_the_server() {
     let mut a = Client::signed_in(&server, "a");
     let gid = create(&mut a, "trip");
     let asked = server.borrow().log.len();
-    let e = a.engine.rename_group(gid.clone(), "Lisbon".into());
+    let e = a
+        .engine
+        .rename_group(gid.clone(), "Lisbon".into(), support::NOW);
     run(&mut a, e);
     assert_eq!(group(&a, &gid).name.as_deref(), Some("Lisbon"));
     assert_eq!(server.borrow().log.len(), asked, "the server holds no name");
     assert!(
         a.engine
-            .rename_group(gid.clone(), "bad\u{202e}".into())
+            .rename_group(gid.clone(), "bad\u{202e}".into(), support::NOW)
             .is_err()
     );
     assert_eq!(group(&a, &gid).name.as_deref(), Some("Lisbon"));
@@ -602,7 +617,11 @@ fn what_is_written_at_once_is_refused_while_locked_and_nothing_is_half_done() {
 
     a.engine.lock();
     b.engine.lock();
-    assert!(a.engine.rename_group(gid.clone(), "Lisbon".into()).is_err());
+    assert!(
+        a.engine
+            .rename_group(gid.clone(), "Lisbon".into(), support::NOW)
+            .is_err()
+    );
     assert!(b.engine.accept_group(gid.clone()).is_err());
     assert_eq!(group(&a, &gid).name.as_deref(), Some("trip"));
     assert!(b.engine.groups().is_empty());

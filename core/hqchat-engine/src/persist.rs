@@ -451,8 +451,15 @@ pub(crate) struct StoredGroup {
     /// As admin: who this user invited and no roster names yet, and
     /// whether the server has listed the invitation since.
     pub asked: Vec<(String, bool)>,
-    /// Who has not confirmed the roster this user sealed last.
-    pub owed: Vec<String>,
+    /// Who has not confirmed the roster this user sealed last, and when
+    /// the broker last took it for them (0: not yet).
+    pub owed: Vec<(String, i64)>,
+    /// Members who said they leave, and the roster version held then.
+    pub left: Vec<(String, u32)>,
+    /// This user's count of the messages they sent to the group.
+    pub seq: u32,
+    /// The highest count seen from each member.
+    pub seen: Vec<(String, u32)>,
 }
 
 /// A roster and the version it is, as its admin sealed it.
@@ -635,8 +642,14 @@ pub(crate) struct StoredMessage {
 pub(crate) struct GroupPart {
     /// The member who wrote it: this user for an outgoing one.
     pub sender: String,
-    /// The writer's count of what they sent to the group.
+    /// The writer's count of the messages they sent to the group.
     pub seq: u32,
+    /// For a received one: how many of the writer's messages before it never
+    /// came (their counts were skipped).
+    pub missed: u32,
+    /// For an outgoing one: each member it was sealed for, and how far that
+    /// copy got ([`delivery_byte`]).
+    pub recipients: Vec<(String, u8)>,
 }
 
 /// What a message carries besides text, as the store keeps it. A pointer's
@@ -725,13 +738,6 @@ impl StoredMessage {
     /// A message of a group, as received or about to be sent: words or a
     /// file, written by `sender` (this user when `outgoing`) as their
     /// `seq`th to the group.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "group messages are sent and received in the fan-out step"
-        )
-    )]
     pub fn of_group(
         msg_id: String,
         outgoing: bool,
@@ -759,7 +765,69 @@ impl StoredMessage {
             group: Some(GroupPart {
                 sender: sender.to_string(),
                 seq,
+                missed: 0,
+                recipients: Vec::new(),
             }),
+        })
+    }
+
+    /// What a message of a group says, to seal in a group body.
+    pub fn group_message(&self) -> Result<GroupMessage, CoreError> {
+        match &self.attachment {
+            None => Ok(GroupMessage::Text(self.text.clone())),
+            Some(StoredAttachment::Media(bytes)) => Ok(GroupMessage::Media(
+                MediaPointer::decode(bytes).map_err(protocol)?,
+            )),
+            Some(StoredAttachment::Unsupported { .. }) => Err(CoreError::State(
+                "a message this version cannot read".into(),
+            )),
+            Some(StoredAttachment::Unsent(_)) => {
+                Err(CoreError::State("a file not uploaded yet".into()))
+            }
+        }
+    }
+
+    /// How far an outgoing message of a group got, over every member it was
+    /// sealed for: sending while a copy still is; failed when one failed, so
+    /// that it can be sent again; delivered when every member confirmed it;
+    /// sent otherwise.
+    pub fn fold_recipients(&mut self) {
+        let Some(part) = self.group.as_ref() else {
+            return;
+        };
+        let of = |d: Delivery| {
+            part.recipients
+                .iter()
+                .filter(|(_, b)| delivery_of(*b) == d)
+                .count()
+        };
+        let all = part.recipients.len();
+        let folded = if of(Delivery::Sending) > 0 {
+            Delivery::Sending
+        } else if of(Delivery::Failed) > 0 {
+            Delivery::Failed
+        } else if all > 0 && of(Delivery::Delivered) == all {
+            Delivery::Delivered
+        } else {
+            Delivery::Sent
+        };
+        self.delivery = Some(delivery_byte(folded));
+    }
+
+    /// For an outgoing message of a group: how many members confirmed it,
+    /// and how many it was sealed for.
+    pub fn receipts(&self) -> (u32, u32) {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        self.group.as_ref().map_or((0, 0), |part| {
+            (
+                count(
+                    part.recipients
+                        .iter()
+                        .filter(|(_, b)| delivery_of(*b) == Delivery::Delivered)
+                        .count(),
+                ),
+                count(part.recipients.len()),
+            )
         })
     }
 
@@ -831,6 +899,9 @@ impl StoredMessage {
             at: self.at,
             delivery: self.delivery.map(delivery_of),
             attachment: self.attachment_view(),
+            missed: 0,
+            delivered: 0,
+            recipients: 0,
         }
     }
 
@@ -838,6 +909,12 @@ impl StoredMessage {
     /// not say who wrote it, which is no group message.
     pub fn group_view(&self, group: &GroupId) -> Option<Message> {
         let part = self.group.as_ref()?;
+        let mut attachment = self.attachment_view();
+        // A member's preview is untrusted until this user allows their
+        // media, which a group has no way to say yet.
+        if let (false, Some(Attachment::Media(summary))) = (self.outgoing, attachment.as_mut()) {
+            summary.preview.clear();
+        }
         Some(Message {
             msg_id: self.msg_id.clone(),
             peer: part.sender.clone(),
@@ -846,7 +923,10 @@ impl StoredMessage {
             text: self.text.clone(),
             at: self.at,
             delivery: self.delivery.map(delivery_of),
-            attachment: self.attachment_view(),
+            attachment,
+            missed: part.missed,
+            delivered: self.receipts().0,
+            recipients: self.receipts().1,
         })
     }
 }
@@ -1262,7 +1342,9 @@ mod tests {
             again.group,
             Some(GroupPart {
                 sender: writer.to_string(),
-                seq: 12
+                seq: 12,
+                missed: 0,
+                recipients: Vec::new(),
             })
         );
 
@@ -1670,7 +1752,10 @@ mod tests {
             server_version: 9,
             frozen: false,
             asked: vec![("ef".repeat(32), true)],
-            owed: vec!["cd".repeat(32)],
+            owed: vec![("cd".repeat(32), 55)],
+            left: vec![("cd".repeat(32), 4)],
+            seq: 12,
+            seen: vec![("ab".repeat(32), 30)],
         };
         let waiting = StoredGroup {
             id: [8; 32],
@@ -1685,6 +1770,9 @@ mod tests {
             frozen: true,
             asked: Vec::new(),
             owed: Vec::new(),
+            left: Vec::new(),
+            seq: 0,
+            seen: Vec::new(),
         };
         let member = StoredMember {
             id: "cd".repeat(32),

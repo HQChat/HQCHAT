@@ -544,7 +544,10 @@ impl FakeServer {
                     return err(401, "");
                 };
                 let peer = body["peer"].as_str().unwrap_or("").to_owned();
-                if !self.friendships.contains_key(&Self::pair(&id, &peer)) {
+                // Friends, or members of one group (`canReach`).
+                if !self.friendships.contains_key(&Self::pair(&id, &peer))
+                    && !self.share_group(&id, &peer)
+                {
                     return err(403, "NOT_FRIENDS");
                 }
                 let Some(user) = self.users.get_mut(&peer) else {

@@ -37,6 +37,11 @@ impl FakeGroup {
 }
 
 impl FakeServer {
+    /// Whether `a` and `b` are members of one group.
+    pub fn share_group(&self, a: &str, b: &str) -> bool {
+        self.groups.values().any(|g| g.has(a) && g.has(b))
+    }
+
     fn group_row(&self, gid: &str, caller: &str) -> Value {
         let g = &self.groups[gid];
         let name = |id: &str| self.users.get(id).and_then(|u| u.username.clone());

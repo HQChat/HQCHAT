@@ -260,7 +260,7 @@ impl Core {
                 action,
                 group,
                 peer,
-            } => self.on_group_admin(action, &group, &peer, &answer),
+            } => self.on_group_admin(action, &group, &peer, &answer, now),
             Pending::GroupAccept { group, from } => self.on_group_accepted(group, from, &answer),
             Pending::GroupDecline { group } => self.on_group_declined(&group, &answer),
             Pending::GroupLeave { group } => self.on_group_left(&group, &answer, now),

@@ -165,6 +165,22 @@ pub enum Effect {
         /// Its new status.
         status: Delivery,
     },
+    /// One more member confirmed an outgoing message of a group, or one
+    /// fewer is counted.
+    MessageReceipts {
+        /// The message.
+        msg_id: String,
+        /// How many members confirmed it.
+        delivered: u32,
+        /// How many members it was sealed for.
+        of: u32,
+    },
+    /// A message for a group arrived while locked: tell the user, naming the
+    /// group and nobody.
+    NotifyGroup {
+        /// The group.
+        group: String,
+    },
     /// The friend list changed; read `Engine::friends`.
     FriendsChanged,
     /// The pending invites changed, either way; read `Engine::invites` and
