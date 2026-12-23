@@ -353,6 +353,22 @@ pub enum Action {
     RegisterPush,
     /// Publishing prekeys.
     PublishPrekeys,
+    /// Creating a group.
+    GroupCreate,
+    /// Inviting a friend to a group.
+    GroupInvite,
+    /// Withdrawing an invitation to a group.
+    GroupCancel,
+    /// Accepting an invitation to a group.
+    GroupAccept,
+    /// Declining one.
+    GroupDecline,
+    /// Removing a member.
+    GroupRemove,
+    /// Handing the admin role over.
+    GroupHandOver,
+    /// Leaving a group.
+    GroupLeave,
 }
 
 /// A message as the UI shows it.
@@ -360,7 +376,8 @@ pub enum Action {
 pub struct Message {
     /// Shared by both sides.
     pub msg_id: String,
-    /// The friend's id.
+    /// The friend's id. For a message of a group, the member who wrote it:
+    /// this user for an outgoing one.
     pub peer: String,
     /// Sent by this user.
     pub outgoing: bool,
@@ -373,6 +390,19 @@ pub struct Message {
     /// A file, or content this version cannot show.
     #[uniffi(default)]
     pub attachment: Option<Attachment>,
+    /// The group the message belongs to; none for a one-to-one message.
+    #[uniffi(default)]
+    pub group: Option<String>,
+    /// For a received message of a group: how many of its writer's messages
+    /// before it never came.
+    #[uniffi(default = 0)]
+    pub missed: u32,
+    /// For an outgoing message of a group: how many members confirmed it.
+    #[uniffi(default = 0)]
+    pub delivered: u32,
+    /// For an outgoing message of a group: how many members it was sealed for.
+    #[uniffi(default = 0)]
+    pub recipients: u32,
 }
 
 /// What a media file holds.
@@ -575,6 +605,115 @@ pub struct InviteView {
     pub id: String,
     /// Their username.
     pub username: String,
+}
+
+/// A group as the UI shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GroupView {
+    /// The group's id.
+    pub id: String,
+    /// Its name; none until its admin's roster arrives, which is where the
+    /// name is.
+    pub name: Option<String>,
+    /// The admin; none until the roster arrives.
+    pub admin: Option<String>,
+    /// Who is in it, this user included; empty until the roster arrives.
+    pub members: Vec<GroupMemberView>,
+    /// For the admin: the invitations nobody answered yet.
+    pub invited: Vec<GroupInviteeView>,
+    /// Received messages not read yet.
+    pub unread: u32,
+    /// This user left it or was removed: the history is kept, read-only.
+    pub left: bool,
+    /// Its admin's account is gone: members can still write and leave, and
+    /// nobody can be added or removed.
+    pub frozen: bool,
+}
+
+/// A member of a group.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GroupMemberView {
+    /// Their id.
+    pub id: String,
+    /// Their username, as the server gives it.
+    pub username: Option<String>,
+    /// This user.
+    pub me: bool,
+    /// A friend of this user; anyone else is reached through the group only.
+    pub friend: bool,
+    /// The user compared the safety number with them.
+    pub verified: bool,
+}
+
+/// Someone the admin invited who has not answered.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GroupInviteeView {
+    /// Their id.
+    pub id: String,
+    /// Their username.
+    pub username: Option<String>,
+    /// When, in Unix milliseconds.
+    pub sent_at: i64,
+}
+
+/// An invitation to a group waiting for this user's answer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GroupInviteView {
+    /// The group's id. Its name is not known before joining.
+    pub group: String,
+    /// The friend who sent it.
+    pub from: String,
+    /// Their username.
+    pub from_username: Option<String>,
+    /// How many members the group has, as the server says.
+    pub members: u32,
+    /// When, in Unix milliseconds.
+    pub sent_at: i64,
+}
+
+impl From<core::GroupView> for GroupView {
+    fn from(g: core::GroupView) -> Self {
+        GroupView {
+            id: g.id,
+            name: g.name,
+            admin: g.admin,
+            members: g
+                .members
+                .into_iter()
+                .map(|m| GroupMemberView {
+                    id: m.id,
+                    username: m.username,
+                    me: m.me,
+                    friend: m.friend,
+                    verified: m.verified,
+                })
+                .collect(),
+            invited: g
+                .invited
+                .into_iter()
+                .map(|i| GroupInviteeView {
+                    id: i.id,
+                    username: i.username,
+                    sent_at: i.sent_at,
+                })
+                .collect(),
+            unread: g.unread,
+            left: g.left,
+            frozen: g.frozen,
+        }
+    }
+}
+
+impl From<core::GroupInviteView> for GroupInviteView {
+    fn from(i: core::GroupInviteView) -> Self {
+        GroupInviteView {
+            group: i.group,
+            from: i.from,
+            from_username: i.from_username,
+            members: i.members,
+            sent_at: i.sent_at,
+        }
+    }
 }
 
 /// A report about a friend's messages.
@@ -780,21 +919,47 @@ pub enum Effect {
         /// The most to read.
         max_bytes: u64,
     },
-    /// A file is on this device and checked: read it with `media_content`.
+    /// A file is on this device and checked: read it with `media_content`,
+    /// or `group_media_content` when `group` is set.
     MediaReady {
-        /// The friend.
+        /// The friend; for a file of a group, the member who sent it.
         peer: String,
         /// The message.
         msg_id: String,
+        /// The group, for a file of one.
+        #[uniffi(default = None)]
+        group: Option<String>,
     },
     /// A file could not be fetched.
     MediaFailed {
-        /// The friend.
+        /// The friend; for a file of a group, the member who sent it.
         peer: String,
         /// The message.
         msg_id: String,
         /// Why.
         reason: MediaFailure,
+        /// The group, for a file of one.
+        #[uniffi(default = None)]
+        group: Option<String>,
+    },
+    /// A group changed, or the list of them: read `groups`.
+    GroupsChanged,
+    /// The invitations to groups changed: read `group_invites`.
+    GroupInvitesChanged,
+    /// One more member confirmed an outgoing message of a group, or one
+    /// fewer is counted.
+    MessageReceipts {
+        /// The message.
+        msg_id: String,
+        /// How many members confirmed it.
+        delivered: u32,
+        /// How many members it was sealed for.
+        recipients: u32,
+    },
+    /// Show a notification for a group; never content, and nobody's name.
+    NotifyGroup {
+        /// The group.
+        group: String,
     },
 }
 
@@ -833,6 +998,10 @@ impl From<core::Message> for Message {
             at: m.at,
             delivery: m.delivery.map(delivery),
             attachment: m.attachment.map(Attachment::from),
+            group: m.group,
+            missed: m.missed,
+            delivered: m.delivered,
+            recipients: m.recipients,
         }
     }
 }
@@ -864,18 +1033,21 @@ impl From<core::InviteView> for InviteView {
 }
 
 impl Effect {
-    /// The effect as the apps take it. None for what the apps have no word
-    /// for yet: the groups have no surface here until their binding step.
-    pub(crate) fn of(e: core::Effect) -> Option<Self> {
-        Some(match e {
-            core::Effect::GroupsChanged
-            | core::Effect::GroupInvitesChanged
-            | core::Effect::MessageReceipts { .. }
-            | core::Effect::NotifyGroup { .. } => return None,
-            // A group's message has no chat to show in yet.
-            core::Effect::MessageAdded(m) if m.group.is_some() => return None,
-            core::Effect::MediaReady { group: Some(_), .. }
-            | core::Effect::MediaFailed { group: Some(_), .. } => return None,
+    /// The effect as the apps take it.
+    pub(crate) fn of(e: core::Effect) -> Self {
+        match e {
+            core::Effect::GroupsChanged => Effect::GroupsChanged,
+            core::Effect::GroupInvitesChanged => Effect::GroupInvitesChanged,
+            core::Effect::MessageReceipts {
+                msg_id,
+                delivered,
+                of,
+            } => Effect::MessageReceipts {
+                msg_id,
+                delivered,
+                recipients: of,
+            },
+            core::Effect::NotifyGroup { group } => Effect::NotifyGroup { group },
             core::Effect::Http {
                 req,
                 method,
@@ -917,7 +1089,7 @@ impl Effect {
             core::Effect::FriendsChanged => Effect::FriendsChanged,
             core::Effect::InvitesChanged => Effect::InvitesChanged,
             core::Effect::ActionDone { action } => Effect::ActionDone {
-                action: Action::of(action)?,
+                action: Action::of(action),
             },
             core::Effect::PresenceChanged { peer, online } => {
                 Effect::PresenceChanged { peer, online }
@@ -939,7 +1111,7 @@ impl Effect {
                 status,
                 code,
             } => Effect::ActionFailed {
-                action: Action::of(action)?,
+                action: Action::of(action),
                 status,
                 code,
             },
@@ -969,12 +1141,20 @@ impl Effect {
                 url,
                 max_bytes,
             },
-            core::Effect::MediaReady { peer, msg_id, .. } => Effect::MediaReady { peer, msg_id },
-            core::Effect::MediaFailed {
+            core::Effect::MediaReady {
+                peer,
+                group,
+                msg_id,
+            } => Effect::MediaReady {
                 peer,
                 msg_id,
+                group,
+            },
+            core::Effect::MediaFailed {
+                peer,
+                group,
+                msg_id,
                 reason,
-                ..
             } => Effect::MediaFailed {
                 peer,
                 msg_id,
@@ -983,23 +1163,23 @@ impl Effect {
                     core::MediaFailure::Network => MediaFailure::Network,
                     core::MediaFailure::Corrupt => MediaFailure::Corrupt,
                 },
+                group,
             },
-        })
+        }
     }
 }
 
 impl Action {
-    /// None for an action on a group, which the apps cannot start yet.
-    fn of(a: core::Action) -> Option<Self> {
-        Some(match a {
-            core::Action::GroupCreate
-            | core::Action::GroupInvite
-            | core::Action::GroupCancel
-            | core::Action::GroupAccept
-            | core::Action::GroupDecline
-            | core::Action::GroupRemove
-            | core::Action::GroupHandOver
-            | core::Action::GroupLeave => return None,
+    fn of(a: core::Action) -> Self {
+        match a {
+            core::Action::GroupCreate => Action::GroupCreate,
+            core::Action::GroupInvite => Action::GroupInvite,
+            core::Action::GroupCancel => Action::GroupCancel,
+            core::Action::GroupAccept => Action::GroupAccept,
+            core::Action::GroupDecline => Action::GroupDecline,
+            core::Action::GroupRemove => Action::GroupRemove,
+            core::Action::GroupHandOver => Action::GroupHandOver,
+            core::Action::GroupLeave => Action::GroupLeave,
             core::Action::SignIn => Action::SignIn,
             core::Action::SetUsername => Action::SetUsername,
             core::Action::Invite => Action::Invite,
@@ -1012,6 +1192,208 @@ impl Action {
             core::Action::DeleteAccount => Action::DeleteAccount,
             core::Action::RegisterPush => Action::RegisterPush,
             core::Action::PublishPrekeys => Action::PublishPrekeys,
-        })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group_message() -> core::Message {
+        core::Message {
+            msg_id: "m".into(),
+            peer: "p".into(),
+            group: Some("g".into()),
+            outgoing: true,
+            text: "hi".into(),
+            at: 5,
+            delivery: Some(core::Delivery::Sent),
+            attachment: None,
+            missed: 2,
+            delivered: 1,
+            recipients: 3,
+        }
+    }
+
+    #[test]
+    fn a_groups_message_reaches_the_apps_with_its_group_and_counts() {
+        let Effect::MessageAdded { message } =
+            Effect::of(core::Effect::MessageAdded(group_message()))
+        else {
+            panic!("not a message");
+        };
+        assert_eq!(message.group.as_deref(), Some("g"));
+        assert_eq!(message.peer, "p");
+        assert_eq!(
+            (message.missed, message.delivered, message.recipients),
+            (2, 1, 3)
+        );
+        assert_eq!(message.delivery, Some(Delivery::Sent));
+    }
+
+    #[test]
+    fn what_changes_in_a_group_is_told_to_the_apps() {
+        assert_eq!(
+            Effect::of(core::Effect::GroupsChanged),
+            Effect::GroupsChanged
+        );
+        assert_eq!(
+            Effect::of(core::Effect::GroupInvitesChanged),
+            Effect::GroupInvitesChanged
+        );
+        assert_eq!(
+            Effect::of(core::Effect::NotifyGroup { group: "g".into() }),
+            Effect::NotifyGroup { group: "g".into() }
+        );
+        assert_eq!(
+            Effect::of(core::Effect::MessageReceipts {
+                msg_id: "m".into(),
+                delivered: 1,
+                of: 3,
+            }),
+            Effect::MessageReceipts {
+                msg_id: "m".into(),
+                delivered: 1,
+                recipients: 3,
+            }
+        );
+    }
+
+    #[test]
+    fn a_groups_file_says_which_group_it_is_in() {
+        assert_eq!(
+            Effect::of(core::Effect::MediaReady {
+                peer: "p".into(),
+                group: Some("g".into()),
+                msg_id: "m".into(),
+            }),
+            Effect::MediaReady {
+                peer: "p".into(),
+                msg_id: "m".into(),
+                group: Some("g".into()),
+            }
+        );
+        assert_eq!(
+            Effect::of(core::Effect::MediaFailed {
+                peer: "p".into(),
+                group: Some("g".into()),
+                msg_id: "m".into(),
+                reason: core::MediaFailure::Gone,
+            }),
+            Effect::MediaFailed {
+                peer: "p".into(),
+                msg_id: "m".into(),
+                reason: MediaFailure::Gone,
+                group: Some("g".into()),
+            }
+        );
+        assert_eq!(
+            Effect::of(core::Effect::MediaReady {
+                peer: "p".into(),
+                group: None,
+                msg_id: "m".into(),
+            }),
+            Effect::MediaReady {
+                peer: "p".into(),
+                msg_id: "m".into(),
+                group: None,
+            }
+        );
+    }
+
+    #[test]
+    fn every_action_on_a_group_is_answered_by_name() {
+        let pairs = [
+            (core::Action::GroupCreate, Action::GroupCreate),
+            (core::Action::GroupInvite, Action::GroupInvite),
+            (core::Action::GroupCancel, Action::GroupCancel),
+            (core::Action::GroupAccept, Action::GroupAccept),
+            (core::Action::GroupDecline, Action::GroupDecline),
+            (core::Action::GroupRemove, Action::GroupRemove),
+            (core::Action::GroupHandOver, Action::GroupHandOver),
+            (core::Action::GroupLeave, Action::GroupLeave),
+        ];
+        for (from, to) in pairs {
+            assert_eq!(
+                Effect::of(core::Effect::ActionDone { action: from }),
+                Effect::ActionDone { action: to }
+            );
+            assert_eq!(
+                Effect::of(core::Effect::ActionFailed {
+                    action: from,
+                    status: 409,
+                    code: "GROUP_FULL".into(),
+                }),
+                Effect::ActionFailed {
+                    action: to,
+                    status: 409,
+                    code: "GROUP_FULL".into(),
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_group_is_shown_with_its_members_and_its_invitations() {
+        let view = GroupView::from(core::GroupView {
+            id: "g".into(),
+            name: Some("Friends".into()),
+            admin: Some("a".into()),
+            members: vec![core::GroupMemberView {
+                id: "a".into(),
+                username: Some("ana".into()),
+                me: true,
+                friend: false,
+                verified: false,
+            }],
+            invited: vec![core::GroupInviteeView {
+                id: "b".into(),
+                username: None,
+                sent_at: 7,
+            }],
+            unread: 4,
+            left: false,
+            frozen: true,
+        });
+        assert_eq!(view.name.as_deref(), Some("Friends"));
+        assert_eq!(view.admin.as_deref(), Some("a"));
+        assert_eq!(
+            view.members,
+            vec![GroupMemberView {
+                id: "a".into(),
+                username: Some("ana".into()),
+                me: true,
+                friend: false,
+                verified: false,
+            }]
+        );
+        assert_eq!(
+            view.invited,
+            vec![GroupInviteeView {
+                id: "b".into(),
+                username: None,
+                sent_at: 7,
+            }]
+        );
+        assert_eq!((view.unread, view.left, view.frozen), (4, false, true));
+
+        let invite = GroupInviteView::from(core::GroupInviteView {
+            group: "g".into(),
+            from: "a".into(),
+            from_username: Some("ana".into()),
+            members: 3,
+            sent_at: 9,
+        });
+        assert_eq!(
+            invite,
+            GroupInviteView {
+                group: "g".into(),
+                from: "a".into(),
+                from_username: Some("ana".into()),
+                members: 3,
+                sent_at: 9,
+            }
+        );
     }
 }

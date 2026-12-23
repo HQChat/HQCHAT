@@ -285,3 +285,105 @@ fn the_safety_engine_loads_only_its_model_and_blurs_in_the_core() {
     assert!(engine.review(300, 200, vec![0; 10]).is_err());
     assert_eq!(safety_blur(300, 200, grey).unwrap().len(), 300 * 200 * 4);
 }
+
+#[test]
+fn a_group_is_created_written_to_and_read_through_the_binding() {
+    let vault: Arc<dyn KeyVault> = Arc::new(Vault(SoftwareVault::default()));
+    let store: Arc<dyn Store> = Arc::new(Blobs(MemoryStore::default()));
+    let engine = Engine::new(config(), vault, store).unwrap();
+    engine.create_identity(NOW).unwrap();
+    let me = engine.my_id().unwrap();
+    let gid = "c".repeat(64);
+    let friend = "a".repeat(64);
+
+    // Nothing of a group this user is not in, and nothing under a bad id.
+    assert_eq!(engine.groups(), vec![]);
+    assert_eq!(engine.group_invites(), vec![]);
+    assert_eq!(engine.group_history(gid.clone(), None, 5), Ok(vec![]));
+    assert!(
+        engine
+            .send_group_text(gid.clone(), "hi".into(), NOW)
+            .is_err()
+    );
+    assert!(
+        engine
+            .send_group_text("nope".into(), "hi".into(), NOW)
+            .is_err()
+    );
+    assert!(engine.fetch_group_media(gid.clone(), "m".into()).is_err());
+    assert!(engine.group_media_content(gid.clone(), "m".into()).is_err());
+    assert!(engine.leave_group(gid.clone(), NOW).is_err());
+    assert!(engine.accept_group(gid.clone()).is_err());
+    assert!(engine.invite_to_group(gid.clone(), friend.clone()).is_err());
+    assert!(
+        engine
+            .cancel_group_invite(gid.clone(), friend.clone())
+            .is_err()
+    );
+    assert!(
+        engine
+            .remove_from_group(gid.clone(), friend.clone())
+            .is_err()
+    );
+    assert!(engine.hand_over_group(gid.clone(), friend.clone()).is_err());
+    assert!(engine.rename_group(gid.clone(), "x".into(), NOW).is_err());
+    assert!(engine.mark_group_read(gid.clone()).is_err());
+    assert!(engine.forget_group(gid.clone()).is_err());
+
+    // Creating asks the server, whose answer makes the group.
+    let asked = engine.create_group("Friends".into()).unwrap();
+    let req = asked
+        .iter()
+        .find_map(|e| match e {
+            Effect::Http {
+                req,
+                path,
+                method: Method::Post,
+                ..
+            } if path == "/groups/create" => Some(*req),
+            _ => None,
+        })
+        .unwrap();
+    let answer = format!(
+        r#"{{"group":{{"id":"{gid}","version":1,"admin":"{me}","members":[{{"id":"{me}","mailbox_id":"{}"}}],"invited":[]}}}}"#,
+        "d".repeat(64)
+    );
+    let created = engine.on_http(req, 200, answer.into_bytes(), NOW);
+    assert!(created.contains(&Effect::GroupsChanged));
+    assert!(created.contains(&Effect::ActionDone {
+        action: Action::GroupCreate
+    }));
+
+    let groups = engine.groups();
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0];
+    assert_eq!(group.id, gid);
+    assert_eq!(group.name.as_deref(), Some("Friends"));
+    assert_eq!(group.admin.as_deref(), Some(me.as_str()));
+    assert_eq!(group.members.len(), 1);
+    assert!(group.members[0].me && group.members[0].id == me);
+    assert!(!group.left && !group.frozen && group.invited.is_empty());
+
+    // A message to it comes back as a message of that group.
+    let sent = engine
+        .send_group_text(gid.clone(), "hello".into(), NOW)
+        .unwrap();
+    let message = sent
+        .iter()
+        .find_map(|e| match e {
+            Effect::MessageAdded { message } => Some(message.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(message.group.as_deref(), Some(gid.as_str()));
+    assert_eq!(message.peer, me);
+    assert!(message.outgoing);
+    assert_eq!(message.text, "hello");
+    assert_eq!((message.delivered, message.recipients), (0, 0));
+    let history = engine.group_history(gid.clone(), None, 5).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].msg_id, message.msg_id);
+    assert_eq!(history[0].group.as_deref(), Some(gid.as_str()));
+    assert_eq!(engine.history(me, None, 5).unwrap(), vec![]);
+    engine.mark_group_read(gid).unwrap();
+}

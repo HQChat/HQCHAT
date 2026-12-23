@@ -50,8 +50,11 @@ pub struct EngineOptions {
 pub struct JsMessage {
     /// Shared by both sides.
     pub msg_id: String,
-    /// The friend's id.
+    /// The friend's id. For a message of a group, the member who wrote it:
+    /// this client for an outgoing one.
     pub peer: String,
+    /// The group the message belongs to; none for a one-to-one message.
+    pub group: Option<String>,
     /// Sent by this client.
     pub outgoing: bool,
     /// The text.
@@ -60,6 +63,13 @@ pub struct JsMessage {
     pub at: i64,
     /// `sending`, `queued`, `sent`, `delivered`, `failed`; outgoing only.
     pub delivery: Option<String>,
+    /// Received in a group: how many of its writer's messages before it
+    /// never came.
+    pub missed: u32,
+    /// Outgoing in a group: how many members confirmed it.
+    pub delivered: u32,
+    /// Outgoing in a group: how many members it was sealed for.
+    pub recipients: u32,
 }
 
 /// One effect. `kind` names it; the other fields are set when it has them.
@@ -69,7 +79,8 @@ pub struct JsEffect {
     /// `http`, `open`, `write`, `close`, `timer`, `needUnlock`, `messageAdded`,
     /// `messageStatus`, `friendsChanged`, `invitesChanged`, `presenceChanged`,
     /// `connection`, `tierChanged`, `notify`, `actionFailed`, `accountDeleted`,
-    /// `dropped`.
+    /// `dropped`, `groupsChanged`, `groupInvitesChanged`, `messageReceipts`,
+    /// `notifyGroup`.
     pub kind: String,
     /// http: correlates `onHttp`.
     pub req: Option<i64>,
@@ -111,6 +122,12 @@ pub struct JsEffect {
     pub status: Option<u32>,
     /// actionFailed: the server's code.
     pub code: Option<String>,
+    /// notifyGroup, mediaReady, mediaFailed: the group.
+    pub group: Option<String>,
+    /// messageReceipts: how many members confirmed the message.
+    pub delivered: Option<u32>,
+    /// messageReceipts: how many members it was sealed for.
+    pub recipients: Option<u32>,
 }
 
 fn delivery(d: Delivery) -> String {
@@ -122,10 +139,14 @@ fn message(m: Message) -> JsMessage {
     JsMessage {
         msg_id: m.msg_id,
         peer: m.peer,
+        group: m.group,
         outgoing: m.outgoing,
         text: m.text,
         at: m.at,
         delivery: m.delivery.map(delivery),
+        missed: m.missed,
+        delivered: m.delivered,
+        recipients: m.recipients,
     }
 }
 
@@ -206,11 +227,20 @@ fn js(effect: Effect) -> JsEffect {
         Effect::InvitesChanged => k("invitesChanged"),
         Effect::GroupsChanged => k("groupsChanged"),
         Effect::GroupInvitesChanged => k("groupInvitesChanged"),
-        Effect::MessageReceipts { msg_id, .. } => JsEffect {
+        Effect::MessageReceipts {
+            msg_id,
+            delivered,
+            of,
+        } => JsEffect {
             msg_id: Some(msg_id),
+            delivered: Some(delivered),
+            recipients: Some(of),
             ..k("messageReceipts")
         },
-        Effect::NotifyGroup { .. } => k("notifyGroup"),
+        Effect::NotifyGroup { group } => JsEffect {
+            group: Some(group),
+            ..k("notifyGroup")
+        },
         Effect::ActionDone { action } => JsEffect {
             action: Some(camel(action)),
             ..k("actionDone")
@@ -269,18 +299,24 @@ fn js(effect: Effect) -> JsEffect {
             url: Some(url),
             ..k("download")
         },
-        Effect::MediaReady { peer, msg_id, .. } => JsEffect {
+        Effect::MediaReady {
+            peer,
+            group,
+            msg_id,
+        } => JsEffect {
             peer: Some(peer),
+            group,
             msg_id: Some(msg_id),
             ..k("mediaReady")
         },
         Effect::MediaFailed {
             peer,
+            group,
             msg_id,
             reason,
-            ..
         } => JsEffect {
             peer: Some(peer),
+            group,
             msg_id: Some(msg_id),
             reason: Some(format!("{reason:?}").to_lowercase()),
             ..k("mediaFailed")
@@ -350,6 +386,68 @@ pub struct JsInvite {
     pub id: String,
     /// Their username.
     pub username: String,
+}
+
+/// A group as the UI shows it.
+#[napi(object)]
+pub struct JsGroup {
+    /// The group's id.
+    pub id: String,
+    /// Its name; none until its admin's roster arrives.
+    pub name: Option<String>,
+    /// The admin; none until the roster arrives.
+    pub admin: Option<String>,
+    /// Who is in it, this client included; empty until the roster arrives.
+    pub members: Vec<JsGroupMember>,
+    /// For the admin: the invitations nobody answered yet.
+    pub invited: Vec<JsGroupInvitee>,
+    /// Received messages not read yet.
+    pub unread: u32,
+    /// This client left it or was removed: the history is kept, read-only.
+    pub left: bool,
+    /// Its admin's account is gone: nobody can be added or removed.
+    pub frozen: bool,
+}
+
+/// A member of a group.
+#[napi(object)]
+pub struct JsGroupMember {
+    /// Their id.
+    pub id: String,
+    /// Their username, as the server gives it.
+    pub username: Option<String>,
+    /// This client.
+    pub me: bool,
+    /// A friend of this client; anyone else is reached through the group only.
+    pub friend: bool,
+    /// The safety number was compared with them.
+    pub verified: bool,
+}
+
+/// Someone the admin invited who has not answered.
+#[napi(object)]
+pub struct JsGroupInvitee {
+    /// Their id.
+    pub id: String,
+    /// Their username.
+    pub username: Option<String>,
+    /// When, in Unix milliseconds.
+    pub sent_at: i64,
+}
+
+/// An invitation to a group waiting for this client's answer.
+#[napi(object)]
+pub struct JsGroupInvite {
+    /// The group's id. Its name is not known before joining.
+    pub group: String,
+    /// The friend who sent it.
+    pub from: String,
+    /// Their username.
+    pub from_username: Option<String>,
+    /// How many members the group has, as the server says.
+    pub members: u32,
+    /// When, in Unix milliseconds.
+    pub sent_at: i64,
 }
 
 /// What `importLegacy` did.
@@ -602,6 +700,173 @@ impl JsEngine {
             .into_iter()
             .map(message)
             .collect())
+    }
+
+    /// Creates a group with this client as its admin and only member.
+    #[napi(catch_unwind)]
+    pub fn create_group(&self, name: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine.create_group(name).map(all).map_err(err)
+    }
+
+    /// Renames a group; for its admin.
+    #[napi(catch_unwind)]
+    pub fn rename_group(
+        &self,
+        group: String,
+        name: String,
+        now: i64,
+    ) -> napi::Result<Vec<JsEffect>> {
+        self.engine
+            .rename_group(group, name, now)
+            .map(all)
+            .map_err(err)
+    }
+
+    /// Invites a friend to a group; for its admin.
+    #[napi(catch_unwind)]
+    pub fn invite_to_group(&self, group: String, peer: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine
+            .invite_to_group(group, peer)
+            .map(all)
+            .map_err(err)
+    }
+
+    /// Withdraws an invitation nobody answered; for the admin.
+    #[napi(catch_unwind)]
+    pub fn cancel_group_invite(&self, group: String, peer: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine
+            .cancel_group_invite(group, peer)
+            .map(all)
+            .map_err(err)
+    }
+
+    /// Removes a member; for the admin.
+    #[napi(catch_unwind)]
+    pub fn remove_from_group(&self, group: String, member: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine
+            .remove_from_group(group, member)
+            .map(all)
+            .map_err(err)
+    }
+
+    /// Hands the admin role to a member; for the admin.
+    #[napi(catch_unwind)]
+    pub fn hand_over_group(&self, group: String, to: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine.hand_over_group(group, to).map(all).map_err(err)
+    }
+
+    /// Accepts an invitation to a group.
+    #[napi(catch_unwind)]
+    pub fn accept_group(&self, group: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine.accept_group(group).map(all).map_err(err)
+    }
+
+    /// Declines an invitation to a group.
+    #[napi(catch_unwind)]
+    pub fn decline_group(&self, group: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine.decline_group(group).map(all).map_err(err)
+    }
+
+    /// Leaves a group; its history stays, read-only, until `forgetGroup`.
+    #[napi(catch_unwind)]
+    pub fn leave_group(&self, group: String, now: i64) -> napi::Result<Vec<JsEffect>> {
+        self.engine.leave_group(group, now).map(all).map_err(err)
+    }
+
+    /// Sends a text to a group: sealed once for each member.
+    #[napi(catch_unwind)]
+    pub fn send_group_text(
+        &self,
+        group: String,
+        text: String,
+        now: i64,
+    ) -> napi::Result<Vec<JsEffect>> {
+        self.engine
+            .send_group_text(group, text, now)
+            .map(all)
+            .map_err(err)
+    }
+
+    /// A page of a group's messages, newest last.
+    #[napi(catch_unwind)]
+    pub fn group_history(
+        &self,
+        group: String,
+        before: Option<i64>,
+        limit: u32,
+    ) -> napi::Result<Vec<JsMessage>> {
+        Ok(self
+            .engine
+            .group_history(group, before, limit)
+            .map_err(err)?
+            .into_iter()
+            .map(message)
+            .collect())
+    }
+
+    /// Marks a group's messages read.
+    #[napi(catch_unwind)]
+    pub fn mark_group_read(&self, group: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine.mark_group_read(group).map(all).map_err(err)
+    }
+
+    /// Deletes what this client keeps of a group it is no longer in.
+    #[napi(catch_unwind)]
+    pub fn forget_group(&self, group: String) -> napi::Result<Vec<JsEffect>> {
+        self.engine.forget_group(group).map(all).map_err(err)
+    }
+
+    /// The groups.
+    #[napi(catch_unwind)]
+    pub fn groups(&self) -> Vec<JsGroup> {
+        self.engine
+            .groups()
+            .into_iter()
+            .map(|g| JsGroup {
+                id: g.id,
+                name: g.name,
+                admin: g.admin,
+                members: g
+                    .members
+                    .into_iter()
+                    .map(|m| JsGroupMember {
+                        id: m.id,
+                        username: m.username,
+                        me: m.me,
+                        friend: m.friend,
+                        verified: m.verified,
+                    })
+                    .collect(),
+                invited: g
+                    .invited
+                    .into_iter()
+                    .map(|i| JsGroupInvitee {
+                        id: i.id,
+                        username: i.username,
+                        sent_at: i.sent_at,
+                    })
+                    .collect(),
+                unread: g.unread,
+                left: g.left,
+                frozen: g.frozen,
+            })
+            .collect()
+    }
+
+    /// The invitations to groups waiting for this client's answer.
+    #[napi(catch_unwind)]
+    pub fn group_invites(&self) -> Vec<JsGroupInvite> {
+        self.engine
+            .group_invites()
+            .into_iter()
+            .map(|i| JsGroupInvite {
+                group: i.group,
+                from: i.from,
+                from_username: i.from_username,
+                members: i.members,
+                sent_at: i.sent_at,
+            })
+            .collect()
     }
 
     #[napi(catch_unwind)]
