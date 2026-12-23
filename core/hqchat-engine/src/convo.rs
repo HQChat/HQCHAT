@@ -35,9 +35,10 @@ use hqchat_protocol::{Kem, OsEntropy, PeerId, aead, padding};
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use crate::core::{Core, Secrets, secs};
+use crate::core::{Core, Peer, Secrets, secs};
 use crate::directory::record_of;
 use crate::effect::{Effect, Method};
+use crate::fanout::Taken;
 use crate::http::{Answer, Pending};
 use crate::net::InFlight;
 use crate::persist::{self, StoredMessage, StoredPending};
@@ -366,18 +367,18 @@ impl Core {
         // Only a message this user wrote: retrying a received one would seal
         // the friend's text and send it back to them.
         let peers: Vec<PeerId> = self.peers.keys().cloned().collect();
-        let peer = peers
-            .into_iter()
-            .find(|p| {
-                self.message_slot_of(p, msg_id)
-                    .and_then(|s| self.get_message(&s).ok().flatten())
-                    .is_some_and(|m| m.outgoing)
-            })
-            .ok_or(CoreError::State("no such message".into()))?;
+        let peer = peers.into_iter().find(|p| {
+            self.message_slot_of(p, msg_id)
+                .and_then(|s| self.get_message(&s).ok().flatten())
+                .is_some_and(|m| m.outgoing)
+        });
+        let Some(peer) = peer else {
+            return self.retry_group(msg_id, now);
+        };
         if self.retry_upload(&peer, msg_id) {
             return Ok(());
         }
-        if !self.convo.outbox.iter().any(|o| o.msg_id == msg_id) {
+        if !self.queued(&peer, msg_id) {
             self.convo.outbox.push(Outgoing {
                 peer: peer.clone(),
                 msg_id: msg_id.to_owned(),
@@ -396,11 +397,13 @@ impl Core {
         if self.unlocked.is_none() || !self.link_up() {
             return;
         }
-        if !self
-            .convo
-            .outbox
-            .iter()
-            .any(|o| o.peer == *peer && !o.in_flight)
+        let rosters = self.rosters_due(peer, now);
+        if rosters.is_empty()
+            && !self
+                .convo
+                .outbox
+                .iter()
+                .any(|o| o.peer == *peer && !o.in_flight)
         {
             return;
         }
@@ -413,27 +416,47 @@ impl Core {
         // An init the friend has not answered by the end of its period's
         // grace can no longer be opened: it is rebuilt on a current prekey.
         if let Some(index) = stale
-            && let Some(record) = self.peers.get(peer).and_then(|p| p.pinned.as_ref())
+            && let Some(record) = self.pinned_of(peer)
             && prekey_schedule::init_expired(record.epoch(), index, secs(now))
         {
             self.forget_session(peer);
             return self.start_session(peer);
         }
-        let waiting: Vec<String> = self
+        let mut sent = false;
+        // A roster first: what follows it is read under it.
+        for gid in rosters {
+            if !self.pace(now) {
+                return;
+            }
+            match self.send_roster(&gid, peer, now) {
+                Ok(true) => sent = true,
+                Ok(false) => return,
+                Err(e) => {
+                    self.drop_frame(format!("could not seal for {}: {e:?}", topics::short(peer)));
+                    return;
+                }
+            }
+        }
+        let waiting: Vec<(String, Option<GroupId>)> = self
             .convo
             .outbox
             .iter()
             .filter(|o| o.peer == *peer && !o.in_flight)
-            .map(|o| o.msg_id.clone())
+            .map(|o| (o.msg_id.clone(), o.group))
             .collect();
         let mut held_media = false;
-        let mut sent = false;
-        for msg_id in waiting {
-            let Some(record) = self
-                .message_slot_of(peer, &msg_id)
-                .and_then(|s| self.get_message(&s).ok().flatten())
-            else {
-                self.convo.outbox.retain(|o| o.msg_id != msg_id);
+        for (msg_id, group) in waiting {
+            let unqueue = |core: &mut Core| {
+                core.convo
+                    .outbox
+                    .retain(|o| !(o.peer == *peer && o.msg_id == msg_id));
+            };
+            let slot = match &group {
+                Some(gid) => self.message_slot_of(gid, &msg_id),
+                None => self.message_slot_of(peer, &msg_id),
+            };
+            let Some(record) = slot.and_then(|s| self.get_message(&s).ok().flatten()) else {
+                unqueue(self);
                 continue;
             };
             // Media waits for the friend's answer: never in an init.
@@ -441,21 +464,41 @@ impl Core {
                 held_media = true;
                 continue;
             }
-            let Ok(plain) = record.wire_body() else {
-                self.convo.outbox.retain(|o| o.msg_id != msg_id);
+            let plain = match &group {
+                // Sealed now, under the roster held now: nothing goes to a
+                // member who left it since the message was written.
+                Some(gid) => self.group_plain(gid, peer, &record),
+                None => record.wire_body().ok(),
+            };
+            let Some(plain) = plain else {
+                unqueue(self);
+                if let Some(gid) = &group {
+                    self.set_recipient(gid, peer, &msg_id, None);
+                }
                 continue;
             };
-            match self.seal_frame(peer, Kind::Msg, &msg_id, &plain, now) {
+            if group.is_some() && !self.pace(now) {
+                return;
+            }
+            match self.seal_frame(peer, Kind::Msg, &msg_id, &plain, group.as_ref(), now) {
                 Ok((topic, bytes)) => {
                     let what = InFlight::Message {
                         peer: peer.clone(),
                         msg_id: msg_id.clone(),
                     };
+                    if group.is_some() {
+                        self.paced(bytes.len());
+                    }
                     if !self.publish(topic, bytes, false, what, now) {
                         return;
                     }
                     sent = true;
-                    if let Some(o) = self.convo.outbox.iter_mut().find(|o| o.msg_id == msg_id) {
+                    if let Some(o) = self
+                        .convo
+                        .outbox
+                        .iter_mut()
+                        .find(|o| o.peer == *peer && o.msg_id == msg_id)
+                    {
                         o.in_flight = true;
                     }
                 }
@@ -477,7 +520,7 @@ impl Core {
     fn send_opener(&mut self, peer: &PeerId, now: i64) {
         let sealed = new_msg_id().and_then(|msg_id| {
             let plain = Body::Open.encode().map_err(CoreError::from)?;
-            self.seal_frame(peer, Kind::Msg, &msg_id, &plain, now)
+            self.seal_frame(peer, Kind::Msg, &msg_id, &plain, None, now)
         });
         match sealed {
             Ok((topic, bytes)) => {
@@ -490,19 +533,24 @@ impl Core {
     }
 
     pub fn flush_all(&mut self, now: i64) {
-        let peers: HashSet<PeerId> = self.convo.outbox.iter().map(|o| o.peer.clone()).collect();
+        let mut peers: HashSet<PeerId> = self.convo.outbox.iter().map(|o| o.peer.clone()).collect();
+        peers.extend(self.owed_peers());
         for peer in peers {
             self.flush(&peer, now);
         }
     }
 
-    /// Seals one frame for `peer` on the session, which advances and is saved.
-    fn seal_frame(
+    /// Seals one frame for `peer` on the session, which advances and is
+    /// saved. `via` names the group the frame is for: it goes to the mailbox
+    /// `peer` has there. Without one it goes to the conversation, or, for
+    /// someone who is no friend, to a mailbox they have in a shared group.
+    pub(crate) fn seal_frame(
         &mut self,
         peer: &PeerId,
         kind: Kind,
         msg_id: &str,
         plain: &[u8],
+        via: Option<&GroupId>,
         now: i64,
     ) -> Result<(String, Vec<u8>), CoreError> {
         let me = self.me_or_err()?;
@@ -510,11 +558,7 @@ impl Core {
         let my_pk = u.identity.public.as_bytes().to_vec();
         let my_root = u.schedule.tree.root();
         let my_epoch = u.schedule.epoch;
-        let convo = self
-            .peers
-            .get(peer)
-            .and_then(|p| p.convo.clone())
-            .ok_or(CoreError::NotAFriend)?;
+        let route = self.frame_topic(peer, via).ok_or(CoreError::NotAFriend)?;
         let kem = self.kem;
         let session = self
             .session(peer)?
@@ -576,7 +620,7 @@ impl Core {
         let topic = if init.is_some() {
             topics::inbox_topic(peer)
         } else {
-            topics::conversation_topic(&convo)
+            route
         };
         Ok((topic, bytes))
     }
@@ -586,7 +630,7 @@ impl Core {
         if !self.convo.starting.insert(peer.clone()) {
             return;
         }
-        if self.peers.get(peer).is_some_and(|p| p.pinned.is_some()) {
+        if self.pinned_of(peer).is_some() {
             self.claim(peer);
         } else {
             self.request(
@@ -616,11 +660,7 @@ impl Core {
         let record = record_of(&a).filter(|r| a.ok() && peer.matches_record(r));
         match record {
             Some(record) => {
-                if let Some(p) = self.peers.get_mut(&peer)
-                    && p.pinned.is_none()
-                {
-                    p.pinned = Some(record);
-                }
+                self.pin(&peer, record);
                 self.persist_state();
                 self.claim(&peer);
             }
@@ -641,7 +681,7 @@ impl Core {
     /// fault, and the user is told so.
     pub fn on_claim(&mut self, peer: PeerId, a: Answer, now: i64) {
         self.convo.starting.remove(&peer);
-        let Some(record) = self.peers.get(&peer).and_then(|p| p.pinned.clone()) else {
+        let Some(record) = self.pinned_of(&peer).cloned() else {
             return self.fail_outbox(&peer);
         };
         if !a.ok() {
@@ -716,17 +756,20 @@ impl Core {
     /// The friend cannot be reached (no prekeys, a bad key): what waits for
     /// them fails, and `retry` sends it again later.
     fn fail_outbox(&mut self, peer: &PeerId) {
-        let failed: Vec<String> = self
+        let failed: Vec<(String, Option<GroupId>)> = self
             .convo
             .outbox
             .iter()
             .filter(|o| o.peer == *peer)
-            .map(|o| o.msg_id.clone())
+            .map(|o| (o.msg_id.clone(), o.group))
             .collect();
         self.convo.outbox.retain(|o| o.peer != *peer);
         self.persist_state();
-        for msg_id in failed {
-            self.set_status(peer, &msg_id, Delivery::Failed);
+        for (msg_id, group) in failed {
+            match group {
+                Some(gid) => self.set_recipient(&gid, peer, &msg_id, Some(Delivery::Failed)),
+                None => self.set_status(peer, &msg_id, Delivery::Failed),
+            }
         }
     }
 
@@ -759,14 +802,25 @@ impl Core {
     // ── Link events (hooks of net.rs) ──────────────────────────────────────
 
     pub fn on_puback(&mut self, peer: &PeerId, msg_id: &str, now: i64) {
+        let group = self
+            .convo
+            .outbox
+            .iter()
+            .find(|o| o.peer == *peer && o.msg_id == msg_id)
+            .and_then(|o| o.group);
         let before = self.convo.outbox.len();
-        self.convo.outbox.retain(|o| o.msg_id != msg_id);
+        self.convo
+            .outbox
+            .retain(|o| !(o.peer == *peer && o.msg_id == msg_id));
         if self.convo.outbox.len() != before {
             self.persist_state();
         }
         // A slot freed: what waited for one goes now.
         if self.convo.outbox.iter().any(|o| !o.in_flight) {
             self.flush_all(now);
+        }
+        if let Some(gid) = group {
+            return self.set_recipient(&gid, peer, msg_id, Some(Delivery::Sent));
         }
         let online = self.peers.get(peer).is_some_and(|p| p.online);
         self.set_status(
@@ -789,6 +843,7 @@ impl Core {
         for o in &mut self.convo.outbox {
             o.in_flight = false;
         }
+        self.fanout.link_down();
     }
 
     // ── Receiving ──────────────────────────────────────────────────────────
@@ -798,7 +853,9 @@ impl Core {
         if self.unlocked.is_none() {
             return self.keep_for_unlock(topic, payload, now);
         }
-        if topic.starts_with("hs/") {
+        // A member's mailbox carries both kinds of frame, told apart by
+        // their magic.
+        if topic.starts_with("hs/") || (topic.starts_with("gm/") && handshake::is_frame(&payload)) {
             return self.on_handshake(topic, &payload, now);
         }
         let (frame, aad) = match envelope::decode(&payload) {
@@ -812,24 +869,27 @@ impl Core {
         if sender == me {
             return self.drop_frame("own frame");
         }
-        let Some(peer) = self
-            .peers
-            .get(&sender)
-            .filter(|p| !p.is_read_only())
-            .cloned()
-        else {
+        // A friend, or someone a group reaches. Someone blocked is neither,
+        // whatever group they are in.
+        let friend = self.peers.get(&sender);
+        let shut = friend.is_some_and(Peer::is_read_only);
+        let convo = friend.and_then(|p| p.convo.as_ref().map(topics::conversation_topic));
+        if shut || (friend.is_none() && !self.shares_group(&sender)) {
             return self.drop_frame(format!(
                 "frame from {}, not a friend",
                 topics::short(&sender)
             ));
-        };
+        }
         if frame.header.to != me {
             return self.drop_frame("frame addressed to someone else");
         }
         let expected = if frame.header.kind == Kind::Init {
             Some(topics::inbox_topic(&me))
+        } else if self.mailbox_lists(topic, &sender) {
+            // This user's mailbox in a group the server lists the sender in.
+            Some(topic.to_owned())
         } else {
-            peer.convo.as_ref().map(topics::conversation_topic)
+            convo
         };
         if expected.as_deref() != Some(topic) {
             return self.drop_frame(format!(
@@ -856,27 +916,33 @@ impl Core {
     /// what a stranger can make this client store.
     fn keep_for_unlock(&mut self, topic: &str, payload: Vec<u8>, now: i64) {
         let Some(me) = self.me.clone() else { return };
-        let notify = if topic.starts_with("hs/") {
+        let mut group = None;
+        let notify = if topic.starts_with("hs/")
+            || (topic.starts_with("gm/") && handshake::is_frame(&payload))
+        {
             None
         } else {
             let Ok((f, _)) = envelope::decode(&payload) else {
                 return self.drop_frame(format!("not a frame on {}", topics::redacted(topic)));
             };
-            let Some(peer) = self
-                .peers
-                .get(&f.header.sender)
-                .filter(|p| !p.is_read_only())
-            else {
+            let friend = self.peers.get(&f.header.sender);
+            if friend.is_some_and(Peer::is_read_only)
+                || (friend.is_none() && !self.shares_group(&f.header.sender))
+            {
                 return self.drop_frame("frame from someone who is not a friend");
-            };
+            }
+            // A mailbox vouches as a conversation topic does: only the
+            // members the server lists hold its id.
+            let in_group = self.mailbox_lists(topic, &f.header.sender);
             let vouched = match f.header.kind {
                 Kind::Init => topic == topics::inbox_topic(&me),
                 _ => {
-                    peer.convo
-                        .as_ref()
-                        .map(topics::conversation_topic)
-                        .as_deref()
-                        == Some(topic)
+                    in_group
+                        || friend
+                            .and_then(|p| p.convo.as_ref())
+                            .map(topics::conversation_topic)
+                            .as_deref()
+                            == Some(topic)
                 }
             };
             if f.header.to != me || !vouched {
@@ -885,6 +951,9 @@ impl Core {
                     f.header.kind,
                     topics::redacted(topic)
                 ));
+            }
+            if in_group {
+                group = self.group_of_mailbox(topic);
             }
             match f.header.kind {
                 Kind::Receipt => None,
@@ -909,6 +978,18 @@ impl Core {
             }
         }
         match notify {
+            // What comes on a group's mailbox is for the group: the user is
+            // told of the group, and nobody is named.
+            Some(Some(_)) if group.is_some() => {
+                if let Some(gid) = group {
+                    if let Some(g) = self.groups.get_mut(&gid) {
+                        g.waiting = g.waiting.saturating_add(1);
+                    }
+                    self.emit(Effect::NotifyGroup {
+                        group: gid.to_string(),
+                    });
+                }
+            }
             Some(Some(sender)) => {
                 if let Some(p) = self.peers.get_mut(&sender) {
                     p.pending = p.pending.saturating_add(1);
@@ -972,6 +1053,14 @@ impl Core {
         }
         if changed {
             self.emit(Effect::FriendsChanged);
+        }
+        let mut waited = false;
+        for g in self.groups.values_mut() {
+            waited |= g.waiting != 0;
+            g.waiting = 0;
+        }
+        if waited {
+            self.emit(Effect::GroupsChanged);
         }
     }
 
@@ -1157,7 +1246,15 @@ impl Core {
             open.held.push((frame, aad));
             return;
         }
-        let Some(handshake_id) = self.peers.get(peer).and_then(|p| p.handshake.clone()) else {
+        // Between friends the handshake has its own topic; someone reached
+        // only through a group is challenged on a mailbox they have there.
+        let Some(handshake_topic) = self
+            .peers
+            .get(peer)
+            .and_then(|p| p.handshake.as_ref())
+            .map(topics::handshake_topic)
+            .or_else(|| self.reach_topic(peer))
+        else {
             return self.drop_frame("init without a handshake topic");
         };
         let Some(sender) = sender_record(&frame.header) else {
@@ -1203,13 +1300,7 @@ impl Core {
             ct: ct.as_bytes().to_vec(),
         };
         if let Ok(bytes) = handshake::encode(&chal) {
-            self.publish(
-                topics::handshake_topic(&handshake_id),
-                bytes,
-                false,
-                InFlight::Other,
-                now,
-            );
+            self.publish(handshake_topic, bytes, false, InFlight::Other, now);
         }
     }
 
@@ -1229,14 +1320,27 @@ impl Core {
         if to != me {
             return self.drop_frame("handshake frame for someone else");
         }
+        if self.peers.get(&from).is_some_and(Peer::is_read_only) {
+            return self.drop_frame("handshake frame from someone blocked");
+        }
         let expected = self
             .peers
             .get(&from)
             .and_then(|p| p.handshake.as_ref())
             .map(topics::handshake_topic);
-        if expected.as_deref() != Some(topic) {
+        // The answer goes back where the two share a topic: the handshake
+        // topic itself, or the mailbox the sender has in the same group.
+        let answer_on = if expected.as_deref() == Some(topic) {
+            Some(topic.to_owned())
+        } else if self.mailbox_lists(topic, &from) {
+            self.group_of_mailbox(topic)
+                .and_then(|gid| self.frame_topic(&from, Some(&gid)))
+        } else {
+            None
+        };
+        let Some(answer_on) = answer_on else {
             return self.drop_frame(format!("handshake frame on {}", topics::redacted(topic)));
-        }
+        };
         match h {
             HandshakeFrame::Challenge { nonce, ct, .. } => {
                 let pending = match self.session(&from) {
@@ -1263,7 +1367,7 @@ impl Core {
                     proof,
                 };
                 if let Ok(bytes) = handshake::encode(&frame) {
-                    self.publish(topic.to_owned(), bytes, false, InFlight::Other, now);
+                    self.publish(answer_on, bytes, false, InFlight::Other, now);
                 }
             }
             HandshakeFrame::Proof { nonce, proof, .. } => {
@@ -1317,15 +1421,15 @@ impl Core {
         let Some(text) = open_with(&kem, &mut session, frame, aad) else {
             return self.drop_frame("init payload did not authenticate");
         };
-        if let Some(p) = self.peers.get_mut(sender)
-            && p.pinned.is_none()
+        if self.pinned_of(sender).is_none()
+            && let Some(record) = sender_record(&frame.header)
         {
-            p.pinned = sender_record(&frame.header);
+            self.pin(sender, record);
         }
         // The message before the session: kept once by id, so if a later
         // write fails, the frame that comes again is not lost as a replay.
-        let kept = match self.keep_received(sender, &frame.header.msg_id, text, None, now) {
-            Ok(kept) => kept,
+        let taken = match self.take_body(sender, &frame.header.msg_id, text, None, now) {
+            Ok(taken) => taken,
             Err(e) => return self.storage_failed("a received message", &e),
         };
         if let Err(e) = self.put_session(sender, session) {
@@ -1337,10 +1441,7 @@ impl Core {
             prekeys.one_time.remove(&o.ot_id);
         }
         self.persist_state();
-        if let Some(record) = kept {
-            self.announce_received(sender, record, now);
-        }
-        self.send_receipt(sender, &frame.header.msg_id, now);
+        self.after_taken(sender, &frame.header.msg_id, taken, now);
         if self.convo.yielded.remove(sender) {
             self.resend_unconfirmed(sender, now);
         }
@@ -1390,11 +1491,11 @@ impl Core {
         };
         // The message before the session (see open_init); a failed write
         // undoes the advance, and the frame is not acknowledged.
-        let kept = if frame.header.kind == Kind::Receipt {
+        let taken = if frame.header.kind == Kind::Receipt {
             None
         } else {
-            match self.keep_received(sender, &frame.header.msg_id, text, kept_at, now) {
-                Ok(kept) => kept,
+            match self.take_body(sender, &frame.header.msg_id, text, kept_at, now) {
+                Ok(taken) => Some(taken),
                 Err(e) => {
                     self.drop_cached_session(sender);
                     self.storage_failed("a received message", &e);
@@ -1407,14 +1508,12 @@ impl Core {
             self.storage_failed("a session", &e);
             return false;
         }
-        if frame.header.kind == Kind::Receipt {
-            self.confirm_step_by_receipt(sender, &frame.header.msg_id);
-            self.set_status(sender, &frame.header.msg_id, Delivery::Delivered);
-        } else {
-            if let Some(record) = kept {
-                self.announce_received(sender, record, now);
+        match taken {
+            None => {
+                self.confirm_step_by_receipt(sender, &frame.header.msg_id);
+                self.on_receipt(sender, &frame.header.msg_id, now);
             }
-            self.send_receipt(sender, &frame.header.msg_id, now);
+            Some(taken) => self.after_taken(sender, &frame.header.msg_id, taken, now),
         }
         // Their answer may have opened our session for what waits.
         self.flush(sender, now);
@@ -1487,19 +1586,37 @@ impl Core {
         }
     }
 
-    /// Stores a received message once: the record when it is new, `None`
-    /// when it was kept before (a redelivery).
-    fn keep_received(
+    /// Takes what an opened frame says. A one-to-one message is stored once
+    /// (a redelivery is not kept twice), and only from a friend: someone
+    /// reached through a group has no conversation with this user. What is
+    /// for a group goes by that group's rules ([`Core::take_group_body`]).
+    pub(crate) fn take_body(
         &mut self,
         sender: &PeerId,
         msg_id: &str,
         body: Body,
         kept_at: Option<i64>,
         now: i64,
-    ) -> Result<Option<StoredMessage>, CoreError> {
-        // An opener says nothing: it is answered, never kept or shown.
-        if matches!(body, Body::Open) || self.message_slot_of(sender, msg_id).is_some() {
-            return Ok(None);
+    ) -> Result<Taken, CoreError> {
+        let body = match body {
+            // An opener says nothing: it is answered, never kept or shown.
+            Body::Open => return Ok(Taken::answered(None)),
+            Body::Group(group) => return self.take_group_body(sender, msg_id, group, kept_at, now),
+            other => other,
+        };
+        if !self
+            .peers
+            .get(sender)
+            .is_some_and(|p| p.convo.is_some() && !p.is_read_only())
+        {
+            self.drop_frame(format!(
+                "a message outside any group from {}, not a friend",
+                topics::short(sender)
+            ));
+            return Ok(Taken::default());
+        }
+        if self.message_slot_of(sender, msg_id).is_some() {
+            return Ok(Taken::answered(None));
         }
         let at = match kept_at {
             Some(at) => at,
@@ -1507,7 +1624,26 @@ impl Core {
         };
         let record = StoredMessage::of_body(msg_id.to_owned(), false, body, at, None)?;
         self.put_message(sender, &record)?;
-        Ok(Some(record))
+        Ok(Taken {
+            added: Some((None, record)),
+            ..Taken::answered(None)
+        })
+    }
+
+    /// After the session is saved: shows what was kept, confirms it to its
+    /// sender, and lets a group go on with what waited for it.
+    fn after_taken(&mut self, sender: &PeerId, msg_id: &str, taken: Taken, now: i64) {
+        match taken.added {
+            Some((Some(gid), record)) => self.announce_group(&gid, &record),
+            Some((None, record)) => self.announce_received(sender, record, now),
+            None => {}
+        }
+        if let Some(via) = taken.receipt {
+            self.send_receipt(sender, msg_id, via.as_ref(), now);
+        }
+        if let Some(gid) = taken.moved {
+            self.group_moved(&gid, now);
+        }
     }
 
     /// Counts a newly kept message as unread and tells the UI.
@@ -1561,12 +1697,18 @@ impl Core {
     }
 
     /// A receipt never opens a session and is sent only inside an answered one.
-    fn send_receipt(&mut self, peer: &PeerId, msg_id: &str, now: i64) {
+    pub(crate) fn send_receipt(
+        &mut self,
+        peer: &PeerId,
+        msg_id: &str,
+        via: Option<&GroupId>,
+        now: i64,
+    ) {
         let answered = matches!(self.session(peer), Ok(Some(s)) if s.pending_init.is_none());
         if !answered {
             return;
         }
-        if let Ok((topic, bytes)) = self.seal_frame(peer, Kind::Receipt, msg_id, b"", now) {
+        if let Ok((topic, bytes)) = self.seal_frame(peer, Kind::Receipt, msg_id, b"", via, now) {
             self.publish(topic, bytes, false, InFlight::Other, now);
         }
     }
@@ -1615,7 +1757,7 @@ impl Core {
                 continue;
             };
             let delivered = m.delivery.map(persist::delivery_of) == Some(Delivery::Delivered);
-            if m.outgoing && !delivered && !self.convo.outbox.iter().any(|o| o.msg_id == m.msg_id) {
+            if m.outgoing && !delivered && !self.queued(peer, &m.msg_id) {
                 self.convo.outbox.push(Outgoing {
                     peer: peer.clone(),
                     msg_id: m.msg_id,
@@ -1624,8 +1766,17 @@ impl Core {
                 });
             }
         }
+        self.requeue_group_copies(peer);
         self.persist_state();
         self.flush(peer, now);
+    }
+
+    /// Whether a copy of `msg_id` for `peer` waits to go out.
+    pub(crate) fn queued(&self, peer: &PeerId, msg_id: &str) -> bool {
+        self.convo
+            .outbox
+            .iter()
+            .any(|o| o.peer == *peer && o.msg_id == msg_id)
     }
 }
 

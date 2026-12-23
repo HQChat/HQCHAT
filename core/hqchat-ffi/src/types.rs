@@ -868,7 +868,12 @@ impl Effect {
     /// for yet: the groups have no surface here until their binding step.
     pub(crate) fn of(e: core::Effect) -> Option<Self> {
         Some(match e {
-            core::Effect::GroupsChanged | core::Effect::GroupInvitesChanged => return None,
+            core::Effect::GroupsChanged
+            | core::Effect::GroupInvitesChanged
+            | core::Effect::MessageReceipts { .. }
+            | core::Effect::NotifyGroup { .. } => return None,
+            // A group's message has no chat to show in yet.
+            core::Effect::MessageAdded(m) if m.group.is_some() => return None,
             core::Effect::Http {
                 req,
                 method,

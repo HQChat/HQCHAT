@@ -149,6 +149,8 @@ pub(crate) struct Core {
     /// Nobody is both here and in `peers`.
     pub members: BTreeMap<PeerId, CoMember>,
     pub convo: crate::convo::Convo,
+    /// What sending to groups keeps while the process runs.
+    pub fanout: crate::fanout::Fanout,
     /// The last message time handed out: stamps are strictly increasing, so
     /// two messages in one millisecond keep their order at rest.
     pub last_stamp: i64,
@@ -197,6 +199,7 @@ impl Core {
             groups: BTreeMap::new(),
             members: BTreeMap::new(),
             convo: Default::default(),
+            fanout: crate::fanout::Fanout::default(),
             last_stamp: 0,
             auth: Default::default(),
             http_next: 0,

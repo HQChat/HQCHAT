@@ -100,6 +100,13 @@ pub struct Message {
     pub delivery: Option<Delivery>,
     /// What the message carries besides text, if anything.
     pub attachment: Option<Attachment>,
+    /// For a received message of a group: how many of its writer's messages
+    /// before it never came.
+    pub missed: u32,
+    /// For an outgoing message of a group: how many members confirmed it.
+    pub delivered: u32,
+    /// For an outgoing message of a group: how many members it was sealed for.
+    pub recipients: u32,
 }
 
 /// What a message carries besides text.
