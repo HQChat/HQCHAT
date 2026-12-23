@@ -6,7 +6,8 @@
 # metadata service, whose user data holds the host key. Outbound is an
 # allow-list too: DNS, NTP, HTTPS, WireGuard and, from the app host, SSH to the
 # broker and the database inside the VPC; the sim node reaches only its
-# database pool there, and the service at its public addresses like any phone.
+# database pool and DNS there (the resolver DigitalOcean hands a droplet has a
+# VPC address), and the service at its public addresses like any phone.
 # Anything else is refused and logged, so a compromised service has no free
 # channel out. The Cloudflare sets start from cloudflare-ips.nix and refresh
 # daily.
@@ -52,6 +53,7 @@ let
     else if role == "sim" then
       ''
         ip daddr ${vpc} tcp dport 25061 accept
+        ip daddr ${vpc} meta l4proto { tcp, udp } th dport 53 accept
         ip daddr ${vpc} reject with icmpx type admin-prohibited
       ''
     else
