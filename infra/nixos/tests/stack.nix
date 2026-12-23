@@ -1,10 +1,19 @@
 # Both roles on two VMs joined by WireGuard: the real host modules, firewall and
 # listeners, with a local PostgreSQL standing in for the managed cluster. What
-# netconf and the secret bundle deliver on a droplet is written directly. Every
-# key and password here is a throwaway.
+# netconf and the secret bundle deliver on a droplet is written directly there.
+#
+# A third VM, `sim`, boots the way a droplet does: with no address of its own,
+# through netconf, against `platform`, which stands in for DigitalOcean's
+# metadata service and resolver. It has the sim role, whose way out is the
+# narrowest. Every key and password here is a throwaway.
 #
 #   nix build .#checks.x86_64-linux.stack -L      # needs KVM
-{ pkgs, lib, ... }:
+{
+  pkgs,
+  lib,
+  config,
+  ...
+}:
 let
   keys = {
     app = {
@@ -19,10 +28,40 @@ let
   apiSecret = "test-emqx-api-secret-0123456789abcdef";
   dbUrl = "postgresql://hqcat@127.0.0.1:5432/hqcat";
 
+  # The framework numbers the VMs by name: `platform` and `sim` sort after
+  # these two and leave their addresses as they are.
   addr = {
     app = "192.168.1.1";
     mqtt = "192.168.1.2";
+    platform = config.nodes.platform.networking.primaryIPAddress;
+    # What the metadata service hands the droplet; no VM has it until then.
+    sim = "192.168.1.50";
   };
+
+  # The MAC the framework gives the droplet's one card, on VLAN 1.
+  simMac = lib.toLower (
+    (import (pkgs.path + "/nixos/lib/qemu-common.nix") { inherit (pkgs) lib stdenv; }).qemuNicMac 1
+      config.nodes.sim.virtualisation.test.nodeNumber
+  );
+
+  # DigitalOcean's /metadata/v1.json, as far as netconf reads it. The resolver
+  # it names sits inside the VPC range, as DigitalOcean's does.
+  metadataRoot = pkgs.writeTextDir "metadata/v1.json" (
+    builtins.toJSON {
+      interfaces.public = [
+        {
+          mac = simMac;
+          ipv4 = {
+            ip_address = addr.sim;
+            netmask = "255.255.255.0";
+            gateway = "192.168.1.254";
+          };
+        }
+      ];
+      dns.nameservers = [ addr.platform ];
+      user_data = builtins.toJSON { role = "sim"; };
+    }
+  );
 
   environment = lib.importJSON ../../environments/production.json // {
     domain = "test.invalid";
@@ -129,8 +168,59 @@ in
       };
     };
 
+  nodes.platform = {
+    virtualisation.memorySize = 512;
+    networking.interfaces.eth1.ipv4.addresses = [
+      {
+        address = "169.254.169.254";
+        prefixLength = 16;
+      }
+    ];
+    networking.firewall.allowedTCPPorts = [
+      53
+      80
+    ];
+    systemd.services.metadata = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig.ExecStart = "${lib.getExe pkgs.python3} -m http.server 80 --directory ${metadataRoot}";
+    };
+    # Something listening where the resolver is.
+    systemd.services.resolver = {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig.ExecStart = "${pkgs.netcat-openbsd}/bin/nc -lk 53";
+    };
+  };
+
+  nodes.sim =
+    { lib, ... }:
+    {
+      imports = [
+        ../modules/roles.nix
+        ../modules/netconf.nix
+        ../admin.nix
+      ];
+      hqcat = {
+        role = "sim";
+        inherit environment;
+      };
+      # One card, like a droplet's public one, with no address from the
+      # framework and no user-mode card beside it: every address is netconf's.
+      virtualisation.interfaces.ens3.vlan = 1;
+      virtualisation.qemu.networkingOptions = lib.mkForce [ ];
+      virtualisation.memorySize = 1024;
+
+      systemd.timers.hqcat-host-agent.enable = false;
+      systemd.timers.hqcat-secrets-sync.enable = false;
+      systemd.timers.cloudflare-ips-refresh.enable = false;
+
+      environment.systemPackages = [ pkgs.netcat-openbsd ];
+    };
+
   testScript = ''
-    start_all()
+    # `sim` starts further down, once the metadata service answers.
+    app.start()
+    mqtt.start()
+    platform.start()
 
     with subtest("the broker comes up"):
         mqtt.wait_for_unit("podman-emqx.service")
@@ -247,5 +337,27 @@ in
             assert "Changes auditd watched" in out, out
             assert "hqcat-secrets:" in out, out
             assert "Units failed now" in out, out
+
+    def netconf_diagnostics():
+        print(sim.execute(
+            "ip -br addr; ls -l /run/systemd/network; networkctl --no-pager list; "
+            "journalctl --no-pager -b -u hqcat-netconf -u systemd-networkd | tail -40"
+        )[1])
+
+    with subtest("a droplet boots into the addresses the metadata service gives it"):
+        platform.wait_for_open_port(80)
+        sim.start()
+        try:
+            sim.wait_for_unit("hqcat-netconf.service")
+            sim.wait_until_succeeds("ip -4 -br addr | grep -qF ${addr.sim}/24", timeout=60)
+            platform.wait_until_succeeds("ping -c1 -W2 ${addr.sim}", timeout=30)
+        except Exception:
+            netconf_diagnostics()
+            raise
+        sim.succeed("grep -qx ROLE=sim /run/hqcat/host.env")
+
+    with subtest("the sim node reaches its resolver in the VPC, and nothing else there"):
+        sim.succeed("nc -z -w3 ${addr.platform} 53")
+        sim.fail("nc -z -w3 ${addr.platform} 80")
   '';
 }
