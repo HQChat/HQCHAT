@@ -16,6 +16,7 @@ mod core;
 mod directory;
 mod effect;
 mod engine;
+mod group;
 mod http;
 mod import;
 mod media;

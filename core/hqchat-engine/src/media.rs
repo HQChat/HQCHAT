@@ -482,6 +482,7 @@ impl Core {
             at,
             delivery: Some(persist::delivery_byte(Delivery::Sending)),
             attachment: Some(StoredAttachment::Unsent(bytes)),
+            group: None,
         };
         // A write that fails part way undoes the ones before it: no blob
         // without its message, and no message left "sending" that is not on
@@ -692,6 +693,7 @@ impl Core {
         self.convo.outbox.push(crate::convo::Outgoing {
             peer: peer.clone(),
             msg_id: msg_id.to_owned(),
+            group: None,
             in_flight: false,
         });
         self.save_state()

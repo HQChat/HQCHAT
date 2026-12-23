@@ -85,8 +85,11 @@ pub enum Delivery {
 pub struct Message {
     /// Its id, shared by both sides.
     pub msg_id: String,
-    /// The friend's id.
+    /// The friend's id. For a message of a group, the member who wrote it:
+    /// this user for an outgoing one.
     pub peer: String,
+    /// The group the message belongs to; none for a one-to-one message.
+    pub group: Option<String>,
     /// Sent by this user.
     pub outgoing: bool,
     /// The text; empty for media.
