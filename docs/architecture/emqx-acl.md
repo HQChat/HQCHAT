@@ -14,8 +14,8 @@ client id, which the CONNECT proof forces to equal the username.
 | publish | `u/${clientid}/presence` | the owner (retained, at most 1 KB, and as the Last-Will) |
 | subscribe | `u/+/presence` | any client |
 | subscribe | `u/${clientid}/inbox`, `u/${clientid}/graph` | the owner |
-| publish, never retained | `u/+/inbox`, `cv/+`, `hs/+` | any client |
-| subscribe | `cv/+`, `hs/+` | any client |
+| publish, never retained | `u/+/inbox`, `cv/+`, `hs/+`, `gm/+` | any client |
+| subscribe | `cv/+`, `hs/+`, `gm/+` | any client |
 | anything else | | denied |
 
 `no_match = deny`, and `deny_action = ignore`: a refused packet is dropped and
@@ -34,6 +34,32 @@ ciphertext and metadata. The broker watch checks this setting and reports
 When a friendship ends, its ids are deleted with the row and the server drops
 both members' live subscriptions through the admin API, so a former friend
 keeps nothing but an id that no new member will ever be given.
+
+## Group mailboxes
+
+`gm/{id}` is one member's mailbox for one group: a random 256-bit id minted
+by the server when the member joins and given to that group's members
+(`GET /groups`), who publish there what they seal for its owner. It works as a
+conversation id does: knowing it is the permission, and the same wildcard
+setting is what makes that hold. One topic per group, not one per co-member,
+keeps a client under the broker's 512 subscriptions.
+
+Whoever leaves a group knows every member's mailbox id. So when a member
+leaves or is removed, or their account is deleted or banned, the server
+replaces the id of every member who stays and drops the live subscriptions
+to the old ones through the admin API. A frame published to an old id after
+that reaches nobody: senders read `/groups` again on the graph nudge and
+send to the new ids.
+
+A member of the group can subscribe to another member's mailbox while both
+are in it. What they get is ciphertext sealed for someone else, on sessions
+they are not part of, and the timing of messages they mostly receive
+themselves; the broker cannot tie an id to its owner without a lookup, so the
+policy does not try to.
+
+The push bridge wakes a mailbox's owner as it wakes a conversation's members,
+and reaching a co-member's prekeys (`POST /prekeys/claim`) is allowed to
+friends and to members of one group with no block either way.
 
 ## What the policy does not hide
 

@@ -82,8 +82,8 @@ fn send(state: &mut SessionState, text: &str, now: i64) -> Sent {
     }
 }
 
-/// Whether a frame starts a new chain. The step's header then rides on the
-/// chain's later frames too, until the peer confirms it.
+/// Whether a frame starts a new chain. The step's header then rides on some
+/// of the chain's later frames too, until the peer confirms it.
 fn is_step(sent: &Sent) -> bool {
     sent.header.rk.is_some() && sent.header.n == 0
 }
@@ -487,7 +487,7 @@ fn a_lost_step_frame_does_not_break_the_conversation() {
 }
 
 #[test]
-fn a_step_rides_every_frame_until_the_peer_steps_back() {
+fn a_step_rides_its_first_frames_until_the_peer_steps_back() {
     let (mut alice, mut bob) = settled_pair();
     let later = NOW + 4 * 60 * MINUTE;
     let first = send(&mut bob, "one", later);
@@ -539,4 +539,128 @@ fn a_repeated_step_is_not_entered_twice() {
     assert!(receive(&mut alice, &second).is_some());
     assert_eq!(alice.root, root, "the second carrier reads the same chain");
     assert_eq!(receive(&mut alice, &second), None, "and is not replayable");
+}
+
+/// Bob steps after a quiet spell and sends `count` frames nobody answers.
+fn unanswered_run(bob: &mut SessionState, count: u32) -> Vec<Sent> {
+    let later = NOW + 4 * 60 * MINUTE;
+    (0..count)
+        .map(|i| send(bob, &format!("m{i}"), later))
+        .collect()
+}
+
+#[test]
+fn an_unconfirmed_step_rides_the_first_two_frames_then_every_eighth() {
+    let (_alice, mut bob) = settled_pair();
+    let run = unanswered_run(&mut bob, 26);
+    let carriers: Vec<u32> = run
+        .iter()
+        .filter(|f| f.header.rk.is_some())
+        .map(|f| f.header.n)
+        .collect();
+    assert_eq!(carriers, [0, 1, 8, 16, 24]);
+    for f in &run {
+        assert_eq!(
+            f.header.rk.is_some(),
+            f.header.kem_ct.is_some(),
+            "the key and the ciphertext travel together"
+        );
+        assert_eq!(f.header.cid, run[0].header.cid, "one chain throughout");
+        if f.header.rk.is_some() {
+            assert_eq!(f.header.rk, run[0].header.rk, "the same step each time");
+            assert_eq!(f.header.kem_ct, run[0].header.kem_ct);
+        }
+    }
+    for n in [0, 1, 8, 16, 4096] {
+        assert!(ratchet::carries_step(n), "{n} carries");
+    }
+    for n in [2, 7, 9, 15, 4097, u32::MAX] {
+        assert!(!ratchet::carries_step(n), "{n} does not carry");
+    }
+}
+
+#[test]
+fn frames_between_carriers_open_once_the_chain_is_entered() {
+    let (mut alice, mut bob) = settled_pair();
+    let run = unanswered_run(&mut bob, 8);
+    for (i, f) in run.iter().enumerate() {
+        assert_eq!(
+            receive(&mut alice, f).as_deref(),
+            Some(format!("m{i}").as_str())
+        );
+    }
+}
+
+#[test]
+fn a_frame_ahead_of_its_step_waits_and_opens_after_the_next_carrier() {
+    let (mut alice, mut bob) = settled_pair();
+    let run = unanswered_run(&mut bob, 10);
+    // The broker lost both first carriers: frames 2 to 7 name a chain Alice
+    // cannot enter yet.
+    for f in &run[2..8] {
+        assert_eq!(receive(&mut alice, f), None);
+        assert!(
+            ratchet::awaits_step(&alice, &f.header),
+            "frame {} is worth keeping",
+            f.header.n
+        );
+    }
+    let root = alice.root.clone();
+    assert_eq!(receive(&mut alice, &run[8]).as_deref(), Some("m8"));
+    assert_ne!(alice.root, root, "the carrier at 8 enters the chain");
+    for (i, f) in run.iter().enumerate().take(8).skip(2) {
+        assert!(!ratchet::awaits_step(&alice, &f.header));
+        assert_eq!(
+            receive(&mut alice, f).as_deref(),
+            Some(format!("m{i}").as_str()),
+            "frame {i} opens from the keys the walk to 8 left"
+        );
+    }
+    assert_eq!(receive(&mut alice, &run[9]).as_deref(), Some("m9"));
+    // The lost carriers still open if the broker finds them late.
+    assert_eq!(receive(&mut alice, &run[0]).as_deref(), Some("m0"));
+    assert_eq!(receive(&mut alice, &run[1]).as_deref(), Some("m1"));
+}
+
+#[test]
+fn only_a_stepless_frame_of_an_unentered_chain_awaits_its_step() {
+    let (mut alice, mut bob) = settled_pair();
+    let before = send(&mut bob, "on the chain alice holds", NOW + 3 * MINUTE);
+    assert!(
+        !ratchet::awaits_step(&alice, &before.header),
+        "the current chain"
+    );
+    let run = unanswered_run(&mut bob, 3);
+    assert!(
+        !ratchet::awaits_step(&alice, &run[0].header),
+        "a carrier enters by itself"
+    );
+    assert!(ratchet::awaits_step(&alice, &run[2].header));
+    assert!(receive(&mut alice, &run[0]).is_some());
+    assert!(
+        !ratchet::awaits_step(&alice, &run[2].header),
+        "the chain is entered"
+    );
+    // Alice steps back, retiring Bob's chain; a straggler of it awaits nothing.
+    let back = send(&mut alice, "back", NOW + 5 * 60 * MINUTE);
+    assert!(receive(&mut bob, &back).is_some());
+    let next = send(&mut bob, "next chain", NOW + 6 * 60 * MINUTE);
+    assert!(receive(&mut alice, &next).is_some());
+    assert!(
+        !ratchet::awaits_step(&alice, &run[2].header),
+        "a chain already left"
+    );
+}
+
+#[test]
+fn a_receipt_confirms_a_step_whichever_frame_it_names() {
+    let (mut alice, mut bob) = settled_pair();
+    let run = unanswered_run(&mut bob, 8);
+    assert!(receive(&mut alice, &run[0]).is_some());
+    // Alice's receipt names frame 5, which carried nothing: she holds the chain all the same.
+    assert!(receive(&mut alice, &run[5]).is_some());
+    assert!(ratchet::confirm_step(&mut bob, &run[5].header.cid));
+    let eighth = send(&mut bob, "m8", NOW + 4 * 60 * MINUTE);
+    assert_eq!(eighth.header.n, 8);
+    assert!(eighth.header.rk.is_none() && eighth.header.kem_ct.is_none());
 }

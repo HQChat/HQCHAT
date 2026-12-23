@@ -192,6 +192,15 @@ impl FakeServer {
         }
     }
 
+    /// Lets a test lose or reorder what the broker holds for an offline
+    /// client: its queue as (topic, payload), oldest first.
+    #[allow(dead_code, reason = "used by some test binaries only")]
+    pub fn edit_queue(&mut self, client_id: &str, edit: impl FnOnce(&mut Vec<(String, Vec<u8>)>)) {
+        if let Some(session) = self.broker.sessions.get_mut(client_id) {
+            edit(&mut session.queue);
+        }
+    }
+
     /// The client closed its connection (or its shell did).
     pub fn mqtt_closed(&mut self, profile: &str, conn: u64) {
         self.mqtt_kill(&(profile.to_owned(), conn), false);

@@ -140,8 +140,17 @@ export const EMQX = {
   },
 
   /**
+   * Each owner off a group mailbox that was retired because someone left the
+   * group: whoever left knows the id, and knowing it is the permission to
+   * publish there.
+   */
+  async revokeMailboxes(retired: ReadonlyArray<{ userId: string; mailboxId: string }>): Promise<void> {
+    await Promise.all(retired.map((r) => EMQX.unsubscribe(r.userId, `gm/${r.mailboxId}`)));
+  },
+
+  /**
    * Publishes a content-free `{t:"graph"}` nudge on each owner-only
-   * `u/<id>/graph` topic, so clients refetch `/friends` now instead of on
+   * `u/<id>/graph` topic, so clients refetch `/friends` and `/groups` now instead of on
    * their next poll. Not retained: clients fetch the directory on connect.
    */
   async notifyGraphChanged(ids: string[]): Promise<void> {
