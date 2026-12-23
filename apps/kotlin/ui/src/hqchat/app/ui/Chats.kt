@@ -322,7 +322,6 @@ fun ConversationScreen(
                     )
                 when (preparing) {
                     null -> {}
-                    // Software AV1 on the phone: about as long as the video, or more.
                     MediaKind.VIDEO -> Text("preparing the video… this can take a minute", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
                     else -> Text("preparing the photo…", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
                 }

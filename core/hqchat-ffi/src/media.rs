@@ -7,7 +7,7 @@
 use hqchat_media_sandbox::frame::{self, Confinement};
 use hqchat_media_sandbox::validate::Limits;
 use hqchat_media_sandbox::{
-    Job, JobError, Output, SandboxError, confine, encode, host, text, video, worker,
+    Job, JobError, Output, SandboxError, confine, encode, host, playable, text, worker,
 };
 
 /// A job for the worker.
@@ -22,21 +22,10 @@ pub enum MediaJob {
     /// The app's own image or PDF page, from [`media_image_input`], to the
     /// JPEG it sends.
     EncodeJpeg,
-    /// An AV1 video's size, frame count and duration: read the answer's
+    /// A whole video file, as [`media_video_file`] gives it from one part,
+    /// checked before the platform's player reads it: read the answer's
     /// bytes with [`media_video_info`].
-    ProbeVideo,
-    /// A run of an AV1 video's frames, from [`media_video_decode_input`], to
-    /// RGBA8.
-    DecodeVideo,
-    /// An AV1 video's keyframes, scaled to fit 448 pixels, for the safety
-    /// engine to rate before the video plays.
-    VideoKeyframes,
-    /// The byte ranges of a video a job needs, from [`media_video_ranges_input`]:
-    /// read the answer with [`media_video_ranges`].
-    VideoRanges,
-    /// A span of a video's sound, from [`media_audio_input`], to 16-bit PCM:
-    /// read the answer with [`media_audio`].
-    DecodeAudio,
+    CheckVideo,
 }
 
 impl From<MediaJob> for Job {
@@ -46,11 +35,7 @@ impl From<MediaJob> for Job {
             MediaJob::DecodeJpeg => Job::DecodeJpeg,
             MediaJob::CleanText => Job::CleanText,
             MediaJob::EncodeJpeg => Job::EncodeJpeg,
-            MediaJob::ProbeVideo => Job::ProbeVideo,
-            MediaJob::DecodeVideo => Job::DecodeVideo,
-            MediaJob::VideoKeyframes => Job::VideoKeyframes,
-            MediaJob::VideoRanges => Job::VideoRanges,
-            MediaJob::DecodeAudio => Job::DecodeAudio,
+            MediaJob::CheckVideo => Job::CheckVideo,
         }
     }
 }
@@ -97,18 +82,6 @@ pub enum MediaOutput {
         /// The bytes.
         bytes: Vec<u8>,
     },
-    /// A run of video frames, each `width × height × 4` RGBA8 bytes, one
-    /// after the other.
-    Video {
-        /// Pixels across.
-        width: u32,
-        /// Pixels down.
-        height: u32,
-        /// Each frame's presentation time, in microseconds.
-        times_us: Vec<u64>,
-        /// The frames' pixels.
-        pixels: Vec<u8>,
-    },
 }
 
 impl From<Output> for MediaOutput {
@@ -124,17 +97,6 @@ impl From<Output> for MediaOutput {
                 pixels,
             },
             Output::Bytes(bytes) => MediaOutput::Bytes { bytes },
-            Output::Video {
-                width,
-                height,
-                times_us,
-                pixels,
-            } => MediaOutput::Video {
-                width,
-                height,
-                times_us,
-                pixels,
-            },
         }
     }
 }
@@ -203,8 +165,8 @@ pub fn media_received_limits() -> MediaLimits {
     }
 }
 
-/// The caps for video jobs: 1920 pixels a side, 128 MiB of frames per run
-/// (34 frames at 720p), 30 seconds.
+/// The caps for the check of a video file: a picture up to 1920 pixels a
+/// side, an answer of a few bytes, 30 seconds.
 #[uniffi::export]
 pub fn media_video_limits() -> MediaLimits {
     let l = Limits::video();
@@ -216,7 +178,7 @@ pub fn media_video_limits() -> MediaLimits {
     }
 }
 
-/// A video as [`MediaJob::ProbeVideo`] reports it.
+/// A video as [`MediaJob::CheckVideo`] reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct MediaVideoInfo {
     /// Pixels across.
@@ -233,11 +195,11 @@ pub struct MediaVideoInfo {
     pub audio_channels: u8,
 }
 
-/// Reads the bytes of an accepted [`MediaJob::ProbeVideo`] answer; `None`
+/// Reads the bytes of an accepted [`MediaJob::CheckVideo`] answer; `None`
 /// if they are not one.
 #[uniffi::export]
 pub fn media_video_info(bytes: Vec<u8>) -> Option<MediaVideoInfo> {
-    video::VideoInfo::from_bytes(&bytes).map(|i| MediaVideoInfo {
+    playable::VideoInfo::from_bytes(&bytes).map(|i| MediaVideoInfo {
         width: i.width,
         height: i.height,
         frames: i.frames,
@@ -247,105 +209,11 @@ pub fn media_video_info(bytes: Vec<u8>) -> Option<MediaVideoInfo> {
     })
 }
 
-/// How many bytes of a video to fetch before anything else: its index
-/// ends within them.
-#[uniffi::export]
-pub fn media_video_head_bytes() -> u64 {
-    video::HEAD_BYTES
-}
-
-/// Bytes of a file, from its offset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
-pub struct MediaRange {
-    /// The first byte.
-    pub start: u64,
-    /// How many.
-    pub len: u64,
-}
-
-/// What a [`MediaJob::VideoRanges`] job is asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum VideoWant {
-    /// Every keyframe, for the safety scan.
-    Keyframes,
-    /// A run of frames, as [`MediaJob::DecodeVideo`] reads it.
-    Run {
-        /// The first frame.
-        first: u32,
-        /// How many.
-        count: u32,
-    },
-    /// The sound of a span, as [`MediaJob::DecodeAudio`] reads it.
-    Audio {
-        /// Start, in microseconds.
-        from_us: u64,
-        /// End, in microseconds.
-        until_us: u64,
-    },
-}
-
 fn within_input(input: Vec<u8>) -> Result<Vec<u8>, MediaError> {
     if u32::try_from(input.len()).map_or(true, |n| n > frame::MAX_INPUT_BYTES) {
         return Err(MediaError::InputTooLarge);
     }
     Ok(input)
-}
-
-/// A [`MediaJob::VideoRanges`] input: what is wanted, and the video's
-/// head as `Engine::media_parts` gave it.
-#[uniffi::export]
-pub fn media_video_ranges_input(want: VideoWant, file: Vec<u8>) -> Result<Vec<u8>, MediaError> {
-    let want = match want {
-        VideoWant::Keyframes => video::Want::Keyframes,
-        VideoWant::Run { first, count } => video::Want::Run { first, count },
-        VideoWant::Audio { from_us, until_us } => video::Want::Audio { from_us, until_us },
-    };
-    within_input(video::ranges_input(want, &file))
-}
-
-/// Reads the bytes of an accepted [`MediaJob::VideoRanges`] answer.
-#[uniffi::export]
-pub fn media_video_ranges(bytes: Vec<u8>) -> Option<Vec<MediaRange>> {
-    video::ranges_from_bytes(&bytes).map(|r| {
-        r.into_iter()
-            .map(|(start, len)| MediaRange { start, len })
-            .collect()
-    })
-}
-
-/// A [`MediaJob::DecodeAudio`] input: the sound of `from_us..until_us` of a
-/// video, from the parts `Engine::media_parts` gave.
-#[uniffi::export]
-pub fn media_audio_input(
-    from_us: u64,
-    until_us: u64,
-    file: Vec<u8>,
-) -> Result<Vec<u8>, MediaError> {
-    within_input(video::audio_input(from_us, until_us, &file))
-}
-
-/// A span of sound, as [`MediaJob::DecodeAudio`] answers it.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct MediaPcm {
-    /// Sample rate.
-    pub rate: u32,
-    /// Channels, 1 or 2.
-    pub channels: u8,
-    /// When the first PCM frame plays, in microseconds.
-    pub start_us: u64,
-    /// Interleaved signed 16-bit little-endian samples.
-    pub samples: Vec<u8>,
-}
-
-/// Reads the bytes of an accepted [`MediaJob::DecodeAudio`] answer.
-#[uniffi::export]
-pub fn media_audio(bytes: Vec<u8>) -> Option<MediaPcm> {
-    video::Pcm::from_bytes(&bytes).map(|p| MediaPcm {
-        rate: p.rate,
-        channels: p.channels,
-        start_us: p.start_us,
-        samples: p.samples.to_vec(),
-    })
 }
 
 /// A video's parts as a sandbox job takes its file: `len` bytes long, each
@@ -366,22 +234,6 @@ pub struct MediaPart {
     pub start: u64,
     /// The bytes.
     pub bytes: Vec<u8>,
-}
-
-/// A [`MediaJob::DecodeVideo`] input: frames `first` to `first + count - 1`
-/// of the video `file`, as [`media_video_file`] gives it. Fails when it
-/// would be over the largest a worker takes.
-#[uniffi::export]
-pub fn media_video_decode_input(
-    first: u32,
-    count: u32,
-    file: Vec<u8>,
-) -> Result<Vec<u8>, MediaError> {
-    let input = video::decode_input(first, count, &file);
-    if u32::try_from(input.len()).map_or(true, |n| n > frame::MAX_INPUT_BYTES) {
-        return Err(MediaError::InputTooLarge);
-    }
-    Ok(input)
 }
 
 /// An [`MediaJob::EncodeJpeg`] input: RGBA8 pixels, row by row, as the
@@ -563,81 +415,29 @@ mod tests {
     }
 
     #[test]
-    fn a_video_is_probed_and_played_in_runs_through_an_isolated_worker() {
-        const CLIP: &[u8] = include_bytes!("../../hqchat-media-sandbox/tests/fixtures/clip.mp4");
+    fn a_whole_h264_video_is_checked_through_an_isolated_worker() {
+        const CLIP: &[u8] = include_bytes!("../../hqchat-media-sandbox/tests/fixtures/h264.mp4");
         let limits = media_video_limits();
-        let go = |job: MediaJob, input: Vec<u8>| {
-            let request = media_request(job, input.clone(), limits).unwrap();
-            media_accept_isolated(job, input, media_worker_respond(request, true), limits)
+        let go = |file: &[u8]| {
+            let input = media_video_file(
+                file.len() as u64,
+                vec![MediaPart {
+                    start: 0,
+                    bytes: file.to_vec(),
+                }],
+            )
+            .unwrap();
+            let request = media_request(MediaJob::CheckVideo, input.clone(), limits).unwrap();
+            let answer = media_worker_respond(request, true);
+            media_accept_isolated(MediaJob::CheckVideo, input, answer, limits)
         };
-        let clip = media_video_file(
-            CLIP.len() as u64,
-            vec![MediaPart {
-                start: 0,
-                bytes: CLIP.to_vec(),
-            }],
-        )
-        .unwrap();
-        let Ok(MediaOutput::Bytes { bytes }) = go(MediaJob::ProbeVideo, clip.clone()) else {
-            panic!("no probe")
+        let Ok(MediaOutput::Bytes { bytes }) = go(CLIP) else {
+            panic!("not checked")
         };
         let info = media_video_info(bytes).unwrap();
         assert_eq!((info.width, info.height, info.frames), (96, 64, 10));
-        let input = media_video_decode_input(8, 2, clip.clone()).unwrap();
-        match go(MediaJob::DecodeVideo, input) {
-            Ok(MediaOutput::Video {
-                times_us, pixels, ..
-            }) => {
-                assert_eq!(times_us, [800_000, 900_000]);
-                assert_eq!(pixels.len(), 96 * 64 * 4 * 2);
-            }
-            other => panic!("{other:?}"),
-        }
-        match go(MediaJob::VideoKeyframes, clip.clone()) {
-            Ok(MediaOutput::Video { times_us, .. }) => assert_eq!(times_us, [0, 500_000]),
-            other => panic!("{other:?}"),
-        }
-        let want = media_video_ranges_input(VideoWant::Keyframes, clip.clone()).unwrap();
-        let Ok(MediaOutput::Bytes { bytes }) = go(MediaJob::VideoRanges, want) else {
-            panic!("no ranges")
-        };
-        assert_eq!(
-            media_video_ranges(bytes).unwrap().len(),
-            2,
-            "two keyframes, apart"
-        );
-        assert_eq!(media_video_info(vec![0; 3]), None);
-        assert!(media_video_head_bytes() >= 64 * 1024);
-    }
-
-    #[test]
-    fn a_videos_sound_is_decoded_to_pcm_through_an_isolated_worker() {
-        const SOUND: &[u8] =
-            include_bytes!("../../hqchat-media-sandbox/tests/fixtures/clip-sound.mp4");
-        let limits = media_video_limits();
-        let file = media_video_file(
-            SOUND.len() as u64,
-            vec![MediaPart {
-                start: 0,
-                bytes: SOUND.to_vec(),
-            }],
-        )
-        .unwrap();
-        let input = media_audio_input(0, 500_000, file).unwrap();
-        let request = media_request(MediaJob::DecodeAudio, input.clone(), limits).unwrap();
-        let answer = media_accept_isolated(
-            MediaJob::DecodeAudio,
-            input,
-            media_worker_respond(request, true),
-            limits,
-        );
-        let Ok(MediaOutput::Bytes { bytes }) = answer else {
-            panic!("{answer:?}")
-        };
-        let pcm = media_audio(bytes).unwrap();
-        assert_eq!((pcm.rate, pcm.channels, pcm.start_us), (48_000, 1, 0));
-        assert!(pcm.samples.len() >= 48_000);
-        assert_eq!(media_audio(vec![0; 4]), None);
+        assert_eq!(info.duration_us, 1_000_000);
+        assert!(go(&CLIP[..CLIP.len() - 1]).is_err());
     }
 
     #[test]

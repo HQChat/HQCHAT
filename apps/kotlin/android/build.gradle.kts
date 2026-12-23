@@ -62,7 +62,7 @@ android {
     // The screens, shared with the desktop app (ui/README.md).
     sourceSets {
         getByName("main") { kotlin.srcDir("../ui/src") }
-        // The core's media fixtures (a short AV1 clip), for the device tests.
+        // The core's media fixtures (JPEGs and short video clips), for the device tests.
         getByName("androidTest") { assets.srcDir("../../../core/hqchat-media-sandbox/tests/fixtures") }
     }
     packaging {
@@ -112,6 +112,9 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.activity.compose)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
+    implementation(libs.media3.transformer)
     implementation(libs.coroutines.android)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)

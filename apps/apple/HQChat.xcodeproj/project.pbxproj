@@ -99,7 +99,7 @@
 				Services/ChatStore.swift,
 				Services/Media/MediaPicker.swift,
 				Services/Media/MediaService.swift,
-				Services/Media/PCMSound.swift,
+				Services/Media/VideoBytes.swift,
 				Services/Media/VideoPreparer.swift,
 				Services/DataResetService.swift,
 				Services/DeviceAuthCapability.swift,

@@ -77,33 +77,6 @@ final class MediaTransferTests: XCTestCase {
         XCTAssertNil(sent?.value(forHTTPHeaderField: "Authorization"))
     }
 
-    func testARangeMustBeExactlyTheOneAskedFor() async {
-        let blob = Data((0 ..< 200).map { UInt8($0) })
-        serve { r in
-            XCTAssertEqual(r.value(forHTTPHeaderField: "Range"), "bytes=10-19")
-            return .init(status: 206, headers: ["Content-Range": "bytes 10-19/200"], body: blob.subdata(in: 10 ..< 20))
-        }
-        let good = await transfer.downloadRange(url: url, start: 10, len: 10, maxBytes: 200)
-        XCTAssertEqual(good, MediaAnswer(status: 206, body: blob.subdata(in: 10 ..< 20)))
-
-        serve { _ in .init(status: 206, headers: ["Content-Range": "bytes 0-9/200"], body: blob.subdata(in: 0 ..< 10)) }
-        let shifted = await transfer.downloadRange(url: url, start: 10, len: 10, maxBytes: 200)
-        XCTAssertEqual(shifted.status, 0, "another range")
-
-        serve { _ in .init(status: 206, headers: ["Content-Range": "bytes 10-19/200"], body: blob.subdata(in: 10 ..< 15)) }
-        let short = await transfer.downloadRange(url: url, start: 10, len: 10, maxBytes: 200)
-        XCTAssertEqual(short.status, 0, "fewer bytes")
-    }
-
-    func testAServerThatIgnoresTheRangeGivesTheWholeBlobCapped() async {
-        serve { _ in .init(status: 200, body: Data(repeating: 1, count: 50)) }
-        let whole = await transfer.downloadRange(url: url, start: 0, len: 10, maxBytes: 50)
-        XCTAssertEqual(whole.status, 200)
-        XCTAssertEqual(whole.body.count, 50)
-        let past = await transfer.downloadRange(url: url, start: 0, len: 10, maxBytes: 49)
-        XCTAssertEqual(past.status, 0)
-    }
-
     func testARedirectIsNotFollowed() async {
         serve { r in
             r.url?.host == "media.example"

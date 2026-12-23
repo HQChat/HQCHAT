@@ -65,9 +65,6 @@ final class ChatStore: ObservableObject {
     private var username: String?
     /// Requests already announced; nil until the server's first list.
     private var knownInvites: Set<String>?
-    /// Streams waiting for their parts, by ticket: the message, and who waits.
-    private var streams: [UInt64: (msgID: String, done: CheckedContinuation<Bool, Never>)] = [:]
-    private var nextTicket: UInt64 = 1
     /// Demo mode's files, by message id: what the engine would hold.
     private let demoFiles = DemoFiles()
 
@@ -274,8 +271,6 @@ final class ChatStore: ObservableObject {
         guard let engine else { return }
         _ = engine.lock()
         isUnlocked = false
-        // The engine dropped its streams with its keys: nothing more will come.
-        finishStreams { _ in true }
         media = [:]
         conversations = conversations.mapValues { _ in [] }
         // The list's previews are message text too.
@@ -413,39 +408,6 @@ final class ChatStore: ObservableObject {
     nonisolated func mediaContent(_ peer: String, _ msgID: String) -> Data? {
         guard let engine else { return demoFiles[msgID] }
         return try? engine.mediaContent(peer: peer, msgId: msgID)
-    }
-
-    /// Fetches and checks the parts of a video covering `ranges`; true once
-    /// they can be read with `mediaParts`, false if the file failed.
-    func streamMedia(_ peer: String, _ msgID: String, _ ranges: [MediaRange]) async -> Bool {
-        guard let shell else { return false }
-        if !isUnlocked, !(await unlock(reason: .read)) { return false }
-        let ticket = nextTicket
-        nextTicket += 1
-        return await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
-            streams[ticket] = (msgID, done)
-            Task {
-                do {
-                    try await shell.perform { engine, _ in
-                        try engine.streamMedia(peer: peer, msgId: msgID, ticket: ticket, ranges: ranges)
-                    }
-                } catch {
-                    self.streams.removeValue(forKey: ticket)?.done.resume(returning: false)
-                }
-            }
-        }
-    }
-
-    /// The checked parts of a video, laid out as a sandbox job reads them.
-    nonisolated func mediaParts(_ peer: String, _ msgID: String, _ ranges: [MediaRange]) -> Data? {
-        try? engine?.mediaParts(peer: peer, msgId: msgID, ranges: ranges)
-    }
-
-    private func finishStreams(where matches: (String) -> Bool) {
-        for (ticket, stream) in streams where matches(stream.msgID) {
-            streams.removeValue(forKey: ticket)
-            stream.done.resume(returning: false)
-        }
     }
 
     /// Re-sends a failed message under its id.
@@ -675,15 +637,12 @@ final class ChatStore: ObservableObject {
             Log.storage.error("[ChatStore] \(reason)")
         case .tierChanged, .http, .`open`, .write, .close, .timer, .needUnlock:
             break
-        case .upload, .download, .downloadRange:
+        case .upload, .download:
             break
         case let .mediaReady(_, msgId):
             media[msgId] = .ready
         case let .mediaFailed(_, msgId, reason):
             media[msgId] = .failed(reason)
-            finishStreams { $0 == msgId }
-        case let .mediaRangesReady(_, _, ticket):
-            streams.removeValue(forKey: ticket)?.done.resume(returning: true)
         }
         onEffect?(effect)
     }

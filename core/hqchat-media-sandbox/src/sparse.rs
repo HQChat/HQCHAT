@@ -1,8 +1,7 @@
-//! A file the app holds only parts of.
+//! A file as parts at their offsets, with its whole length.
 //!
-//! A video streams: the app downloads its head (`ftyp` and `moov`) first,
-//! then only the byte ranges a job needs. Every video job takes its file in
-//! this form:
+//! The video check takes its file in this form, and the apps give it whole,
+//! as one part ([`whole`]):
 //!
 //! ```text
 //! sparse = total u64 ‖ count u32 ‖ count × (offset u64 ‖ len u32 ‖ bytes)
@@ -10,8 +9,8 @@
 //!
 //! Integers are big-endian. Parts are in order, non-empty, inside `total`,
 //! with a gap between each two: adjacent ranges travel as one part. A job
-//! that needs bytes no part holds fails as corrupt, since the app asked for
-//! the wrong ranges; it never reads the hole as zeros.
+//! that needs bytes no part holds fails as corrupt; it never reads the hole
+//! as zeros.
 
 use crate::frame::JobError;
 
@@ -19,8 +18,7 @@ use crate::frame::JobError;
 /// blob.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The most parts one input may carry: a keyframe range for every keyframe
-/// of the longest video, and room to spare.
+/// The most parts one input may carry.
 pub const MAX_PARTS: u32 = 16_384;
 
 /// The parts of a file, borrowed from the job's input.

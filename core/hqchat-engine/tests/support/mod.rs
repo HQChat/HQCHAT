@@ -117,6 +117,8 @@ pub struct FakeServer {
     pub log: Vec<(Method, String)>,
     /// Refuse `/auth/refresh` as if the session lapsed.
     pub expire_sessions: bool,
+    /// Refuses every session request, whatever token it carries.
+    pub refuse_sessions: bool,
     /// (from, to) invites waiting for an answer.
     pub invites: Vec<(String, String)>,
     /// Friendships by the sorted pair of ids.
@@ -129,8 +131,6 @@ pub struct FakeServer {
     pub media: HashMap<String, Blob>,
     /// Answer every PUT with this status instead.
     pub fail_put: Option<u16>,
-    /// The media domain answers a ranged GET with the whole blob.
-    pub ignore_ranges: bool,
 }
 
 /// One upload slot and what was PUT to it.
@@ -243,7 +243,16 @@ impl FakeServer {
     }
 
     fn session(&self, authorization: &Option<String>) -> Option<String> {
+        if self.refuse_sessions {
+            return None;
+        }
         self.tokens.get(authorization.as_ref()?).cloned()
+    }
+
+    /// Ends every session, as the server does an hour after a session's
+    /// last request; the signing keys and the links stay.
+    pub fn lapse_sessions(&mut self) {
+        self.tokens.clear();
     }
 
     fn grant(&mut self, id: &str, body: &Value) -> Value {
@@ -648,20 +657,6 @@ impl FakeServer {
         200
     }
 
-    /// A ranged GET on the media domain: 206 and the bytes, or the whole
-    /// blob when it ignores ranges.
-    pub fn media_get_range(&self, url: &str, start: u64, len: u64) -> (u16, Vec<u8>) {
-        let (status, body) = self.media_get(url);
-        if status != 200 || self.ignore_ranges {
-            return (status, body);
-        }
-        let end = start.saturating_add(len).min(body.len() as u64) as usize;
-        match body.get(start as usize..end) {
-            Some(part) if !part.is_empty() => (206, part.to_vec()),
-            _ => (416, Vec::new()),
-        }
-    }
-
     /// A GET on the media domain.
     pub fn media_get(&self, url: &str) -> (u16, Vec<u8>) {
         match blob_id_of(url, "https://media.test/")
@@ -787,6 +782,36 @@ impl Client {
             .any(|(p, _, _)| *p == self.profile)
     }
 
+    /// Answers the first request in `effects` and puts what the engine does
+    /// with the answer in its place, carrying none of it out yet.
+    pub fn pump_one_http(&mut self, effects: &mut Vec<Effect>) {
+        let Some(at) = effects
+            .iter()
+            .position(|e| matches!(e, Effect::Http { .. }))
+        else {
+            return;
+        };
+        let Effect::Http {
+            req,
+            method,
+            path,
+            authorization,
+            body,
+        } = effects.remove(at)
+        else {
+            return;
+        };
+        let now = self.now;
+        let (status, reply) =
+            self.server
+                .borrow_mut()
+                .http(method, &path, &authorization, &body, now);
+        let more = self
+            .engine
+            .on_http(req, status, reply.to_string().into_bytes(), now);
+        effects.extend(more);
+    }
+
     /// Plays the shell: carries out every effect, answers requests, moves
     /// bytes to and from the broker, until nothing is left for this client.
     pub fn pump(&mut self, effects: Vec<Effect>) {
@@ -863,28 +888,6 @@ impl Client {
                         self.seen.push(Effect::Download {
                             job,
                             url,
-                            max_bytes,
-                        });
-                        queue.extend(self.engine.on_downloaded(job, status, body));
-                    }
-                    Effect::DownloadRange {
-                        job,
-                        url,
-                        start,
-                        len,
-                        max_bytes,
-                    } => {
-                        let (status, body) = self.server.borrow().media_get_range(&url, start, len);
-                        let (status, body) = if body.len() as u64 > max_bytes {
-                            (0, Vec::new())
-                        } else {
-                            (status, body)
-                        };
-                        self.seen.push(Effect::DownloadRange {
-                            job,
-                            url,
-                            start,
-                            len,
                             max_bytes,
                         });
                         queue.extend(self.engine.on_downloaded(job, status, body));

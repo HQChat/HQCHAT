@@ -147,7 +147,7 @@ pub(crate) struct Core {
     pub last_stamp: i64,
     pub auth: crate::auth::Auth,
     pub http_next: u64,
-    pub http_pending: HashMap<u64, crate::http::Pending>,
+    pub http_pending: HashMap<u64, crate::http::Sent>,
     /// `start` was called: sign in and connect whenever possible.
     pub started: bool,
     pub network: Option<crate::types::NetworkInfo>,

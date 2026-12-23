@@ -40,8 +40,6 @@ use crate::http::{Answer, Pending};
 use crate::persist::{self, StoredAttachment, StoredMessage};
 use crate::types::{CoreError, Delivery, MediaFailure, Message, OutgoingFile};
 
-mod stream;
-
 /// Bytes fetched on their own from one friend per day; past it a file waits
 /// for a tap. A friend cannot make this device download gigabytes.
 const AUTO_BUDGET_BYTES: u64 = 100 * 1024 * 1024;
@@ -135,10 +133,6 @@ pub(crate) struct Media {
     failed: BTreeSet<String>,
     /// Downloads in progress: job → (friend, message).
     downloads: HashMap<u64, (PeerId, String)>,
-    /// Videos streaming, oldest first (see [`stream`]).
-    streams: Vec<stream::Stream>,
-    /// Ranged downloads in progress: job → what it fetches.
-    ranged: HashMap<u64, stream::RangeJob>,
     /// Upload jobs: job → message id.
     puts: HashMap<u64, String>,
     next_job: u64,
@@ -767,9 +761,6 @@ impl Core {
     }
 
     pub fn on_downloaded(&mut self, job: u64, status: u16, body: &[u8]) {
-        if self.media.ranged.contains_key(&job) {
-            return self.on_range(job, status, body);
-        }
         let Some((peer, msg_id)) = self.media.downloads.remove(&job) else {
             return;
         };

@@ -5,7 +5,6 @@
 
 package hqchat.app.android
 
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,16 +15,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import hqchat.app.AppError
+import androidx.test.platform.app.InstrumentationRegistry
 import hqchat.app.Contact
 import hqchat.app.ui.Account
 import hqchat.app.ui.AccountActions
 import hqchat.app.ui.ChatApp
+import hqchat.app.ui.MediaSupport
 import hqchat.app.ui.Onboarding
 import hqchat.core.Action
 import hqchat.core.MediaKind
@@ -77,7 +77,7 @@ class ChatScreensTest {
     private fun launch(
         chat: DemoChat = DemoChat(),
         account: Account = this.account,
-        media: FakeMedia? = null,
+        media: MediaSupport? = null,
     ): DemoChat {
         rule.setContent { HQChatTheme { ChatApp(chat, account, actions, media) } }
         return chat
@@ -309,18 +309,17 @@ class ChatScreensTest {
     }
 
     @Test
-    fun aVideoStreamsOnlyWhenTapped() {
+    fun aVideoIsFetchedOnlyWhenTapped() {
         val media = FakeMedia()
         val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO)), media = media)
         rule.onNodeWithText("milo").performClick()
         rule.onNodeWithTag("tap-to-load").assertIsDisplayed()
-        assertTrue(media.opened.none { it.first == DemoChat.VIDEO_ID }, "nothing of it before the tap")
+        assertTrue(chat.fetched.isEmpty(), "nothing of it before the tap")
         rule.onNodeWithTag("tap-to-load").performClick()
-        // Opened at once, streaming: no download of the whole file first.
-        rule.waitUntil { media.opened.any { it.first == DemoChat.VIDEO_ID } }
-        rule.onNodeWithTag("video").assertIsDisplayed()
-        assertTrue(chat.fetched.isEmpty())
-        assertTrue(media.played.isEmpty(), "nothing decoded before play")
+        // The whole file is asked for, and nothing of it is opened while it comes.
+        rule.waitUntil { chat.fetched == listOf(DemoChat.VIDEO_ID) }
+        rule.waitUntil { rule.onAllNodesWithText("loading video", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(media.opened.none { it.first == DemoChat.VIDEO_ID }, "not opened before it is all here")
     }
 
     @Test
@@ -332,40 +331,52 @@ class ChatScreensTest {
     }
 
     @Test
-    fun aLoadedVideoPlaysInRunsWhenTapped() {
-        val media = FakeMedia()
-        launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
+    fun aLoadedVideoOpensThePhonesPlayerWhenTapped() {
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = FakeMedia())
         rule.onNodeWithText("milo").performClick()
         rule.onNodeWithTag("video").assertIsDisplayed()
         rule.onNodeWithText("▶  0:01").assertIsDisplayed()
-        assertTrue(media.played.isEmpty(), "nothing decoded before the tap")
+        rule.onNodeWithTag("video-player").assertDoesNotExist()
         rule.onNodeWithTag("video").performClick()
-        rule.waitUntil(5_000) { synchronized(media.played) { media.played.size == 3 } }
-        assertEquals(listOf(0 to 4, 4 to 4, 8 to 2), synchronized(media.played) { media.played.toList() })
-        // Played through: the poster and its play label are back.
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("▶  0:01").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("video-player").assertIsDisplayed()
+        rule.onNodeWithTag("video").assertDoesNotExist()
     }
 
     @Test
-    fun theSeekBarPlaysFromThePointPicked() {
-        val media = FakeMedia()
-        launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
-        rule.onNodeWithText("milo").performClick()
-        rule.onNodeWithTag("seek").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
-        rule.waitUntil(5_000) { synchronized(media.played) { media.played.size == 2 } }
-        assertEquals(listOf(5 to 4, 9 to 1), synchronized(media.played) { media.played.toList() })
-    }
-
-    @Test
-    fun aFlaggedVideoPlaysBlurredUntilShownAnyway() {
+    fun aFlaggedVideoDoesNotPlayUntilShownAnyway() {
         val media = FakeMedia(tier = SafetyTier.SENSITIVE)
         launch(chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID)), media = media)
         rule.onNodeWithText("milo").performClick()
         rule.onNodeWithTag("video-blurred").assertIsDisplayed()
         rule.onNodeWithText("may be sensitive").assertIsDisplayed()
+        // Blurred, it has no play mark and a tap on it opens no player.
+        rule.onNodeWithTag("play").assertDoesNotExist()
+        rule.onNodeWithTag("video-blurred").performClick()
+        rule.onNodeWithTag("video-player").assertDoesNotExist()
         rule.onNodeWithTag("show-anyway").performClick()
         rule.waitUntil { rule.onAllNodesWithTag("video").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(media.opened.contains(DemoChat.VIDEO_ID to true), "opened again, clear")
+        rule.onNodeWithTag("video").performClick()
+        rule.onNodeWithTag("video-player").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRealVideoGoesThroughTheCheckAndIntoMedia3sPlayer() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        // 96×64 H.264 with sound, a second long (the core's fixture).
+        val video = instrumentation.context.assets.open("h264.mp4").use { it.readBytes() }
+        val chat = DemoChat(miloAllows = setOf(MediaKind.VIDEO), ready = setOf(DemoChat.VIDEO_ID), content = video)
+        launch(chat = chat, media = AndroidMedia(instrumentation.targetContext, chat) { false })
+        rule.onNodeWithText("milo").performClick()
+        // The sandbox checks it and the classifier rates it before its poster shows.
+        rule.waitUntil(30_000) { rule.onAllNodesWithTag("video").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("▶  0:01").assertIsDisplayed()
+        rule.onNodeWithTag("video").performClick()
+        rule.onNodeWithTag("video-player").assertIsDisplayed()
+        // The player takes the bytes from memory; two seconds on, a second of video has made no complaint.
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("player-view").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(2_000)
+        rule.onNodeWithText("couldn't play it").assertDoesNotExist()
     }
 
     @Test

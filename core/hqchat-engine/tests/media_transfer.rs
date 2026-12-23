@@ -312,3 +312,31 @@ fn fetching_needs_a_media_domain_and_a_file() {
         "no media domain"
     );
 }
+
+// Production, 2026-12-22: after an hour of chatting only, the session the
+// slot request carried had lapsed on the server, and every photo stayed
+// "not sent" however often it was tried.
+#[test]
+fn a_photo_sent_on_a_lapsed_session_goes_after_a_new_sign_in() {
+    let (server, mut a, mut b) = pair();
+    server.borrow_mut().lapse_sessions();
+    a.now += 2 * 3600 * 1000;
+    b.now = a.now;
+
+    let mine = send_photo(&mut a, &b);
+    settle(&mut [&mut a, &mut b]);
+
+    assert_eq!(requests(&server, "/media/upload"), 2);
+    assert_eq!(requests(&server, "/auth/verify"), 3);
+    assert_ne!(status(&a, &b, &mine.msg_id), Some(Delivery::Failed));
+    assert!(!a.seen.iter().any(|e| matches!(
+        e,
+        Effect::MessageStatus {
+            status: Delivery::Failed,
+            ..
+        }
+    )));
+    let theirs = last_received(&b);
+    assert_eq!(theirs.msg_id, mine.msg_id);
+    assert!(matches!(theirs.attachment, Some(Attachment::Media(_))));
+}
