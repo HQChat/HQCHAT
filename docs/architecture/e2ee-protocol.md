@@ -190,13 +190,23 @@ chain id:         cid = first 16 bytes of SHA-256(rkPub), as hex
   dropped once their chain is 8 steps from the peer behind: a message that
   late is lost rather than kept openable. The keys a step leaves behind on
   the old chain (up to `pn`) are walked only after it authenticates.
-- **Lost frames:** a step's `rk` and `kemCt` ride on every frame of its chain,
-  not only the first (n = 0), until the peer shows the step arrived: a step
-  of its own against the new key, or a receipt for a message sealed on the
-  new chain. A receiver may enter a chain at any index, caching the keys
-  before it. So a frame the broker loses costs that message only, never the
-  conversation: a step carried by one frame alone, once lost, would leave
-  the sender unable to step again and the receiver unable to open the chain.
+- **Lost frames:** a step's `rk` and `kemCt` ride on more than the first
+  frame of its chain: on frames 0 and 1, then on every eighth (8, 16, …),
+  until the peer shows the step arrived: a step of its own against the new
+  key, or a receipt for any message sealed on the new chain. A receiver may
+  enter a chain at any of those frames, caching the keys before it. So a
+  frame the broker loses costs that message only, never the conversation: a
+  step carried by one frame alone, once lost, would leave the sender unable
+  to step again and the receiver unable to open the chain. It does not ride
+  every frame because a step is about 21.7 kB, and a peer who is away would
+  be sent it with each message.
+- **Frames ahead of their step:** a frame without the step that names a
+  chain the receiver has not entered (the carriers before it were lost, or
+  it overtook them) can be neither opened nor refused. The receiver keeps
+  it, in memory, at most 16 frames and 256 KiB per contact (the oldest give
+  way) and 4 MiB in all, and opens it when a carrier lets the chain in: at
+  most seven frames ever sit between two carriers. It keeps the place in
+  the history it arrived at.
 - **Replays and forged steps:** a cached key is consumed only if its payload
   authenticates; a chain already left is never re-entered (the last 64 chain
   ids are remembered); everything a step would change is computed first and
@@ -248,9 +258,9 @@ the schedule (512 or more) are all refused. Version 3 frames carried only the
 sender key and no period; they are refused like any unknown version.
 
 Approximate sizes: a plain message is about 130 bytes plus its text; a
-stepping message, and each later one until the step is confirmed, adds
-about 21.7 kB; an `init` with a one-time prekey is about
-58 kB.
+stepping message, and each later carrier of the step until it is confirmed
+(frame 1, then every eighth), adds about 21.7 kB;
+an `init` with a one-time prekey is about 58 kB.
 
 ## Routing rules on receipt
 

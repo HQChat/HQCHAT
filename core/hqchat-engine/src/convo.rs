@@ -67,6 +67,13 @@ const UNANSWERED_RESEND_MAX: u32 = 6;
 /// receipt for one retires the step. Past it the oldest are forgotten, which
 /// only leaves the retiring to the friend's next step.
 const MAX_STEP_CARRIERS: usize = 64;
+/// Frames kept per friend for a step that has not arrived: twice what can
+/// sit between two carriers of one chain (`ratchet::STEP_CARRY_EVERY`).
+const MAX_AWAITING_STEP: usize = 16;
+/// Bytes of such frames kept per friend, and for everyone together. Nothing
+/// about them is authenticated yet, so both are small.
+const MAX_AWAITING_STEP_BYTES: usize = 256 * 1024;
+const MAX_AWAITING_STEP_BYTES_TOTAL: usize = 4 * 1024 * 1024;
 
 /// An outgoing message the broker has not acknowledged yet.
 #[derive(Debug, Clone)]
@@ -87,6 +94,22 @@ struct Challenge {
     /// The frames of that init, held until the proof, in arrival order.
     held: Vec<(Frame, Vec<u8>)>,
     expires_at: i64,
+}
+
+/// A frame that arrived ahead of its ratchet step, kept until a frame that
+/// carries the step lets its chain in.
+struct AwaitingStep {
+    frame: Frame,
+    aad: Vec<u8>,
+    /// The message time taken when it arrived, so it keeps its place in the
+    /// history once opened.
+    at: i64,
+}
+
+impl AwaitingStep {
+    fn bytes(&self) -> usize {
+        self.aad.len().saturating_add(self.frame.payload.len())
+    }
 }
 
 /// A medium-term secret derived for an outstanding challenge just before the
@@ -118,6 +141,10 @@ pub(crate) struct Convo {
     /// Per friend, our unconfirmed step's chain and the messages sealed on it
     /// (in memory: after a restart the friend's own step retires it).
     step_carriers: HashMap<PeerId, ([u8; 16], Vec<String>)>,
+    /// Per friend, frames of a chain we cannot enter yet, in arrival order:
+    /// a step rides only some frames, and one of the others came first (in
+    /// memory: lost with the process, as a frame the broker lost would be).
+    awaiting_step: HashMap<PeerId, Vec<AwaitingStep>>,
     /// Per friend, a proven init that would replace the session we hold,
     /// waiting for the user to accept it (`accept_reset`): its transcript and
     /// frames. In memory: the friend sends its init again while unanswered.
@@ -138,6 +165,7 @@ impl Convo {
     /// Drops what is kept in memory about the session with `peer`.
     pub(crate) fn forget_session_state(&mut self, peer: &PeerId) {
         self.step_carriers.remove(peer);
+        self.awaiting_step.remove(peer);
         self.reset_offers.remove(peer);
     }
 
@@ -485,6 +513,7 @@ impl Core {
             .session(peer)?
             .ok_or(CoreError::State("no session".into()))?;
         let sealed = ratchet::seal(&kem, session, now)?;
+        let step_unconfirmed = session.pending_step.is_some();
         let init = sealed.init;
         let header = Header {
             kind: if init.is_some() { Kind::Init } else { kind },
@@ -526,7 +555,9 @@ impl Core {
         let payload = aead::seal_payload(&plain, &sealed.key.0, &aad, &mut OsEntropy)?;
         let bytes = envelope::encode(&Frame { header, payload })?;
         self.save_session(peer)?;
-        if kind == Kind::Msg && init.is_none() && sealed.header.rk.is_some() {
+        // Every message of the chain, not only those that carry the step: a
+        // receipt for any of them shows the friend holds the chain.
+        if kind == Kind::Msg && init.is_none() && step_unconfirmed {
             self.note_step_carrier(peer, sealed.header.cid, msg_id);
         }
         if init.is_some() {
@@ -1286,7 +1317,7 @@ impl Core {
         }
         // The message before the session: kept once by id, so if a later
         // write fails, the frame that comes again is not lost as a replay.
-        let kept = match self.keep_received(sender, &frame.header.msg_id, text, now) {
+        let kept = match self.keep_received(sender, &frame.header.msg_id, text, None, now) {
             Ok(kept) => kept,
             Err(e) => return self.storage_failed("a received message", &e),
         };
@@ -1309,40 +1340,65 @@ impl Core {
         self.flush(sender, now);
     }
 
+    /// Opens a message or receipt, then whatever waited for the step it
+    /// brought.
     fn open_message(&mut self, sender: &PeerId, frame: &Frame, aad: &[u8], now: i64) {
+        if self.open_one(sender, frame, aad, None, now) && frame.header.rk.is_some() {
+            self.open_awaiting_step(sender, now);
+        }
+    }
+
+    /// Opens one frame on the session; true when it authenticated. `kept_at`
+    /// is the message time of a frame that waited for its step.
+    fn open_one(
+        &mut self,
+        sender: &PeerId,
+        frame: &Frame,
+        aad: &[u8],
+        kept_at: Option<i64>,
+        now: i64,
+    ) -> bool {
         let kem = self.kem;
         let opened = match self.session(sender) {
             Ok(Some(session)) => open_with(&kem, session, frame, aad),
             _ => {
-                return self.drop_frame(format!(
+                self.drop_frame(format!(
                     "{:?} from {} with no session",
                     frame.header.kind,
                     topics::short(sender)
                 ));
+                return false;
             }
         };
         let Some(text) = opened else {
-            return self.drop_frame(format!(
-                "{:?} n={} did not authenticate",
-                frame.header.kind, frame.header.n
-            ));
+            if kept_at.is_none() && self.awaits_step(sender, frame) {
+                self.keep_for_step(sender, frame, aad, now);
+            } else {
+                self.drop_frame(format!(
+                    "{:?} n={} did not authenticate",
+                    frame.header.kind, frame.header.n
+                ));
+            }
+            return false;
         };
         // The message before the session (see open_init); a failed write
         // undoes the advance, and the frame is not acknowledged.
         let kept = if frame.header.kind == Kind::Receipt {
             None
         } else {
-            match self.keep_received(sender, &frame.header.msg_id, text, now) {
+            match self.keep_received(sender, &frame.header.msg_id, text, kept_at, now) {
                 Ok(kept) => kept,
                 Err(e) => {
                     self.drop_cached_session(sender);
-                    return self.storage_failed("a received message", &e);
+                    self.storage_failed("a received message", &e);
+                    return false;
                 }
             }
         };
         if let Err(e) = self.save_session(sender) {
             self.drop_cached_session(sender);
-            return self.storage_failed("a session", &e);
+            self.storage_failed("a session", &e);
+            return false;
         }
         if frame.header.kind == Kind::Receipt {
             self.confirm_step_by_receipt(sender, &frame.header.msg_id);
@@ -1355,6 +1411,73 @@ impl Core {
         }
         // Their answer may have opened our session for what waits.
         self.flush(sender, now);
+        true
+    }
+
+    /// Whether `frame` names a chain of `sender`'s that no step has let us
+    /// into yet (`ratchet::awaits_step`).
+    fn awaits_step(&mut self, sender: &PeerId, frame: &Frame) -> bool {
+        let Some(header) = message_header(&frame.header) else {
+            return false;
+        };
+        matches!(self.session(sender), Ok(Some(s)) if ratchet::awaits_step(s, &header))
+    }
+
+    /// Keeps a frame that came ahead of its step. Nothing vouches for it
+    /// yet, so the oldest give way past a count and a size per friend, and a
+    /// total refuses the newcomer.
+    fn keep_for_step(&mut self, sender: &PeerId, frame: &Frame, aad: &[u8], now: i64) {
+        let kept = AwaitingStep {
+            frame: frame.clone(),
+            aad: aad.to_vec(),
+            at: self.stamp(now),
+        };
+        let total = self
+            .convo
+            .awaiting_step
+            .values()
+            .flatten()
+            .fold(0_usize, |sum, k| sum.saturating_add(k.bytes()));
+        let mut gave_way = 0_usize;
+        if total.saturating_add(kept.bytes()) > MAX_AWAITING_STEP_BYTES_TOTAL {
+            gave_way = 1;
+        } else {
+            let held = self.convo.awaiting_step.entry(sender.clone()).or_default();
+            held.push(kept);
+            let bytes = |held: &[AwaitingStep]| {
+                held.iter()
+                    .fold(0_usize, |sum, k| sum.saturating_add(k.bytes()))
+            };
+            while held.len() > MAX_AWAITING_STEP || bytes(held) > MAX_AWAITING_STEP_BYTES {
+                held.remove(0);
+                gave_way = gave_way.saturating_add(1);
+            }
+        }
+        for _ in 0..gave_way {
+            self.drop_frame(format!(
+                "too many frames waiting for a step from {}",
+                topics::short(sender)
+            ));
+        }
+    }
+
+    /// After a step from `sender` came in: opens, in arrival order, the
+    /// frames that waited for it. One that names yet another chain waits on.
+    fn open_awaiting_step(&mut self, sender: &PeerId, now: i64) {
+        let Some(waiting) = self.convo.awaiting_step.remove(sender) else {
+            return;
+        };
+        let mut still = Vec::new();
+        for kept in waiting {
+            if self.awaits_step(sender, &kept.frame) {
+                still.push(kept);
+            } else {
+                self.open_one(sender, &kept.frame, &kept.aad, Some(kept.at), now);
+            }
+        }
+        if !still.is_empty() {
+            self.convo.awaiting_step.insert(sender.clone(), still);
+        }
     }
 
     /// Stores a received message once: the record when it is new, `None`
@@ -1364,13 +1487,18 @@ impl Core {
         sender: &PeerId,
         msg_id: &str,
         body: Body,
+        kept_at: Option<i64>,
         now: i64,
     ) -> Result<Option<StoredMessage>, CoreError> {
         // An opener says nothing: it is answered, never kept or shown.
         if matches!(body, Body::Open) || self.message_slot_of(sender, msg_id).is_some() {
             return Ok(None);
         }
-        let record = StoredMessage::of_body(msg_id.to_owned(), false, body, self.stamp(now), None)?;
+        let at = match kept_at {
+            Some(at) => at,
+            None => self.stamp(now),
+        };
+        let record = StoredMessage::of_body(msg_id.to_owned(), false, body, at, None)?;
         self.put_message(sender, &record)?;
         Ok(Some(record))
     }
