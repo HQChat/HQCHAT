@@ -49,6 +49,7 @@ const emqxStub = {
     unsubscribe: record("unsubscribe"),
     revokeTopic: record("revokeTopic"),
     revokeFriendshipTopics: record("revokeFriendshipTopics"),
+    revokeMailboxes: record("revokeMailboxes"),
     notifyGraphChanged: record("notifyGraphChanged"),
   },
 };
