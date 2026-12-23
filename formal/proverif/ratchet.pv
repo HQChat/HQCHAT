@@ -12,10 +12,13 @@
      step 3   B → A   ct3 = Encaps(a2), B's key b3:  mB3        root3 = KDF(root2 ‖ ss3)
 
    Each step goes out on two frames of its new chain (n=0 and n=1), both
-   carrying the step's key and ciphertext: the step rides every frame until the
-   peer confirms it, so a lost frame costs only its message. The receiver may
-   enter the chain from either frame; a state leak gives the chain key after
-   both.
+   carrying the step's key and ciphertext: until the peer confirms it, the
+   step rides the first two frames of its chain and then every eighth, so a
+   lost frame costs only its message. The receiver may enter the chain from
+   either frame; a state leak gives the chain key after both. The later
+   carriers (n=8, 16, …) repeat the same key and ciphertext as n=1 does, so
+   two frames stand for all of them; a frame without the step is one more
+   message on a chain already entered.
 
    The steps alternate, as the turn rule makes them (a side steps only after a
    step from the peer). Three steps are enough for every property below: the
@@ -53,7 +56,8 @@
 
    Not modelled (README): the turn rule's liveness, crossing steps, the
    skipped-key cache and its bounds (a receiver that entered at n=1 opens no
-   later n=0 here), retiring the repeated step, the 32-message / 15-minute step bounds,
+   later n=0 here), retiring the repeated step, frames kept until a carrier
+   of their chain arrives, the 32-message / 15-minute step bounds,
    commit-after-authentication, chain-id replay memory, receipts. *)
 
 const leaklt: bitstring.
