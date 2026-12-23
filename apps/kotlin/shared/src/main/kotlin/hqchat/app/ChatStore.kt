@@ -439,6 +439,9 @@ class ChatStore(
         when (effect) {
             is Effect.MessageAdded -> {
                 val m = effect.message
+                // A group has no screen here yet: its message is never shown
+                // under the friend who wrote it.
+                if (m.group != null) return
                 _state.update { s ->
                     val open = s.conversations[m.peer] ?: return@update s
                     // Seen again (a status, an edit of the same id): updated where it is.
