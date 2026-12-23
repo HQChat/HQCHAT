@@ -89,10 +89,17 @@ export async function queue(limit = 100): Promise<number> {
 /** What a disposition does to the reported account; injectable for tests. */
 export interface Enforcement {
   kick(id: string): Promise<boolean>;
-  ban(id: string): Promise<void>;
+  ban(id: string): Promise<unknown>;
 }
 
-const live: Enforcement = { kick: (id) => EMQX.kick(id), ban: (id) => DB.banUser(id) };
+const live: Enforcement = {
+  kick: (id) => EMQX.kick(id),
+  ban: async (id) => {
+    const groups = await DB.banUser(id);
+    await EMQX.revokeMailboxes(groups.retired);
+    await EMQX.notifyGraphChanged(groups.notify);
+  },
+};
 
 /** Records a decision and enforces it. Refuses to overwrite a decision somebody already made. */
 export async function resolve(id: string, disposition: string, enforce: Enforcement = live): Promise<boolean> {
