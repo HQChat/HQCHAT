@@ -2,7 +2,7 @@
  * What the admin dashboard does to accounts and reports. Removing an account
  * here does what `POST /account/delete` does when its owner asks: the rows go
  * in one transaction, then the broker drops the live session, takes the former
- * friends off the retired topics and nudges them to refetch.
+ * friends and group members off the retired topics and nudges them to refetch.
  */
 
 import { logger } from "@hqchat/common/logger";
@@ -22,12 +22,14 @@ export interface Enforcement {
   /** Disconnects a client; false when the broker could not be told. */
   kick(id: string): Promise<boolean>;
   revokeFriendshipTopics(id: string, friendId: string, topics: { convoId: string; handshakeId: string }): Promise<void>;
+  revokeMailboxes(retired: ReadonlyArray<{ userId: string; mailboxId: string }>): Promise<void>;
   notifyGraphChanged(ids: string[]): Promise<void>;
 }
 
 export const liveEnforcement: Enforcement = {
   kick: (id) => EMQX.kick(id),
   revokeFriendshipTopics: (id, friendId, topics) => EMQX.revokeFriendshipTopics(id, friendId, topics),
+  revokeMailboxes: (retired) => EMQX.revokeMailboxes(retired),
   notifyGraphChanged: (ids) => EMQX.notifyGraphChanged(ids),
 };
 
@@ -46,14 +48,14 @@ export interface Removal {
 export async function removeAccount(id: string, opts: { ban: boolean }, enforce: Enforcement): Promise<Removal> {
   const username = await DB.getUsername(id);
   const friends = await DB.getFriendsList(id);
-  if (opts.ban) await DB.banUser(id);
-  else await DB.deleteUser(id);
+  const groups = opts.ban ? await DB.banUser(id) : await DB.deleteUser(id);
   logger.info(`[admin] account ${opts.ban ? "banned" : "deleted"}`);
   const disconnected = await enforce.kick(id);
   await Promise.all(
     friends.map((f) => enforce.revokeFriendshipTopics(id, f.id, { convoId: f.convo_id, handshakeId: f.handshake_id })),
   );
-  await enforce.notifyGraphChanged(friends.map((f) => f.id));
+  await enforce.revokeMailboxes(groups.retired);
+  await enforce.notifyGraphChanged([...new Set([...friends.map((f) => f.id), ...groups.notify])]);
   return { username, disconnected };
 }
 

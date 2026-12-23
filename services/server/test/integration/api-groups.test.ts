@@ -1,0 +1,934 @@
+// The group roster: who is in which group, who may change it, and what the
+// broker is told when it changes.
+//
+// The roster is for routing only. Clients believe a new member when the
+// admin's sealed message names them, so nothing here is cryptographic; what
+// these tests pin is the order of changes (the version), the limits, and that
+// a member who is gone cannot write into anyone's mailbox.
+//
+// EMQX is stubbed and its calls recorded, as in api-graph.test.ts: on a
+// removal the broker call is the behaviour. The database is real.
+
+import assert from "node:assert/strict";
+import * as crypto from "node:crypto";
+import Module from "node:module";
+import { test } from "node:test";
+import { setLogLevel } from "@hqchat/common/logger";
+import { q } from "../../src/server/db/pg";
+import { call as request } from "../helpers/http";
+import { closePg, requirePg } from "../pg-helper";
+
+test.before(requirePg);
+
+setLogLevel("silent");
+
+// --- the broker double ------------------------------------------------------------
+
+interface EmqxCall {
+  fn: string;
+  args: unknown[];
+}
+
+const emqxCalls: EmqxCall[] = [];
+
+const emqxPath = require.resolve("../../src/server/emqx");
+const REAL_EMQX = require(emqxPath); // captured before the stub displaces it
+
+const record =
+  (fn: string) =>
+  async (...args: unknown[]) => {
+    emqxCalls.push({ fn, args });
+    return undefined as any;
+  };
+
+const emqxStub = {
+  EMQX: {
+    get enabled() {
+      return true;
+    },
+    kick: record("kick"),
+    unsubscribe: record("unsubscribe"),
+    revokeTopic: record("revokeTopic"),
+    revokeFriendshipTopics: record("revokeFriendshipTopics"),
+    revokeMailboxes: record("revokeMailboxes"),
+    notifyGraphChanged: record("notifyGraphChanged"),
+  },
+};
+{
+  const m = new Module(emqxPath, module);
+  m.filename = emqxPath;
+  m.loaded = true;
+  m.exports = emqxStub;
+  require.cache[emqxPath] = m;
+}
+
+// Required AFTER the stub, so the handler closes over it.
+const { createApiHandler } = require("../../src/server/api") as typeof import("../../src/server/api");
+const { DB } = require("../../src/server/db/api") as typeof import("../../src/server/db/api");
+const { testIdentity } = require("../helpers/fixtures") as typeof import("../helpers/fixtures");
+
+// --- harness -----------------------------------------------------------------------
+
+const handler = createApiHandler();
+
+const call = (method: string, path: string, body?: unknown, token?: string) =>
+  request(handler, method, path, { body, ...(token ? { token } : {}) });
+
+const created: string[] = [];
+
+interface Account {
+  id: string;
+  token: string;
+  username: string;
+}
+
+async function account(opts: { named?: boolean } = {}): Promise<Account> {
+  const { id, record: identity } = testIdentity(crypto.randomBytes(64).toString("hex"));
+  const username = `g${crypto.randomBytes(6).toString("hex")}`;
+  await DB.ensureUser(id, identity);
+  if (opts.named !== false) await DB.setUsername(id, username);
+  created.push(id);
+  return { id, token: await DB.mintSessionToken(id), username };
+}
+
+const hex64 = () => crypto.randomBytes(32).toString("hex");
+const HEX64 = /^[0-9a-f]{64}$/;
+
+interface Member {
+  id: string;
+  username: string | null;
+  mailbox_id: string;
+}
+interface Group {
+  id: string;
+  version: number;
+  admin: string | null;
+  members: Member[];
+  invited?: Array<{ id: string; username: string | null; sent_at: number }>;
+}
+interface Invitation {
+  group: string;
+  from: string;
+  members: number;
+  sent_at: number;
+}
+
+async function listed(who: Account): Promise<{ groups: Group[]; invites: Invitation[] }> {
+  const res = await call("GET", "/groups", undefined, who.token);
+  assert.equal(res.status, 200, res.text);
+  return res.body;
+}
+
+/** The group as `who` is shown it, or undefined when it is not. */
+async function view(who: Account, gid: string): Promise<Group | undefined> {
+  return (await listed(who)).groups.find((g) => g.id === gid);
+}
+
+async function version(gid: string): Promise<number> {
+  const res = await q<{ version: number }>(`SELECT version FROM groups WHERE id = $1`, [gid]);
+  return res.rows[0]!.version;
+}
+
+async function create(admin: Account): Promise<string> {
+  const res = await call("POST", "/groups/create", {}, admin.token);
+  assert.equal(res.status, 200, res.text);
+  return res.body.group.id;
+}
+
+/** Makes `who` a friend of the admin, invites them and has them accept. */
+async function join(admin: Account, gid: string, who: Account): Promise<void> {
+  await DB.createFriendship(admin.id, who.id);
+  const sent = await call(
+    "POST",
+    "/groups/invite",
+    { group: gid, to: who.id, version: await version(gid) },
+    admin.token,
+  );
+  assert.equal(sent.status, 200, sent.text);
+  const res = await call("POST", "/groups/accept", { group: gid }, who.token);
+  assert.equal(res.status, 200, res.text);
+}
+
+/** A group of `admin` and `others`, the broker calls made on the way forgotten. */
+async function groupOf(admin: Account, ...others: Account[]): Promise<string> {
+  const gid = await create(admin);
+  for (const o of others) await join(admin, gid, o);
+  emqxCalls.length = 0;
+  return gid;
+}
+
+/** `n` groups that exist only as rows, each holding `who` and nobody else. */
+async function fakeGroupsFor(who: Account, n: number): Promise<void> {
+  await q(
+    `WITH made AS (
+       INSERT INTO groups (id, admin_id)
+       SELECT md5(i::text || $1) || md5($1 || i::text), NULL FROM generate_series(1, $2) i
+       RETURNING id
+     )
+     INSERT INTO group_members (group_id, user_id, mailbox_id)
+     SELECT id, $1, md5(id || 'a') || md5(id || 'b') FROM made`,
+    [who.id, n],
+  );
+}
+
+/** `n` members of `gid` that exist only as rows. */
+async function fakeMembers(gid: string, n: number): Promise<void> {
+  await q(
+    `INSERT INTO group_members (group_id, user_id, mailbox_id)
+     SELECT $1, md5(i::text || $1) || md5($1 || i::text), md5(i::text || 'm' || $1) || md5($1 || 'm' || i::text)
+       FROM generate_series(1, $2) i`,
+    [gid, n],
+  );
+}
+
+async function cleanup(): Promise<void> {
+  emqxCalls.length = 0;
+  if (!created.length) return;
+  const ids = [...new Set(created)];
+  for (const sql of [
+    `DELETE FROM groups WHERE admin_id = ANY($1::text[])
+        OR id IN (SELECT group_id FROM group_members WHERE user_id = ANY($1::text[]))
+        OR id IN (SELECT group_id FROM group_invites WHERE to_id = ANY($1::text[]) OR from_id = ANY($1::text[]))`,
+    `DELETE FROM sessions WHERE id = ANY($1::text[])`,
+    `DELETE FROM invites WHERE from_id = ANY($1::text[]) OR to_id = ANY($1::text[])`,
+    `DELETE FROM friendships WHERE id_lo = ANY($1::text[]) OR id_hi = ANY($1::text[])`,
+    `DELETE FROM ended_friendships WHERE id_lo = ANY($1::text[]) OR id_hi = ANY($1::text[])`,
+    `DELETE FROM blocks WHERE blocker_id = ANY($1::text[]) OR blocked_id = ANY($1::text[])`,
+    `DELETE FROM banned_ids WHERE id = ANY($1::text[])`,
+    `DELETE FROM users WHERE id = ANY($1::text[])`,
+  ]) {
+    await q(sql, [ids]);
+  }
+  await q(`DELETE FROM rate_counters WHERE key LIKE 'invite:day:%'`);
+  created.length = 0;
+}
+
+test.afterEach(cleanup);
+test.after(async () => {
+  await cleanup();
+  await closePg();
+});
+
+const called = (fn: string) => emqxCalls.filter((c) => c.fn === fn);
+
+/** Everyone nudged since the calls were last forgotten, sorted. */
+const nudged = () => [...new Set(called("notifyGraphChanged").flatMap((c) => c.args[0] as string[]))].sort();
+
+/** Every mailbox the broker was told to drop, as "owner mailbox", sorted. */
+const revoked = () =>
+  called("revokeMailboxes")
+    .flatMap((c) => c.args[0] as Array<{ userId: string; mailboxId: string }>)
+    .map((r) => `${r.userId} ${r.mailboxId}`)
+    .sort();
+
+const ids = (...who: Account[]) => who.map((w) => w.id).sort();
+
+test("the stubbed broker client still matches the real one", () => {
+  for (const fn of ["revokeMailboxes", "notifyGraphChanged"] as const) {
+    assert.equal(typeof REAL_EMQX.EMQX[fn], "function", `EMQX.${fn} is gone`);
+  }
+});
+
+// --- creating ------------------------------------------------------------------------
+
+test("the creator of a group is its admin and its only member", async () => {
+  const a = await account();
+  const res = await call("POST", "/groups/create", {}, a.token);
+  assert.equal(res.status, 200, res.text);
+  const g: Group = res.body.group;
+  assert.match(g.id, HEX64);
+  assert.equal(g.version, 1);
+  assert.equal(g.admin, a.id);
+  assert.equal(g.members.length, 1);
+  assert.equal(g.members[0]!.id, a.id);
+  assert.equal(g.members[0]!.username, a.username);
+  assert.match(g.members[0]!.mailbox_id, HEX64);
+  assert.notEqual(g.members[0]!.mailbox_id, g.id);
+  assert.deepEqual(g.invited, []);
+
+  assert.deepEqual(await view(a, g.id), g, "GET /groups shows what the create answered");
+  assert.deepEqual(nudged(), [a.id]);
+});
+
+test("the server never takes a name for a group", async () => {
+  // The name is end-to-end encrypted in the admin's roster message. A column
+  // for it here would be the server learning it.
+  const cols = await q<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns WHERE table_name = 'groups' ORDER BY 1`,
+  );
+  assert.deepEqual(
+    cols.rows.map((r) => r.column_name),
+    ["admin_id", "created_at", "id", "version"],
+  );
+});
+
+test("a user is in at most 50 groups", async () => {
+  const a = await account();
+  await fakeGroupsFor(a, 49);
+  assert.equal((await call("POST", "/groups/create", {}, a.token)).status, 200);
+  const res = await call("POST", "/groups/create", {}, a.token);
+  assert.equal(res.status, 409, res.text);
+  assert.deepEqual(res.body, { error: "GROUP_LIMIT", limit: 50 });
+});
+
+test("concurrent creates cannot take a user past 50 groups", async () => {
+  // Two places left and a pool of three connections: checked outside the
+  // account's lock, three creates at once all see room.
+  const a = await account();
+  await fakeGroupsFor(a, 48);
+  const replies = await Promise.all(Array.from({ length: 10 }, () => call("POST", "/groups/create", {}, a.token)));
+  assert.equal(replies.filter((r) => r.status === 200).length, 2, replies.map((r) => r.status).join(", "));
+  assert.ok(replies.every((r) => r.status === 200 || (r.status === 409 && r.body.error === "GROUP_LIMIT")));
+  assert.equal((await listed(a)).groups.length, 50);
+});
+
+// --- inviting ------------------------------------------------------------------------
+
+test("the admin invites a friend, who is shown the invitation and nothing else", async () => {
+  const [a, b] = [await account(), await account()];
+  const gid = await groupOf(a);
+  await DB.createFriendship(a.id, b.id);
+
+  const res = await call("POST", "/groups/invite", { group: gid, to: b.username, version: 1 }, a.token);
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, { ok: true, version: 1 });
+
+  const forB = await listed(b);
+  assert.deepEqual(forB.groups, [], "an invitee is not a member: no mailbox ids yet");
+  assert.equal(forB.invites.length, 1);
+  const inv = forB.invites[0]!;
+  assert.deepEqual({ group: inv.group, from: inv.from, members: inv.members }, { group: gid, from: a.id, members: 1 });
+  assert.ok(Math.abs(inv.sent_at - Date.now()) < 60_000, "sent_at is milliseconds");
+
+  const forA = (await view(a, gid))!;
+  assert.equal(forA.version, 1, "an invitation changes nobody's membership");
+  assert.deepEqual(
+    forA.members.map((m) => m.id),
+    [a.id],
+  );
+  assert.deepEqual(
+    forA.invited!.map((i) => [i.id, i.username]),
+    [[b.id, b.username]],
+  );
+  assert.deepEqual(nudged(), ids(a, b));
+});
+
+test("only the admin sees who is invited", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, c.id);
+  await call("POST", "/groups/invite", { group: gid, to: c.id, version: 2 }, a.token);
+  assert.equal((await view(a, gid))!.invited!.length, 1);
+  assert.equal((await view(b, gid))!.invited, undefined);
+});
+
+test("inviting again is the same invitation", async () => {
+  const [a, b] = [await account(), await account()];
+  const gid = await groupOf(a);
+  await DB.createFriendship(a.id, b.id);
+  for (let i = 0; i < 2; i++) {
+    const res = await call("POST", "/groups/invite", { group: gid, to: b.id, version: 1 }, a.token);
+    assert.equal(res.status, 200, res.text);
+  }
+  assert.equal((await listed(b)).invites.length, 1);
+  assert.equal((await view(a, gid))!.invited!.length, 1);
+});
+
+test("someone already in the group is not invited", async () => {
+  const [a, b] = [await account(), await account()];
+  const gid = await groupOf(a, b);
+  for (const to of [b.id, a.id]) {
+    const res = await call("POST", "/groups/invite", { group: gid, to, version: 2 }, a.token);
+    assert.equal(res.status, 409, res.text);
+    assert.equal(res.body.error, "ALREADY_MEMBER");
+  }
+});
+
+test("an invitee must be a friend of the admin", async () => {
+  const [a, stranger] = [await account(), await account()];
+  const gid = await groupOf(a);
+  for (const to of [stranger.id, stranger.username, hex64(), "nobody-holds-this-handle"]) {
+    const res = await call("POST", "/groups/invite", { group: gid, to, version: 1 }, a.token);
+    assert.equal(res.status, 403, res.text);
+    assert.deepEqual(res.body, { error: "NOT_FRIENDS" });
+  }
+  assert.deepEqual((await listed(stranger)).invites, []);
+  assert.deepEqual(nudged(), [], "nobody is told of an invitation that was not made");
+});
+
+test("a block in either direction refuses the invitation, as a stranger is refused", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a);
+  // A block ends the friendship, so both rows together only come from the
+  // bot's direct friendship or a race; the invitation must hold either way.
+  await DB.createFriendship(a.id, b.id);
+  await DB.createFriendship(a.id, c.id);
+  await DB.block(a.id, b.id);
+  await DB.block(c.id, a.id);
+  for (const to of [b, c]) {
+    const res = await call("POST", "/groups/invite", { group: gid, to: to.id, version: 1 }, a.token);
+    assert.equal(res.status, 403, res.text);
+    assert.deepEqual(res.body, { error: "NOT_FRIENDS" });
+    assert.deepEqual((await listed(to)).invites, []);
+  }
+});
+
+test("an admin without a username invites nobody", async () => {
+  const [a, b] = [await account({ named: false }), await account()];
+  const gid = await groupOf(a);
+  await DB.createFriendship(a.id, b.id);
+  const res = await call("POST", "/groups/invite", { group: gid, to: b.id, version: 1 }, a.token);
+  assert.equal(res.status, 403, res.text);
+  assert.equal(res.body.error, "USERNAME_REQUIRED");
+  assert.deepEqual((await listed(b)).invites, []);
+});
+
+test("an invitee without a username joins once they have one", async () => {
+  const [a, b] = [await account(), await account({ named: false })];
+  const gid = await groupOf(a);
+  await DB.createFriendship(a.id, b.id);
+  assert.equal((await call("POST", "/groups/invite", { group: gid, to: b.id, version: 1 }, a.token)).status, 200);
+
+  const refused = await call("POST", "/groups/accept", { group: gid }, b.token);
+  assert.equal(refused.status, 403, refused.text);
+  assert.equal(refused.body.error, "USERNAME_REQUIRED");
+  assert.equal((await listed(b)).invites.length, 1, "the invitation waits");
+
+  await DB.setUsername(b.id, b.username);
+  assert.equal((await call("POST", "/groups/accept", { group: gid }, b.token)).status, 200);
+});
+
+test("group invitations and friend invites share one daily allowance", async () => {
+  const a = await account();
+  const gid = await groupOf(a);
+  const friends = [await account(), await account()];
+  for (const f of friends) await DB.createFriendship(a.id, f.id);
+
+  const first = await call("POST", "/groups/invite", { group: gid, to: friends[0]!.id, version: 1 }, a.token);
+  assert.equal(first.status, 200, first.text);
+  for (let i = 0; i < 19; i++) {
+    const s = await account();
+    assert.equal((await call("POST", "/friends/invite", { to: s.id }, a.token)).status, 200, `friend invite ${i}`);
+  }
+  const friendInvite = await call("POST", "/friends/invite", { to: (await account()).id }, a.token);
+  assert.equal(friendInvite.status, 429, friendInvite.text);
+  const groupInvite = await call("POST", "/groups/invite", { group: gid, to: friends[1]!.id, version: 1 }, a.token);
+  assert.equal(groupInvite.status, 429, groupInvite.text);
+  assert.deepEqual(groupInvite.body, { error: "RATE_LIMITED", limit: 20 });
+  assert.deepEqual((await listed(friends[1]!)).invites, []);
+});
+
+test("members and pending invitations together never exceed 32", async () => {
+  const a = await account();
+  const gid = await groupOf(a);
+  const [b, c] = [await account(), await account()];
+  await DB.createFriendship(a.id, b.id);
+  await DB.createFriendship(a.id, c.id);
+  await fakeMembers(gid, 29);
+  await q(`INSERT INTO group_invites (group_id, to_id, from_id) VALUES ($1, $2, $3)`, [gid, hex64(), a.id]);
+
+  const last = await call("POST", "/groups/invite", { group: gid, to: b.id, version: 1 }, a.token);
+  assert.equal(last.status, 200, last.text);
+  const over = await call("POST", "/groups/invite", { group: gid, to: c.id, version: 1 }, a.token);
+  assert.equal(over.status, 409, over.text);
+  assert.deepEqual(over.body, { error: "GROUP_FULL", limit: 32 });
+  // The invitation already made still stands, and repeating it is not a 33rd.
+  const again = await call("POST", "/groups/invite", { group: gid, to: b.id, version: 1 }, a.token);
+  assert.equal(again.status, 200, again.text);
+});
+
+test("concurrent invitations cannot take a group past 32", async () => {
+  const a = await account();
+  const gid = await groupOf(a);
+  await fakeMembers(gid, 26);
+  const friends = await Promise.all(Array.from({ length: 10 }, () => account()));
+  for (const f of friends) await DB.createFriendship(a.id, f.id);
+
+  const replies = await Promise.all(
+    friends.map((f) => call("POST", "/groups/invite", { group: gid, to: f.id, version: 1 }, a.token)),
+  );
+  assert.equal(replies.filter((r) => r.status === 200).length, 5, replies.map((r) => r.status).join(", "));
+  assert.ok(replies.every((r) => r.status === 200 || (r.status === 409 && r.body.error === "GROUP_FULL")));
+  const total = await q<{ n: number }>(
+    `SELECT (SELECT count(*) FROM group_members WHERE group_id = $1)::int
+          + (SELECT count(*) FROM group_invites WHERE group_id = $1)::int AS n`,
+    [gid],
+  );
+  assert.equal(total.rows[0]!.n, 32);
+});
+
+// --- accepting, declining, cancelling ------------------------------------------------
+
+test("accepting makes the invitee a member and raises the version by one", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  const before = (await view(a, gid))!;
+  assert.equal(before.version, 2);
+  await DB.createFriendship(a.id, c.id);
+  await call("POST", "/groups/invite", { group: gid, to: c.id, version: 2 }, a.token);
+  emqxCalls.length = 0;
+
+  const res = await call("POST", "/groups/accept", { group: gid }, c.token);
+  assert.equal(res.status, 200, res.text);
+  const g: Group = res.body.group;
+  assert.equal(g.version, 3);
+  assert.equal(g.admin, a.id);
+  assert.deepEqual(g.members.map((m) => m.id).sort(), ids(a, b, c));
+  assert.equal(new Set(g.members.map((m) => m.mailbox_id)).size, 3, "one mailbox per member");
+  assert.equal(g.invited, undefined, "the accepter is not the admin");
+
+  // The accepter needs every mailbox in this answer; and nobody left, so the
+  // members who were there keep theirs.
+  for (const m of before.members) {
+    assert.equal(g.members.find((x) => x.id === m.id)!.mailbox_id, m.mailbox_id);
+  }
+  assert.deepEqual(await view(b, gid), g, "every member is shown the same roster");
+  assert.deepEqual((await listed(c)).invites, []);
+  assert.deepEqual((await view(a, gid))!.invited, []);
+  assert.deepEqual(nudged(), ids(a, b, c));
+  assert.deepEqual(revoked(), [], "nobody left: no mailbox is retired");
+});
+
+test("an invitation whose inviter is blocked or unfriended since is neither shown nor accepted", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a);
+  for (const who of [b, c]) {
+    await DB.createFriendship(a.id, who.id);
+    const sent = await call("POST", "/groups/invite", { group: gid, to: who.id, version: 1 }, a.token);
+    assert.equal(sent.status, 200, sent.text);
+  }
+  assert.equal((await call("POST", "/friends/block", { peer: a.id }, b.token)).status, 200);
+  assert.equal((await call("POST", "/friends/remove", { peer: a.id }, c.token)).status, 200);
+  for (const who of [b, c]) {
+    assert.deepEqual((await listed(who)).invites, []);
+    const res = await call("POST", "/groups/accept", { group: gid }, who.token);
+    assert.equal(res.status, 404, res.text);
+    assert.deepEqual(res.body, { error: "NOT_FOUND" });
+  }
+  assert.equal(await version(gid), 1);
+});
+
+test("an accept that would be a 51st group is refused and keeps its invitation", async () => {
+  const [a, b] = [await account(), await account()];
+  await DB.createFriendship(a.id, b.id);
+  await fakeGroupsFor(b, 48);
+  const groups: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const gid = await create(a);
+    groups.push(gid);
+    assert.equal((await call("POST", "/groups/invite", { group: gid, to: b.id, version: 1 }, a.token)).status, 200);
+  }
+  // Concurrently: checked before the accept's transaction, all five saw room.
+  const replies = await Promise.all(groups.map((gid) => call("POST", "/groups/accept", { group: gid }, b.token)));
+  assert.equal(replies.filter((r) => r.status === 200).length, 2, replies.map((r) => r.status).join(", "));
+  for (const r of replies.filter((x) => x.status !== 200)) {
+    assert.equal(r.status, 409, r.text);
+    assert.deepEqual(r.body, { error: "GROUP_LIMIT", limit: 50 });
+  }
+  const after = await listed(b);
+  assert.equal(after.groups.length, 50);
+  assert.equal(after.invites.length, 3, "a refused accept keeps its invitation");
+});
+
+test("declining removes the invitation and tells the admin", async () => {
+  const [a, b] = [await account(), await account()];
+  const gid = await groupOf(a);
+  await DB.createFriendship(a.id, b.id);
+  await call("POST", "/groups/invite", { group: gid, to: b.id, version: 1 }, a.token);
+  emqxCalls.length = 0;
+
+  const res = await call("POST", "/groups/decline", { group: gid }, b.token);
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, { ok: true });
+  assert.deepEqual((await listed(b)).invites, []);
+  const g = (await view(a, gid))!;
+  assert.deepEqual(g.invited, []);
+  assert.equal(g.version, 1);
+  assert.deepEqual(nudged(), ids(a, b));
+
+  const again = await call("POST", "/groups/decline", { group: gid }, b.token);
+  assert.equal(again.status, 404, again.text);
+  assert.deepEqual(again.body, { error: "NOT_FOUND" });
+});
+
+test("the admin cancels an invitation", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, c.id);
+  await call("POST", "/groups/invite", { group: gid, to: c.id, version: 2 }, a.token);
+  emqxCalls.length = 0;
+
+  const notAdmin = await call("POST", "/groups/cancel", { group: gid, to: c.id, version: 2 }, b.token);
+  assert.equal(notAdmin.status, 403, notAdmin.text);
+  assert.deepEqual(notAdmin.body, { error: "NOT_ADMIN" });
+  assert.equal((await listed(c)).invites.length, 1);
+
+  const res = await call("POST", "/groups/cancel", { group: gid, to: c.username, version: 2 }, a.token);
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, { ok: true, version: 2 });
+  assert.deepEqual((await listed(c)).invites, []);
+  assert.deepEqual(nudged(), ids(a, c));
+
+  const none = await call("POST", "/groups/cancel", { group: gid, to: c.id, version: 2 }, a.token);
+  assert.equal(none.status, 404, none.text);
+  assert.deepEqual(none.body, { error: "NO_INVITATION" });
+});
+
+// --- the version orders the admin's changes ---------------------------------------------
+
+test("an admin request with a stale version is refused with the current one", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, c.id);
+  await call("POST", "/groups/invite", { group: gid, to: c.id, version: 2 }, a.token);
+  emqxCalls.length = 0;
+  const before = await view(a, gid);
+
+  for (const [path, body] of [
+    ["/groups/invite", { to: c.id }],
+    ["/groups/cancel", { to: c.id }],
+    ["/groups/remove", { member: b.id }],
+    ["/groups/handover", { to: b.id }],
+  ] as const) {
+    for (const stale of [1, 3]) {
+      const res = await call("POST", path, { group: gid, ...body, version: stale }, a.token);
+      assert.equal(res.status, 409, `${path} ${res.text}`);
+      assert.deepEqual(res.body, { error: "STALE_VERSION", version: 2 }, path);
+    }
+  }
+  assert.deepEqual(await view(a, gid), before, "nothing changed");
+  assert.deepEqual(emqxCalls, [], "and the broker heard nothing");
+});
+
+test("an admin request without a version is malformed", async () => {
+  const [a, b] = [await account(), await account()];
+  const gid = await groupOf(a, b);
+  for (const bad of [undefined, "2", 2.5, 0, -1, null]) {
+    const res = await call("POST", "/groups/remove", { group: gid, member: b.id, version: bad }, a.token);
+    assert.equal(res.status, 400, `${JSON.stringify(bad)} ${res.text}`);
+    assert.equal(res.body.error, "INVALID_FIELD");
+  }
+  for (const bad of [undefined, "short", "Z".repeat(64), 7]) {
+    const res = await call("POST", "/groups/leave", { group: bad }, a.token);
+    assert.equal(res.status, 400, `${JSON.stringify(bad)} ${res.text}`);
+    assert.equal(res.body.error, "INVALID_FIELD");
+  }
+});
+
+// --- removing and leaving: the mailboxes of those who stay ---------------------------------
+
+test("removing a member rotates every remaining mailbox and drops the old ones at the broker", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b, c);
+  const before = (await view(a, gid))!;
+  assert.equal(before.version, 3);
+
+  const res = await call("POST", "/groups/remove", { group: gid, member: c.id, version: 3 }, a.token);
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, { ok: true, version: 4 });
+
+  const after = (await view(a, gid))!;
+  assert.equal(after.version, 4);
+  assert.deepEqual(after.members.map((m) => m.id).sort(), ids(a, b));
+  const { invited: _adminOnly, ...shared } = after;
+  assert.deepEqual(await view(b, gid), shared);
+  assert.equal(await view(c, gid), undefined, "the removed member is shown nothing");
+
+  // The removed member knows every old mailbox id, and knowing the id is the
+  // permission to publish there: none of them may stay in use.
+  const old = new Set(before.members.map((m) => m.mailbox_id));
+  for (const m of after.members) {
+    assert.match(m.mailbox_id, HEX64);
+    assert.ok(!old.has(m.mailbox_id), "a remaining member kept a mailbox the removed member knows");
+  }
+  assert.equal(new Set(after.members.map((m) => m.mailbox_id)).size, 2);
+
+  // Every old subscription is dropped, the removed member's included.
+  assert.deepEqual(revoked(), before.members.map((m) => `${m.id} ${m.mailbox_id}`).sort());
+  assert.deepEqual(nudged(), ids(a, b, c));
+});
+
+test("only the admin removes, and only a member who is not the admin", async () => {
+  const [a, b, c, outsider] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(a, b, c);
+
+  const notAdmin = await call("POST", "/groups/remove", { group: gid, member: c.id, version: 3 }, b.token);
+  assert.equal(notAdmin.status, 403, notAdmin.text);
+  assert.deepEqual(notAdmin.body, { error: "NOT_ADMIN" });
+
+  const noSuch = await call("POST", "/groups/remove", { group: gid, member: outsider.id, version: 3 }, a.token);
+  assert.equal(noSuch.status, 404, noSuch.text);
+  assert.deepEqual(noSuch.body, { error: "NO_SUCH_MEMBER" });
+
+  const self = await call("POST", "/groups/remove", { group: gid, member: a.id, version: 3 }, a.token);
+  assert.equal(self.status, 400, self.text);
+  assert.equal(self.body.error, "SELF_REMOVE");
+
+  assert.equal((await view(a, gid))!.version, 3);
+  assert.deepEqual(emqxCalls, []);
+});
+
+test("a member who leaves is gone, and those who stay get new mailboxes", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b, c);
+  const before = (await view(a, gid))!;
+
+  const res = await call("POST", "/groups/leave", { group: gid }, b.token);
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, { ok: true });
+
+  const after = (await view(a, gid))!;
+  assert.equal(after.version, 4);
+  assert.deepEqual(after.members.map((m) => m.id).sort(), ids(a, c));
+  const old = new Set(before.members.map((m) => m.mailbox_id));
+  assert.ok(after.members.every((m) => !old.has(m.mailbox_id)));
+  assert.equal(await view(b, gid), undefined);
+  assert.deepEqual(revoked(), before.members.map((m) => `${m.id} ${m.mailbox_id}`).sort());
+  assert.deepEqual(nudged(), ids(a, b, c));
+});
+
+test("an admin cannot leave while others remain", async () => {
+  const [a, b] = [await account(), await account()];
+  const gid = await groupOf(a, b);
+  const before = await view(a, gid);
+  const res = await call("POST", "/groups/leave", { group: gid }, a.token);
+  assert.equal(res.status, 409, res.text);
+  assert.deepEqual(res.body, { error: "ADMIN_MUST_HAND_OVER" });
+  assert.deepEqual(await view(a, gid), before);
+  assert.deepEqual(emqxCalls, []);
+});
+
+test("the last member leaving deletes the group and its invitations", async () => {
+  const [a, b] = [await account(), await account()];
+  const gid = await groupOf(a);
+  await DB.createFriendship(a.id, b.id);
+  await call("POST", "/groups/invite", { group: gid, to: b.id, version: 1 }, a.token);
+  const mailbox = (await view(a, gid))!.members[0]!.mailbox_id;
+  emqxCalls.length = 0;
+
+  const res = await call("POST", "/groups/leave", { group: gid }, a.token);
+  assert.equal(res.status, 200, res.text);
+  for (const table of ["groups WHERE id", "group_members WHERE group_id", "group_invites WHERE group_id"]) {
+    assert.equal((await q(`SELECT 1 FROM ${table} = $1`, [gid])).rows.length, 0, table);
+  }
+  assert.deepEqual((await listed(b)).invites, []);
+  assert.deepEqual(revoked(), [`${a.id} ${mailbox}`]);
+  assert.deepEqual(nudged(), ids(a, b), "the invitee is told the invitation is gone");
+});
+
+// --- handing the admin role over -----------------------------------------------------
+
+test("the admin hands the role to a member, and the version goes up by one", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, c.id);
+  await DB.createFriendship(b.id, c.id);
+  const before = (await view(a, gid))!;
+
+  const res = await call("POST", "/groups/handover", { group: gid, to: b.id, version: 2 }, a.token);
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, { ok: true, version: 3 });
+
+  const after = (await view(b, gid))!;
+  assert.equal(after.admin, b.id);
+  assert.equal(after.version, 3);
+  assert.deepEqual(after.members, before.members, "nobody left: every mailbox stays");
+  assert.deepEqual(revoked(), []);
+  assert.deepEqual(nudged(), ids(a, b));
+
+  const old = await call("POST", "/groups/invite", { group: gid, to: c.id, version: 3 }, a.token);
+  assert.equal(old.status, 403, old.text);
+  assert.deepEqual(old.body, { error: "NOT_ADMIN" });
+  const now = await call("POST", "/groups/invite", { group: gid, to: c.id, version: 3 }, b.token);
+  assert.equal(now.status, 200, now.text);
+
+  // Having handed over, the former admin may leave.
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, a.token)).status, 200);
+  assert.equal((await view(b, gid))!.version, 4);
+});
+
+test("a handover withdraws the invitations the former admin sent", async () => {
+  // An invitee accepts a first roster only from the friend who invited them,
+  // and after a handover that friend is not the one who sends it.
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, c.id);
+  await call("POST", "/groups/invite", { group: gid, to: c.id, version: 2 }, a.token);
+  emqxCalls.length = 0;
+
+  assert.equal((await call("POST", "/groups/handover", { group: gid, to: b.id, version: 2 }, a.token)).status, 200);
+  assert.deepEqual((await listed(c)).invites, []);
+  assert.deepEqual((await view(b, gid))!.invited, []);
+  assert.deepEqual(nudged(), ids(a, b, c));
+});
+
+test("only the admin hands over, and only to another member", async () => {
+  const [a, b, outsider] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, outsider.id);
+
+  const notAdmin = await call("POST", "/groups/handover", { group: gid, to: b.id, version: 2 }, b.token);
+  assert.equal(notAdmin.status, 403, notAdmin.text);
+  assert.deepEqual(notAdmin.body, { error: "NOT_ADMIN" });
+
+  const noSuch = await call("POST", "/groups/handover", { group: gid, to: outsider.id, version: 2 }, a.token);
+  assert.equal(noSuch.status, 404, noSuch.text);
+  assert.deepEqual(noSuch.body, { error: "NO_SUCH_MEMBER" });
+
+  const self = await call("POST", "/groups/handover", { group: gid, to: a.id, version: 2 }, a.token);
+  assert.equal(self.status, 400, self.text);
+  assert.equal(self.body.error, "SELF_HANDOVER");
+
+  const g = (await view(a, gid))!;
+  assert.deepEqual([g.admin, g.version], [a.id, 2]);
+});
+
+// --- a group whose admin is gone ---------------------------------------------------------
+
+test("a group whose admin deleted their account stays, frozen", async () => {
+  const [a, b, c, d] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(a, b, c);
+  await DB.createFriendship(a.id, d.id);
+  await DB.createFriendship(b.id, d.id);
+  await call("POST", "/groups/invite", { group: gid, to: d.id, version: 3 }, a.token);
+  const before = (await view(b, gid))!;
+  emqxCalls.length = 0;
+
+  assert.equal((await call("POST", "/account/delete", {}, a.token)).status, 200);
+
+  const after = (await view(b, gid))!;
+  assert.equal(after.admin, null);
+  assert.equal(after.version, 4);
+  assert.deepEqual(after.members.map((m) => m.id).sort(), ids(b, c));
+  const old = new Set(before.members.map((m) => m.mailbox_id));
+  assert.ok(
+    after.members.every((m) => !old.has(m.mailbox_id)),
+    "the deleted account's key still knows the old ids",
+  );
+  assert.deepEqual(revoked(), before.members.map((m) => `${m.id} ${m.mailbox_id}`).sort());
+  assert.deepEqual((await listed(d)).invites, [], "an invitation nobody can honour is withdrawn");
+  for (const who of [b, c, d]) assert.ok(nudged().includes(who.id), "everyone left is told");
+
+  // Nobody can invite, remove, cancel or hand over.
+  for (const [path, body] of [
+    ["/groups/invite", { to: d.id }],
+    ["/groups/cancel", { to: d.id }],
+    ["/groups/remove", { member: c.id }],
+    ["/groups/handover", { to: c.id }],
+  ] as const) {
+    const res = await call("POST", path, { group: gid, ...body, version: 4 }, b.token);
+    assert.equal(res.status, 409, `${path} ${res.text}`);
+    assert.deepEqual(res.body, { error: "GROUP_FROZEN" }, path);
+  }
+
+  // Members can still leave, and the last one out takes the group with them.
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, b.token)).status, 200);
+  assert.equal((await view(c, gid))!.version, 5);
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, c.token)).status, 200);
+  assert.equal((await q(`SELECT 1 FROM groups WHERE id = $1`, [gid])).rows.length, 0);
+});
+
+test("banning an admin freezes their groups and says what the broker must drop", async () => {
+  const [a, b] = [await account(), await account()];
+  const gid = await groupOf(a, b);
+  const before = (await view(b, gid))!;
+
+  const left = await DB.banUser(a.id);
+
+  const after = (await view(b, gid))!;
+  assert.deepEqual([after.admin, after.version], [null, 3]);
+  assert.deepEqual(
+    after.members.map((m) => m.id),
+    [b.id],
+  );
+  assert.notEqual(after.members[0]!.mailbox_id, before.members.find((m) => m.id === b.id)!.mailbox_id);
+  assert.deepEqual(
+    left.retired.map((r) => `${r.userId} ${r.mailboxId}`).sort(),
+    before.members.map((m) => `${m.id} ${m.mailbox_id}`).sort(),
+  );
+  assert.deepEqual([...left.notify].sort(), [b.id]);
+});
+
+test("deleting an account removes its memberships and invitations", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const shared = await groupOf(a, b);
+  const alone = await groupOf(b);
+  const invitedTo = await groupOf(c);
+  await DB.createFriendship(c.id, b.id);
+  await call("POST", "/groups/invite", { group: invitedTo, to: b.id, version: 1 }, c.token);
+  const before = (await view(a, shared))!;
+  emqxCalls.length = 0;
+
+  assert.equal((await call("POST", "/account/delete", {}, b.token)).status, 200);
+
+  for (const [table, col] of [
+    ["group_members", "user_id"],
+    ["group_invites", "to_id"],
+    ["group_invites", "from_id"],
+    ["groups", "admin_id"],
+  ] as const) {
+    const rows = await q(`SELECT 1 FROM ${table} WHERE ${col} = $1`, [b.id]);
+    assert.equal(rows.rows.length, 0, `${table}.${col} still holds a row for the deleted account`);
+  }
+  assert.equal((await q(`SELECT 1 FROM groups WHERE id = $1`, [alone])).rows.length, 0, "a group of one goes with it");
+
+  const after = (await view(a, shared))!;
+  assert.deepEqual([after.admin, after.version], [a.id, 3], "the admin is still there: not frozen");
+  assert.deepEqual(
+    after.members.map((m) => m.id),
+    [a.id],
+  );
+  assert.notEqual(after.members[0]!.mailbox_id, before.members.find((m) => m.id === a.id)!.mailbox_id);
+  assert.ok(revoked().includes(`${a.id} ${before.members.find((m) => m.id === a.id)!.mailbox_id}`));
+  assert.deepEqual((await view(c, invitedTo))!.invited, []);
+  for (const who of [a, c]) assert.ok(nudged().includes(who.id));
+});
+
+// --- a non-member learns nothing -------------------------------------------------------------
+
+test("an unknown group and a group one is not in are the same answer", async () => {
+  const [a, b, outsider, invitee] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, invitee.id);
+  await DB.createFriendship(outsider.id, b.id);
+  await call("POST", "/groups/invite", { group: gid, to: invitee.id, version: 2 }, a.token);
+  emqxCalls.length = 0;
+  const unknown = hex64();
+
+  const requests: Array<[string, (group: string) => object]> = [
+    ["/groups/invite", (group) => ({ group, to: b.id, version: 2 })],
+    ["/groups/cancel", (group) => ({ group, to: invitee.id, version: 2 })],
+    ["/groups/remove", (group) => ({ group, member: b.id, version: 2 })],
+    ["/groups/handover", (group) => ({ group, to: b.id, version: 2 })],
+    ["/groups/leave", (group) => ({ group })],
+    ["/groups/accept", (group) => ({ group })],
+    ["/groups/decline", (group) => ({ group })],
+  ];
+  for (const [path, body] of requests) {
+    const real = await call("POST", path, body(gid), outsider.token);
+    const none = await call("POST", path, body(unknown), outsider.token);
+    assert.equal(real.status, 404, `${path} ${real.text}`);
+    assert.deepEqual(real.body, { error: "NOT_FOUND" }, path);
+    assert.deepEqual([none.status, none.text], [real.status, real.text], `${path} tells a real group from none`);
+  }
+  // A wrong version must not be how a stranger learns the group exists.
+  const stale = await call("POST", "/groups/remove", { group: gid, member: b.id, version: 1 }, outsider.token);
+  assert.deepEqual([stale.status, stale.body], [404, { error: "NOT_FOUND" }]);
+
+  // An invitee knows the group's id and size, and no more: they are not a member.
+  for (const [path, body] of requests.slice(0, 5)) {
+    const res = await call("POST", path, body(gid), invitee.token);
+    assert.deepEqual([res.status, res.body], [404, { error: "NOT_FOUND" }], path);
+  }
+  assert.deepEqual((await listed(outsider)).groups, []);
+  assert.equal((await view(a, gid))!.version, 2);
+  assert.deepEqual(emqxCalls, []);
+});
+
+test("the group routes need a session", async () => {
+  for (const path of ["create", "invite", "accept", "decline", "cancel", "remove", "leave", "handover"]) {
+    const res = await call("POST", `/groups/${path}`, { group: hex64() });
+    assert.equal(res.status, 401, `${path} ${res.text}`);
+  }
+  assert.equal((await call("GET", "/groups")).status, 401);
+});

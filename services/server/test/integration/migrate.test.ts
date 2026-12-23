@@ -98,6 +98,7 @@ test("a fresh database migrates, and every migration is recorded", async () => {
         "013_report_evidence.sql",
         "014_report_evidence_video.sql",
         "015_media_uploads_grant.sql",
+        "016_groups.sql",
       ],
     );
   });

@@ -223,7 +223,8 @@ async function handleVerify(req: http.IncomingMessage, res: http.ServerResponse)
   if (moved) {
     logger.info(`[auth] an account moved to protocol v3, with ${moved.friends.length} friends`);
     // Their clients read /friends again: the old id is gone, the new one listed.
-    await EMQX.notifyGraphChanged([id, ...moved.friends]);
+    await EMQX.revokeMailboxes(moved.groups.retired);
+    await EMQX.notifyGraphChanged([id, ...new Set([...moved.friends, ...moved.groups.notify])]);
   }
   await befriendBot(id);
 
