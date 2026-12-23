@@ -27,7 +27,7 @@
 //! time of each message stays in its name, which orders the history.
 
 use hqc::{Ciphertext, KeyPair, PublicKey, SecretKey};
-use hqchat_protocol::body::Body;
+use hqchat_protocol::body::{Body, GROUP};
 use hqchat_protocol::kdf::hkdf_sha256;
 use hqchat_protocol::media::MediaPointer;
 use hqchat_protocol::ratchet::{
@@ -517,6 +517,16 @@ impl StoredMessage {
                 String::new(),
                 Some(StoredAttachment::Unsupported { kind, bytes }),
             ),
+            // The engine holds no groups yet: a group body is kept as the
+            // typed bytes it came as, which is how it was kept before the
+            // protocol could read one.
+            Body::Group(group) => (
+                String::new(),
+                Some(StoredAttachment::Unsupported {
+                    kind: GROUP,
+                    bytes: group.encode().map_err(protocol)?,
+                }),
+            ),
             Body::Open => {
                 return Err(CoreError::State("an open body is never kept".into()));
             }
@@ -958,6 +968,28 @@ mod tests {
     #[test]
     fn an_open_body_is_never_kept() {
         assert!(StoredMessage::of_body("m".into(), false, Body::Open, 1, None).is_err());
+    }
+
+    #[test]
+    fn a_group_body_is_kept_as_the_typed_bytes_it_came_as() {
+        use hqchat_protocol::group::{GroupBody, GroupContent, GroupId};
+        let group = || GroupBody {
+            gid: GroupId::from_bytes([7; 32]),
+            version: 1,
+            roster_hash: [8; 32],
+            seq: 3,
+            content: GroupContent::Leave,
+        };
+        let wire = Body::Group(group()).encode().unwrap();
+        let m = StoredMessage::of_body("m".into(), false, Body::Group(group()), 1, None).unwrap();
+        assert_eq!(
+            m.attachment,
+            Some(StoredAttachment::Unsupported {
+                kind: GROUP,
+                bytes: wire[2..].to_vec(),
+            })
+        );
+        assert_eq!(m.attachment_view(), Some(Attachment::Unsupported));
     }
 
     fn vault() -> SoftwareVault {
