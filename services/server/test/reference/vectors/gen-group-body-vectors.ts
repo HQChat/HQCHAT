@@ -55,12 +55,20 @@ const full: Roster = {
   prevHash: handoverHash,
 };
 
+/** The nearest neighbours of what a name may not hold (`notInAName` below), which it may. */
+const neighbours = String.fromCodePoint(0x20, 0x7e, 0xa0, 0x061b, 0x200d, 0x2029, 0x202f, 0x2065, 0x206a);
+
 const rosterCases = [
   { label: "the creator alone, unnamed", version: 1, roster: alone },
   { label: "three members and a name", version: 2, roster: three },
   { label: "the admin hands over and a fourth member joins", version: 3, roster: handover },
   { label: "32 members and a 64-byte name", version: 4, roster: full },
   { label: "the largest version", version: 0xffffffff, roster: { ...three, prevHash: someHash } },
+  {
+    label: "a name of the characters nearest the ones refused",
+    version: 5,
+    roster: { ...alone, name: neighbours, prevHash: someHash },
+  },
 ];
 
 const rosterFields = (r: Roster) => ({
@@ -201,6 +209,17 @@ const lyingNameLength = Buffer.concat([hex(a), u16(1), hex(a), u32(0xffffffff), 
 const oneBit = Buffer.alloc(32);
 oneBit[31] = 1;
 
+/** What a media file name may not hold, and so a group name may not either. */
+const notInAName: Array<[string, number[]]> = [
+  ["a control character", [0x00, 0x0a, 0x1f, 0x7f, 0x85, 0x9f]],
+  ["a bidirectional mark", [0x061c, 0x200e, 0x200f]],
+  ["a bidirectional embedding or override", [0x202a, 0x202b, 0x202c, 0x202d, 0x202e]],
+  ["a bidirectional isolate", [0x2066, 0x2067, 0x2068, 0x2069]],
+  ["a path separator", [0x2f, 0x5c]],
+];
+const codePoint = (c: number) => `U+${c.toString(16).toUpperCase().padStart(4, "0")}`;
+const named = (name: string) => rosterBody(1, rawRoster(a, 1, [a], text(name), ZERO));
+
 const refused: Array<{ rule: string; label: string; body: Buffer }> = [
   { rule: "version", label: "a message at version 0", body: rawGroup(0, someHash, 1, MESSAGE, text("hi")) },
   { rule: "version", label: "a leave at version 0", body: rawGroup(0, someHash, 1, LEAVE, Buffer.alloc(0)) },
@@ -237,6 +256,13 @@ const refused: Array<{ rule: string; label: string; body: Buffer }> = [
     body: rosterBody(1, rawRoster(a, 1, [a], Buffer.from([0xc0, 0xaf]), ZERO)),
   },
   { rule: "name", label: "a length past the end", body: rosterBody(1, lyingNameLength) },
+  ...notInAName.flatMap(([what, points]) =>
+    points.map((c) => ({
+      rule: "name",
+      label: `${what}, ${codePoint(c)}`,
+      body: named(`Les${String.fromCodePoint(c)}Amis`),
+    })),
+  ),
 
   {
     rule: "prevHash",

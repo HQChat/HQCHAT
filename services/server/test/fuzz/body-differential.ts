@@ -220,10 +220,23 @@ function mutate(seed: Buffer, pool: Buffer[], rng: Rng): Buffer {
   }
 }
 
+/** The ends of each range a name may not hold: control characters,
+ *  bidirectional marks, embeddings, overrides and isolates, path separators. */
+const NAME_EDGES = [
+  0x00, 0x0a, 0x1f, 0x7f, 0x85, 0x9f, 0x061c, 0x200e, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069, 0x2f, 0x5c,
+];
+
 /** A name of about the longest length allowed, most of them UTF-8. */
 function someName(rng: Rng): Buffer {
   const len = rng.pick([0, 1, 8, 62, 63, 64, 65, 66, 200]);
-  switch (rng.int(5)) {
+  switch (rng.int(7)) {
+    case 5:
+    case 6: {
+      // A character a name may not hold, or one right beside it that it may.
+      const c = rng.pick(NAME_EDGES) + rng.pick([-1, 0, 0, 1]);
+      const at = rng.pick(["", "Les", "Les Amis"]);
+      return Buffer.from(`${at}${String.fromCodePoint(Math.max(0, c))}${rng.bool() ? "Amis" : ""}`, "utf8");
+    }
     case 0:
       return randomBytes(rng, len);
     case 1:

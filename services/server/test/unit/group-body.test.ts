@@ -135,6 +135,10 @@ const unsendable: Array<[string, Body]> = [
   ["an id that is not an id", rosterBody(1, { admin: a, members: [a, b.toUpperCase()], name: "", prevHash: ZERO })],
   ["a 65-byte name", rosterBody(1, { admin: a, members: [a], name: "a".repeat(65), prevHash: ZERO })],
   ["a name with a lone surrogate", rosterBody(1, { admin: a, members: [a], name: "\ud800", prevHash: ZERO })],
+  ...[0x0a, 0x7f, 0x9f, 0x061c, 0x200f, 0x202e, 0x2066, 0x2f, 0x5c].map((c): [string, Body] => [
+    `a name holding U+${c.toString(16).toUpperCase().padStart(4, "0")}`,
+    rosterBody(1, { admin: a, members: [a], name: `Les${String.fromCodePoint(c)}Amis`, prevHash: ZERO }),
+  ]),
   ["a previous hash at version 1", rosterBody(1, { admin: a, members: [a], name: "", prevHash: three.prevHash })],
   ["no previous hash at version 2", rosterBody(2, { admin: a, members: [a], name: "", prevHash: ZERO })],
   [
@@ -176,7 +180,24 @@ for (const [what, body] of unsendable) {
   });
 }
 
+test("every class of character a name may not hold has a refused vector", () => {
+  const labels = vectors.refused.filter((v: any) => v.rule === "name").map((v: any) => v.label);
+  for (const what of [
+    "a control character",
+    "a bidirectional mark",
+    "a bidirectional embedding or override",
+    "a bidirectional isolate",
+    "a path separator",
+  ]) {
+    assert.ok(
+      labels.some((l: string) => l.startsWith(what)),
+      what,
+    );
+  }
+});
+
 test("a roster that breaks a rule has no hash", () => {
+  assert.equal(rosterHash(gid, 1, { admin: a, members: [a], name: "Les\u202eAmis", prevHash: ZERO }), null);
   assert.equal(rosterHash(gid, 1, { admin: a, members: [b, a], name: "", prevHash: ZERO }), null);
   assert.equal(rosterHash(gid, 0, { admin: a, members: [a], name: "", prevHash: ZERO }), null);
 });

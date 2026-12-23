@@ -588,9 +588,10 @@ impl fmt::Debug for MediaPointer {
     }
 }
 
-/// Whether `name` may be shown as a file name: no control characters, no
-/// bidirectional overrides that could disguise it, no path separators.
-fn name_allowed(name: &str) -> bool {
+/// Whether `name` may be shown as a name, of a file or of a group: no
+/// control characters, no bidirectional overrides that could disguise it, no
+/// path separators.
+pub(crate) fn name_allowed(name: &str) -> bool {
     name.len() <= MAX_NAME_BYTES
         && !name.chars().any(|c| {
             c.is_control()

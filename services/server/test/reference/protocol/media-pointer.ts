@@ -70,8 +70,9 @@ function layoutExists(blobLen: bigint, segments: number): boolean {
   return padme(stream) === stream && Math.ceil(stream / SEGMENT_BYTES) === segments;
 }
 
-/** No control characters, no bidirectional overrides, no path separators. */
-function nameAllowed(name: string): boolean {
+/** Whether `name` may be shown as a name, of a file or of a group: no
+ *  control characters, no bidirectional overrides, no path separators. */
+export function nameAllowed(name: string): boolean {
   for (const ch of name) {
     const c = ch.codePointAt(0) ?? 0;
     if (c <= 0x1f || (c >= 0x7f && c <= 0x9f)) return false;

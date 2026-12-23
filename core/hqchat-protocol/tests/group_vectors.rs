@@ -203,3 +203,22 @@ fn every_refused_body_is_refused_and_every_rule_has_one() {
         RULES.iter().map(|r| (*r).to_owned()).collect();
     assert_eq!(rules, expected);
 }
+
+#[test]
+fn every_class_of_character_a_name_may_not_hold_has_a_refused_vector() {
+    let v = vectors();
+    let labels: Vec<&str> = cases(&v, "refused")
+        .iter()
+        .filter(|c| c["rule"] == "name")
+        .map(|c| s(&c["label"]))
+        .collect();
+    for what in [
+        "a control character",
+        "a bidirectional mark",
+        "a bidirectional embedding or override",
+        "a bidirectional isolate",
+        "a path separator",
+    ] {
+        assert!(labels.iter().any(|l| l.starts_with(what)), "{what}");
+    }
+}

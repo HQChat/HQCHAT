@@ -354,6 +354,47 @@ fn the_name_is_utf8_of_at_most_64_bytes_and_may_be_empty() {
     refused(&lying, "a length past the end");
 }
 
+/// One of each class a name may not hold, and its nearest neighbours that
+/// it may.
+const NOT_IN_A_NAME: [char; 20] = [
+    '\u{0}', '\n', '\u{1f}', '\u{7f}', '\u{85}', '\u{9f}', // control
+    '\u{61c}', '\u{200e}', '\u{200f}', // bidirectional marks
+    '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', // embeddings and overrides
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', // isolates
+    '/', '\\', // path separators
+];
+const IN_A_NAME: [char; 10] = [
+    ' ', '~', '\u{a0}', '\u{61b}', '\u{200d}', '\u{2029}', '\u{202f}', '\u{2065}', '\u{206a}', '👋',
+];
+
+#[test]
+fn the_name_holds_what_a_media_file_name_may_hold() {
+    let named =
+        |name: &str| raw_roster_body(1, &raw_roster(&id(1), 1, &[id(1)], name.as_bytes(), &ZERO));
+    for c in NOT_IN_A_NAME {
+        for name in [
+            format!("{c}"),
+            format!("Les{c}Amis"),
+            format!("Les Amis{c}"),
+        ] {
+            refused(&named(&name), &format!("U+{:04X}", u32::from(c)));
+            let roster = roster_of(1, &[1], &name, ZERO);
+            assert!(
+                matches!(
+                    roster_hash(&GroupId::from_bytes(GID), 1, &roster),
+                    Err(Error::Invalid(_))
+                ),
+                "U+{:04X} has no hash",
+                u32::from(c)
+            );
+            unsendable(roster_body(1, roster), "a name that could disguise itself");
+        }
+    }
+    for c in IN_A_NAME {
+        round_trips(&named(&format!("Les{c}Amis")));
+    }
+}
+
 #[test]
 fn the_previous_hash_is_zero_exactly_at_version_one() {
     let with = |version: u32, prev: &[u8; 32]| {
