@@ -21,7 +21,7 @@ nix develop "$ROOT#apple" --command bash "$ROOT/core/hqchat-ffi/build-apple.sh"
 xcrun swiftc -O -target arm64-apple-macos15.5 -swift-version 5 -parse-as-library \
   -module-name HQChatCore -emit-module -emit-module-path "$BUILD/HQChatCore.swiftmodule" \
   -emit-library -static -o "$BUILD/libHQChatCore.a" \
-  -I "$CORE_FFI/Headers" "$CORE_PKG/Sources/HQChatCore/HQChatCore.swift"
+  -I "$CORE_FFI/Headers" "$CORE_PKG"/Sources/HQChatCore/*.swift
 xcrun swiftc -O -target arm64-apple-macos15.5 -swift-version 5 -parse-as-library \
   -module-name CoreShell -emit-module -emit-module-path "$BUILD/CoreShell.swiftmodule" \
   -emit-library -static -o "$BUILD/libCoreShell.a" \
@@ -30,10 +30,10 @@ xcrun swiftc -O -target arm64-apple-macos15.5 -swift-version 5 -parse-as-library
 # Every non-view app file, as tests/run.sh builds them.
 SOURCES=()
 for f in "$APP"/*.swift "$APP"/Models/*.swift "$APP"/Services/*.swift \
-  "$APP"/Helpers/*.swift "$APP"/Migration/*.swift; do
+  "$APP"/Services/Media/*.swift "$APP"/Helpers/*.swift "$APP"/Migration/*.swift; do
   case "${f##*/}" in
     ContentView.swift | HQChatApp.swift | PlatformColors.swift | \
-      StatusPresentation.swift | Observability.swift) continue ;;
+      StatusPresentation.swift | Observability.swift | MediaPicker.swift) continue ;;
   esac
   SOURCES+=("$f")
 done
