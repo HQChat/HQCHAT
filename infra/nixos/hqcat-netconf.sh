@@ -33,6 +33,10 @@ network() {
     printf '%s\n' "$@"
     printf '\n[Link]\nRequiredForOnline=routable\n'
   } >"/run/systemd/network/$file"
+  # networkd reads its files as systemd-network, not root, and the unit's
+  # umask keeps group and others out: a file it cannot read is skipped without
+  # an error here, and the host comes up with no address.
+  chmod 0644 "/run/systemd/network/$file"
 }
 
 # Every value from the metadata goes into a networkd file or host.env, which
