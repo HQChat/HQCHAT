@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod broker;
+pub mod groups;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -131,6 +132,8 @@ pub struct FakeServer {
     pub media: HashMap<String, Blob>,
     /// Answer every PUT with this status instead.
     pub fail_put: Option<u16>,
+    /// The groups, by id.
+    pub groups: std::collections::BTreeMap<String, groups::FakeGroup>,
 }
 
 /// One upload slot and what was PUT to it.
@@ -361,6 +364,7 @@ impl FakeServer {
                 };
                 self.users.remove(&id);
                 self.tokens.retain(|_, v| *v != id);
+                self.leave_all_groups(&id);
                 (200, json!({ "ok": true }))
             }
             (Method::Get, "/auth/transport") => match &self.broker.gateway {
@@ -624,6 +628,9 @@ impl FakeServer {
                     ),
                     None => err(404, "NOT_FOUND"),
                 }
+            }
+            (method, p) if p.starts_with("/groups") => {
+                self.groups_http(method, p, authorization, &body)
             }
             _ => err(404, "NOT_FOUND"),
         }

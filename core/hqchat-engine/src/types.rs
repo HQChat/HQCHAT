@@ -217,6 +217,70 @@ pub struct InviteView {
     pub username: String,
 }
 
+/// A group, as the UI shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupView {
+    /// The group's id.
+    pub id: String,
+    /// The group's name; none until its admin's roster arrives, which is
+    /// where the name is.
+    pub name: Option<String>,
+    /// The admin; none until the roster arrives.
+    pub admin: Option<String>,
+    /// Who is in it, this user included; empty until the roster arrives.
+    pub members: Vec<GroupMemberView>,
+    /// For the admin: the invitations nobody answered yet.
+    pub invited: Vec<GroupInviteeView>,
+    /// Received messages not read yet.
+    pub unread: u32,
+    /// This user left it or was removed: the history is kept, read-only.
+    pub left: bool,
+    /// Its admin's account is gone: members can still write and leave, and
+    /// nobody can be added or removed.
+    pub frozen: bool,
+}
+
+/// A member of a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupMemberView {
+    /// Their id.
+    pub id: String,
+    /// Their username, as the server gives it.
+    pub username: Option<String>,
+    /// This user.
+    pub me: bool,
+    /// A friend of this user; anyone else is reached through the group only.
+    pub friend: bool,
+    /// The user compared the safety number with them.
+    pub verified: bool,
+}
+
+/// Someone the admin invited who has not answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupInviteeView {
+    /// Their id.
+    pub id: String,
+    /// Their username.
+    pub username: Option<String>,
+    /// When, in Unix milliseconds.
+    pub sent_at: i64,
+}
+
+/// An invitation to a group waiting for this user's answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupInviteView {
+    /// The group's id. Its name is not known before joining.
+    pub group: String,
+    /// The friend who sent it.
+    pub from: String,
+    /// Their username.
+    pub from_username: Option<String>,
+    /// How many members the group has, as the server says.
+    pub members: u32,
+    /// When, in Unix milliseconds.
+    pub sent_at: i64,
+}
+
 /// A report about a friend's message (moderation, docs/runbooks/moderation.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportInput {

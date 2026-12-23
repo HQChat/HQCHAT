@@ -16,7 +16,7 @@
 //! friend, is a [`CoMember`]: a pinned identity and a session, and no
 //! conversation. Nobody is held both as a friend and as a co-member.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hqchat_protocol::PeerId;
 use hqchat_protocol::group::{GroupId, Roster, roster_hash};
@@ -55,16 +55,84 @@ pub(crate) struct Group {
     pub read_until: i64,
     /// When this user left or was removed: the history is kept, read-only.
     pub left_at: Option<i64>,
+    /// The server's count of changes to its list of members and
+    /// invitations: an admin's request says which one it has seen, and a
+    /// stale one is refused. It is not the roster's version, which only the
+    /// admin's sealed rosters advance.
+    pub server_version: u64,
+    /// The server says the admin's account is gone: nothing changes any more.
+    pub frozen: bool,
+    /// As admin: the friends this user invited whom no roster names yet,
+    /// and whether the server has listed the invitation since. Only they are
+    /// added when the server lists them as members: a member the server
+    /// lists and this user never invited is not. An invitation the server
+    /// listed and lists no more was declined or withdrawn.
+    pub asked: BTreeMap<PeerId, bool>,
+    /// The members who have not confirmed receiving the roster this user
+    /// sealed last: `handed` when there is one, the roster held otherwise.
+    /// It is sent again until they have.
+    pub owed: BTreeSet<PeerId>,
+    /// The roster by which this user handed the role over, while someone is
+    /// still owed it: a member takes the new admin's rosters only once they
+    /// hold this one, and only the former admin can give it to them.
+    pub handed: Option<HeldRoster>,
+    /// As admin: the invitations the server holds and nobody answered. Read
+    /// again at every sync, not kept.
+    pub pending: Vec<Invitee>,
+}
+
+/// Someone invited to a group who has not answered, as the server lists them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Invitee {
+    pub id: PeerId,
+    pub username: Option<String>,
+    pub sent_at: i64,
+}
+
+/// Why a roster was not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RosterRefusal {
+    /// It breaks a rule of the protocol.
+    Invalid,
+    /// This user left the group or was removed from it.
+    Left,
+    /// A first roster, and not from the friend whose invitation was accepted.
+    NotFromInviter,
+    /// Not from the admin the roster held names.
+    NotFromAdmin,
+    /// A first roster that does not name this user.
+    NotNamed,
+    /// Older than the one held.
+    Stale,
+    /// The same version as the one held with other contents, or the next
+    /// version and not built on the one held.
+    Forked,
+}
+
+/// What taking a roster changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RosterChange {
+    pub added: Vec<PeerId>,
+    pub removed: Vec<PeerId>,
+    /// The new admin, when the role was handed over.
+    pub admin: Option<PeerId>,
+    pub renamed: bool,
+    /// The roster does not name this user any more.
+    pub removed_me: bool,
+}
+
+impl RosterChange {
+    /// The roster was the one already held.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "a sealed roster is received in the fan-out step")
+    )]
+    pub fn is_none(&self) -> bool {
+        *self == RosterChange::default()
+    }
 }
 
 impl Group {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "a group is first held when an invitation is accepted or a group created: the roster step"
-        )
-    )]
     pub fn new(id: GroupId) -> Self {
         Self {
             id,
@@ -74,7 +142,160 @@ impl Group {
             unread: 0,
             read_until: 0,
             left_at: None,
+            server_version: 0,
+            frozen: false,
+            asked: BTreeMap::new(),
+            owed: BTreeSet::new(),
+            handed: None,
+            pending: Vec::new(),
         }
+    }
+
+    /// Whether `id` is the admin the roster held names.
+    pub fn is_admin(&self, id: &PeerId) -> bool {
+        self.roster.as_ref().is_some_and(|r| r.roster.admin == *id)
+    }
+
+    /// The members a message is sealed for and taken from: those the roster
+    /// held names and the server lists a mailbox for. The roster alone says
+    /// who is a member; the server's list can only take someone out.
+    pub fn members(&self) -> Vec<PeerId> {
+        self.roster.as_ref().map_or_else(Vec::new, |r| {
+            r.roster
+                .members
+                .iter()
+                .filter(|m| self.is_read_only() || self.mailboxes.contains_key(m))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Takes a roster that arrived sealed from `from`, if the rules allow:
+    ///
+    /// - a first roster only from the friend whose invitation this user
+    ///   accepted, naming that friend as admin and this user as a member;
+    /// - a later one only from the admin the roster held names, and newer
+    ///   than it. The next version must be built on the one held.
+    ///
+    /// A roster that names another admin is a handover; one that does not
+    /// name this user is their removal, and the group becomes read-only.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "a sealed roster is received in the fan-out step")
+    )]
+    pub fn take_roster(
+        &mut self,
+        me: &PeerId,
+        from: &PeerId,
+        version: u32,
+        roster: Roster,
+        now: i64,
+    ) -> Result<RosterChange, RosterRefusal> {
+        if self.is_read_only() {
+            return Err(RosterRefusal::Left);
+        }
+        let hash = roster_hash(&self.id, version, &roster).map_err(|_| RosterRefusal::Invalid)?;
+        let mut change = RosterChange::default();
+        match &self.roster {
+            None => {
+                if self.invited_by.as_ref() != Some(from) {
+                    return Err(RosterRefusal::NotFromInviter);
+                }
+                if roster.admin != *from {
+                    return Err(RosterRefusal::NotFromAdmin);
+                }
+                if !roster.members.contains(me) {
+                    return Err(RosterRefusal::NotNamed);
+                }
+                change.added = roster.members.clone();
+                change.renamed = true;
+            }
+            Some(held) => {
+                if held.roster.admin != *from {
+                    return Err(RosterRefusal::NotFromAdmin);
+                }
+                if version < held.version {
+                    return Err(RosterRefusal::Stale);
+                }
+                let held_hash = roster_hash(&self.id, held.version, &held.roster)
+                    .map_err(|_| RosterRefusal::Invalid)?;
+                if version == held.version {
+                    return if hash == held_hash {
+                        Ok(change)
+                    } else {
+                        Err(RosterRefusal::Forked)
+                    };
+                }
+                if held.version.checked_add(1) == Some(version) && roster.prev_hash != held_hash {
+                    return Err(RosterRefusal::Forked);
+                }
+                let was = &held.roster;
+                change.added = roster
+                    .members
+                    .iter()
+                    .filter(|m| !was.members.contains(m))
+                    .cloned()
+                    .collect();
+                change.removed = was
+                    .members
+                    .iter()
+                    .filter(|m| !roster.members.contains(m))
+                    .cloned()
+                    .collect();
+                change.admin = (roster.admin != was.admin).then(|| roster.admin.clone());
+                change.renamed = roster.name != was.name;
+            }
+        }
+        if !roster.members.contains(me) {
+            change.removed_me = true;
+            self.left_at = Some(now);
+        }
+        self.roster = Some(HeldRoster { version, roster });
+        Ok(change)
+    }
+
+    /// As admin, seals the next roster: the one held with `change` applied,
+    /// built on it. Every other member is owed it. Nothing changes when the
+    /// result breaks a rule (too many members, a name unsafe to display).
+    pub fn seal_next(
+        &mut self,
+        me: &PeerId,
+        change: impl FnOnce(&mut Roster),
+    ) -> Result<(), CoreError> {
+        let Some(held) = self.roster.as_ref().filter(|r| r.roster.admin == *me) else {
+            return Err(CoreError::State("only the admin changes a group".into()));
+        };
+        if self.is_read_only() {
+            return Err(CoreError::State("this group was left".into()));
+        }
+        let prev_hash = roster_hash(&self.id, held.version, &held.roster)
+            .map_err(|e| bad("group roster", e))?;
+        let version = held
+            .version
+            .checked_add(1)
+            .ok_or_else(|| CoreError::State("group roster: no version left".into()))?;
+        let mut roster = held.roster.clone();
+        change(&mut roster);
+        roster.members.sort();
+        roster.members.dedup();
+        roster.prev_hash = prev_hash;
+        roster_hash(&self.id, version, &roster).map_err(|e| bad("group roster", e))?;
+        self.owed = roster
+            .members
+            .iter()
+            .filter(|m| *m != me)
+            .cloned()
+            .collect();
+        let sealed = HeldRoster { version, roster };
+        // A handover is the last roster this user seals: it is kept apart,
+        // to send again, whatever the new admin seals after it.
+        self.handed = (sealed.roster.admin != *me).then(|| sealed.clone());
+        if self.handed.is_some() {
+            // The server withdrew the invitations this user had sent.
+            self.asked.clear();
+        }
+        self.roster = Some(sealed);
+        Ok(())
     }
 
     /// Nothing can be sent to or received from it any more.
@@ -93,15 +314,17 @@ impl Group {
     }
 
     pub fn stored(&self) -> StoredGroup {
+        let roster = |r: &HeldRoster| StoredRoster {
+            version: r.version,
+            admin: r.roster.admin.to_string(),
+            members: r.roster.members.iter().map(PeerId::to_string).collect(),
+            name: r.roster.name.clone(),
+            prev_hash: r.roster.prev_hash,
+        };
         StoredGroup {
             id: *self.id.as_bytes(),
-            roster: self.roster.as_ref().map(|r| StoredRoster {
-                version: r.version,
-                admin: r.roster.admin.to_string(),
-                members: r.roster.members.iter().map(PeerId::to_string).collect(),
-                name: r.roster.name.clone(),
-                prev_hash: r.roster.prev_hash,
-            }),
+            roster: self.roster.as_ref().map(roster),
+            handed: self.handed.as_ref().map(roster),
             invited_by: self.invited_by.as_ref().map(PeerId::to_string),
             mailboxes: self
                 .mailboxes
@@ -111,6 +334,14 @@ impl Group {
             unread: self.unread,
             read_until: self.read_until,
             left_at: self.left_at,
+            server_version: self.server_version,
+            frozen: self.frozen,
+            asked: self
+                .asked
+                .iter()
+                .map(|(id, listed)| (id.to_string(), *listed))
+                .collect(),
+            owed: self.owed.iter().map(PeerId::to_string).collect(),
         }
     }
 
@@ -119,22 +350,21 @@ impl Group {
     pub fn from_stored(s: &StoredGroup) -> Result<Self, CoreError> {
         let id = GroupId::from_bytes(s.id);
         let peer = |hex: &String| PeerId::parse(hex).map_err(|e| bad("group member", e));
-        let roster = match &s.roster {
-            Some(r) => {
-                let roster = Roster {
-                    admin: peer(&r.admin)?,
-                    members: r.members.iter().map(peer).collect::<Result<_, _>>()?,
-                    name: r.name.clone(),
-                    prev_hash: r.prev_hash,
-                };
-                roster_hash(&id, r.version, &roster).map_err(|e| bad("group roster", e))?;
-                Some(HeldRoster {
-                    version: r.version,
-                    roster,
-                })
-            }
-            None => None,
+        let held = |r: &StoredRoster| -> Result<HeldRoster, CoreError> {
+            let roster = Roster {
+                admin: peer(&r.admin)?,
+                members: r.members.iter().map(peer).collect::<Result<_, _>>()?,
+                name: r.name.clone(),
+                prev_hash: r.prev_hash,
+            };
+            roster_hash(&id, r.version, &roster).map_err(|e| bad("group roster", e))?;
+            Ok(HeldRoster {
+                version: r.version,
+                roster,
+            })
         };
+        let roster = s.roster.as_ref().map(held).transpose()?;
+        let handed = s.handed.as_ref().map(held).transpose()?;
         let mut mailboxes = BTreeMap::new();
         for (member, mailbox) in &s.mailboxes {
             mailboxes.insert(
@@ -150,6 +380,16 @@ impl Group {
             unread: s.unread,
             read_until: s.read_until,
             left_at: s.left_at,
+            server_version: s.server_version,
+            frozen: s.frozen,
+            asked: s
+                .asked
+                .iter()
+                .map(|(id, listed)| Ok((peer(id)?, *listed)))
+                .collect::<Result<_, CoreError>>()?,
+            owed: s.owed.iter().map(peer).collect::<Result<_, _>>()?,
+            handed,
+            pending: Vec::new(),
         })
     }
 }
@@ -218,13 +458,6 @@ impl Core {
     /// Removes a group from this device: its record, every message kept
     /// under it, and the copies still waiting to go out. Whoever was reached
     /// only through it goes too, with their session.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "a group is forgotten when the user removes one they left: the roster step"
-        )
-    )]
     pub fn forget_group(&mut self, gid: &GroupId) {
         if self.groups.remove(gid).is_none() {
             return;
@@ -380,8 +613,14 @@ mod tests {
         family.read_until = 40;
         let mut waiting = Group::new(gid(8));
         waiting.invited_by = Some(ana.clone());
+        family.server_version = 12;
+        family.asked.insert(peer("c3"), true);
+        family.asked.insert(peer("d4"), false);
+        family.owed.insert(bo.clone());
         let mut left = group_of(gid(9), "old", &[&bo, &me]);
         left.left_at = Some(77);
+        left.frozen = true;
+        left.handed = left.roster.clone();
         for g in [&family, &waiting, &left] {
             core.groups.insert(g.id, g.clone());
         }
@@ -682,6 +921,310 @@ mod tests {
         assert_eq!(
             friend.pinned.as_ref().map(IdentityRecord::encode),
             Some(record.encode())
+        );
+    }
+
+    /// The roster after `held`, with `change` applied, as its admin seals it.
+    fn next(g: &Group, change: impl FnOnce(&mut Roster)) -> (u32, Roster) {
+        let held = g.roster.as_ref().unwrap();
+        let mut roster = held.roster.clone();
+        change(&mut roster);
+        roster.members.sort();
+        roster.prev_hash = roster_hash(&g.id, held.version, &held.roster).unwrap();
+        (held.version + 1, roster)
+    }
+
+    /// A group `me` was invited to by `ana`, before any roster.
+    fn invited(me: &PeerId, ana: &PeerId) -> Group {
+        let mut g = Group::new(gid(7));
+        g.invited_by = Some(ana.clone());
+        for (i, m) in [ana, me].iter().enumerate() {
+            let tag = format!("{:02x}", i.saturating_add(0x10));
+            g.mailboxes.insert((*m).clone(), mailbox(&tag));
+        }
+        g
+    }
+
+    fn first(admin: &PeerId, members: &[&PeerId]) -> Roster {
+        let mut members: Vec<PeerId> = members.iter().map(|m| (*m).clone()).collect();
+        members.sort();
+        Roster {
+            admin: admin.clone(),
+            members,
+            name: "trip".into(),
+            prev_hash: [0; 32],
+        }
+    }
+
+    #[test]
+    fn a_first_roster_is_taken_only_from_the_friend_who_invited() {
+        let (me, ana, eve) = (peer("11"), peer("a1"), peer("e5"));
+        let good = first(&ana, &[&ana, &me]);
+
+        let mut g = invited(&me, &ana);
+        assert_eq!(
+            g.take_roster(&me, &eve, 1, first(&eve, &[&eve, &me]), NOW),
+            Err(RosterRefusal::NotFromInviter),
+            "another member, or the server through one, cannot bring this user in"
+        );
+        assert_eq!(
+            g.take_roster(&me, &eve, 1, good.clone(), NOW),
+            Err(RosterRefusal::NotFromInviter)
+        );
+        assert_eq!(
+            g.take_roster(&me, &ana, 1, first(&eve, &[&ana, &eve, &me]), NOW),
+            Err(RosterRefusal::NotFromAdmin),
+            "only the admin sends a roster"
+        );
+        assert_eq!(
+            g.take_roster(&me, &ana, 1, first(&ana, &[&ana, &eve]), NOW),
+            Err(RosterRefusal::NotNamed)
+        );
+        assert_eq!(g.roster, None);
+
+        let change = g.take_roster(&me, &ana, 1, good.clone(), NOW).unwrap();
+        assert_eq!(change.added.len(), 2);
+        assert_eq!(
+            g.roster.as_ref().map(|r| (r.version, &r.roster)),
+            Some((1, &good))
+        );
+        assert_eq!(g.members().len(), 2);
+
+        // A group this user created has no inviter: nobody sends its first.
+        let mut own = Group::new(gid(8));
+        assert_eq!(
+            own.take_roster(&me, &ana, 1, good, NOW),
+            Err(RosterRefusal::NotFromInviter)
+        );
+    }
+
+    #[test]
+    fn a_first_roster_may_be_a_later_version() {
+        let (me, ana, bo) = (peer("11"), peer("a1"), peer("b2"));
+        let mut theirs = group_of(gid(7), "trip", &[&ana, &bo]);
+        theirs
+            .seal_next(&ana, |r| r.members.push(me.clone()))
+            .unwrap();
+        let held = theirs.roster.clone().unwrap();
+        let mut g = invited(&me, &ana);
+        g.take_roster(&me, &ana, held.version, held.roster, NOW)
+            .unwrap();
+        assert_eq!(g.roster.as_ref().map(|r| r.version), Some(2));
+    }
+
+    #[test]
+    fn a_later_roster_is_taken_only_from_the_admin_and_only_a_newer_one() {
+        let (me, ana, bo, cy) = (peer("11"), peer("a1"), peer("b2"), peer("c3"));
+        let mut g = group_of(gid(7), "trip", &[&ana, &bo, &me]);
+        let (v2, with_cy) = next(&g, |r| r.members.push(cy.clone()));
+
+        assert_eq!(
+            g.take_roster(&me, &bo, v2, with_cy.clone(), NOW),
+            Err(RosterRefusal::NotFromAdmin),
+            "a member cannot add anyone"
+        );
+        let change = g.take_roster(&me, &ana, v2, with_cy.clone(), NOW).unwrap();
+        assert_eq!((change.added, change.removed.len()), (vec![cy.clone()], 0));
+        assert!(change.admin.is_none() && !change.renamed && !change.removed_me);
+
+        // The same roster again changes nothing; another under its version
+        // is a fork.
+        let again = g.take_roster(&me, &ana, v2, with_cy.clone(), NOW).unwrap();
+        assert!(again.is_none());
+        let mut other = with_cy.clone();
+        other.name = "other".into();
+        assert_eq!(
+            g.take_roster(&me, &ana, v2, other, NOW),
+            Err(RosterRefusal::Forked)
+        );
+
+        let before = g.roster.clone();
+        let old = group_of(gid(7), "trip", &[&ana, &bo, &me]).roster.unwrap();
+        assert_eq!(
+            g.take_roster(&me, &ana, old.version, old.roster, NOW),
+            Err(RosterRefusal::Stale),
+            "a removed member does not come back with an old roster"
+        );
+        assert_eq!(g.roster, before);
+    }
+
+    #[test]
+    fn the_next_version_is_built_on_the_one_held_and_a_gap_is_allowed() {
+        let (me, ana, bo, cy) = (peer("11"), peer("a1"), peer("b2"), peer("c3"));
+        let mut g = group_of(gid(7), "trip", &[&ana, &bo, &me]);
+        let (v2, mut forged) = next(&g, |r| r.members.push(cy.clone()));
+        forged.prev_hash = [9; 32];
+        assert_eq!(
+            g.take_roster(&me, &ana, v2, forged, NOW),
+            Err(RosterRefusal::Forked)
+        );
+
+        // Version 2 never arrived (only the latest is sent again): version 3
+        // is taken from the admin all the same.
+        let mut admins = g.clone();
+        admins
+            .seal_next(&ana, |r| r.members.push(cy.clone()))
+            .unwrap();
+        admins
+            .seal_next(&ana, |r| r.name = "Lisbon".into())
+            .unwrap();
+        let v3 = admins.roster.clone().unwrap();
+        let change = g
+            .take_roster(&me, &ana, v3.version, v3.roster, NOW)
+            .unwrap();
+        assert_eq!(change.added, vec![cy]);
+        assert!(change.renamed);
+        assert_eq!(g.roster.as_ref().map(|r| r.version), Some(3));
+    }
+
+    #[test]
+    fn a_handover_is_the_old_admins_word_and_the_new_admin_is_heard_after_it() {
+        let (me, ana, bo) = (peer("11"), peer("a1"), peer("b2"));
+        let mut g = group_of(gid(7), "trip", &[&ana, &bo, &me]);
+
+        // Bo says he is the admin now: not his to say.
+        let (v2, claimed) = next(&g, |r| r.admin = bo.clone());
+        assert_eq!(
+            g.take_roster(&me, &bo, v2, claimed.clone(), NOW),
+            Err(RosterRefusal::NotFromAdmin)
+        );
+        // Bo's next roster, before Ana's handover arrived, is not taken.
+        let mut bos = g.clone();
+        bos.roster = Some(HeldRoster {
+            version: v2,
+            roster: claimed.clone(),
+        });
+        let (v3, renamed) = next(&bos, |r| r.name = "Bo's".into());
+        assert_eq!(
+            g.take_roster(&me, &bo, v3, renamed.clone(), NOW),
+            Err(RosterRefusal::NotFromAdmin)
+        );
+
+        let change = g.take_roster(&me, &ana, v2, claimed, NOW).unwrap();
+        assert_eq!(change.admin, Some(bo.clone()));
+        assert!(g.is_admin(&bo));
+        g.take_roster(&me, &bo, v3, renamed.clone(), NOW).unwrap();
+        assert_eq!(
+            g.take_roster(&me, &ana, v3.saturating_add(1), next(&g, |_| {}).1, NOW),
+            Err(RosterRefusal::NotFromAdmin),
+            "Ana gave the role away"
+        );
+    }
+
+    #[test]
+    fn a_roster_that_no_longer_names_this_user_ends_the_group_for_them() {
+        let (me, ana, bo) = (peer("11"), peer("a1"), peer("b2"));
+        let mut g = group_of(gid(7), "trip", &[&ana, &bo, &me]);
+        let (v2, without_me) = next(&g, |r| r.members.retain(|m| *m != me));
+        let change = g.take_roster(&me, &ana, v2, without_me, NOW).unwrap();
+        assert!(change.removed_me);
+        assert_eq!(g.left_at, Some(NOW));
+        assert!(g.is_read_only());
+
+        let (v3, back) = next(&g, |r| r.members.push(me.clone()));
+        assert_eq!(
+            g.take_roster(&me, &ana, v3, back, NOW),
+            Err(RosterRefusal::Left),
+            "coming back takes a new invitation"
+        );
+    }
+
+    #[test]
+    fn a_roster_that_breaks_a_rule_of_the_protocol_is_not_taken() {
+        let (me, ana) = (peer("11"), peer("a1"));
+        let mut g = group_of(gid(7), "trip", &[&ana, &me]);
+        let (v2, mut unsorted) = next(&g, |r| r.members.push(peer("b2")));
+        unsorted.members.reverse();
+        let (_, unsafe_name) = next(&g, |r| r.name = "x\u{202e}".into());
+        for roster in [unsorted, unsafe_name] {
+            assert_eq!(
+                g.take_roster(&me, &ana, v2, roster, NOW),
+                Err(RosterRefusal::Invalid)
+            );
+        }
+        assert_eq!(g.roster.as_ref().map(|r| r.version), Some(1));
+    }
+
+    #[test]
+    fn the_admin_seals_each_roster_on_the_one_before_and_owes_it_to_everyone() {
+        let (me, bo, cy) = (peer("11"), peer("b2"), peer("c3"));
+        let mut g = group_of(gid(7), "trip", &[&me, &bo]);
+        let first_hash = roster_hash(&g.id, 1, &g.roster.as_ref().unwrap().roster).unwrap();
+
+        g.seal_next(&me, |r| r.members.push(cy.clone())).unwrap();
+        let held = g.roster.clone().unwrap();
+        assert_eq!(held.version, 2);
+        assert_eq!(held.roster.prev_hash, first_hash);
+        assert!(held.roster.members.is_sorted());
+        assert_eq!(g.owed, BTreeSet::from([bo.clone(), cy.clone()]));
+        assert_eq!(g.handed, None);
+
+        // A member takes exactly what was sealed.
+        let mut bos = group_of(gid(7), "trip", &[&me, &bo]);
+        bos.take_roster(&bo, &me, held.version, held.roster, NOW)
+            .unwrap();
+        assert_eq!(bos.roster, g.roster);
+
+        assert!(g.seal_next(&bo, |_| {}).is_err(), "not the admin");
+    }
+
+    #[test]
+    fn a_roster_over_the_cap_is_not_sealed_and_nothing_changes() {
+        let me = peer("11");
+        let mut g = group_of(gid(7), "trip", &[&me]);
+        let before = g.clone();
+        let crowd: Vec<PeerId> = (0u8..32)
+            .map(|i| PeerId::parse(&format!("{:02x}", i.saturating_add(0x40)).repeat(32)).unwrap())
+            .collect();
+        assert!(
+            g.seal_next(&me, |r| r.members.extend(crowd.clone()))
+                .is_err()
+        );
+        assert!(g.seal_next(&me, |r| r.name = "x\u{202e}".into()).is_err());
+        assert_eq!(g, before);
+        g.seal_next(&me, |r| r.members.extend(crowd.iter().take(31).cloned()))
+            .unwrap();
+        assert_eq!(g.members().len(), 1, "no mailbox is listed for them yet");
+        assert_eq!(g.roster.as_ref().map(|r| r.roster.members.len()), Some(32));
+    }
+
+    #[test]
+    fn a_handover_is_kept_to_send_again_whatever_the_new_admin_seals() {
+        let (me, bo, cy) = (peer("11"), peer("b2"), peer("c3"));
+        let mut g = group_of(gid(7), "trip", &[&me, &bo, &cy]);
+        g.asked.insert(peer("d4"), true);
+        g.seal_next(&me, |r| r.admin = bo.clone()).unwrap();
+        let handover = g.roster.clone();
+        assert_eq!(g.handed, handover);
+        assert_eq!(g.owed, BTreeSet::from([bo.clone(), cy.clone()]));
+        assert!(g.asked.is_empty(), "the invitations went with the role");
+
+        // Bo renames the group before Cy has the handover.
+        let mut bos = g.clone();
+        bos.seal_next(&bo, |r| r.name = "Lisbon".into()).unwrap();
+        let v3 = bos.roster.clone().unwrap();
+        g.take_roster(&me, &bo, v3.version, v3.roster, NOW).unwrap();
+        assert_eq!(g.handed, handover, "Cy can only get it from this user");
+        assert!(g.owed.contains(&cy));
+    }
+
+    #[test]
+    fn the_members_are_those_the_roster_names_and_the_server_lists() {
+        let (me, bo, cy, ghost) = (peer("11"), peer("b2"), peer("c3"), peer("e5"));
+        let mut g = group_of(gid(7), "trip", &[&me, &bo, &cy]);
+        g.mailboxes.insert(ghost.clone(), mailbox("77"));
+        g.mailboxes.remove(&cy);
+        assert_eq!(g.members(), vec![me.clone(), bo.clone()]);
+        assert!(
+            g.reaches(&ghost),
+            "held for a key at most, never written to"
+        );
+
+        g.left_at = Some(5);
+        assert_eq!(
+            g.members().len(),
+            3,
+            "a group that was left shows who was in it"
         );
     }
 

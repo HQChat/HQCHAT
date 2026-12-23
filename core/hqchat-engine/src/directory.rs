@@ -270,6 +270,8 @@ impl Core {
             self.on_topics_changed(subscribe, unsubscribe);
         }
         self.fetch_missing_keys();
+        // Who is a friend is settled: the groups are read against it.
+        self.sync_groups();
     }
 
     /// Adopts the invites waiting for an answer, then reads `/friends`.
@@ -444,12 +446,20 @@ impl Core {
     /// Fetches the key of every friend who has none pinned, so the safety
     /// number can be shown before the first message (a key never changes
     /// for an id, so this happens once per friend).
-    fn fetch_missing_keys(&mut self) {
-        let missing: Vec<PeerId> = self
+    pub(crate) fn fetch_missing_keys(&mut self) {
+        let friends = self
             .peers
             .values()
             .filter(|p| p.pinned.is_none() && !p.is_read_only())
-            .map(|p| p.id.clone())
+            .map(|p| p.id.clone());
+        // Someone reached through a group is pinned the same way.
+        let members = self
+            .members
+            .values()
+            .filter(|m| m.pinned.is_none())
+            .map(|m| m.id.clone());
+        let missing: Vec<PeerId> = friends
+            .chain(members)
             .filter(|id| !self.key_fetches.contains(id))
             .collect();
         for id in missing {
@@ -471,12 +481,18 @@ impl Core {
             // Unknown (a deleted account) or not their record: nothing is pinned.
             return;
         };
-        if let Some(p) = self.peers.get_mut(&peer)
-            && p.pinned.is_none()
+        if let Some(p) = self.peers.get_mut(&peer) {
+            if p.pinned.is_none() {
+                p.pinned = Some(record);
+                self.persist_state();
+                self.emit(Effect::FriendsChanged);
+            }
+        } else if let Some(m) = self.members.get_mut(&peer)
+            && m.pinned.is_none()
         {
-            p.pinned = Some(record);
+            m.pinned = Some(record);
             self.persist_state();
-            self.emit(Effect::FriendsChanged);
+            self.emit(Effect::GroupsChanged);
         }
     }
 

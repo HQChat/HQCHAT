@@ -204,6 +204,8 @@ fn js(effect: Effect) -> JsEffect {
         },
         Effect::FriendsChanged => k("friendsChanged"),
         Effect::InvitesChanged => k("invitesChanged"),
+        Effect::GroupsChanged => k("groupsChanged"),
+        Effect::GroupInvitesChanged => k("groupInvitesChanged"),
         Effect::ActionDone { action } => JsEffect {
             action: Some(camel(action)),
             ..k("actionDone")

@@ -371,6 +371,7 @@ impl Core {
         for p in self.peers.values() {
             filters.extend(crate::directory::peer_filters(p));
         }
+        filters.extend(self.group_filters());
         self.subscribe(filters, now);
         let online = !self.net.away;
         self.publish(
@@ -405,7 +406,9 @@ impl Core {
             Some(Route::Inbox(_) | Route::Conversation(_) | Route::Handshake(_)) => {
                 self.on_frame(topic, payload, now);
             }
-            None => self.emit(Effect::Dropped {
+            // What members seal for this user in a group: read by the
+            // fan-out, which is not here yet.
+            Some(Route::Mailbox(_)) | None => self.emit(Effect::Dropped {
                 reason: format!("publish on {}", topics::redacted(topic)),
             }),
         }

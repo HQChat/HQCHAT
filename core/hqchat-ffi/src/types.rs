@@ -863,9 +863,12 @@ impl From<core::InviteView> for InviteView {
     }
 }
 
-impl From<core::Effect> for Effect {
-    fn from(e: core::Effect) -> Self {
-        match e {
+impl Effect {
+    /// The effect as the apps take it. None for what the apps have no word
+    /// for yet: the groups have no surface here until their binding step.
+    pub(crate) fn of(e: core::Effect) -> Option<Self> {
+        Some(match e {
+            core::Effect::GroupsChanged | core::Effect::GroupInvitesChanged => return None,
             core::Effect::Http {
                 req,
                 method,
@@ -907,7 +910,7 @@ impl From<core::Effect> for Effect {
             core::Effect::FriendsChanged => Effect::FriendsChanged,
             core::Effect::InvitesChanged => Effect::InvitesChanged,
             core::Effect::ActionDone { action } => Effect::ActionDone {
-                action: action.into(),
+                action: Action::of(action)?,
             },
             core::Effect::PresenceChanged { peer, online } => {
                 Effect::PresenceChanged { peer, online }
@@ -929,7 +932,7 @@ impl From<core::Effect> for Effect {
                 status,
                 code,
             } => Effect::ActionFailed {
-                action: action.into(),
+                action: Action::of(action)?,
                 status,
                 code,
             },
@@ -973,13 +976,22 @@ impl From<core::Effect> for Effect {
                     core::MediaFailure::Corrupt => MediaFailure::Corrupt,
                 },
             },
-        }
+        })
     }
 }
 
-impl From<core::Action> for Action {
-    fn from(a: core::Action) -> Self {
-        match a {
+impl Action {
+    /// None for an action on a group, which the apps cannot start yet.
+    fn of(a: core::Action) -> Option<Self> {
+        Some(match a {
+            core::Action::GroupCreate
+            | core::Action::GroupInvite
+            | core::Action::GroupCancel
+            | core::Action::GroupAccept
+            | core::Action::GroupDecline
+            | core::Action::GroupRemove
+            | core::Action::GroupHandOver
+            | core::Action::GroupLeave => return None,
             core::Action::SignIn => Action::SignIn,
             core::Action::SetUsername => Action::SetUsername,
             core::Action::Invite => Action::Invite,
@@ -992,6 +1004,6 @@ impl From<core::Action> for Action {
             core::Action::DeleteAccount => Action::DeleteAccount,
             core::Action::RegisterPush => Action::RegisterPush,
             core::Action::PublishPrekeys => Action::PublishPrekeys,
-        }
+        })
     }
 }
