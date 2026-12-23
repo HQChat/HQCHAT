@@ -315,6 +315,10 @@ fn a_file_chosen_in_a_group_this_user_then_left_is_not_uploaded() {
     );
     // Asked again, it still has nowhere to go and does not show as sent.
     let e = b.engine.retry(mine.msg_id.clone(), b.now);
+    assert!(
+        !e.iter().any(|e| matches!(e, Effect::MessageStatus { .. })),
+        "nothing is tried: there is no pointer to seal"
+    );
     b.pump(e);
     settle(&mut [&mut a, &mut b, &mut c]);
     assert_eq!(requests(&server, "/media/upload"), uploads);
