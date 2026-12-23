@@ -154,6 +154,24 @@ class ChatStoreTest {
     }
 
     @Test
+    fun aGroupsMessageIsNotShownUnderTheFriendWhoWroteIt() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            reads.friends = listOf(friend(alice, "alice"))
+            reads.history[alice] = listOf(message(alice, "1", "hi"))
+            s.open(alice)
+            s.apply(Effect.FriendsChanged)
+            s.apply(Effect.MessageAdded(message(alice, "g1", "to the group").copy(group = "c".repeat(64))))
+            assertEquals(listOf("1"), s.state.value.conversations.getValue(alice).map { it.msgId })
+            assertEquals("1", s.state.value.contacts.single().lastMessage?.msgId, "nor as that chat's preview")
+            s.apply(Effect.GroupsChanged)
+            s.apply(Effect.NotifyGroup("c".repeat(64)))
+            s.apply(Effect.MessageReceipts("g1", 1u, 2u))
+            assertEquals(listOf("1"), s.state.value.conversations.getValue(alice).map { it.msgId })
+        }
+
+    @Test
     fun theConnectionAndPresenceFollowTheEngine() {
         val s = store()
         reads.friends = listOf(friend(alice, "alice"))
