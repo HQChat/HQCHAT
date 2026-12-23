@@ -570,6 +570,9 @@ final class ChatStore: ObservableObject {
     private func apply(_ effect: Effect) {
         switch effect {
         case let .messageAdded(message):
+            // A group has no screen here yet: its message is never shown
+            // under the friend who wrote it.
+            if message.group != nil { break }
             let m = ChatMessage(message)
             if conversations[m.peer] != nil {
                 conversations[m.peer, default: []].removeAll { $0.id == m.id }
@@ -639,10 +642,13 @@ final class ChatStore: ObservableObject {
             break
         case .upload, .download:
             break
-        case let .mediaReady(_, msgId):
+        case let .mediaReady(_, msgId, _):
             media[msgId] = .ready
-        case let .mediaFailed(_, msgId, reason):
+        case let .mediaFailed(_, msgId, reason, _):
             media[msgId] = .failed(reason)
+        case .groupsChanged, .groupInvitesChanged, .messageReceipts, .notifyGroup:
+            // Groups have no screen here yet.
+            break
         }
         onEffect?(effect)
     }

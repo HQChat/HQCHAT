@@ -667,6 +667,11 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func accept(peer: String)  -> [Effect]
     
     /**
+     * Accepts an invitation to a group.
+     */
+    func acceptGroup(group: String) throws  -> [Effect]
+    
+    /**
      * Accepts the reset `peer` asked for.
      */
     func acceptReset(peer: String, now: Int64) throws  -> [Effect]
@@ -682,10 +687,26 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func cancel(peer: String)  -> [Effect]
     
     /**
+     * Withdraws an invitation nobody answered; for the admin.
+     */
+    func cancelGroupInvite(group: String, peer: String) throws  -> [Effect]
+    
+    /**
+     * Creates a group with this user as its admin and only member; the
+     * name is sealed for its members and never reaches the server.
+     */
+    func createGroup(name: String) throws  -> [Effect]
+    
+    /**
      * Creates the device key and a new identity, whose prekey schedule
      * starts in the week of `now` (milliseconds).
      */
     func createIdentity(now: Int64) throws  -> [Effect]
+    
+    /**
+     * Declines an invitation to a group.
+     */
+    func declineGroup(group: String) throws  -> [Effect]
     
     /**
      * Declines the reset `peer` asked for; the session stands.
@@ -696,6 +717,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * Deletes the account, then this profile's data.
      */
     func deleteAccount()  -> [Effect]
+    
+    /**
+     * Brings the file of a group's message to this device, as `fetch_media`
+     * does for a friend's.
+     */
+    func fetchGroupMedia(group: String, msgId: String) throws  -> [Effect]
     
     /**
      * Brings a message's file to this device: `MediaReady` or `MediaFailed`
@@ -714,9 +741,40 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func forget(peer: String) throws  -> [Effect]
     
     /**
+     * Deletes what this device keeps of a group this user is no longer in.
+     */
+    func forgetGroup(group: String) throws  -> [Effect]
+    
+    /**
      * The friends, sorted for display.
      */
     func friends()  -> [FriendView]
+    
+    /**
+     * A page of a group's messages, newest last.
+     */
+    func groupHistory(group: String, before: Int64?, limit: UInt32) throws  -> [Message]
+    
+    /**
+     * The invitations to groups waiting for this user's answer.
+     */
+    func groupInvites()  -> [GroupInviteView]
+    
+    /**
+     * The file of a group's message, opened from the sealed copy on this
+     * device. Decode it in the media sandbox, never with a platform decoder.
+     */
+    func groupMediaContent(group: String, msgId: String) throws  -> Data
+    
+    /**
+     * The groups, as the UI shows them.
+     */
+    func groups()  -> [GroupView]
+    
+    /**
+     * Hands the admin role to a member; for the admin.
+     */
+    func handOverGroup(group: String, to: String) throws  -> [Effect]
     
     /**
      * A page of a conversation, newest last.
@@ -736,14 +794,29 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func invite(username: String)  -> [Effect]
     
     /**
+     * Invites a friend to a group; for its admin.
+     */
+    func inviteToGroup(group: String, peer: String) throws  -> [Effect]
+    
+    /**
      * Friend requests waiting for an answer.
      */
     func invites()  -> [InviteView]
     
     /**
+     * Leaves a group. Its history stays, read-only, until `forget_group`.
+     */
+    func leaveGroup(group: String, now: Int64) throws  -> [Effect]
+    
+    /**
      * Forget the opened secrets.
      */
     func lock()  -> [Effect]
+    
+    /**
+     * Marks a group's messages read.
+     */
+    func markGroupRead(group: String) throws  -> [Effect]
     
     /**
      * Marks the conversation with `peer` read.
@@ -814,6 +887,16 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func remove(peer: String)  -> [Effect]
     
     /**
+     * Removes a member; for the admin.
+     */
+    func removeFromGroup(group: String, member: String) throws  -> [Effect]
+    
+    /**
+     * Renames a group; for its admin.
+     */
+    func renameGroup(group: String, name: String, now: Int64) throws  -> [Effect]
+    
+    /**
      * Reports a friend's messages.
      */
     func report(report: ReportInput)  -> [Effect]
@@ -838,6 +921,17 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * uploaded, then its pointer sent. `retry` takes a failed upload up again.
      */
     func sendFile(peer: String, file: OutgoingFile, now: Int64) throws  -> [Effect]
+    
+    /**
+     * Sends a converted file to a group: uploaded once, then its pointer
+     * goes to each member. Nobody deletes it from the server.
+     */
+    func sendGroupFile(group: String, file: OutgoingFile, now: Int64) throws  -> [Effect]
+    
+    /**
+     * Sends a text to a group: sealed once for each member.
+     */
+    func sendGroupText(group: String, text: String, now: Int64) throws  -> [Effect]
     
     /**
      * Sends `text` to a friend.
@@ -977,6 +1071,19 @@ open func accept(peer: String) -> [Effect]  {
 }
     
     /**
+     * Accepts an invitation to a group.
+     */
+open func acceptGroup(group: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_accept_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Accepts the reset `peer` asked for.
      */
 open func acceptReset(peer: String, now: Int64)throws  -> [Effect]  {
@@ -1017,6 +1124,34 @@ open func cancel(peer: String) -> [Effect]  {
 }
     
     /**
+     * Withdraws an invitation nobody answered; for the admin.
+     */
+open func cancelGroupInvite(group: String, peer: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_cancel_group_invite(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterString.lower(peer),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Creates a group with this user as its admin and only member; the
+     * name is sealed for its members and never reaches the server.
+     */
+open func createGroup(name: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_create_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(name),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Creates the device key and a new identity, whose prekey schedule
      * starts in the week of `now` (milliseconds).
      */
@@ -1026,6 +1161,19 @@ open func createIdentity(now: Int64)throws  -> [Effect]  {
     uniffi_hqchat_ffi_fn_method_engine_create_identity(
             self.uniffiCloneHandle(),
         FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Declines an invitation to a group.
+     */
+open func declineGroup(group: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_decline_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),uniffiCallStatus
     )
 })
 }
@@ -1051,6 +1199,21 @@ open func deleteAccount() -> [Effect]  {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_method_engine_delete_account(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Brings the file of a group's message to this device, as `fetch_media`
+     * does for a friend's.
+     */
+open func fetchGroupMedia(group: String, msgId: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_fetch_group_media(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterString.lower(msgId),uniffiCallStatus
     )
 })
 }
@@ -1097,6 +1260,19 @@ open func forget(peer: String)throws  -> [Effect]  {
 }
     
     /**
+     * Deletes what this device keeps of a group this user is no longer in.
+     */
+open func forgetGroup(group: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_forget_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * The friends, sorted for display.
      */
 open func friends() -> [FriendView]  {
@@ -1104,6 +1280,74 @@ open func friends() -> [FriendView]  {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_method_engine_friends(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * A page of a group's messages, newest last.
+     */
+open func groupHistory(group: String, before: Int64?, limit: UInt32)throws  -> [Message]  {
+    return try  FfiConverterSequenceTypeMessage.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_group_history(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterOptionInt64.lower(before),
+        FfiConverterUInt32.lower(limit),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The invitations to groups waiting for this user's answer.
+     */
+open func groupInvites() -> [GroupInviteView]  {
+    return try!  FfiConverterSequenceTypeGroupInviteView.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_group_invites(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The file of a group's message, opened from the sealed copy on this
+     * device. Decode it in the media sandbox, never with a platform decoder.
+     */
+open func groupMediaContent(group: String, msgId: String)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_group_media_content(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterString.lower(msgId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The groups, as the UI shows them.
+     */
+open func groups() -> [GroupView]  {
+    return try!  FfiConverterSequenceTypeGroupView.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_groups(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Hands the admin role to a member; for the admin.
+     */
+open func handOverGroup(group: String, to: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_hand_over_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterString.lower(to),uniffiCallStatus
     )
 })
 }
@@ -1153,6 +1397,20 @@ open func invite(username: String) -> [Effect]  {
 }
     
     /**
+     * Invites a friend to a group; for its admin.
+     */
+open func inviteToGroup(group: String, peer: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_invite_to_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterString.lower(peer),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Friend requests waiting for an answer.
      */
 open func invites() -> [InviteView]  {
@@ -1165,6 +1423,20 @@ open func invites() -> [InviteView]  {
 }
     
     /**
+     * Leaves a group. Its history stays, read-only, until `forget_group`.
+     */
+open func leaveGroup(group: String, now: Int64)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_leave_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Forget the opened secrets.
      */
 open func lock() -> [Effect]  {
@@ -1172,6 +1444,19 @@ open func lock() -> [Effect]  {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_method_engine_lock(
             self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Marks a group's messages read.
+     */
+open func markGroupRead(group: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_mark_group_read(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),uniffiCallStatus
     )
 })
 }
@@ -1362,6 +1647,35 @@ open func remove(peer: String) -> [Effect]  {
 }
     
     /**
+     * Removes a member; for the admin.
+     */
+open func removeFromGroup(group: String, member: String)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_remove_from_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterString.lower(member),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Renames a group; for its admin.
+     */
+open func renameGroup(group: String, name: String, now: Int64)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_rename_group(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterString.lower(name),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Reports a friend's messages.
      */
 open func report(report: ReportInput) -> [Effect]  {
@@ -1426,6 +1740,37 @@ open func sendFile(peer: String, file: OutgoingFile, now: Int64)throws  -> [Effe
             self.uniffiCloneHandle(),
         FfiConverterString.lower(peer),
         FfiConverterTypeOutgoingFile_lower(file),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Sends a converted file to a group: uploaded once, then its pointer
+     * goes to each member. Nobody deletes it from the server.
+     */
+open func sendGroupFile(group: String, file: OutgoingFile, now: Int64)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_send_group_file(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterTypeOutgoingFile_lower(file),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Sends a text to a group: sealed once for each member.
+     */
+open func sendGroupText(group: String, text: String, now: Int64)throws  -> [Effect]  {
+    return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_send_group_text(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(group),
+        FfiConverterString.lower(text),
         FfiConverterInt64.lower(now),uniffiCallStatus
     )
 })
@@ -2741,6 +3086,416 @@ public func FfiConverterTypeFriendView_lift(_ buf: RustBuffer) throws -> FriendV
 #endif
 public func FfiConverterTypeFriendView_lower(_ value: FriendView) -> RustBuffer {
     return FfiConverterTypeFriendView.lower(value)
+}
+
+
+/**
+ * An invitation to a group waiting for this user's answer.
+ */
+public struct GroupInviteView: Equatable, Hashable {
+    /**
+     * The group's id. Its name is not known before joining.
+     */
+    public var group: String
+    /**
+     * The friend who sent it.
+     */
+    public var from: String
+    /**
+     * Their username.
+     */
+    public var fromUsername: String?
+    /**
+     * How many members the group has, as the server says.
+     */
+    public var members: UInt32
+    /**
+     * When, in Unix milliseconds.
+     */
+    public var sentAt: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The group's id. Its name is not known before joining.
+         */group: String, 
+        /**
+         * The friend who sent it.
+         */from: String, 
+        /**
+         * Their username.
+         */fromUsername: String?, 
+        /**
+         * How many members the group has, as the server says.
+         */members: UInt32, 
+        /**
+         * When, in Unix milliseconds.
+         */sentAt: Int64) {
+        self.group = group
+        self.from = from
+        self.fromUsername = fromUsername
+        self.members = members
+        self.sentAt = sentAt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GroupInviteView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGroupInviteView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GroupInviteView {
+        return
+            try GroupInviteView(
+                group: FfiConverterString.read(from: &buf), 
+                from: FfiConverterString.read(from: &buf), 
+                fromUsername: FfiConverterOptionString.read(from: &buf), 
+                members: FfiConverterUInt32.read(from: &buf), 
+                sentAt: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GroupInviteView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.group, into: &buf)
+        FfiConverterString.write(value.from, into: &buf)
+        FfiConverterOptionString.write(value.fromUsername, into: &buf)
+        FfiConverterUInt32.write(value.members, into: &buf)
+        FfiConverterInt64.write(value.sentAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupInviteView_lift(_ buf: RustBuffer) throws -> GroupInviteView {
+    return try FfiConverterTypeGroupInviteView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupInviteView_lower(_ value: GroupInviteView) -> RustBuffer {
+    return FfiConverterTypeGroupInviteView.lower(value)
+}
+
+
+/**
+ * Someone the admin invited who has not answered.
+ */
+public struct GroupInviteeView: Equatable, Hashable {
+    /**
+     * Their id.
+     */
+    public var id: String
+    /**
+     * Their username.
+     */
+    public var username: String?
+    /**
+     * When, in Unix milliseconds.
+     */
+    public var sentAt: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Their id.
+         */id: String, 
+        /**
+         * Their username.
+         */username: String?, 
+        /**
+         * When, in Unix milliseconds.
+         */sentAt: Int64) {
+        self.id = id
+        self.username = username
+        self.sentAt = sentAt
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GroupInviteeView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGroupInviteeView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GroupInviteeView {
+        return
+            try GroupInviteeView(
+                id: FfiConverterString.read(from: &buf), 
+                username: FfiConverterOptionString.read(from: &buf), 
+                sentAt: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GroupInviteeView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.username, into: &buf)
+        FfiConverterInt64.write(value.sentAt, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupInviteeView_lift(_ buf: RustBuffer) throws -> GroupInviteeView {
+    return try FfiConverterTypeGroupInviteeView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupInviteeView_lower(_ value: GroupInviteeView) -> RustBuffer {
+    return FfiConverterTypeGroupInviteeView.lower(value)
+}
+
+
+/**
+ * A member of a group.
+ */
+public struct GroupMemberView: Equatable, Hashable {
+    /**
+     * Their id.
+     */
+    public var id: String
+    /**
+     * Their username, as the server gives it.
+     */
+    public var username: String?
+    /**
+     * This user.
+     */
+    public var me: Bool
+    /**
+     * A friend of this user; anyone else is reached through the group only.
+     */
+    public var friend: Bool
+    /**
+     * The user compared the safety number with them.
+     */
+    public var verified: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Their id.
+         */id: String, 
+        /**
+         * Their username, as the server gives it.
+         */username: String?, 
+        /**
+         * This user.
+         */me: Bool, 
+        /**
+         * A friend of this user; anyone else is reached through the group only.
+         */friend: Bool, 
+        /**
+         * The user compared the safety number with them.
+         */verified: Bool) {
+        self.id = id
+        self.username = username
+        self.me = me
+        self.friend = friend
+        self.verified = verified
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GroupMemberView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGroupMemberView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GroupMemberView {
+        return
+            try GroupMemberView(
+                id: FfiConverterString.read(from: &buf), 
+                username: FfiConverterOptionString.read(from: &buf), 
+                me: FfiConverterBool.read(from: &buf), 
+                friend: FfiConverterBool.read(from: &buf), 
+                verified: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GroupMemberView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.username, into: &buf)
+        FfiConverterBool.write(value.me, into: &buf)
+        FfiConverterBool.write(value.friend, into: &buf)
+        FfiConverterBool.write(value.verified, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupMemberView_lift(_ buf: RustBuffer) throws -> GroupMemberView {
+    return try FfiConverterTypeGroupMemberView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupMemberView_lower(_ value: GroupMemberView) -> RustBuffer {
+    return FfiConverterTypeGroupMemberView.lower(value)
+}
+
+
+/**
+ * A group as the UI shows it.
+ */
+public struct GroupView: Equatable, Hashable {
+    /**
+     * The group's id.
+     */
+    public var id: String
+    /**
+     * Its name; none until its admin's roster arrives, which is where the
+     * name is.
+     */
+    public var name: String?
+    /**
+     * The admin; none until the roster arrives.
+     */
+    public var admin: String?
+    /**
+     * Who is in it, this user included; empty until the roster arrives.
+     */
+    public var members: [GroupMemberView]
+    /**
+     * For the admin: the invitations nobody answered yet.
+     */
+    public var invited: [GroupInviteeView]
+    /**
+     * Received messages not read yet.
+     */
+    public var unread: UInt32
+    /**
+     * This user left it or was removed: the history is kept, read-only.
+     */
+    public var left: Bool
+    /**
+     * Its admin's account is gone: members can still write and leave, and
+     * nobody can be added or removed.
+     */
+    public var frozen: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The group's id.
+         */id: String, 
+        /**
+         * Its name; none until its admin's roster arrives, which is where the
+         * name is.
+         */name: String?, 
+        /**
+         * The admin; none until the roster arrives.
+         */admin: String?, 
+        /**
+         * Who is in it, this user included; empty until the roster arrives.
+         */members: [GroupMemberView], 
+        /**
+         * For the admin: the invitations nobody answered yet.
+         */invited: [GroupInviteeView], 
+        /**
+         * Received messages not read yet.
+         */unread: UInt32, 
+        /**
+         * This user left it or was removed: the history is kept, read-only.
+         */left: Bool, 
+        /**
+         * Its admin's account is gone: members can still write and leave, and
+         * nobody can be added or removed.
+         */frozen: Bool) {
+        self.id = id
+        self.name = name
+        self.admin = admin
+        self.members = members
+        self.invited = invited
+        self.unread = unread
+        self.left = left
+        self.frozen = frozen
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension GroupView: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGroupView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GroupView {
+        return
+            try GroupView(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterOptionString.read(from: &buf), 
+                admin: FfiConverterOptionString.read(from: &buf), 
+                members: FfiConverterSequenceTypeGroupMemberView.read(from: &buf), 
+                invited: FfiConverterSequenceTypeGroupInviteeView.read(from: &buf), 
+                unread: FfiConverterUInt32.read(from: &buf), 
+                left: FfiConverterBool.read(from: &buf), 
+                frozen: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: GroupView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterOptionString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.admin, into: &buf)
+        FfiConverterSequenceTypeGroupMemberView.write(value.members, into: &buf)
+        FfiConverterSequenceTypeGroupInviteeView.write(value.invited, into: &buf)
+        FfiConverterUInt32.write(value.unread, into: &buf)
+        FfiConverterBool.write(value.left, into: &buf)
+        FfiConverterBool.write(value.frozen, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupView_lift(_ buf: RustBuffer) throws -> GroupView {
+    return try FfiConverterTypeGroupView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGroupView_lower(_ value: GroupView) -> RustBuffer {
+    return FfiConverterTypeGroupView.lower(value)
 }
 
 
@@ -4538,7 +5293,8 @@ public struct Message: Equatable, Hashable {
      */
     public var msgId: String
     /**
-     * The friend's id.
+     * The friend's id. For a message of a group, the member who wrote it:
+     * this user for an outgoing one.
      */
     public var peer: String
     /**
@@ -4561,6 +5317,23 @@ public struct Message: Equatable, Hashable {
      * A file, or content this version cannot show.
      */
     public var attachment: Attachment?
+    /**
+     * The group the message belongs to; none for a one-to-one message.
+     */
+    public var group: String?
+    /**
+     * For a received message of a group: how many of its writer's messages
+     * before it never came.
+     */
+    public var missed: UInt32
+    /**
+     * For an outgoing message of a group: how many members confirmed it.
+     */
+    public var delivered: UInt32
+    /**
+     * For an outgoing message of a group: how many members it was sealed for.
+     */
+    public var recipients: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4569,7 +5342,8 @@ public struct Message: Equatable, Hashable {
          * Shared by both sides.
          */msgId: String, 
         /**
-         * The friend's id.
+         * The friend's id. For a message of a group, the member who wrote it:
+         * this user for an outgoing one.
          */peer: String, 
         /**
          * Sent by this user.
@@ -4585,7 +5359,20 @@ public struct Message: Equatable, Hashable {
          */delivery: Delivery?, 
         /**
          * A file, or content this version cannot show.
-         */attachment: Attachment? = nil) {
+         */attachment: Attachment? = nil, 
+        /**
+         * The group the message belongs to; none for a one-to-one message.
+         */group: String? = nil, 
+        /**
+         * For a received message of a group: how many of its writer's messages
+         * before it never came.
+         */missed: UInt32 = UInt32(0), 
+        /**
+         * For an outgoing message of a group: how many members confirmed it.
+         */delivered: UInt32 = UInt32(0), 
+        /**
+         * For an outgoing message of a group: how many members it was sealed for.
+         */recipients: UInt32 = UInt32(0)) {
         self.msgId = msgId
         self.peer = peer
         self.outgoing = outgoing
@@ -4593,6 +5380,10 @@ public struct Message: Equatable, Hashable {
         self.at = at
         self.delivery = delivery
         self.attachment = attachment
+        self.group = group
+        self.missed = missed
+        self.delivered = delivered
+        self.recipients = recipients
     }
 
     
@@ -4617,7 +5408,11 @@ public struct FfiConverterTypeMessage: FfiConverterRustBuffer {
                 text: FfiConverterString.read(from: &buf), 
                 at: FfiConverterInt64.read(from: &buf), 
                 delivery: FfiConverterOptionTypeDelivery.read(from: &buf), 
-                attachment: FfiConverterOptionTypeAttachment.read(from: &buf)
+                attachment: FfiConverterOptionTypeAttachment.read(from: &buf), 
+                group: FfiConverterOptionString.read(from: &buf), 
+                missed: FfiConverterUInt32.read(from: &buf), 
+                delivered: FfiConverterUInt32.read(from: &buf), 
+                recipients: FfiConverterUInt32.read(from: &buf)
         )
     }
 
@@ -4629,6 +5424,10 @@ public struct FfiConverterTypeMessage: FfiConverterRustBuffer {
         FfiConverterInt64.write(value.at, into: &buf)
         FfiConverterOptionTypeDelivery.write(value.delivery, into: &buf)
         FfiConverterOptionTypeAttachment.write(value.attachment, into: &buf)
+        FfiConverterOptionString.write(value.group, into: &buf)
+        FfiConverterUInt32.write(value.missed, into: &buf)
+        FfiConverterUInt32.write(value.delivered, into: &buf)
+        FfiConverterUInt32.write(value.recipients, into: &buf)
     }
 }
 
@@ -5309,6 +6108,38 @@ public enum Action: Equatable, Hashable {
      * Publishing prekeys.
      */
     case publishPrekeys
+    /**
+     * Creating a group.
+     */
+    case groupCreate
+    /**
+     * Inviting a friend to a group.
+     */
+    case groupInvite
+    /**
+     * Withdrawing an invitation to a group.
+     */
+    case groupCancel
+    /**
+     * Accepting an invitation to a group.
+     */
+    case groupAccept
+    /**
+     * Declining one.
+     */
+    case groupDecline
+    /**
+     * Removing a member.
+     */
+    case groupRemove
+    /**
+     * Handing the admin role over.
+     */
+    case groupHandOver
+    /**
+     * Leaving a group.
+     */
+    case groupLeave
 
 
 
@@ -5353,6 +6184,22 @@ public struct FfiConverterTypeAction: FfiConverterRustBuffer {
         case 11: return .registerPush
         
         case 12: return .publishPrekeys
+        
+        case 13: return .groupCreate
+        
+        case 14: return .groupInvite
+        
+        case 15: return .groupCancel
+        
+        case 16: return .groupAccept
+        
+        case 17: return .groupDecline
+        
+        case 18: return .groupRemove
+        
+        case 19: return .groupHandOver
+        
+        case 20: return .groupLeave
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -5408,6 +6255,38 @@ public struct FfiConverterTypeAction: FfiConverterRustBuffer {
         
         case .publishPrekeys:
             writeInt(&buf, Int32(12))
+        
+        
+        case .groupCreate:
+            writeInt(&buf, Int32(13))
+        
+        
+        case .groupInvite:
+            writeInt(&buf, Int32(14))
+        
+        
+        case .groupCancel:
+            writeInt(&buf, Int32(15))
+        
+        
+        case .groupAccept:
+            writeInt(&buf, Int32(16))
+        
+        
+        case .groupDecline:
+            writeInt(&buf, Int32(17))
+        
+        
+        case .groupRemove:
+            writeInt(&buf, Int32(18))
+        
+        
+        case .groupHandOver:
+            writeInt(&buf, Int32(19))
+        
+        
+        case .groupLeave:
+            writeInt(&buf, Int32(20))
         
         }
     }
@@ -6323,29 +7202,67 @@ public enum Effect: Equatable, Hashable {
          */maxBytes: UInt64
     )
     /**
-     * A file is on this device and checked: read it with `media_content`.
+     * A file is on this device and checked: read it with `media_content`,
+     * or `group_media_content` when `group` is set.
      */
     case mediaReady(
         /**
-         * The friend.
+         * The friend; for a file of a group, the member who sent it.
          */peer: String, 
         /**
          * The message.
-         */msgId: String
+         */msgId: String, 
+        /**
+         * The group, for a file of one.
+         */group: String? = nil
     )
     /**
      * A file could not be fetched.
      */
     case mediaFailed(
         /**
-         * The friend.
+         * The friend; for a file of a group, the member who sent it.
          */peer: String, 
         /**
          * The message.
          */msgId: String, 
         /**
          * Why.
-         */reason: MediaFailure
+         */reason: MediaFailure, 
+        /**
+         * The group, for a file of one.
+         */group: String? = nil
+    )
+    /**
+     * A group changed, or the list of them: read `groups`.
+     */
+    case groupsChanged
+    /**
+     * The invitations to groups changed: read `group_invites`.
+     */
+    case groupInvitesChanged
+    /**
+     * One more member confirmed an outgoing message of a group, or one
+     * fewer is counted.
+     */
+    case messageReceipts(
+        /**
+         * The message.
+         */msgId: String, 
+        /**
+         * How many members confirmed it.
+         */delivered: UInt32, 
+        /**
+         * How many members it was sealed for.
+         */recipients: UInt32
+    )
+    /**
+     * Show a notification for a group; never content, and nobody's name.
+     */
+    case notifyGroup(
+        /**
+         * The group.
+         */group: String
     )
 
 
@@ -6434,10 +7351,20 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         case 23: return .download(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 24: return .mediaReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf)
+        case 24: return .mediaReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 25: return .mediaFailed(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), reason: try FfiConverterTypeMediaFailure.read(from: &buf)
+        case 25: return .mediaFailed(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), reason: try FfiConverterTypeMediaFailure.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 26: return .groupsChanged
+        
+        case 27: return .groupInvitesChanged
+        
+        case 28: return .messageReceipts(msgId: try FfiConverterString.read(from: &buf), delivered: try FfiConverterUInt32.read(from: &buf), recipients: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 29: return .notifyGroup(group: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -6575,17 +7502,39 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             FfiConverterUInt64.write(maxBytes, into: &buf)
             
         
-        case let .mediaReady(peer,msgId):
+        case let .mediaReady(peer,msgId,group):
             writeInt(&buf, Int32(24))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterString.write(msgId, into: &buf)
+            FfiConverterOptionString.write(group, into: &buf)
             
         
-        case let .mediaFailed(peer,msgId,reason):
+        case let .mediaFailed(peer,msgId,reason,group):
             writeInt(&buf, Int32(25))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterString.write(msgId, into: &buf)
             FfiConverterTypeMediaFailure.write(reason, into: &buf)
+            FfiConverterOptionString.write(group, into: &buf)
+            
+        
+        case .groupsChanged:
+            writeInt(&buf, Int32(26))
+        
+        
+        case .groupInvitesChanged:
+            writeInt(&buf, Int32(27))
+        
+        
+        case let .messageReceipts(msgId,delivered,recipients):
+            writeInt(&buf, Int32(28))
+            FfiConverterString.write(msgId, into: &buf)
+            FfiConverterUInt32.write(delivered, into: &buf)
+            FfiConverterUInt32.write(recipients, into: &buf)
+            
+        
+        case let .notifyGroup(group):
+            writeInt(&buf, Int32(29))
+            FfiConverterString.write(group, into: &buf)
             
         }
     }
@@ -8338,6 +9287,106 @@ fileprivate struct FfiConverterSequenceTypeFriendView: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeGroupInviteView: FfiConverterRustBuffer {
+    typealias SwiftType = [GroupInviteView]
+
+    public static func write(_ value: [GroupInviteView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeGroupInviteView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [GroupInviteView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [GroupInviteView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeGroupInviteView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeGroupInviteeView: FfiConverterRustBuffer {
+    typealias SwiftType = [GroupInviteeView]
+
+    public static func write(_ value: [GroupInviteeView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeGroupInviteeView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [GroupInviteeView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [GroupInviteeView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeGroupInviteeView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeGroupMemberView: FfiConverterRustBuffer {
+    typealias SwiftType = [GroupMemberView]
+
+    public static func write(_ value: [GroupMemberView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeGroupMemberView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [GroupMemberView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [GroupMemberView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeGroupMemberView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeGroupView: FfiConverterRustBuffer {
+    typealias SwiftType = [GroupView]
+
+    public static func write(_ value: [GroupView], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeGroupView.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [GroupView] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [GroupView]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeGroupView.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeHeader: FfiConverterRustBuffer {
     typealias SwiftType = [Header]
 
@@ -8955,6 +10004,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_accept() != 6408) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_accept_group() != 50528) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_accept_reset() != 62909) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -8964,13 +10016,25 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_cancel() != 254) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_cancel_group_invite() != 44881) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_create_group() != 3336) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_create_identity() != 8448) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_decline_group() != 24044) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_decline_reset() != 30271) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_delete_account() != 46733) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_fetch_group_media() != 2877) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_fetch_media() != 59939) {
@@ -8982,7 +10046,25 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_forget() != 64254) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_forget_group() != 19742) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_friends() != 7931) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_group_history() != 34677) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_group_invites() != 40888) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_group_media_content() != 58989) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_groups() != 2209) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_hand_over_group() != 14229) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_history() != 17660) {
@@ -8994,10 +10076,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_invite() != 21862) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_invite_to_group() != 38533) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_invites() != 58514) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_leave_group() != 24700) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_lock() != 55318) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_mark_group_read() != 15398) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_mark_read() != 4996) {
@@ -9039,6 +10130,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_remove() != 23633) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_method_engine_remove_from_group() != 4408) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_rename_group() != 48741) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_method_engine_report() != 12669) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9052,6 +10149,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_send_file() != 50832) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_send_group_file() != 64790) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_send_group_text() != 56493) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_send_text() != 52652) {

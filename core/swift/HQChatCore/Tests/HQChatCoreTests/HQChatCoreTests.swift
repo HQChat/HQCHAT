@@ -103,4 +103,62 @@ final class HQChatCoreTests: XCTestCase {
         _ = restarted.lock()
         XCTAssertNil(try? restarted.history(peer: peerA, before: nil, limit: 5), "locked again")
     }
+
+    func testAGroupIsCreatedWrittenToAndReadBack() throws {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let gid = String(repeating: "c", count: 64)
+        let engine = try Engine(config: config, vault: SoftwareVault(), store: DictionaryStore())
+        _ = try engine.createIdentity(now: now)
+        let me = try XCTUnwrap(engine.myId())
+        XCTAssertEqual(engine.groups(), [])
+        XCTAssertEqual(engine.groupInvites(), [])
+        XCTAssertEqual(try engine.groupHistory(group: gid, before: nil, limit: 5), [])
+        XCTAssertThrowsError(try engine.sendGroupText(group: gid, text: "hi", now: now))
+        XCTAssertThrowsError(try engine.leaveGroup(group: gid, now: now))
+        XCTAssertThrowsError(try engine.inviteToGroup(group: gid, peer: peerA))
+
+        let asked = try engine.createGroup(name: "Friends").compactMap { effect -> UInt64? in
+            guard case let .http(req, _, path, _, _) = effect, path == "/groups/create" else { return nil }
+            return req
+        }
+        let req = try XCTUnwrap(asked.first)
+        let mailbox = String(repeating: "d", count: 64)
+        let answer = "{\"group\":{\"id\":\"\(gid)\",\"version\":1,\"admin\":\"\(me)\","
+            + "\"members\":[{\"id\":\"\(me)\",\"mailbox_id\":\"\(mailbox)\"}],\"invited\":[]}}"
+        let created = engine.onHttp(req: req, status: 200, body: Data(answer.utf8), now: now)
+        XCTAssertTrue(created.contains(.groupsChanged))
+        XCTAssertTrue(created.contains(.actionDone(action: .groupCreate)))
+
+        let groups = engine.groups()
+        XCTAssertEqual(groups.count, 1)
+        let group = try XCTUnwrap(groups.first)
+        XCTAssertEqual(group.id, gid)
+        XCTAssertEqual(group.name, "Friends")
+        XCTAssertEqual(group.admin, me)
+        XCTAssertEqual(group.members.map(\.id), [me])
+        XCTAssertEqual(group.members.map(\.me), [true])
+        XCTAssertFalse(group.left)
+
+        let sent = try engine.sendGroupText(group: gid, text: "hello", now: now).compactMap { effect -> Message? in
+            guard case let .messageAdded(message) = effect else { return nil }
+            return message
+        }
+        let message = try XCTUnwrap(sent.first)
+        XCTAssertEqual(message.group, gid)
+        XCTAssertEqual(message.peer, me)
+        XCTAssertEqual(message.text, "hello")
+        XCTAssertEqual(message.recipients, 0)
+        let history = try engine.groupHistory(group: gid, before: nil, limit: 5)
+        XCTAssertEqual(history.map(\.msgId), [message.msgId])
+        XCTAssertEqual(history.map(\.group), [gid])
+        _ = try engine.markGroupRead(group: gid)
+    }
+
+    func testWhatIsNotOfAGroupSaysSo() {
+        let message = Message(msgId: "1", peer: peerA, outgoing: false, text: "hi", at: 1, delivery: nil)
+        XCTAssertNil(message.group)
+        XCTAssertEqual(message.missed, 0)
+        guard case let .mediaReady(_, _, group) = Effect.mediaReady(peer: peerA, msgId: "1") else { return XCTFail("not a file") }
+        XCTAssertNil(group)
+    }
 }
