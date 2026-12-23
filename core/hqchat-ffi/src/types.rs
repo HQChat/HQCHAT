@@ -874,6 +874,8 @@ impl Effect {
             | core::Effect::NotifyGroup { .. } => return None,
             // A group's message has no chat to show in yet.
             core::Effect::MessageAdded(m) if m.group.is_some() => return None,
+            core::Effect::MediaReady { group: Some(_), .. }
+            | core::Effect::MediaFailed { group: Some(_), .. } => return None,
             core::Effect::Http {
                 req,
                 method,
@@ -967,11 +969,12 @@ impl Effect {
                 url,
                 max_bytes,
             },
-            core::Effect::MediaReady { peer, msg_id } => Effect::MediaReady { peer, msg_id },
+            core::Effect::MediaReady { peer, msg_id, .. } => Effect::MediaReady { peer, msg_id },
             core::Effect::MediaFailed {
                 peer,
                 msg_id,
                 reason,
+                ..
             } => Effect::MediaFailed {
                 peer,
                 msg_id,

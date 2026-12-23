@@ -375,7 +375,7 @@ impl Core {
         let Some(peer) = peer else {
             return self.retry_group(msg_id, now);
         };
-        if self.retry_upload(&peer, msg_id) {
+        if self.retry_upload((&peer).into(), msg_id) {
             return Ok(());
         }
         if !self.queued(&peer, msg_id) {
@@ -1634,7 +1634,7 @@ impl Core {
     /// sender, and lets a group go on with what waited for it.
     fn after_taken(&mut self, sender: &PeerId, msg_id: &str, taken: Taken, now: i64) {
         match taken.added {
-            Some((Some(gid), record)) => self.announce_group(&gid, &record),
+            Some((Some(gid), record)) => self.announce_group(&gid, &record, now),
             Some((None, record)) => self.announce_received(sender, record, now),
             None => {}
         }
@@ -1656,7 +1656,7 @@ impl Core {
         self.emit(Effect::Notify {
             peer: Some(sender.to_string()),
         });
-        self.auto_fetch(sender, &record, now);
+        self.auto_fetch(sender.into(), &record, now);
     }
 
     /// Remembers `msg_id` as sealed on our unconfirmed step's chain `cid`.

@@ -133,7 +133,7 @@ impl Core {
 
     /// Someone this user blocked, or whose identity was replaced: nothing is
     /// sealed for them and nothing taken from them, in a group or not.
-    fn shut_out(&self, id: &PeerId) -> bool {
+    pub(crate) fn shut_out(&self, id: &PeerId) -> bool {
         self.peers
             .get(id)
             .is_some_and(crate::core::Peer::is_read_only)
@@ -240,17 +240,10 @@ impl Core {
     ) -> Result<(), CoreError> {
         self.unlocked()?;
         let me = self.me.clone().ok_or(CoreError::NoIdentity)?;
-        let g = self
-            .groups
-            .get(gid)
-            .filter(|g| !g.is_read_only() && g.roster.is_some())
+        let to = self
+            .group_recipients(gid)
             .ok_or_else(|| CoreError::State("not a group this user is in".into()))?;
-        let seq = g.seq.saturating_add(1);
-        let to: Vec<PeerId> = g
-            .members()
-            .into_iter()
-            .filter(|m| *m != me && !self.shut_out(m))
-            .collect();
+        let seq = self.groups.get(gid).map_or(0, |g| g.seq).saturating_add(1);
         let msg_id = new_msg_id()?;
         let at = self.stamp(now);
         let sending = persist::delivery_byte(Delivery::Sending);
@@ -274,7 +267,7 @@ impl Core {
         }
         self.remember_sent(&msg_id, gid);
         self.save_state()?;
-        if let Some(view) = record.group_view(gid) {
+        if let Some(view) = self.group_view_of(gid, &record) {
             self.emit(Effect::MessageAdded(view));
         }
         for peer in &to {
@@ -283,7 +276,42 @@ impl Core {
         Ok(())
     }
 
-    fn remember_sent(&mut self, msg_id: &str, gid: &GroupId) {
+    /// Whom a message written to `gid` now is sealed for: every member the
+    /// roster names but this user and anyone they blocked. None when this
+    /// user cannot write to the group: it is not held, they left it, or no
+    /// roster of it came yet.
+    pub(crate) fn group_recipients(&self, gid: &GroupId) -> Option<Vec<PeerId>> {
+        let me = self.me.as_ref()?;
+        let g = self
+            .groups
+            .get(gid)
+            .filter(|g| !g.is_read_only() && g.roster.is_some())?;
+        Some(
+            g.members()
+                .into_iter()
+                .filter(|m| m != me && !self.shut_out(m))
+                .collect(),
+        )
+    }
+
+    /// Notes `status` on every copy of an outgoing message not confirmed
+    /// yet: a file of a group has one upload behind all its copies.
+    pub(crate) fn set_group_copies(&mut self, gid: &GroupId, msg_id: &str, status: Delivery) {
+        let copies: Vec<PeerId> = self
+            .message_slot_of(gid, msg_id)
+            .and_then(|slot| self.get_message(&slot).ok().flatten())
+            .and_then(|m| m.group)
+            .map(|part| part.recipients)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(id, _)| PeerId::parse(&id).ok())
+            .collect();
+        for peer in copies {
+            self.set_recipient(gid, &peer, msg_id, Some(status));
+        }
+    }
+
+    pub(crate) fn remember_sent(&mut self, msg_id: &str, gid: &GroupId) {
         if self.fanout.sent.len() >= MAX_REMEMBERED {
             self.fanout.sent.clear();
         }
@@ -388,6 +416,13 @@ impl Core {
         let Some((gid, m)) = found else {
             return Err(CoreError::State("no such message".into()));
         };
+        // A file still to upload goes through its upload again; one whose
+        // upload was given up has no pointer to seal.
+        if self.retry_upload((&gid).into(), msg_id)
+            || matches!(m.attachment, Some(persist::StoredAttachment::Unsent(_)))
+        {
+            return Ok(());
+        }
         let again: Vec<PeerId> = m
             .group
             .iter()
@@ -680,6 +715,12 @@ impl Core {
                     ..Taken::default()
                 });
             }
+            // Nobody deletes a group's file: whatever token came with its
+            // pointer is not kept.
+            GroupContent::Message(GroupMessage::Media(mut pointer)) => {
+                pointer.delete_token = Zeroizing::new([0; 32]);
+                GroupMessage::Media(pointer)
+            }
             GroupContent::Message(message) => message,
         };
         let Some(g) = self.groups.get_mut(&gid) else {
@@ -796,17 +837,18 @@ impl Core {
     }
 
     /// Counts a newly kept message of a group as unread and tells the UI.
-    pub(crate) fn announce_group(&mut self, gid: &GroupId, record: &StoredMessage) {
+    pub(crate) fn announce_group(&mut self, gid: &GroupId, record: &StoredMessage, now: i64) {
         if let Some(g) = self.groups.get_mut(gid) {
             g.unread = g.unread.saturating_add(1);
         }
         self.persist_state();
-        if let Some(view) = record.group_view(gid) {
+        if let Some(view) = self.group_view_of(gid, record) {
             self.emit(Effect::MessageAdded(view));
         }
         self.emit(Effect::NotifyGroup {
             group: gid.to_string(),
         });
+        self.auto_fetch(gid.into(), record, now);
     }
 
     /// A roster of `gid` was taken or a member left it: the messages that
@@ -838,7 +880,7 @@ impl Core {
             match self.keep_group_record(gid, &e.from, e.record) {
                 Ok(taken) => {
                     if let Some((_, record)) = &taken.added {
-                        self.announce_group(gid, record);
+                        self.announce_group(gid, record, now);
                     }
                     self.send_receipt(&e.from, &msg_id, Some(gid), now);
                 }

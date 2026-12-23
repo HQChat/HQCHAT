@@ -209,19 +209,20 @@ impl Engine {
     /// `MediaFailed` when it cannot be had.
     pub fn fetch_media(&self, peer: String, msg_id: String) -> Result<Vec<Effect>, CoreError> {
         let peer = hqchat_protocol::PeerId::parse(&peer)?;
-        self.run(|c| c.fetch_media(&peer, &msg_id))
+        self.run(|c| c.fetch_media((&peer).into(), &msg_id))
     }
 
     /// The file of a message, opened from the sealed copy on this device:
     /// hand it to the sandbox to decode, never to a platform decoder.
     pub fn media_content(&self, peer: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
         let peer = hqchat_protocol::PeerId::parse(&peer)?;
-        self.read(|c| c.media_content(&peer, &msg_id).map(|b| b.to_vec()))?
+        self.read(|c| c.media_content((&peer).into(), &msg_id).map(|b| b.to_vec()))?
     }
 
-    /// Allows or revokes one type of media from a friend. Nothing of theirs
-    /// is fetched, opened or shown with a preview before; allowing fetches
-    /// what recently arrived of that type, video excepted.
+    /// Allows or revokes one type of media from a friend, or from a member
+    /// of a group this user is in. Nothing of theirs is fetched, opened or
+    /// shown with a preview before, in their chat or in a group; allowing
+    /// fetches what recently arrived of that type, video excepted.
     pub fn set_media_allowed(
         &self,
         peer: String,
@@ -508,6 +509,39 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         let group = group_id(&group)?;
         self.run(|c| c.send_group_text(&group, &text, now))
+    }
+
+    /// Sends a converted file to a group: uploaded once, then its pointer
+    /// goes to each member. Nobody deletes it from the server.
+    pub fn send_group_file(
+        &self,
+        group: String,
+        file: OutgoingFile,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.send_group_file(&group, file, now))
+    }
+
+    /// Brings the file of a group's message to this device, as
+    /// [`Engine::fetch_media`] does for a friend's.
+    pub fn fetch_group_media(
+        &self,
+        group: String,
+        msg_id: String,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.fetch_media((&group).into(), &msg_id))
+    }
+
+    /// The file of a group's message, opened from the sealed copy on this
+    /// device: hand it to the sandbox to decode.
+    pub fn group_media_content(&self, group: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
+        let group = group_id(&group)?;
+        self.read(|c| {
+            c.media_content((&group).into(), &msg_id)
+                .map(|b| b.to_vec())
+        })?
     }
 
     /// A page of a group's messages, newest last, opened under the unlock.
