@@ -85,7 +85,10 @@ jobs:
   core:
     if: github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'functional')
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Every identity a test creates builds its prekey tree (512 HQC key
+    # generations), and the group tests create many: about 30 minutes on a
+    # usual runner, over 40 on a slow one.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
