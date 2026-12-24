@@ -263,6 +263,7 @@ struct GroupChatView: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { if member != nil { open(.member(group: group, member: peer)) } }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(info.name(of: peer))\(member?.friend == false ? ", not a contact" : "")")
     }
 
