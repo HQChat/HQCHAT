@@ -1,5 +1,6 @@
-// The Chats tab: conversations only. Contacts and invites live in their own
-// tab, so this list stops mixing three jobs into one screen.
+// The Chats tab: conversations only, with one person or with a group.
+// Contacts and invites live in their own tab, so this list stops mixing
+// three jobs into one screen.
 
 #if os(iOS)
 import SwiftUI
@@ -33,12 +34,40 @@ struct ChatListView: View {
         friend.lastMessage?.timestamp ?? .distantPast
     }
 
+    /// One row of the list: a conversation with a person, or a group.
+    private enum Row: Identifiable {
+        case friend(Contact)
+        case group(GroupChat)
+
+        var id: String {
+            switch self {
+            case let .friend(c): return c.id
+            case let .group(g): return "group:\(g.id)"
+            }
+        }
+
+        var lastActivity: Date {
+            switch self {
+            case let .friend(c): return c.lastMessage?.timestamp ?? .distantPast
+            case let .group(g): return g.lastMessage?.timestamp ?? .distantPast
+            }
+        }
+    }
+
+    /// People and groups in one list, the most recently active first. A
+    /// group the user left sinks under the ones still alive.
+    private var rows: [Row] {
+        let live = conversations.map(Row.friend) + chat.groups.filter { !$0.left }.map(Row.group)
+        return live.sorted { $0.lastActivity > $1.lastActivity }
+            + chat.groups.filter(\.left).map(Row.group)
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 HQScreenHeader(path: "chats", appState: appState, profileManager: profileManager)
 
-                if conversations.isEmpty {
+                if rows.isEmpty {
                     HQEmptyState(
                         title: "no conversations yet",
                         message: "add someone by their username to start messaging securely",
@@ -47,15 +76,23 @@ struct ChatListView: View {
                     )
                     .frame(maxHeight: .infinity)
                 } else {
-                    List(conversations) { friend in
+                    List(rows) { row in
                         // A button, not a `NavigationLink`: the link draws the
                         // system's chevron, and here the time and the unread
                         // badge are the row's right edge.
                         Button {
-                            path.append(friend)
+                            switch row {
+                            case let .friend(friend): path.append(friend)
+                            case let .group(group): path.append(GroupRoute.chat(group.id))
+                            }
                         } label: {
-                            ContactRow(friend: friend, style: .conversation)
-                                .contentShape(Rectangle())
+                            Group {
+                                switch row {
+                                case let .friend(friend): ContactRow(friend: friend, style: .conversation)
+                                case let .group(group): GroupRow(group: group)
+                                }
+                            }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(HQPressStyle())
                         .hqListRow()
@@ -63,6 +100,21 @@ struct ChatListView: View {
                     .hqList()
                     .contentMargins(.top, 10, for: .scrollContent)
                     .refreshable { chat.refresh() }
+                }
+                // A group starts from the people in it: offered once there is
+                // someone to invite, under the list, within thumb reach.
+                if !conversations.isEmpty || !chat.groups.isEmpty {
+                    Button { path.append(GroupRoute.new) } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: "person.3.fill").accessibilityHidden(true)
+                            Text("new group")
+                        }
+                    }
+                    .buttonStyle(HQSecondaryButtonStyle())
+                    .accessibilityIdentifier("new-group")
+                    .padding(.horizontal, HQMetric.gutter)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
                 }
             }
             .background(HQScreenBackground())
@@ -73,6 +125,7 @@ struct ChatListView: View {
             .navigationDestination(for: Contact.self) { friend in
                 ChatView(peer: friend.peerID, profileManager: profileManager)
             }
+            .groupDestinations(path: $path, profileManager: profileManager)
             .hqError($appError)
             .onAppear {
                 // Demo: deep-link straight into a conversation to showcase chat.

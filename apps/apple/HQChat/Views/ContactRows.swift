@@ -34,20 +34,7 @@ struct ContactRow: View {
     }
 
     /// Compact arrival stamp: a time today, a weekday this week, else a date.
-    private var stamp: String? {
-        guard let date = lastMessage?.timestamp else { return nil }
-        let cal = Calendar.current
-        let f = DateFormatter()
-        f.locale = Locale.current
-        if cal.isDateInToday(date) {
-            f.setLocalizedDateFormatFromTemplate("jm")
-        } else if let week = cal.date(byAdding: .day, value: -6, to: Date()), date > week {
-            f.setLocalizedDateFormatFromTemplate("EEE")
-        } else {
-            f.setLocalizedDateFormatFromTemplate("ddMMM")
-        }
-        return f.string(from: date).lowercased()
-    }
+    private var stamp: String? { HQStamp.compact(lastMessage?.timestamp) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

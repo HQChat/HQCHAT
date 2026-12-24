@@ -28,6 +28,14 @@ struct ChatMessage: Identifiable, Hashable {
     var attachment: MediaSummary? = nil
     /// It carries a file of a type this version can't show.
     var unsupportedAttachment = false
+    /// The group it was written in; then `peer` is whoever wrote it.
+    var group: String? = nil
+    /// Messages of this sender in this group that never arrived before it.
+    var missed = 0
+    /// In a group: how many members confirmed an outgoing message, of how
+    /// many it was sealed for.
+    var delivered = 0
+    var recipients = 0
 }
 
 extension ChatMessage {
@@ -42,7 +50,8 @@ extension ChatMessage {
         self.init(id: m.msgId, peer: m.peer, isOutgoing: m.outgoing, content: m.text,
                   timestamp: Date(milliseconds: m.at),
                   deliveryStatus: m.delivery.map(DeliveryStatus.init) ?? .sent,
-                  attachment: media, unsupportedAttachment: unsupported)
+                  attachment: media, unsupportedAttachment: unsupported,
+                  group: m.group, missed: Int(m.missed), delivered: Int(m.delivered), recipients: Int(m.recipients))
     }
 }
 

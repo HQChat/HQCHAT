@@ -160,6 +160,52 @@ for e: AppError in [.server(code: nil, message: "x"), .crypto("x"), .keychain("x
     check(!e.isRetryable, "\(e.title) is not retryable — the same request fails the same way")
 }
 
+// ── What a group's screens say ───────────────────────────────────────────────
+//
+// Words only, so the two apps can be held to the same ones: the list's line
+// under a group, the line under a message sent to several people, the notice
+// for messages that never arrived, and the server's refusals.
+
+check(GroupWords.title("Weekend hike") == "Weekend hike", "a group is called by its name")
+check(GroupWords.title("  ") == "group" && GroupWords.title(nil) == "group",
+      "a group with no name here is still called something")
+
+check(GroupWords.preview(sender: "mike99", outgoing: false, body: "bring the stove") == "mike99: bring the stove",
+      "the list says who wrote the last message")
+check(GroupWords.preview(sender: "mike99", outgoing: true, body: "ok") == "you: ok",
+      "…and says `you` for the user's own")
+check(GroupWords.preview(sender: nil, outgoing: false, body: "hi\nthere") == "hi there",
+      "a writer with no name gets no prefix, and the preview stays one line")
+
+check(GroupWords.members(1) == "1 member" && GroupWords.members(9) == "9 members", "members are counted in words")
+check(GroupWords.status(members: 9, left: false, frozen: false) == "9 members · e2e", "a group's status line")
+check(GroupWords.status(members: 9, left: true, frozen: false) == "you left this group", "a group the user left says so")
+check(GroupWords.status(members: 9, left: false, frozen: true) == "9 members · e2e · no admin",
+      "a group whose admin is gone says so")
+
+check(GroupWords.delivery(delivered: 6, recipients: 8) == "delivered to 6 of 8",
+      "one line of status for a message sent to several people")
+check(GroupWords.delivery(delivered: 0, recipients: 8) == "delivered to 0 of 8", "none yet is still a count")
+check(GroupWords.delivery(delivered: 9, recipients: 8) == "delivered to 8 of 8", "never more than it was sent to")
+check(GroupWords.delivery(delivered: 0, recipients: 0) == nil, "a message sealed for nobody has no such line")
+
+check(GroupWords.missed(1, from: "mike99") == "1 message from @mike99 never arrived", "one lost message")
+check(GroupWords.missed(2, from: "mike99") == "2 messages from @mike99 never arrived", "several lost messages")
+
+check(GroupWords.path("Weekend hike") == "weekend-hike", "a name becomes a path for the prompt header")
+check(GroupWords.path("Flat 4b!") == "flat-4b", "what a path can't hold is dropped")
+check(GroupWords.path("  ") == "group" && GroupWords.path("家族") == "group", "a name with nothing left is `group`")
+check(GroupWords.path(String(repeating: "a", count: 60)).count == 24, "a long name is cut")
+
+check(GroupWords.refusal("GROUP_FULL") == "This group is full.", "a full group is said plainly")
+check(GroupWords.refusal("STALE_VERSION") == "The group just changed. Try again.", "a stale request says to try again")
+check(GroupWords.refusal("NOT_FRIENDS") == "Only a contact of yours can be invited.",
+      "in a group, NOT_FRIENDS is about who can be invited")
+for code in ["GROUP_LIMIT", "NOT_ADMIN", "GROUP_FROZEN", "ALREADY_MEMBER", "NO_INVITATION", "NO_SUCH_MEMBER", "NOT_FOUND"] {
+    check(GroupWords.refusal(code).map { !$0.isEmpty && $0 != code } == true, "\(code) has words of its own")
+}
+check(GroupWords.refusal("RATE_LIMITED") == nil, "a refusal that is not about groups keeps the app's usual words")
+
 // ── Wrapping somebody else's error ───────────────────────────────────────────
 
 check(AppError.from(AppError.crypto("already ours")) == AppError.crypto("already ours"),

@@ -131,7 +131,7 @@ xcrun swiftc -O $COV_FLAGS \
 EXPECTED_SKIPS="$(expected_skips KeyProtectionTierTests)" "$BINDIR/keyProtectionTierTests"
 
 echo ""
-echo "── Pure rules (username filter, error text) ───"
+echo "── Pure rules (username, error text, group words) ──"
 # UsernameRule is the ONLY input filter on this client — `sanitized` runs as the
 # user types, so it decides whether a paste can reach the field at all. AppError
 # is what a person actually reads when something fails. Neither had ever been
@@ -140,6 +140,7 @@ MAIN="$(stage PureHelpersTests.swift)"
 xcrun swiftc -O $COV_FLAGS \
   "$MAIN" TestSupport.swift \
   "$HELPERS/UsernameRule.swift" "$HELPERS/UsernameClaim.swift" "$MODELS/AppError.swift" \
+  "$HELPERS/GroupWords.swift" \
   "$LOG_SWIFT" \
   -o "$BINDIR/pureHelpersTests"
 "$BINDIR/pureHelpersTests"

@@ -87,7 +87,7 @@ struct ChatComposer: View {
 }
 
 /// Why nothing can be sent here, in place of the composer.
-private struct ReadOnlyNotice: View {
+struct ReadOnlyNotice: View {
     let title: String
     let detail: String
 

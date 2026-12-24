@@ -31,6 +31,13 @@ final class ChatStore: ObservableObject {
     @Published private(set) var clockSkew: Set<String> = []
     /// This profile's client id, once known.
     @Published private(set) var myID: String?
+    /// The groups this profile is in, and those it left and still keeps.
+    @Published private(set) var groups: [GroupChat] = []
+    /// Invitations to groups, not answered yet.
+    @Published private(set) var groupInvites: [GroupInviteView] = []
+    /// Messages of the groups opened so far, oldest first, by group; a
+    /// message's `peer` is whoever wrote it.
+    @Published private(set) var groupConversations: [String: [ChatMessage]] = [:]
     /// Decodes, rates and prepares files for this profile's conversations.
     private(set) lazy var mediaService = MediaService(store: self, neverShow: {
         UserDefaults.standard.bool(forKey: MediaService.neverShowKey)
@@ -53,6 +60,8 @@ final class ChatStore: ObservableObject {
     private let baseURL: URL?
     /// Previews for the conversation list, by peer.
     private var lastMessages: [String: ChatMessage] = [:]
+    /// The same for groups, by group.
+    private var lastGroupMessages: [String: ChatMessage] = [:]
     /// Callers waiting for the server's answer to an action, oldest first.
     private var waiters: [Action: [Waiter]] = [:]
 
@@ -65,6 +74,8 @@ final class ChatStore: ObservableObject {
     private var username: String?
     /// Requests already announced; nil until the server's first list.
     private var knownInvites: Set<String>?
+    /// The same for invitations to groups, by group.
+    private var knownGroupInvites: Set<String>?
     /// Demo mode's files, by message id: what the engine would hold.
     private let demoFiles = DemoFiles()
 
@@ -137,7 +148,9 @@ final class ChatStore: ObservableObject {
 
     /// A store with no engine, filled with sample data: DEBUG demo mode and
     /// previews, so the screens run without a server or an Enclave.
-    init(demo contacts: [Contact], conversations: [String: [ChatMessage]], myID: String) {
+    init(demo contacts: [Contact], conversations: [String: [ChatMessage]], myID: String,
+         groups: [GroupChat] = [], groupConversations: [String: [ChatMessage]] = [:],
+         groupInvites: [GroupInviteView] = []) {
         profileID = UUID()
         engine = nil
         shell = nil
@@ -145,6 +158,9 @@ final class ChatStore: ObservableObject {
         baseURL = nil
         self.contacts = contacts
         self.conversations = conversations
+        self.groups = groups
+        self.groupConversations = groupConversations
+        self.groupInvites = groupInvites
         self.myID = myID
         isUnlocked = true
         connection = .connected
@@ -204,6 +220,8 @@ final class ChatStore: ObservableObject {
         myID = engine.myId()
         reloadContacts()
         for peer in conversations.keys { loadConversation(peer) }
+        for group in groupConversations.keys { loadGroupConversation(group) }
+        reloadGroups()
     }
 
     /// Starts signing in and connecting; asks for the unlock first if needed.
@@ -254,6 +272,8 @@ final class ChatStore: ObservableObject {
             if let id = myID, id != previous { onIDChanged?(id) }
             reloadContacts()
             for peer in conversations.keys { loadConversation(peer) }
+            for group in groupConversations.keys { loadGroupConversation(group) }
+            reloadGroups()
             return true
         } catch CoreError.LegacyIdentity {
             Log.keys.info("[ChatStore] the identity predates HQC v5.1; asking to renew it")
@@ -276,6 +296,9 @@ final class ChatStore: ObservableObject {
         // The list's previews are message text too.
         lastMessages = [:]
         for i in contacts.indices { contacts[i].lastMessage = nil }
+        groupConversations = groupConversations.mapValues { _ in [] }
+        lastGroupMessages = [:]
+        for i in groups.indices { groups[i].lastMessage = nil }
     }
 
     /// Going to the background: presence says offline, so the push bridge
@@ -410,6 +433,13 @@ final class ChatStore: ObservableObject {
         return try? engine.mediaContent(peer: peer, msgId: msgID)
     }
 
+    /// The same, wherever the message was written: a conversation or a group.
+    nonisolated func mediaContent(_ m: ChatMessage) -> Data? {
+        guard let group = m.group else { return mediaContent(m.peer, m.id) }
+        guard let engine else { return demoFiles[m.id] }
+        return try? engine.groupMediaContent(group: group, msgId: m.id)
+    }
+
     /// Re-sends a failed message under its id.
     func retry(_ message: ChatMessage) {
         guard let shell else { return }
@@ -461,10 +491,12 @@ final class ChatStore: ObservableObject {
     }
 
     /// Files a report (App Store Guideline 1.2), then blocks if asked.
+    /// `group` names the group a reported member wrote in; they need not be
+    /// a friend.
     func report(_ contact: Contact, category: String, note: String?, messageID: String?,
-                block: Bool) async throws {
+                block: Bool, group: String? = nil) async throws {
         let input = ReportInput(peer: contact.peerID, reason: category,
-                                msgId: messageID, note: note, block: block)
+                                msgId: messageID, note: note, block: block, group: group)
         try await perform(.report) { engine, _ in engine.report(report: input) }
         if block {
             // The block follows the report; its answer refreshes the list.
@@ -560,6 +592,198 @@ final class ChatStore: ObservableObject {
         }
     }
 
+    // MARK: - Groups
+
+    /// A group's conversation, as loaded so far.
+    func groupMessages(_ group: String) -> [ChatMessage] {
+        groupConversations[group] ?? []
+    }
+
+    /// Loads (or reloads) a group's conversation; it follows new messages
+    /// from then on.
+    func loadGroupConversation(_ group: String, limit: UInt32 = 500) {
+        guard let engine, !group.isEmpty else { return }
+        guard let page = try? engine.groupHistory(group: group, before: nil, limit: limit) else {
+            if groupConversations[group] == nil { groupConversations[group] = [] }
+            return
+        }
+        let messages = page.map(ChatMessage.init)
+        groupConversations[group] = messages
+        if let last = messages.last { lastGroupMessages[group] = last }
+    }
+
+    /// Sends `text` to every member of `group`: one message, sealed once per
+    /// member. Stored before anything leaves, so a failure stays visible.
+    func sendToGroup(_ text: String, group: String) async throws {
+        guard let shell else { return demoSendToGroup(text, nil, group) }
+        if !isUnlocked, !(await unlock(retry: true)) {
+            throw AppError.keychain("Unlock HQChat to send messages.")
+        }
+        do {
+            try await shell.perform { engine, now in try engine.sendGroupText(group: group, text: text, now: now) }
+        } catch {
+            throw Self.appError(error)
+        }
+    }
+
+    /// Sends a prepared file to a group: one upload, its pointer to each member.
+    func sendFile(_ file: OutgoingFile, toGroup group: String) async throws {
+        guard let shell else { return demoSendToGroup("", file, group) }
+        if !isUnlocked, !(await unlock(retry: true)) {
+            throw AppError.keychain("Unlock HQChat to send files.")
+        }
+        do {
+            try await shell.perform { engine, now in try engine.sendGroupFile(group: group, file: file, now: now) }
+        } catch {
+            throw Self.appError(error)
+        }
+    }
+
+    /// Fetches the file of a message written in a group; `media[msgID]` follows it.
+    func fetchGroupMedia(_ group: String, _ msgID: String) async throws {
+        guard let shell else {
+            if demoFiles[msgID] != nil { media[msgID] = .ready }
+            return
+        }
+        if !isUnlocked, !(await unlock(reason: .read)) {
+            throw AppError.keychain("Unlock HQChat to open files.")
+        }
+        media[msgID] = .fetching
+        do {
+            try await shell.perform { engine, _ in try engine.fetchGroupMedia(group: group, msgId: msgID) }
+        } catch {
+            media[msgID] = nil
+            throw Self.appError(error)
+        }
+    }
+
+    /// Makes a group this user is the admin of and invites `peers`, friends
+    /// of theirs, to it. Returns the group's id.
+    @discardableResult
+    func createGroup(_ name: String, inviting peers: [String] = []) async throws -> String {
+        guard shell != nil else { throw AppError.validation("Groups can't be made in the demo.") }
+        let before = Set(groups.map(\.id))
+        try await perform(.groupCreate, refusable: { engine, _ in try engine.createGroup(name: name) })
+        reloadGroups()
+        guard let id = groups.map(\.id).first(where: { !before.contains($0) }) else {
+            throw AppError.unknown("The group was not made. Try again.")
+        }
+        for peer in peers { try await inviteToGroup(id, peer: peer) }
+        reloadGroups()
+        return id
+    }
+
+    /// Renames a group (its admin only); the members learn the name sealed.
+    func renameGroup(_ group: String, to name: String) async throws {
+        guard let shell else { return }
+        try await asAdmin(of: group) {
+            do {
+                try await shell.perform { engine, now in try engine.renameGroup(group: group, name: name, now: now) }
+            } catch {
+                throw Self.appError(error)
+            }
+        }
+    }
+
+    /// Invites a friend to a group (its admin only). They join once they accept.
+    func inviteToGroup(_ group: String, peer: String) async throws {
+        try await asAdmin(of: group) { try await self.sendGroupInvite(group, peer: peer) }
+    }
+
+    private func sendGroupInvite(_ group: String, peer: String) async throws {
+        do {
+            try await perform(.groupInvite, refusable: { engine, _ in try engine.inviteToGroup(group: group, peer: peer) })
+        } catch let AppError.server(code, _) where code == "STALE_VERSION" {
+            // The server orders a group's changes, and the one before this
+            // (another invitation, a moment ago) had not come back yet. Once more.
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            try await perform(.groupInvite, refusable: { engine, _ in try engine.inviteToGroup(group: group, peer: peer) })
+        }
+    }
+
+    /// Withdraws an invitation to a group.
+    func cancelGroupInvite(_ group: String, peer: String) async throws {
+        try await asAdmin(of: group) {
+            try await self.perform(.groupCancel, refusable: { engine, _ in try engine.cancelGroupInvite(group: group, peer: peer) })
+        }
+    }
+
+    /// Joins a group this user was invited to.
+    func acceptGroup(_ group: String) async throws {
+        try await perform(.groupAccept, refusable: { engine, _ in try engine.acceptGroup(group: group) })
+    }
+
+    /// Declines an invitation to a group.
+    func declineGroup(_ group: String) async throws {
+        try await perform(.groupDecline, refusable: { engine, _ in try engine.declineGroup(group: group) })
+    }
+
+    /// Removes a member (the admin only): nothing written from then on reaches them.
+    func removeFromGroup(_ group: String, member: String) async throws {
+        try await asAdmin(of: group) {
+            try await self.perform(.groupRemove, refusable: { engine, _ in try engine.removeFromGroup(group: group, member: member) })
+        }
+    }
+
+    /// Hands the group to another member; this user stays a member.
+    func handOverGroup(_ group: String, to member: String) async throws {
+        try await asAdmin(of: group) {
+            try await self.perform(.groupHandOver, refusable: { engine, _ in try engine.handOverGroup(group: group, to: member) })
+        }
+    }
+
+    /// Runs an admin's action. The core refuses one from anyone else before
+    /// the server is asked, without words a person reads: when it does and
+    /// this user is not the admin, the refusal is said in the server's
+    /// words, so both read the same.
+    private func asAdmin(of group: String, _ action: () async throws -> Void) async throws {
+        do {
+            try await action()
+        } catch AppError.validation {
+            guard let g = groups.first(where: { $0.id == group }), !g.iAmAdmin else { throw AppError.validation(Self.groupRefused) }
+            throw AppError.server(code: "NOT_ADMIN",
+                                  message: GroupWords.refusal("NOT_ADMIN") ?? Self.groupRefused)
+        }
+    }
+
+    private nonisolated static let groupRefused = "That can't be done in this group any more."
+
+    /// Leaves a group. What this device holds of it stays, read-only.
+    func leaveGroup(_ group: String) async throws {
+        try await perform(.groupLeave, refusable: { engine, now in try engine.leaveGroup(group: group, now: now) })
+    }
+
+    /// Deletes what this device keeps of a group the user is no longer in.
+    func forgetGroup(_ group: String) async throws {
+        guard let shell else { return }
+        do {
+            try await shell.perform { engine, _ in try engine.forgetGroup(group: group) }
+        } catch {
+            throw Self.appError(error)
+        }
+        groupConversations[group] = nil
+        lastGroupMessages[group] = nil
+        reloadGroups()
+    }
+
+    /// The group's conversation was seen.
+    func markGroupRead(_ group: String) {
+        guard let shell, isUnlocked, !group.isEmpty,
+              groups.contains(where: { $0.id == group && $0.unread > 0 }) else { return }
+        Task { try? await shell.perform { engine, _ in try engine.markGroupRead(group: group) } }
+    }
+
+    /// Blocks or unblocks a member who is not a friend: nothing they write
+    /// reaches this user, in any group.
+    func setBlocked(_ member: GroupMemberView, _ blocked: Bool) async throws {
+        let peer = member.id
+        if blocked {
+            try await perform(.block) { engine, _ in engine.block(peer: peer) }
+        } else {
+            try await perform(.unblock) { engine, _ in engine.unblock(peer: peer) }
+        }
+    }
+
     /// Re-reads friends and invites now (a resume re-syncs the directory).
     func refresh() {
         start()
@@ -570,10 +794,12 @@ final class ChatStore: ObservableObject {
     private func apply(_ effect: Effect) {
         switch effect {
         case let .messageAdded(message):
-            // A group has no screen here yet: its message is never shown
-            // under the friend who wrote it.
-            if message.group != nil { break }
             let m = ChatMessage(message)
+            // A group's message belongs to the group, never to the friend who wrote it.
+            if let group = m.group {
+                groupMessageAdded(group, m)
+                break
+            }
             if conversations[m.peer] != nil {
                 conversations[m.peer, default: []].removeAll { $0.id == m.id }
                 conversations[m.peer, default: []].append(m)
@@ -593,11 +819,14 @@ final class ChatStore: ObservableObject {
                 lastMessages[peer]?.deliveryStatus = next
                 if next.gotThrough { clockSkew.remove(peer) }
             }
+            updateGroupMessage(msgId) { $0.deliveryStatus = next }
         case let .clockSkew(peer):
             clockSkew.insert(peer)
         case .friendsChanged:
             reloadContacts()
             greetNewFriends()
+            // A member's name, and whether they are a friend, come from the friends.
+            if !groups.isEmpty { reloadGroups() }
         case .invitesChanged:
             reloadContacts()
             if knownInvites == nil {
@@ -617,6 +846,9 @@ final class ChatStore: ObservableObject {
             // Signed in and synced: from here on a new request is announced.
             if state == .connected, knownInvites == nil {
                 knownInvites = Set(contacts.filter { $0.inviteStatus == .inviteReceived }.map(\.peerID))
+            }
+            if state == .connected, knownGroupInvites == nil {
+                knownGroupInvites = Set(groupInvites.map(\.group))
             }
 
         case let .notify(peer):
@@ -646,9 +878,18 @@ final class ChatStore: ObservableObject {
             media[msgId] = .ready
         case let .mediaFailed(_, msgId, reason, _):
             media[msgId] = .failed(reason)
-        case .groupsChanged, .groupInvitesChanged, .messageReceipts, .notifyGroup:
-            // Groups have no screen here yet.
-            break
+        case .groupsChanged:
+            reloadGroups()
+        case .groupInvitesChanged:
+            reloadGroupInvites()
+        case let .messageReceipts(msgId, delivered, recipients):
+            updateGroupMessage(msgId) {
+                $0.delivered = Int(delivered)
+                $0.recipients = Int(recipients)
+            }
+        case let .notifyGroup(group):
+            // The group's name; never who wrote, nor what.
+            NotificationService.shared.notifyGroupMessage(in: GroupWords.title(groups.first { $0.id == group }?.name))
         }
         onEffect?(effect)
     }
@@ -675,8 +916,79 @@ final class ChatStore: ObservableObject {
             knownInvites = Set(received.map(\.peerID))
         }
         contacts = friends + received + sent
-        let unread = friends.reduce(0) { $0 + $1.unread }
-        NotificationService.shared.setCounts(unreadMessages: unread, pendingInvites: received.count)
+        publishCounts()
+    }
+
+    /// The tab badges and the app icon: unread in conversations and groups,
+    /// and every question waiting for an answer.
+    private func publishCounts() {
+        let unread = contacts.reduce(0) { $0 + ($1.inviteStatus == .accepted ? $1.unread : 0) }
+            + groups.reduce(0) { $0 + $1.unread }
+        let asked = contacts.filter { $0.inviteStatus == .inviteReceived }.count + groupInvites.count
+        NotificationService.shared.setCounts(unreadMessages: unread, pendingInvites: asked)
+    }
+
+    // MARK: - Group state
+
+    /// Rebuilds the groups from the core.
+    private func reloadGroups() {
+        guard let engine else { return }
+        groups = engine.groups().map { g in
+            if lastGroupMessages[g.id] == nil, isUnlocked,
+               let last = try? engine.groupHistory(group: g.id, before: nil, limit: 1).last {
+                lastGroupMessages[g.id] = ChatMessage(last)
+            }
+            return GroupChat(g, lastMessage: lastGroupMessages[g.id])
+        }
+        publishCounts()
+    }
+
+    private func reloadGroupInvites() {
+        guard let engine else { return }
+        let invites = engine.groupInvites()
+        // One that arrives while the app runs is announced; those already
+        // there at launch are not.
+        if let known = knownGroupInvites {
+            for i in invites where !known.contains(i.group) {
+                NotificationService.shared.notifyGroupInvite(from: i.fromUsername ?? String(i.from.prefix(8)))
+            }
+            knownGroupInvites = Set(invites.map(\.group))
+        }
+        groupInvites = invites
+        publishCounts()
+    }
+
+    private func groupMessageAdded(_ group: String, _ m: ChatMessage) {
+        if groupConversations[group] != nil {
+            // Seen again (the same id): shown once, where it was.
+            if let i = groupConversations[group]?.firstIndex(where: { $0.id == m.id }) {
+                groupConversations[group]?[i] = m
+            } else {
+                groupConversations[group]?.append(m)
+            }
+        }
+        if let before = lastGroupMessages[group], before.id != m.id, before.timestamp > m.timestamp {
+            // An older one that arrived late does not become the preview.
+        } else {
+            lastGroupMessages[group] = m
+        }
+        reloadGroups()
+    }
+
+    /// Changes one message of a group wherever it is shown: its conversation,
+    /// its group's preview.
+    private func updateGroupMessage(_ msgID: String, _ change: (inout ChatMessage) -> Void) {
+        for (group, list) in groupConversations {
+            if let i = list.firstIndex(where: { $0.id == msgID }) {
+                change(&groupConversations[group]![i])
+            }
+        }
+        for (group, m) in lastGroupMessages where m.id == msgID {
+            change(&lastGroupMessages[group]!)
+        }
+        for i in groups.indices where groups[i].lastMessage?.id == msgID {
+            groups[i].lastMessage = lastGroupMessages[groups[i].id]
+        }
     }
 
     /// Says hello, once, to a friend accepted on this device, so the
@@ -719,13 +1031,37 @@ final class ChatStore: ObservableObject {
 
     /// Queues a waiter. An answer that never comes (the link is down and
     /// stays down) fails it after 30 s rather than leaving a screen waiting.
-    private func enqueue(_ action: Action, _ continuation: CheckedContinuation<Void, Error>) {
+    @discardableResult
+    private func enqueue(_ action: Action, _ continuation: CheckedContinuation<Void, Error>) -> UUID {
         let waiter = Waiter(continuation: continuation)
         waiters[action, default: []].append(waiter)
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 30_000_000_000)
             guard let self, let i = self.waiters[action]?.firstIndex(where: { $0.id == waiter.id }) else { return }
             self.waiters[action]?.remove(at: i).continuation.resume(throwing: AppError.network(.timedOut))
+        }
+        return waiter.id
+    }
+
+    /// Runs a command the core itself may refuse (locked, not this user's
+    /// group) and waits for the server's answer to `action`.
+    private func perform(_ action: Action,
+                         refusable command: @escaping (Engine, Int64) throws -> [Effect]) async throws {
+        guard let shell else { return }
+        if !isUnlocked, !(await unlock(retry: true)) {
+            throw AppError.keychain("Unlock HQChat to do that.")
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let waiter = enqueue(action, continuation)
+            Task {
+                do {
+                    try await shell.perform(command)
+                } catch {
+                    // Nothing went to the server, so no answer will come.
+                    guard let i = self.waiters[action]?.firstIndex(where: { $0.id == waiter }) else { return }
+                    self.waiters[action]?.remove(at: i).continuation.resume(throwing: Self.appError(error))
+                }
+            }
         }
     }
 
@@ -756,6 +1092,9 @@ final class ChatStore: ObservableObject {
     /// A server refusal or an unreachable server, in the app's words.
     nonisolated static func appError(action: Action, status: UInt16, code: String) -> AppError {
         if status == 0 && code.isEmpty { return .network(.cannotConnectToHost) }
+        if Self.groupActions.contains(action), let words = GroupWords.refusal(code) {
+            return .server(code: code, message: words)
+        }
         let message: String
         switch code {
         case "USER_NOT_FOUND", "NOT_FOUND": message = "No account with that username."
@@ -776,9 +1115,15 @@ final class ChatStore: ObservableObject {
         return .server(code: code.isEmpty ? nil : code, message: message)
     }
 
+    private nonisolated static let groupActions: Set<Action> = [
+        .groupCreate, .groupInvite, .groupCancel, .groupAccept, .groupDecline,
+        .groupRemove, .groupHandOver, .groupLeave,
+    ]
+
     /// The core's own refusals.
     nonisolated static func appError(_ error: Error) -> AppError {
         switch error {
+        case CoreError.State: return .validation(groupRefused)
         case CoreError.NotAFriend: return .validation("Nothing can be sent to this contact.")
         case CoreError.NoPrekeys: return .crypto("They haven't finished setting up yet. Try again in a moment.")
         case CoreError.Locked: return .keychain("Unlock HQChat to do that.")
@@ -811,6 +1156,20 @@ final class ChatStore: ObservableObject {
     private static func summary(_ f: OutgoingFile) -> MediaSummary {
         MediaSummary(kind: f.kind, width: f.width, height: f.height, durationMs: f.durationMs,
                      blobLen: UInt64(f.content.count), preview: f.preview, name: f.name)
+    }
+
+    private func demoSendToGroup(_ text: String, _ file: OutgoingFile?, _ group: String) {
+        let id = UUID().uuidString
+        if let file {
+            demoFiles[id] = file.content
+            media[id] = .ready
+        }
+        let others = max((groups.first { $0.id == group }?.members.count ?? 1) - 1, 0)
+        let m = ChatMessage(id: id, peer: myID ?? "", isOutgoing: true, content: text, timestamp: Date(),
+                            deliveryStatus: .sent, attachment: file.map(Self.summary),
+                            group: group, delivered: others, recipients: others)
+        groupConversations[group, default: []].append(m)
+        if let i = groups.firstIndex(where: { $0.id == group }) { groups[i].lastMessage = m }
     }
 
     private func demoSend(_ text: String, to peer: String) {

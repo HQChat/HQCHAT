@@ -94,6 +94,17 @@ struct ContactsView: View {
 
     private var contactList: some View {
         List {
+            // A friend asks this user into a group: a question like the ones under it.
+            if !chat.groupInvites.isEmpty {
+                Section(header: HQFieldLabel(text: "invited to a group · \(chat.groupInvites.count)", tint: HQColor.green)) {
+                    ForEach(chat.groupInvites, id: \.group) { invite in
+                        GroupInviteRow(invite: invite,
+                                       onJoin: { run { try await chat.acceptGroup(invite.group) } },
+                                       onDecline: { run { try await chat.declineGroup(invite.group) } })
+                            .hqListRow()
+                    }
+                }
+            }
             section("wants to connect", incoming, tint: HQColor.purpleLight) { friend in
                 ContactRow(friend: friend, onAccept: { accept(friend) }, onCancel: { cancel(friend) })
             }
