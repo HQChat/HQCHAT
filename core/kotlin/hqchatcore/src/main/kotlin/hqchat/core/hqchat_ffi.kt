@@ -5279,6 +5279,12 @@ data class GroupMemberView (
      * The user compared the safety number with them.
      */
     var `verified`: kotlin.Boolean
+    , 
+    /**
+     * This user blocked them: nothing is sealed for them and nothing they
+     * write is taken, here or anywhere.
+     */
+    var `blocked`: kotlin.Boolean = false 
     
 ){
     
@@ -5300,6 +5306,7 @@ public object FfiConverterTypeGroupMemberView: FfiConverterRustBuffer<GroupMembe
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5308,7 +5315,8 @@ public object FfiConverterTypeGroupMemberView: FfiConverterRustBuffer<GroupMembe
             FfiConverterOptionalString.allocationSize(value.`username`) +
             FfiConverterBoolean.allocationSize(value.`me`) +
             FfiConverterBoolean.allocationSize(value.`friend`) +
-            FfiConverterBoolean.allocationSize(value.`verified`)
+            FfiConverterBoolean.allocationSize(value.`verified`) +
+            FfiConverterBoolean.allocationSize(value.`blocked`)
     )
 
     override fun write(value: GroupMemberView, buf: ByteBuffer) {
@@ -5317,6 +5325,7 @@ public object FfiConverterTypeGroupMemberView: FfiConverterRustBuffer<GroupMembe
             FfiConverterBoolean.write(value.`me`, buf)
             FfiConverterBoolean.write(value.`friend`, buf)
             FfiConverterBoolean.write(value.`verified`, buf)
+            FfiConverterBoolean.write(value.`blocked`, buf)
     }
 }
 
@@ -6994,11 +7003,11 @@ public object FfiConverterTypeOutgoingFile: FfiConverterRustBuffer<OutgoingFile>
 
 
 /**
- * A report about a friend's messages.
+ * A report about a friend, or about a member of a group.
  */
 data class ReportInput (
     /**
-     * The reported friend.
+     * Who is reported: a friend, or a member of `group`.
      */
     var `peer`: kotlin.String
     , 
@@ -7008,7 +7017,7 @@ data class ReportInput (
     var `reason`: kotlin.String
     , 
     /**
-     * The one message, sent by the friend, whose text is the excerpt.
+     * The one message, sent by them, that the report hands in.
      */
     var `msgId`: kotlin.String?
     , 
@@ -7021,6 +7030,12 @@ data class ReportInput (
      * Block them too, once the report is filed.
      */
     var `block`: kotlin.Boolean
+    , 
+    /**
+     * The group it happened in, which this user is in or left; unset for a
+     * conversation with a friend.
+     */
+    var `group`: kotlin.String? = null 
     
 ){
     
@@ -7042,6 +7057,7 @@ public object FfiConverterTypeReportInput: FfiConverterRustBuffer<ReportInput> {
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -7050,7 +7066,8 @@ public object FfiConverterTypeReportInput: FfiConverterRustBuffer<ReportInput> {
             FfiConverterString.allocationSize(value.`reason`) +
             FfiConverterOptionalString.allocationSize(value.`msgId`) +
             FfiConverterOptionalString.allocationSize(value.`note`) +
-            FfiConverterBoolean.allocationSize(value.`block`)
+            FfiConverterBoolean.allocationSize(value.`block`) +
+            FfiConverterOptionalString.allocationSize(value.`group`)
     )
 
     override fun write(value: ReportInput, buf: ByteBuffer) {
@@ -7059,6 +7076,7 @@ public object FfiConverterTypeReportInput: FfiConverterRustBuffer<ReportInput> {
             FfiConverterOptionalString.write(value.`msgId`, buf)
             FfiConverterOptionalString.write(value.`note`, buf)
             FfiConverterBoolean.write(value.`block`, buf)
+            FfiConverterOptionalString.write(value.`group`, buf)
     }
 }
 
