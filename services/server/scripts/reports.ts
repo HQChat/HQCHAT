@@ -61,7 +61,7 @@ export async function queue(limit = 100): Promise<number> {
     console.log(`    ${r.createdAt}  ${r.category}`);
     console.log(`    against ${short(r.reportedId)}   by ${short(r.reporterId)}${repeat}`);
     console.log(
-      `    conversation ${r.conversationId.slice(0, 16)}…` +
+      `    ${r.groupId ? "group" : "conversation"} ${(r.groupId ?? r.conversationId ?? "").slice(0, 16)}…` +
         (r.messageId ? `  message ${printable(r.messageId.slice(0, 16))}…` : "") +
         (r.hasFrame ? "  [frame attached]" : "") +
         (r.hasEvidence ? "  [sealed file attached: open it offline with the review tool]" : ""),

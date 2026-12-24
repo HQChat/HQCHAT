@@ -406,17 +406,37 @@ const authenticated: Record<string, Route> = {
       return send(res, 429, { error: "RATE_LIMITED", limit: REPORTS_PER_DAY });
     }
     const body = await readJson(req, MAX_REPORT_BODY_BYTES);
-    const conversation = requireHex(body, "conversation", 32).toLowerCase();
-    // An ended friendship still counts for a while, so unfriending first does not make abuse unreportable.
-    const members = await DB.reportableMembers(conversation);
-    if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
-    if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
-    const reportedId = members[0] === id ? members[1]! : members[0]!;
+    const inGroup = body.group !== undefined && body.group !== null;
+    if (inGroup && body.conversation !== undefined && body.conversation !== null) {
+      throw new HttpError(400, "INVALID_FIELD", "a report names a conversation or a group, not both");
+    }
     const peer = requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase();
-    // A conversation from before the reported account moved to protocol v3
-    // is the reporter's read-only contact, which still names the old id.
-    if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
-      return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
+    let reportedId: string;
+    let conversation: string | null = null;
+    let group: string | null = null;
+    if (inGroup) {
+      group = groupArg(body);
+      // Whoever left or was removed still counts for a while, so neither removing
+      // someone nor leaving makes abuse unreportable. From outside, a group that
+      // exists and one that does not are the same answer.
+      const members = await DB.reportableGroupMembers(group);
+      if (!members.includes(id)) return send(res, 404, { error: "NO_GROUP" });
+      if (peer === id || !members.includes(peer)) {
+        return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not another member of that group" });
+      }
+      reportedId = peer;
+    } else {
+      conversation = requireHex(body, "conversation", 32).toLowerCase();
+      // An ended friendship still counts for a while, so unfriending first does not make abuse unreportable.
+      const members = await DB.reportableMembers(conversation);
+      if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
+      if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
+      reportedId = members[0] === id ? members[1]! : members[0]!;
+      // A conversation from before the reported account moved to protocol v3
+      // is the reporter's read-only contact, which still names the old id.
+      if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
+        return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
+      }
     }
     const category = requireString(body, "category", { max: 32 }).toLowerCase();
     if (!(REPORT_CATEGORIES as readonly string[]).includes(category)) {
@@ -426,6 +446,7 @@ const authenticated: Record<string, Route> = {
       reporterId: id,
       reportedId,
       conversationId: conversation,
+      groupId: group,
       category: category as ReportCategory,
       note: reportNote(body),
       excerpt: reportExcerpt(body),

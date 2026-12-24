@@ -172,6 +172,17 @@ test("the Engine creates a group, writes to it and reads it back", () => {
       [[me, true]],
     );
     assert.equal(group.left, false);
+    assert.equal(group.members[0].blocked, false);
+
+    // A report from a group names the group; a member cannot report themselves.
+    const refused = e.report(me, "spam", null, false, null, gid);
+    assert.deepEqual(
+      refused.map((x: { kind: string; action?: string; code?: string }) => [x.kind, x.action, x.code]),
+      [["actionFailed", "report", "NOT_REPORTABLE"]],
+    );
+    const filed = e.report("ab".repeat(32), "spam", null, false, null, gid).find((x: { kind: string }) => x.kind === "http");
+    assert.equal(filed.path, "/report");
+    assert.deepEqual(JSON.parse(filed.body.toString()), { group: gid, peer: "ab".repeat(32), category: "spam" });
 
     const sent = e.sendGroupText(gid, "hello", now).find((x: { kind: string }) => x.kind === "messageAdded");
     assert.equal(sent.message.group, gid);

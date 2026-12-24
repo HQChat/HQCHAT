@@ -422,6 +422,8 @@ pub struct JsGroupMember {
     pub friend: bool,
     /// The safety number was compared with them.
     pub verified: bool,
+    /// This client blocked them.
+    pub blocked: bool,
 }
 
 /// Someone the admin invited who has not answered.
@@ -658,9 +660,11 @@ impl JsEngine {
         msg_id: Option<String>,
         block: bool,
         note: Option<String>,
+        group: Option<String>,
     ) -> Vec<JsEffect> {
         all(self.engine.report(ReportInput {
             peer,
+            group,
             reason,
             msg_id,
             note,
@@ -835,6 +839,7 @@ impl JsEngine {
                         me: m.me,
                         friend: m.friend,
                         verified: m.verified,
+                        blocked: m.blocked,
                     })
                     .collect(),
                 invited: g

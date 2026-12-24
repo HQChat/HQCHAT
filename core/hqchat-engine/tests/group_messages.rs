@@ -6,7 +6,7 @@
 
 mod support;
 
-use hqchat_engine::{Delivery, Effect, GroupView, Message};
+use hqchat_engine::{Action, Delivery, Effect, GroupView, Message, ReportInput};
 use support::{Client, FakeServer, NOW, settle};
 
 type Server = std::rc::Rc<std::cell::RefCell<FakeServer>>;
@@ -464,6 +464,182 @@ fn someone_blocked_is_sealed_nothing_and_is_not_heard() {
     settle(&mut [&mut a, &mut b, &mut c]);
     assert_eq!(heard(&c, &gid).len(), 2, "Cy did not block anyone");
     assert_eq!(heard(&a, &gid).len(), 1);
+}
+
+fn blocked_in(c: &Client, gid: &str, who: &Client) -> bool {
+    group(c, gid)
+        .members
+        .iter()
+        .find(|m| m.id == who.id())
+        .expect("a member")
+        .blocked
+}
+
+#[test]
+fn a_member_who_is_not_a_friend_is_blocked_and_unblocked() {
+    let (_server, mut a, mut b, mut c, gid) = trio();
+    say(&mut c, &gid, "hello");
+    settle(&mut [&mut a, &mut b, &mut c]);
+    assert!(!blocked_in(&b, &gid, &c));
+    let e = b.engine.block(c.id());
+    b.pump(e);
+    everyone(&mut [&mut a, &mut b, &mut c]);
+    assert!(blocked_in(&b, &gid, &c));
+    assert!(!blocked_in(&a, &gid, &c), "a block is its user's own");
+    assert!(!blocked_in(&c, &gid, &b), "and is not told to the other");
+
+    let id = say(&mut b, &gid, "not for Cy");
+    settle(&mut [&mut a, &mut b, &mut c]);
+    assert!(heard(&a, &gid).contains(&(b.id(), "not for Cy".to_string())));
+    assert!(!heard(&c, &gid).contains(&(b.id(), "not for Cy".to_string())));
+    let sent = message(&b, &gid, &id);
+    assert_eq!((sent.delivered, sent.recipients), (1, 1));
+
+    let unheard = say(&mut c, &gid, "Bo?");
+    settle(&mut [&mut a, &mut b, &mut c]);
+    assert!(
+        heard(&a, &gid).contains(&(c.id(), "Bo?".to_string())),
+        "Ana blocked nobody"
+    );
+    assert!(!heard(&b, &gid).contains(&(c.id(), "Bo?".to_string())));
+    let copy = message(&c, &gid, &unheard);
+    assert_eq!(
+        (copy.delivered, copy.recipients),
+        (1, 2),
+        "Bo confirms nothing"
+    );
+
+    // Shut out at the next launch too, before the server's list is read again.
+    let again =
+        hqchat_engine::Engine::new(support::config("b"), b.vault.clone(), b.store.clone()).unwrap();
+    again.unlock(NOW).unwrap();
+    let kept = again.groups().into_iter().find(|g| g.id == gid).unwrap();
+    assert!(
+        kept.members
+            .iter()
+            .find(|m| m.id == c.id())
+            .unwrap()
+            .blocked
+    );
+
+    let e = b.engine.unblock(c.id());
+    b.pump(e);
+    everyone(&mut [&mut a, &mut b, &mut c]);
+    assert!(!blocked_in(&b, &gid, &c));
+    say(&mut b, &gid, "back");
+    say(&mut c, &gid, "at last");
+    settle(&mut [&mut a, &mut b, &mut c]);
+    assert!(heard(&c, &gid).contains(&(b.id(), "back".to_string())));
+    let last = history(&b, &gid)
+        .into_iter()
+        .find(|m| m.text == "at last")
+        .expect("Cy is heard again");
+    assert_eq!(last.peer, c.id());
+    assert_eq!(
+        last.missed, 1,
+        "what Cy wrote meanwhile is counted, not shown"
+    );
+}
+
+fn report_in(gid: &str, who: &Client, msg_id: Option<&str>, block: bool) -> ReportInput {
+    ReportInput {
+        peer: who.id(),
+        group: Some(gid.into()),
+        reason: "harassment".into(),
+        msg_id: msg_id.map(Into::into),
+        note: None,
+        block,
+    }
+}
+
+fn not_reportable(effects: &[Effect]) -> bool {
+    effects.iter().any(|e| {
+        matches!(e, Effect::ActionFailed { action: Action::Report, code, .. } if code == "NOT_REPORTABLE")
+    })
+}
+
+#[test]
+fn a_report_from_a_group_names_it_and_quotes_one_message_of_the_member_reported() {
+    let (server, mut a, mut b, mut c, gid) = trio();
+    say(&mut a, &gid, "Ana's own words");
+    let vile = say(&mut c, &gid, "something vile");
+    say(&mut c, &gid, "something else");
+    settle(&mut [&mut a, &mut b, &mut c]);
+
+    // Bo and Cy are not friends: the group is all they share.
+    let e = b.engine.report(report_in(&gid, &c, Some(&vile), true));
+    b.pump(e);
+    {
+        let s = server.borrow();
+        let report = s.reports.last().expect("filed");
+        assert_eq!(report["group"], gid.as_str());
+        assert_eq!(report["peer"], c.id());
+        assert_eq!(report["category"], "harassment");
+        assert_eq!(report["excerpt"], "something vile");
+        assert_eq!(report["messageId"], vile.as_str());
+        assert!(report.get("conversation").is_none(), "{report}");
+        let all = report.to_string();
+        assert!(!all.contains("something else"), "one message, no other");
+        assert!(!all.contains("Ana's own words"), "nobody else's words");
+        let reported = s.log.iter().position(|(_, p)| p == "/report").unwrap();
+        let blocked = s
+            .log
+            .iter()
+            .position(|(_, p)| p == "/friends/block")
+            .unwrap();
+        assert!(reported < blocked, "the block waits for the report");
+        assert!(s.users[&b.id()].blocked.contains(&c.id()));
+    }
+    assert!(blocked_in(&b, &gid, &c), "blocked, though never a friend");
+}
+
+#[test]
+fn a_report_from_a_group_hands_in_nothing_the_member_reported_did_not_write() {
+    let (server, mut a, mut b, mut c, gid) = trio();
+    let anas = say(&mut a, &gid, "Ana's words");
+    let own = say(&mut b, &gid, "Bo's own");
+    settle(&mut [&mut a, &mut b, &mut c]);
+
+    let e = b.engine.report(report_in(&gid, &c, Some(&anas), false));
+    assert!(not_reportable(&e), "Ana's message under Cy's name: {e:?}");
+    let e = b.engine.report(report_in(&gid, &c, Some(&own), false));
+    assert!(not_reportable(&e), "what the user wrote: {e:?}");
+    let e = b.engine.report(report_in(&gid, &b, None, false));
+    assert!(not_reportable(&e), "oneself: {e:?}");
+    let e = b
+        .engine
+        .report(report_in(&"ab".repeat(32), &c, None, false));
+    assert!(not_reportable(&e), "a group this user does not hold: {e:?}");
+    assert!(server.borrow().reports.is_empty());
+
+    // With no message, the report names the member and the group, and no words.
+    let e = b.engine.report(report_in(&gid, &c, None, false));
+    b.pump(e);
+    let s = server.borrow();
+    let report = s.reports.last().expect("filed");
+    assert_eq!(report["group"], gid.as_str());
+    assert_eq!(report["peer"], c.id());
+    assert!(report.get("excerpt").is_none() && report.get("messageId").is_none());
+    assert!(!s.log.iter().any(|(_, p)| p == "/friends/block"));
+}
+
+#[test]
+fn what_was_written_in_a_group_is_still_reportable_once_the_user_left_it() {
+    let (server, mut a, mut b, mut c, gid) = trio();
+    let vile = say(&mut c, &gid, "something vile");
+    say(&mut b, &gid, "enough");
+    settle(&mut [&mut a, &mut b, &mut c]);
+    let e = b.engine.leave_group(gid.clone(), NOW).unwrap();
+    b.pump(e);
+    settle(&mut [&mut a, &mut b, &mut c]);
+    assert!(group(&b, &gid).left);
+
+    let e = b.engine.report(report_in(&gid, &c, Some(&vile), false));
+    b.pump(e);
+    let s = server.borrow();
+    let report = s.reports.last().expect("filed");
+    assert_eq!(report["group"], gid.as_str());
+    assert_eq!(report["excerpt"], "something vile");
 }
 
 #[test]

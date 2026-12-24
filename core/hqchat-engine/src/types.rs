@@ -260,6 +260,9 @@ pub struct GroupMemberView {
     pub friend: bool,
     /// The user compared the safety number with them.
     pub verified: bool,
+    /// This user blocked them: nothing is sealed for them and nothing they
+    /// write is taken, here or anywhere.
+    pub blocked: bool,
 }
 
 /// Someone the admin invited who has not answered.
@@ -291,11 +294,14 @@ pub struct GroupInviteView {
 /// A report about a friend's message (moderation, docs/runbooks/moderation.md).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReportInput {
-    /// The reported friend.
+    /// Who is reported: a friend, or a member of `group`.
     pub peer: String,
+    /// The group it happened in, which this user is in or left; None for a
+    /// conversation with a friend.
+    pub group: Option<String>,
     /// The reason chosen.
     pub reason: String,
-    /// The one message the friend sent that the report hands in: its text as
+    /// The one message they sent that the report hands in: its text as
     /// the excerpt, or its file sealed to the operator's moderation key.
     pub msg_id: Option<String>,
     /// What the user added, if anything.

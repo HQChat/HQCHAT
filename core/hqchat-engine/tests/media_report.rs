@@ -49,6 +49,7 @@ fn pair_with_photo(allow: bool) -> (Server, Client, Client, String) {
 fn report(peer: &Client, msg_id: &str) -> ReportInput {
     ReportInput {
         peer: peer.id(),
+        group: None,
         reason: "sexual".into(),
         msg_id: Some(msg_id.into()),
         note: None,

@@ -3,7 +3,7 @@
 
 mod support;
 
-use hqchat_engine::{Attachment, Delivery, Effect, MediaKind, Message, Method};
+use hqchat_engine::{Attachment, Delivery, Effect, MediaKind, Message, Method, ReportInput};
 use support::{Client, FakeServer, NOW, photo, settle};
 
 type Server = std::rc::Rc<std::cell::RefCell<FakeServer>>;
@@ -177,6 +177,36 @@ fn a_photo_to_a_group_is_uploaded_once_and_every_member_opens_it() {
     let s = server.borrow();
     let blob = s.media.values().next().unwrap();
     assert!(blob.bytes.is_some() && !blob.deleted);
+}
+
+#[test]
+fn a_photo_reported_from_a_group_reaches_the_operator_sealed() {
+    use base64::Engine as _;
+    let (server, mut a, mut b, mut c, gid) = trio();
+    allow_photos(&mut b, &a);
+    let mine = send_photo(&mut a, &gid);
+    settle(&mut [&mut a, &mut b, &mut c]);
+
+    let e = b.engine.report(ReportInput {
+        peer: a.id(),
+        group: Some(gid.clone()),
+        reason: "sexual".into(),
+        msg_id: Some(mine.msg_id.clone()),
+        note: None,
+        block: false,
+    });
+    b.pump(e);
+    let s = server.borrow();
+    let filed = s.reports.last().expect("filed");
+    assert_eq!(filed["group"], gid.as_str());
+    assert_eq!(filed["messageId"], mine.msg_id.as_str());
+    assert!(filed.get("excerpt").is_none(), "a file is never quoted");
+    let sealed = base64::engine::general_purpose::STANDARD
+        .decode(filed["evidence"].as_str().unwrap())
+        .unwrap();
+    let key = support::moderator();
+    let opened = hqchat_protocol::evidence::open(&sealed, &key.public, &key.secret).unwrap();
+    assert_eq!(*opened.file, photo().content);
 }
 
 #[test]

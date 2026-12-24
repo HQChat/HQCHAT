@@ -366,7 +366,7 @@ function group(id: string, admin: string, members: string[], invited: string[] =
     id,
     name: "sims",
     admin,
-    members: members.map((m) => ({ id: m, me: m === "s1", friend: m !== "s1", verified: false })),
+    members: members.map((m) => ({ id: m, me: m === "s1", friend: m !== "s1", verified: false, blocked: false })),
     invited: invited.map((i) => ({ id: i, sentAt: 0 })),
     unread: 0,
     left: false,

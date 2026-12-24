@@ -14,7 +14,7 @@ import * as crypto from "node:crypto";
 import Module from "node:module";
 import { test } from "node:test";
 import { setLogLevel } from "@hqchat/common/logger";
-import { q } from "../../src/server/db/pg";
+import { q, sweepExpired } from "../../src/server/db/pg";
 import { call as request } from "../helpers/http";
 import { closePg, requirePg } from "../pg-helper";
 
@@ -217,13 +217,15 @@ async function cleanup(): Promise<void> {
     `DELETE FROM invites WHERE from_id = ANY($1::text[]) OR to_id = ANY($1::text[])`,
     `DELETE FROM friendships WHERE id_lo = ANY($1::text[]) OR id_hi = ANY($1::text[])`,
     `DELETE FROM ended_friendships WHERE id_lo = ANY($1::text[]) OR id_hi = ANY($1::text[])`,
+    `DELETE FROM ended_group_members WHERE user_id = ANY($1::text[])`,
+    `DELETE FROM reports WHERE reporter_id = ANY($1::text[]) OR reported_id = ANY($1::text[])`,
     `DELETE FROM blocks WHERE blocker_id = ANY($1::text[]) OR blocked_id = ANY($1::text[])`,
     `DELETE FROM banned_ids WHERE id = ANY($1::text[])`,
     `DELETE FROM users WHERE id = ANY($1::text[])`,
   ]) {
     await q(sql, [ids]);
   }
-  await q(`DELETE FROM rate_counters WHERE key LIKE 'invite:day:%'`);
+  await q(`DELETE FROM rate_counters WHERE key LIKE 'invite:day:%' OR key LIKE 'report:day:%'`);
   created.length = 0;
 }
 
@@ -1059,4 +1061,163 @@ test("a mailbox names its owner for the push bridge, until it is retired", async
     assert.equal(await DB.getMailboxOwner(m.mailbox_id), null, "a retired mailbox wakes nobody");
   }
   for (const m of (await view(a, gid))!.members) assert.equal(await DB.getMailboxOwner(m.mailbox_id), m.id);
+});
+
+// ── Reports from a group ──
+
+interface Filed {
+  reporter_id: string;
+  conversation_id: string | null;
+  group_id: string | null;
+  category: string;
+  message_excerpt: string | null;
+}
+
+const reportsAbout = async (who: Account): Promise<Filed[]> =>
+  (
+    await q<Filed>(
+      `SELECT reporter_id, conversation_id, group_id, category, message_excerpt FROM reports WHERE reported_id = $1`,
+      [who.id],
+    )
+  ).rows;
+
+/** `from` reports `about` for what happened in group `gid`: the status and the error, if any. */
+async function report(
+  from: Account,
+  gid: string,
+  about: Account,
+  more: Record<string, unknown> = {},
+): Promise<[number, string | undefined]> {
+  const res = await call(
+    "POST",
+    "/report",
+    { group: gid, peer: about.id, category: "harassment", ...more },
+    from.token,
+  );
+  return [res.status, res.body?.error];
+}
+
+test("a member reports another member of the group who is no friend of theirs", async () => {
+  const [ana, ben, cy] = [await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben, cy);
+  assert.equal(await DB.areFriends(ben.id, cy.id), false);
+  assert.deepEqual(await report(ben, gid, cy, { excerpt: "something vile", messageId: "m1" }), [200, undefined]);
+  assert.deepEqual(await reportsAbout(cy), [
+    {
+      reporter_id: ben.id,
+      conversation_id: null,
+      group_id: gid,
+      category: "harassment",
+      message_excerpt: "something vile",
+    },
+  ]);
+  // The admin is reported like anyone, and reports like anyone.
+  assert.deepEqual(await report(cy, gid, ana), [200, undefined]);
+  assert.deepEqual(await report(ana, gid, ben), [200, undefined]);
+});
+
+test("a report from a group is refused from outside it, and about anyone who is not in it", async () => {
+  const [ana, ben, guest, outsider] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben);
+  await DB.createFriendship(ana.id, guest.id);
+  const invited = await call(
+    "POST",
+    "/groups/invite",
+    { group: gid, to: guest.id, version: await version(gid) },
+    ana.token,
+  );
+  assert.equal(invited.status, 200, invited.text);
+
+  // From outside, a group that exists and one that does not are the same answer.
+  assert.deepEqual(await report(outsider, gid, ben), [404, "NO_GROUP"]);
+  assert.deepEqual(await report(outsider, hex64(), ben), [404, "NO_GROUP"]);
+  assert.deepEqual(await report(guest, gid, ben), [404, "NO_GROUP"], "an invitation is not a membership");
+  assert.deepEqual(await report(ben, gid, outsider), [400, "PEER_MISMATCH"]);
+  assert.deepEqual(await report(ben, gid, guest), [400, "PEER_MISMATCH"]);
+  assert.deepEqual(await report(ben, gid, ben), [400, "PEER_MISMATCH"]);
+  for (const who of [ana, ben, guest, outsider]) assert.deepEqual(await reportsAbout(who), []);
+});
+
+test("a report names a conversation or a group, never both", async () => {
+  const [ana, ben] = [await account(), await account()];
+  const gid = await groupOf(ana, ben);
+  const friendship = await q<{ convo_id: string }>(
+    `SELECT convo_id FROM friendships WHERE id_lo = LEAST($1, $2) AND id_hi = GREATEST($1, $2)`,
+    [ana.id, ben.id],
+  );
+  const both = await call(
+    "POST",
+    "/report",
+    { group: gid, conversation: friendship.rows[0]!.convo_id, peer: ana.id, category: "spam" },
+    ben.token,
+  );
+  assert.equal(both.status, 400, both.text);
+  assert.equal(both.body.error, "INVALID_FIELD");
+  const neither = await call("POST", "/report", { peer: ana.id, category: "spam" }, ben.token);
+  assert.equal(neither.status, 400, neither.text);
+  assert.deepEqual(await reportsAbout(ana), []);
+});
+
+test("someone removed, or who left, is reportable and can report until the window closes", async () => {
+  const [ana, ben, cy] = [await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben, cy);
+  const removed = await call(
+    "POST",
+    "/groups/remove",
+    { group: gid, member: cy.id, version: await version(gid) },
+    ana.token,
+  );
+  assert.equal(removed.status, 200, removed.text);
+  assert.deepEqual(await report(ben, gid, cy), [200, undefined], "removing them does not make it unreportable");
+  assert.deepEqual(await report(cy, gid, ben), [200, undefined], "and they may still report what they saw");
+
+  const left = await call("POST", "/groups/leave", { group: gid }, ben.token);
+  assert.equal(left.status, 200, left.text);
+  assert.deepEqual(await report(ben, gid, ana), [200, undefined], "leaving first does not either");
+
+  await q(`UPDATE ended_group_members SET expires_at = now() - interval '1 second' WHERE group_id = $1`, [gid]);
+  assert.deepEqual(await report(ben, gid, ana), [404, "NO_GROUP"]);
+  assert.deepEqual(await report(ana, gid, cy), [400, "PEER_MISMATCH"]);
+});
+
+test("a group its last member left is reportable until the window closes, and then leaves nothing", async () => {
+  const [ana, ben] = [await account(), await account()];
+  const gid = await groupOf(ana, ben);
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, ben.token)).status, 200);
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, ana.token)).status, 200);
+  assert.equal((await q(`SELECT 1 FROM groups WHERE id = $1`, [gid])).rowCount, 0);
+  assert.deepEqual(await report(ben, gid, ana), [200, undefined]);
+
+  await q(`UPDATE ended_group_members SET expires_at = now() - interval '1 second' WHERE group_id = $1`, [gid]);
+  const purged = await sweepExpired();
+  assert.ok((purged.ended_group_members ?? 0) >= 2, JSON.stringify(purged));
+  assert.equal((await q(`SELECT 1 FROM ended_group_members WHERE group_id = $1`, [gid])).rowCount, 0);
+});
+
+test("leaving the same group again keeps one record, whose window starts again", async () => {
+  const [ana, ben] = [await account(), await account()];
+  const gid = await groupOf(ana, ben);
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, ben.token)).status, 200);
+  const invited = await call(
+    "POST",
+    "/groups/invite",
+    { group: gid, to: ben.id, version: await version(gid) },
+    ana.token,
+  );
+  assert.equal(invited.status, 200, invited.text);
+  assert.equal((await call("POST", "/groups/accept", { group: gid }, ben.token)).status, 200);
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, ben.token)).status, 200);
+  const rows = await q(`SELECT 1 FROM ended_group_members WHERE group_id = $1 AND user_id = $2`, [gid, ben.id]);
+  assert.equal(rows.rowCount, 1);
+});
+
+test("a deleted account leaves no record of the groups it was in", async () => {
+  const [ana, ben] = [await account(), await account()];
+  const gid = await groupOf(ana, ben);
+  await DB.deleteUser(ben.id);
+  assert.equal((await q(`SELECT 1 FROM ended_group_members WHERE user_id = $1`, [ben.id])).rowCount, 0);
+  assert.equal(
+    (await q(`SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2`, [gid, ben.id])).rowCount,
+    0,
+  );
 });

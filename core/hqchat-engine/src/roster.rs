@@ -684,6 +684,8 @@ impl Core {
                 me: Some(id) == me,
                 friend: friend.is_some_and(|p| !p.is_read_only()),
                 verified: friend.map_or_else(|| known.is_some_and(|m| m.verified), |p| p.verified),
+                blocked: self.blocked.contains(id)
+                    || friend.is_some_and(|p| p.blocked_at.is_some()),
             }
         };
         self.groups

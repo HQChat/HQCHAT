@@ -2,6 +2,13 @@ import * as crypto from "node:crypto";
 import type { PoolClient, QueryResultRow } from "pg";
 import { q, tx } from "./pg";
 
+/**
+ * How long someone who left a group, or was removed from it, can still
+ * report what happened there and be reported for it: as long as an ended
+ * friendship's conversation (users.ts ENDED_REPORTABLE_SECONDS).
+ */
+export const LEFT_REPORTABLE_SECONDS = 30 * 24 * 60 * 60;
+
 /** A member of a group, as every member is shown them. */
 export interface GroupMember {
   id: string;
@@ -188,6 +195,11 @@ async function depart(
     [groupId, userId],
   );
   if (!gone.rows[0]) return null;
+  await c.query(
+    `INSERT INTO ended_group_members (group_id, user_id, expires_at) VALUES ($1, $2, now() + $3::interval)
+     ON CONFLICT (group_id, user_id) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
+    [groupId, userId, `${LEFT_REPORTABLE_SECONDS} seconds`],
+  );
   const rest = await c.query<{ user_id: string; mailbox_id: string }>(
     `SELECT user_id, mailbox_id FROM group_members WHERE group_id = $1 ORDER BY user_id`,
     [groupId],
@@ -251,6 +263,21 @@ export async function leaveAllGroups(c: PoolClient, userId: string): Promise<Gro
 
 /** Group rosters: who is in which group, held for routing only. */
 export const groups = {
+  /**
+   * Who may report, and be reported for, what happened in group `groupId`:
+   * its members, and whoever left it or was removed within
+   * LEFT_REPORTABLE_SECONDS.
+   */
+  async reportableGroupMembers(groupId: string): Promise<string[]> {
+    const res = await q<{ user_id: string }>(
+      `SELECT user_id FROM group_members WHERE group_id = $1
+       UNION
+       SELECT user_id FROM ended_group_members WHERE group_id = $1 AND expires_at > now()`,
+      [groupId],
+    );
+    return res.rows.map((r) => r.user_id);
+  },
+
   /**
    * Whether `a` may open a session with `b`: they are friends, or members of
    * one group with no block either way. Blocking a friend ends the
