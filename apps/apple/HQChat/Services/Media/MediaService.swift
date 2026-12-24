@@ -92,13 +92,13 @@ final class MediaService: @unchecked Sendable {
         do {
             switch summary.kind {
             case .video:
-                guard let content = store.mediaContent(m.peer, m.id) else { return nil }
+                guard let content = store.mediaContent(m) else { return nil }
                 return try await clip(m, content, clear: clear)
             case .image:
-                guard let content = store.mediaContent(m.peer, m.id) else { return nil }
+                guard let content = store.mediaContent(m) else { return nil }
                 return .image(try await picture(m, content, clear: clear))
             case .text:
-                guard let content = store.mediaContent(m.peer, m.id) else { return nil }
+                guard let content = store.mediaContent(m) else { return nil }
                 guard case let .bytes(bytes) = try await run(.cleanText, content) else { return .refused }
                 return .text(String(decoding: bytes, as: UTF8.self))
             default:
@@ -180,9 +180,9 @@ final class MediaService: @unchecked Sendable {
                 else { throw MediaServiceError.unexpectedOutput }
                 poster = image
             }
-            let store = store, peer = m.peer, id = m.id
+            let store = store
             shown = .video(Clip(poster: Picture(image: poster, tier: tier, blurred: blurred), durationUs: durationUs,
-                                open: { store.mediaContent(peer, id).flatMap(VideoBytes.init) }))
+                                open: { store.mediaContent(m).flatMap(VideoBytes.init) }))
         } else {
             shown = .unplayable
         }

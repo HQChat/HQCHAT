@@ -6,8 +6,9 @@ import HQChatCore
 // The app's own ChatStore (the core, its shell, the store the screens read),
 // live against the local e2e stack: two users sign up, connect over hqn/1
 // through noise-gw, befriend each other, exchange messages and read them;
-// a third, whose raw TCP is refused, falls back to WSS and messages them. Only
-// the vault is a software one: the Secure Enclave needs a signed device build.
+// a third, whose raw TCP is refused, falls back to WSS and messages them; the
+// three then share a group. Only the vault is a software one: the Secure
+// Enclave needs a signed device build.
 //
 // Driven by run.sh, which is driven by services/server/test/scenarios/run-local.sh.
 // Environment: TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST (optional).
@@ -156,6 +157,72 @@ func run() async throws {
     try await carol.send("over websockets", to: carol.contacts.first { $0.username == aliceName }!.peerID)
     check(await until { alice.contacts.first { $0.peerID == carolID }?.lastMessage?.content == "over websockets" },
           "and carol's message crosses back")
+
+    print("")
+    print("a group")
+    // Bob and carol are alice's friends, and strangers to each other.
+    let gid = try await alice.createGroup("Swift trio", inviting: [bobID, carolID])
+    check(alice.groups.contains { $0.id == gid && $0.title == "Swift trio" && $0.iAmAdmin },
+          "alice's new group is listed, and she is its admin")
+    check(alice.groups.first { $0.id == gid }?.invited.count == 2, "both invitations show as pending")
+    check(await until { bob.groupInvites.contains { $0.group == gid } && carol.groupInvites.contains { $0.group == gid } },
+          "the invitations reach bob and carol")
+    check(bob.groupInvites.first { $0.group == gid }?.fromUsername == aliceName, "an invitation says who sent it")
+    try await bob.acceptGroup(gid)
+    try await carol.acceptGroup(gid)
+    check(await until {
+        [alice, bob, carol].allSatisfy { $0.groups.first { $0.id == gid }?.members.count == 3 }
+    }, "once they accept, all three hold the same three members")
+    check(bob.groupInvites.isEmpty && bob.groups.first { $0.id == gid }?.title == "Swift trio",
+          "the invitation is gone and the group has its name")
+    let carolInBob = bob.groups.first { $0.id == gid }?.members.first { $0.id == carolID }
+    check(carolInBob?.friend == false && carolInBob?.username == carolName,
+          "bob sees carol by name, though she is not a contact of his")
+
+    bob.loadGroupConversation(gid)
+    try await carol.sendToGroup("hello, group", group: gid)
+    check(await until { bob.groupMessages(gid).last?.content == "hello, group" },
+          "carol's message reaches bob's open group")
+    check(bob.groupMessages(gid).last?.peer == carolID && bob.groupMessages(gid).last?.group == gid,
+          "it is carol's, in the group, not a conversation with her")
+    check(!bob.contacts.contains { $0.peerID == carolID }, "and makes no contact of her")
+    check(await until { alice.groups.first { $0.id == gid }?.lastMessage?.content == "hello, group" },
+          "alice's list shows it as the group's last message")
+    check(await until { (alice.groups.first { $0.id == gid }?.unread ?? 0) >= 1 }, "it counts as unread in the group")
+    alice.loadGroupConversation(gid)
+    alice.markGroupRead(gid)
+    check(await until { alice.groups.first { $0.id == gid }?.unread == 0 }, "reading the group clears it")
+    carol.loadGroupConversation(gid)
+    check(await until { carol.groupMessages(gid).last.map { $0.delivered == 2 && $0.recipients == 2 } == true },
+          "carol sees it delivered to 2 of 2")
+
+    check(bob.safetyNumber(with: carolID) != nil && bob.safetyNumber(with: carolID) == carol.safetyNumber(with: bobID),
+          "two members who are not contacts share a safety number")
+    try await bob.setVerified(carolID, true)
+    check(await until { bob.groups.first { $0.id == gid }?.members.first { $0.id == carolID }?.verified == true },
+          "and one can mark the other verified")
+
+    try await alice.handOverGroup(gid, to: bobID)
+    check(await until { [alice, bob, carol].allSatisfy { $0.groups.first { $0.id == gid }?.admin == bobID } },
+          "alice hands the group to bob, and everyone learns it")
+    do {
+        try await alice.removeFromGroup(gid, member: carolID)
+        check(false, "only the admin removes a member")
+    } catch {
+        check((error as? AppError)?.userMessage == "Only the group's admin can do that.",
+              "only the admin removes a member, said in the app's words")
+    }
+    try await alice.leaveGroup(gid)
+    check(await until { alice.groups.first { $0.id == gid }?.left == true }, "alice leaves; her copy stays, read-only")
+    check(await until { bob.groups.first { $0.id == gid }?.members.count == 2 }, "bob sees two members left")
+    do {
+        try await alice.sendToGroup("still here?", group: gid)
+        check(false, "nothing is sent to a group the user left")
+    } catch {
+        check(true, "nothing is sent to a group the user left")
+    }
+    try await alice.forgetGroup(gid)
+    check(!alice.groups.contains { $0.id == gid }, "forgetting it removes it from her list")
 
     print("")
     print("blocking")
