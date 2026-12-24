@@ -105,6 +105,14 @@ export interface CoreMessage {
   text: string;
   at: number;
   delivery?: string;
+  /** The group the message belongs to; unset for a one-to-one message. `peer` is then the member who wrote it. */
+  group?: string | null;
+  /** Received in a group: how many of its writer's messages before it never came. */
+  missed?: number;
+  /** Outgoing in a group: how many members confirmed it. */
+  delivered?: number;
+  /** Outgoing in a group: how many members it was sealed for. */
+  recipients?: number;
 }
 
 /** One effect; `kind` says which fields are set. */
@@ -134,7 +142,11 @@ export interface CoreEffect {
     | "upload"
     | "download"
     | "mediaReady"
-    | "mediaFailed";
+    | "mediaFailed"
+    | "groupsChanged"
+    | "groupInvitesChanged"
+    | "messageReceipts"
+    | "notifyGroup";
   req?: number;
   method?: string;
   path?: string;
@@ -155,6 +167,46 @@ export interface CoreEffect {
   action?: string;
   status?: number;
   code?: string;
+  /** notifyGroup: the group. */
+  group?: string | null;
+  /** messageReceipts: how many members confirmed the message. */
+  delivered?: number;
+  /** messageReceipts: how many members it was sealed for. */
+  recipients?: number;
+}
+
+export interface CoreGroupMember {
+  id: string;
+  username?: string | null;
+  me: boolean;
+  /** A friend of this client; anyone else is reached through the group only. */
+  friend: boolean;
+  verified: boolean;
+}
+
+export interface CoreGroup {
+  id: string;
+  /** Unset until the admin's roster arrives, which is where the name is. */
+  name?: string | null;
+  admin?: string | null;
+  /** Who is in it, this client included; empty until the roster arrives. */
+  members: CoreGroupMember[];
+  /** For the admin: the invitations nobody answered yet. */
+  invited: { id: string; username?: string | null; sentAt: number }[];
+  unread: number;
+  /** This client left it or was removed: the history is kept, read-only. */
+  left: boolean;
+  /** Its admin's account is gone: nobody can be added or removed. */
+  frozen: boolean;
+}
+
+export interface CoreGroupInvite {
+  group: string;
+  /** The friend who sent it. */
+  from: string;
+  fromUsername?: string | null;
+  members: number;
+  sentAt: number;
 }
 
 export interface CoreFriend {
@@ -222,6 +274,24 @@ export interface Engine {
   deleteAccount(): CoreEffect[];
   registerApns(token: string, sandbox: boolean): CoreEffect[];
   history(peer: string, before: number | null, limit: number): CoreMessage[];
+  /** A group with this client as its admin and only member; the name never reaches the server. */
+  createGroup(name: string): CoreEffect[];
+  renameGroup(group: string, name: string, now: number): CoreEffect[];
+  /** For the admin: invites a friend. */
+  inviteToGroup(group: string, peer: string): CoreEffect[];
+  cancelGroupInvite(group: string, peer: string): CoreEffect[];
+  removeFromGroup(group: string, member: string): CoreEffect[];
+  handOverGroup(group: string, to: string): CoreEffect[];
+  acceptGroup(group: string): CoreEffect[];
+  declineGroup(group: string): CoreEffect[];
+  leaveGroup(group: string, now: number): CoreEffect[];
+  /** Sealed once for each member. */
+  sendGroupText(group: string, text: string, now: number): CoreEffect[];
+  groupHistory(group: string, before: number | null, limit: number): CoreMessage[];
+  markGroupRead(group: string): CoreEffect[];
+  forgetGroup(group: string): CoreEffect[];
+  groups(): CoreGroup[];
+  groupInvites(): CoreGroupInvite[];
   friends(): CoreFriend[];
   invites(): CoreInvite[];
   fingerprint(peer: string): string | null;

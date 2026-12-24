@@ -103,7 +103,18 @@ test("the broker refuses wildcards and other clients' private topics", async (t)
   const { a, b } = await friends();
   const { client: stranger } = await signedUp("sx");
   await stranger.connect();
-  const refused = ["#", "cv/+", "cv/#", "hs/+", "gm/+", "gm/#", "u/+/presence", "+/+", `u/${b.id}/inbox`, `u/${b.id}/graph`];
+  const refused = [
+    "#",
+    "cv/+",
+    "cv/#",
+    "hs/+",
+    "gm/+",
+    "gm/#",
+    "u/+/presence",
+    "+/+",
+    `u/${b.id}/inbox`,
+    `u/${b.id}/graph`,
+  ];
   for (const filter of refused) {
     assert.deepEqual(await stranger.subscribe([filter]), [filter], `${filter} was granted`);
   }
