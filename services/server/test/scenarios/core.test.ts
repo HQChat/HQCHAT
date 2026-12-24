@@ -122,6 +122,13 @@ test("three core users hold a group, and two who are not friends read each other
     await until(() => guest.client.engine.groupInvites().some((i) => i.group === gid), "the invitation to the group");
     assert.equal(guest.client.engine.groupInvites()[0]!.from, ana.id);
     guest.client.run(() => guest.client.engine.acceptGroup(gid));
+    // An acceptance moves the server's version, and an invitation that names
+    // the old one is refused: the next waits until Ana has read the new list.
+    await until(
+      () => ana.client.engine.groups()[0]!.members.some((m) => m.id === guest.id),
+      "the new member on the admin's side",
+      60_000,
+    );
   }
   const all = [ana, ben, cy];
   const ids = all.map((u) => u.id).sort();
@@ -166,6 +173,22 @@ test("three core users hold a group, and two who are not friends read each other
     await until(() => reader.groupMessages.some((m) => m.text === reply && m.peer === cy.id), "cy's reply", 60_000);
   }
   assert.ok(!ben.client.engine.friends().some((f) => f.id === cy.id), "a shared group makes no friendship");
+
+  // Ben reports what Cy wrote and blocks them: neither needs a friendship.
+  const reported = ben.groupMessages.find((m) => m.text === reply)!.msgId;
+  ben.client.run(() => ben.client.engine.report(cy.id, "harassment", reported, true, "scenario", gid));
+  await until(() => ben.effects.some((e) => e.kind === "actionDone" && e.action === "report"), "the server took it");
+  await until(
+    () => ben.client.engine.groups()[0]!.members.find((m) => m.id === cy.id)!.blocked,
+    "cy blocked on ben's side",
+  );
+  const unseen = `still here ${tag()}`;
+  cy.client.sendGroup(gid, unseen);
+  await until(() => ana.groupMessages.some((m) => m.text === unseen), "ana still reads cy", 60_000);
+  const after = `ana, after ${tag()}`;
+  ana.client.sendGroup(gid, after);
+  await until(() => ben.groupMessages.some((m) => m.text === after), "ben still reads ana", 60_000);
+  assert.ok(!ben.groupMessages.some((m) => m.text === unseen), "ben is shown nothing cy writes");
 });
 
 test("the helper bot, on the core, welcomes a new user who is on the core", async (t) => {
