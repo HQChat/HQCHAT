@@ -6,7 +6,7 @@
 
 mod support;
 
-use hqchat_engine::{Action, Delivery, Effect, GroupView, Message, ReportInput};
+use hqchat_engine::{Action, Delivery, Effect, GroupView, MediaKind, Message, ReportInput};
 use support::{Client, FakeServer, NOW, settle};
 
 type Server = std::rc::Rc<std::cell::RefCell<FakeServer>>;
@@ -216,6 +216,52 @@ fn members_who_are_not_friends_write_to_each_other_and_stay_strangers() {
     // What they wrote went to each other's mailbox for the group, never to
     // a conversation topic: they have none.
     assert!(server.borrow().friends_of(&b.id()).len() == 1);
+}
+
+#[test]
+fn members_who_are_not_friends_compare_safety_numbers_and_show_what_they_may_send() {
+    let (_server, mut a, mut b, mut c, gid) = trio();
+    say(&mut b, &gid, "hi, I am Bo");
+    settle(&mut [&mut a, &mut b, &mut c]);
+    say(&mut c, &gid, "and I am Cy");
+    settle(&mut [&mut a, &mut b, &mut c]);
+    let bo_id = b.id();
+    let bo = |c: &Client| {
+        group(c, &gid)
+            .members
+            .into_iter()
+            .find(|m| m.id == bo_id)
+            .unwrap()
+    };
+
+    // One number on both sides, though the two are not friends.
+    let number = c.engine.fingerprint(b.id());
+    assert!(number.is_some(), "a member's key is pinned once they wrote");
+    assert_eq!(number, b.engine.fingerprint(c.id()));
+    assert!(!bo(&c).verified);
+
+    let e = c.engine.set_verified(b.id(), true);
+    run(&mut c, e);
+    assert!(bo(&c).verified && !bo(&c).friend);
+    assert!(
+        c.engine.friends().iter().all(|f| f.id != bo_id),
+        "comparing numbers makes no friendship"
+    );
+    let e = c.engine.set_verified(b.id(), false);
+    run(&mut c, e);
+    assert!(!bo(&c).verified);
+
+    // What they may send shows on the member, as it does on a friend.
+    assert!(bo(&c).media_allowed.is_empty());
+    let e = c
+        .engine
+        .set_media_allowed(b.id(), MediaKind::Image, true, c.now);
+    run(&mut c, e);
+    assert_eq!(bo(&c).media_allowed, vec![MediaKind::Image]);
+
+    // Someone in no group of this user's is still refused.
+    assert!(c.engine.fingerprint("ab".repeat(32)).is_none());
+    assert!(c.engine.set_verified("ab".repeat(32), true).is_err());
 }
 
 #[test]

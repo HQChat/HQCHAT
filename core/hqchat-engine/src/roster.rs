@@ -686,6 +686,7 @@ impl Core {
                 verified: friend.map_or_else(|| known.is_some_and(|m| m.verified), |p| p.verified),
                 blocked: self.blocked.contains(id)
                     || friend.is_some_and(|p| p.blocked_at.is_some()),
+                media_allowed: self.allowed_kinds(id),
             }
         };
         self.groups

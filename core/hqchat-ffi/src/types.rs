@@ -647,6 +647,9 @@ pub struct GroupMemberView {
     /// write is taken, here or anywhere.
     #[uniffi(default = false)]
     pub blocked: bool,
+    /// The media types this user accepts from them; none until allowed.
+    #[uniffi(default = [])]
+    pub media_allowed: Vec<MediaKind>,
 }
 
 /// Someone the admin invited who has not answered.
@@ -691,6 +694,7 @@ impl From<core::GroupView> for GroupView {
                     friend: m.friend,
                     verified: m.verified,
                     blocked: m.blocked,
+                    media_allowed: m.media_allowed.into_iter().map(MediaKind::from).collect(),
                 })
                 .collect(),
             invited: g
@@ -1357,6 +1361,7 @@ mod tests {
                 friend: false,
                 verified: false,
                 blocked: true,
+                media_allowed: vec![core::MediaKind::Image],
             }],
             invited: vec![core::GroupInviteeView {
                 id: "b".into(),
@@ -1378,6 +1383,7 @@ mod tests {
                 friend: false,
                 verified: false,
                 blocked: true,
+                media_allowed: vec![MediaKind::Image],
             }]
         );
         assert_eq!(

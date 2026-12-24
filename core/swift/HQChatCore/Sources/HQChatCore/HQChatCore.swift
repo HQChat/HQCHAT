@@ -3296,6 +3296,10 @@ public struct GroupMemberView: Equatable, Hashable {
      * write is taken, here or anywhere.
      */
     public var blocked: Bool
+    /**
+     * The media types this user accepts from them; none until allowed.
+     */
+    public var mediaAllowed: [MediaKind]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3318,13 +3322,17 @@ public struct GroupMemberView: Equatable, Hashable {
         /**
          * This user blocked them: nothing is sealed for them and nothing they
          * write is taken, here or anywhere.
-         */blocked: Bool = false) {
+         */blocked: Bool = false, 
+        /**
+         * The media types this user accepts from them; none until allowed.
+         */mediaAllowed: [MediaKind] = []) {
         self.id = id
         self.username = username
         self.me = me
         self.friend = friend
         self.verified = verified
         self.blocked = blocked
+        self.mediaAllowed = mediaAllowed
     }
 
     
@@ -3348,7 +3356,8 @@ public struct FfiConverterTypeGroupMemberView: FfiConverterRustBuffer {
                 me: FfiConverterBool.read(from: &buf), 
                 friend: FfiConverterBool.read(from: &buf), 
                 verified: FfiConverterBool.read(from: &buf), 
-                blocked: FfiConverterBool.read(from: &buf)
+                blocked: FfiConverterBool.read(from: &buf), 
+                mediaAllowed: FfiConverterSequenceTypeMediaKind.read(from: &buf)
         )
     }
 
@@ -3359,6 +3368,7 @@ public struct FfiConverterTypeGroupMemberView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.friend, into: &buf)
         FfiConverterBool.write(value.verified, into: &buf)
         FfiConverterBool.write(value.blocked, into: &buf)
+        FfiConverterSequenceTypeMediaKind.write(value.mediaAllowed, into: &buf)
     }
 }
 

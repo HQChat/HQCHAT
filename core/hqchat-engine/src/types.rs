@@ -263,6 +263,8 @@ pub struct GroupMemberView {
     /// This user blocked them: nothing is sealed for them and nothing they
     /// write is taken, here or anywhere.
     pub blocked: bool,
+    /// The media types this user accepts from them; none until allowed.
+    pub media_allowed: Vec<hqchat_protocol::media::MediaKind>,
 }
 
 /// Someone the admin invited who has not answered.
