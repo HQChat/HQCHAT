@@ -14,9 +14,12 @@ in [e2ee-protocol.md](e2ee-protocol.md); topics and their permissions in
 | `u/{id}/presence` | anyone | its owner (retained, and as the Last-Will) | `{"s":"online"}` or `{"s":"offline"}` |
 | `cv/{convo_id}` | the two members | the two members | conversation frames |
 | `hs/{handshake_id}` | the two members | the two members | handshake challenges and proofs |
+| `gm/{mailbox_id}` | its owner | the members of that group | what they seal for its owner in that group |
 
 `convo_id` and `handshake_id` are random 256-bit ids minted with the
-friendship and handed only to its members.
+friendship and handed only to its members. A `mailbox_id` is minted when a
+member joins a group, one per member and group, and handed to that group's
+members; every remaining member gets a new one when anyone leaves.
 
 ## 1. Becoming friends
 
@@ -112,8 +115,10 @@ is shown and stored sealed (see
 
 Clients connect with `cleanSession = false` and subscribe at QoS 1, so EMQX
 keeps an offline client's session and queues its messages until it reconnects
-(EMQX's default session expiry of two hours). Messages older than that are
-lost to that client.
+for seven days (`mqtt.session_expiry_interval`), at most 1,000 frames
+(`mqtt.max_mqueue_len`). Past either bound frames are lost to that client; in
+a group it then sees how many of a member's messages never came, from the gap
+in that member's numbering.
 
 ## 5. Presence and push
 
@@ -139,13 +144,43 @@ In the foreground the app raises its own local notifications for messages and
 invites in other conversations, titled with the sender's name and never the
 text.
 
-## 6. Reports and blocking
+## 6. Groups
+
+A group is a roster on the server (ids only, for routing) and a roster each
+member holds, sealed for it by the group's admin; the rules are in
+[e2ee-protocol.md](e2ee-protocol.md#groups).
+
+1. **Create.** `POST /groups/create` makes a group with its creator as admin
+   and only member. The name never reaches the server.
+2. **Invite.** The admin invites a friend (`POST /groups/invite`); the server
+   nudges the invitee's graph topic, and `GET /groups` lists the invitation.
+3. **Accept.** `POST /groups/accept` gives the new member a mailbox and nudges
+   the members, who read `/groups` again. The admin then seals a roster naming
+   the new member for everyone. Until that roster arrives nobody seals
+   anything for them, whatever the server lists.
+4. **Write.** The sender keeps the message once and seals one copy per member,
+   published to each member's mailbox for that group. With a member who is not
+   a friend, the session opens as in section 2, the challenge and proof
+   travelling on the mailbox instead of an `hs/` topic.
+5. **Leave or remove.** `POST /groups/leave`, or the admin's
+   `POST /groups/remove`. The server retires every mailbox id the departed
+   member knew and nudges the rest. A member who leaves says so to the others
+   with a sealed `leave`; the admin seals the next roster.
+
+The push bridge resolves a `gm/` topic to its owner, so a group message wakes
+an offline phone like any other, with no content.
+
+## 7. Reports and blocking
 
 From a message (or the conversation header), a user can report to the
 operator, which uploads that message's text as they see it plus a category and
 an optional note, and optionally block. The core quotes one message the
 friend actually sent, or the report fails visibly. Only conversation members
 may report, also for 30 days after the friendship ended, so unfriending first
-does not make abuse unreportable. Operators work the queue with
+does not make abuse unreportable. In a group any member may report any other,
+friend or not, naming the group; whoever left it or was removed in the last
+30 days still counts on both sides. A block there ends nothing on the server
+but the two members' reach to each other's keys: the blocker's app seals
+nothing for the blocked member and shows nothing they write. Operators work the queue with
 `hqcat-ops reports` ([moderation runbook](../runbooks/moderation.md)); reports
 are deleted after 90 days.
