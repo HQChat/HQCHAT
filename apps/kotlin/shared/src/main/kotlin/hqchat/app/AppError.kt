@@ -36,7 +36,7 @@ class AppError(
         ): AppError {
             if (status.toInt() == 0 && code.isEmpty()) return unreachable
             val words =
-                when (code) {
+                groupWords(action, code) ?: when (code) {
                     "USER_NOT_FOUND", "NOT_FOUND" -> "No account with that username."
                     "USERNAME_TAKEN" -> "That username is already taken. Try another."
                     "USERNAME_RESERVED" -> "That username is reserved. Try another."
@@ -54,6 +54,39 @@ class AppError(
                 }
             val kind = if (code == "LOCKED") Kind.LOCKED else Kind.SERVER
             return AppError(kind, words, code.ifEmpty { null })
+        }
+
+        private val GROUP_ACTIONS =
+            setOf(
+                Action.GROUP_CREATE,
+                Action.GROUP_INVITE,
+                Action.GROUP_CANCEL,
+                Action.GROUP_ACCEPT,
+                Action.GROUP_DECLINE,
+                Action.GROUP_REMOVE,
+                Action.GROUP_HAND_OVER,
+                Action.GROUP_LEAVE,
+            )
+
+        /** What a refusal means when the action was on a group; null to say it as for any other. */
+        private fun groupWords(
+            action: Action,
+            code: String,
+        ): String? {
+            if (action !in GROUP_ACTIONS) return null
+            return when (code) {
+                "GROUP_FULL" -> "This group is full."
+                "GROUP_LIMIT" -> "You're in as many groups as an account can be."
+                "NOT_ADMIN" -> "Only the group's admin can do that."
+                "STALE_VERSION" -> "The group just changed. Try again."
+                "GROUP_FROZEN" -> "This group has no admin any more, so it can't change."
+                "ALREADY_MEMBER" -> "They're already in the group."
+                "NOT_FRIENDS" -> "Only a contact of yours can be invited."
+                "NO_INVITATION" -> "That invitation is no longer there."
+                "NO_SUCH_MEMBER" -> "They're not in the group any more."
+                "NOT_FOUND" -> "That group is no longer there."
+                else -> null
+            }
         }
 
         /** The core refused a command. */

@@ -89,6 +89,76 @@ interface Chat {
         msgId: String,
     ): ByteArray? = null
 
+    // Groups
+
+    fun openGroup(group: String) {}
+
+    suspend fun sendToGroup(
+        text: String,
+        group: String,
+    ) {}
+
+    suspend fun createGroup(name: String) {}
+
+    suspend fun renameGroup(
+        group: String,
+        name: String,
+    ) {}
+
+    suspend fun inviteToGroup(
+        group: String,
+        peer: String,
+    ) {}
+
+    suspend fun cancelGroupInvite(
+        group: String,
+        peer: String,
+    ) {}
+
+    suspend fun acceptGroup(group: String) {}
+
+    suspend fun declineGroup(group: String) {}
+
+    suspend fun removeFromGroup(
+        group: String,
+        member: String,
+    ) {}
+
+    suspend fun handOverGroup(
+        group: String,
+        to: String,
+    ) {}
+
+    suspend fun leaveGroup(group: String) {}
+
+    suspend fun forgetGroup(group: String) {}
+
+    suspend fun markGroupRead(group: String) {}
+
+    suspend fun fetchGroupMedia(
+        group: String,
+        msgId: String,
+    ) {}
+
+    suspend fun sendFileToGroup(
+        group: String,
+        file: OutgoingFile,
+    ) {}
+
+    fun groupMediaContent(
+        group: String,
+        msgId: String,
+    ): ByteArray? = null
+
+    suspend fun reportInGroup(
+        group: String,
+        member: String,
+        category: String,
+        note: String?,
+        msgId: String?,
+        block: Boolean,
+    ) {}
+
     /** A file can be handed in with a report: this build carries the moderation key. */
     val canReportFiles: Boolean get() = false
 }
