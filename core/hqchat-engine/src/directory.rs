@@ -440,17 +440,30 @@ impl Core {
         self.sync_directory();
     }
 
-    /// Records that the user compared the safety number with `peer`.
+    /// Records that the user compared the safety number with `peer`: a
+    /// friend, or a member of a group of theirs who is not one.
     pub fn set_verified(&mut self, peer: &PeerId, verified: bool) -> Result<(), CoreError> {
         self.unlocked()?;
-        let p = self.peers.get_mut(peer).ok_or(CoreError::NotAFriend)?;
-        if p.pinned.is_none() {
-            return Err(CoreError::State("no pinned key to verify".into()));
+        let no_key = || CoreError::State("no pinned key to verify".into());
+        if let Some(p) = self.peers.get_mut(peer) {
+            if p.pinned.is_none() {
+                return Err(no_key());
+            }
+            if p.verified != verified {
+                p.verified = verified;
+                self.persist_state();
+                self.emit(Effect::FriendsChanged);
+            }
+            return Ok(());
         }
-        if p.verified != verified {
-            p.verified = verified;
+        let m = self.members.get_mut(peer).ok_or(CoreError::NotAFriend)?;
+        if m.pinned.is_none() {
+            return Err(no_key());
+        }
+        if m.verified != verified {
+            m.verified = verified;
             self.persist_state();
-            self.emit(Effect::FriendsChanged);
+            self.emit(Effect::GroupsChanged);
         }
         Ok(())
     }
@@ -584,11 +597,15 @@ impl Core {
         }
     }
 
-    /// The safety number with a friend whose record is pinned.
+    /// The safety number with a friend, or with a member of a group of this
+    /// user's, whose record is pinned.
     pub fn fingerprint(&self, peer: &PeerId) -> Option<String> {
         let mine = self.me.as_ref()?;
-        let theirs = self.peers.get(peer).filter(|p| p.pinned.is_some())?;
-        Some(safety_number(&mine.to_bytes(), &theirs.id.to_bytes()))
+        let pinned = match self.peers.get(peer) {
+            Some(p) => p.pinned.is_some(),
+            None => self.members.get(peer).is_some_and(|m| m.pinned.is_some()),
+        };
+        pinned.then(|| safety_number(&mine.to_bytes(), &peer.to_bytes()))
     }
 
     // ── Prekeys ────────────────────────────────────────────────────────────

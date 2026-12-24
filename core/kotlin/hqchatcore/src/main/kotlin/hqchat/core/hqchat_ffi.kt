@@ -5285,6 +5285,11 @@ data class GroupMemberView (
      * write is taken, here or anywhere.
      */
     var `blocked`: kotlin.Boolean = false 
+    , 
+    /**
+     * The media types this user accepts from them; none until allowed.
+     */
+    var `mediaAllowed`: List<MediaKind> = listOf() 
     
 ){
     
@@ -5307,6 +5312,7 @@ public object FfiConverterTypeGroupMemberView: FfiConverterRustBuffer<GroupMembe
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeMediaKind.read(buf),
         )
     }
 
@@ -5316,7 +5322,8 @@ public object FfiConverterTypeGroupMemberView: FfiConverterRustBuffer<GroupMembe
             FfiConverterBoolean.allocationSize(value.`me`) +
             FfiConverterBoolean.allocationSize(value.`friend`) +
             FfiConverterBoolean.allocationSize(value.`verified`) +
-            FfiConverterBoolean.allocationSize(value.`blocked`)
+            FfiConverterBoolean.allocationSize(value.`blocked`) +
+            FfiConverterSequenceTypeMediaKind.allocationSize(value.`mediaAllowed`)
     )
 
     override fun write(value: GroupMemberView, buf: ByteBuffer) {
@@ -5326,6 +5333,7 @@ public object FfiConverterTypeGroupMemberView: FfiConverterRustBuffer<GroupMembe
             FfiConverterBoolean.write(value.`friend`, buf)
             FfiConverterBoolean.write(value.`verified`, buf)
             FfiConverterBoolean.write(value.`blocked`, buf)
+            FfiConverterSequenceTypeMediaKind.write(value.`mediaAllowed`, buf)
     }
 }
 
