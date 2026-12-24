@@ -3291,6 +3291,11 @@ public struct GroupMemberView: Equatable, Hashable {
      * The user compared the safety number with them.
      */
     public var verified: Bool
+    /**
+     * This user blocked them: nothing is sealed for them and nothing they
+     * write is taken, here or anywhere.
+     */
+    public var blocked: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3309,12 +3314,17 @@ public struct GroupMemberView: Equatable, Hashable {
          */friend: Bool, 
         /**
          * The user compared the safety number with them.
-         */verified: Bool) {
+         */verified: Bool, 
+        /**
+         * This user blocked them: nothing is sealed for them and nothing they
+         * write is taken, here or anywhere.
+         */blocked: Bool = false) {
         self.id = id
         self.username = username
         self.me = me
         self.friend = friend
         self.verified = verified
+        self.blocked = blocked
     }
 
     
@@ -3337,7 +3347,8 @@ public struct FfiConverterTypeGroupMemberView: FfiConverterRustBuffer {
                 username: FfiConverterOptionString.read(from: &buf), 
                 me: FfiConverterBool.read(from: &buf), 
                 friend: FfiConverterBool.read(from: &buf), 
-                verified: FfiConverterBool.read(from: &buf)
+                verified: FfiConverterBool.read(from: &buf), 
+                blocked: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3347,6 +3358,7 @@ public struct FfiConverterTypeGroupMemberView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.me, into: &buf)
         FfiConverterBool.write(value.friend, into: &buf)
         FfiConverterBool.write(value.verified, into: &buf)
+        FfiConverterBool.write(value.blocked, into: &buf)
     }
 }
 
@@ -5705,11 +5717,11 @@ public func FfiConverterTypeOutgoingFile_lower(_ value: OutgoingFile) -> RustBuf
 
 
 /**
- * A report about a friend's messages.
+ * A report about a friend, or about a member of a group.
  */
 public struct ReportInput: Equatable, Hashable {
     /**
-     * The reported friend.
+     * Who is reported: a friend, or a member of `group`.
      */
     public var peer: String
     /**
@@ -5717,7 +5729,7 @@ public struct ReportInput: Equatable, Hashable {
      */
     public var reason: String
     /**
-     * The one message, sent by the friend, whose text is the excerpt.
+     * The one message, sent by them, that the report hands in.
      */
     public var msgId: String?
     /**
@@ -5728,30 +5740,40 @@ public struct ReportInput: Equatable, Hashable {
      * Block them too, once the report is filed.
      */
     public var block: Bool
+    /**
+     * The group it happened in, which this user is in or left; unset for a
+     * conversation with a friend.
+     */
+    public var group: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
-         * The reported friend.
+         * Who is reported: a friend, or a member of `group`.
          */peer: String, 
         /**
          * The reason chosen.
          */reason: String, 
         /**
-         * The one message, sent by the friend, whose text is the excerpt.
+         * The one message, sent by them, that the report hands in.
          */msgId: String?, 
         /**
          * What the user added.
          */note: String?, 
         /**
          * Block them too, once the report is filed.
-         */block: Bool) {
+         */block: Bool, 
+        /**
+         * The group it happened in, which this user is in or left; unset for a
+         * conversation with a friend.
+         */group: String? = nil) {
         self.peer = peer
         self.reason = reason
         self.msgId = msgId
         self.note = note
         self.block = block
+        self.group = group
     }
 
     
@@ -5774,7 +5796,8 @@ public struct FfiConverterTypeReportInput: FfiConverterRustBuffer {
                 reason: FfiConverterString.read(from: &buf), 
                 msgId: FfiConverterOptionString.read(from: &buf), 
                 note: FfiConverterOptionString.read(from: &buf), 
-                block: FfiConverterBool.read(from: &buf)
+                block: FfiConverterBool.read(from: &buf), 
+                group: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -5784,6 +5807,7 @@ public struct FfiConverterTypeReportInput: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.msgId, into: &buf)
         FfiConverterOptionString.write(value.note, into: &buf)
         FfiConverterBool.write(value.block, into: &buf)
+        FfiConverterOptionString.write(value.group, into: &buf)
     }
 }
 
