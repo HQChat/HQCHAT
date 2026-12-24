@@ -28,6 +28,8 @@ struct ReportSheet: View {
     let friend: Contact
     /// What is being reported.
     let draft: ReportDraft
+    /// The group the reported message was written in, if it was in one.
+    var group: String? = nil
     /// Called once filed, with whether the friend was blocked too.
     let onFinished: (Bool) -> Void
 
@@ -239,7 +241,7 @@ struct ReportSheet: View {
                 // The core files the report first and blocks only once it is
                 // in: the block ends the membership the server checks.
                 try await chat.report(friend, category: category, note: note.isEmpty ? nil : note,
-                                      messageID: draft.reportedMessageId, block: alsoBlock)
+                                      messageID: draft.reportedMessageId, block: alsoBlock, group: group)
                 sending = false
                 onFinished(alsoBlock)
                 dismiss()
