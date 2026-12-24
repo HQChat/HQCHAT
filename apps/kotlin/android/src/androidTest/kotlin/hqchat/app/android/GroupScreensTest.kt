@@ -6,6 +6,9 @@ package hqchat.app.android
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import hqchat.app.ui.Account
@@ -87,9 +91,9 @@ class GroupScreensTest {
         rule.onNodeWithTag("composer").performTextInput("on my way")
         rule.onNodeWithContentDescription("send").performClick()
         rule.waitUntil { chat.sent == listOf(DemoChat.HIKE to "on my way") }
-        // The list scrolls to it above the keyboard, which a slow device takes its time over.
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("on my way").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithText("on my way").assertIsDisplayed()
+        // The keyboard may still be rising over the end of the list: go to the message, then look.
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("on my way") and !hasSetTextAction())
+        rule.onNode(hasText("on my way") and !hasSetTextAction()).assertIsDisplayed()
     }
 
     @Test
