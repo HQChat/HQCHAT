@@ -82,6 +82,14 @@ class AppModel(
             override fun invite(from: String) {
                 if (!app.inForeground) notifier.showInvite(from)
             }
+
+            override fun groupMessage(group: String) {
+                if (!app.inForeground) notifier.showGroupMessage(group)
+            }
+
+            override fun groupInvite(from: String) {
+                if (!app.inForeground) notifier.showGroupInvite(from)
+            }
         }
 
     init {

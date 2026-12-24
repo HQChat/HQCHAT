@@ -43,6 +43,12 @@ class Notifier(private val context: Context) {
 
     fun showInvite(from: String) = show(context.getString(R.string.notice_invite_title), context.getString(R.string.notice_invite_from, from), "invite:$from")
 
+    /** Something written in a group: its name when it has one here, never who wrote it nor the text. */
+    fun showGroupMessage(group: String) =
+        show(group.ifEmpty { context.getString(R.string.notice_message_title) }, context.getString(R.string.notice_group_message), "group:$group")
+
+    fun showGroupInvite(from: String) = show(context.getString(R.string.notice_group_invite_title), context.getString(R.string.notice_group_invite_from, from), "group-invite:$from")
+
     private fun show(
         title: String,
         text: String,

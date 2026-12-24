@@ -58,6 +58,13 @@ fun ContactsScreen(
     }
     ErrorText(error)
     LazyColumn(contentPadding = PaddingValues(start = HQMetric.gutter, end = HQMetric.gutter, bottom = 16.dp)) {
+        // A friend asks this user into a group: a question like the ones under it.
+        if (state.groupInvites.isNotEmpty()) {
+            item { SectionTitle("invited to a group · ${state.groupInvites.size}", HQColor.green) }
+            items(state.groupInvites, key = { "g:" + it.group }) { invite ->
+                GroupInviteRow(invite, join = { act { chat.acceptGroup(invite.group) } }, decline = { act { chat.declineGroup(invite.group) } })
+            }
+        }
         if (received.isNotEmpty()) {
             item { SectionTitle("requests", HQColor.purpleLight) }
             items(received, key = { "r:" + it.id }) { c ->

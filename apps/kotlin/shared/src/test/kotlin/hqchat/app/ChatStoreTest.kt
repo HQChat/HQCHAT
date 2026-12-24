@@ -339,6 +339,10 @@ class ChatStoreTest {
     fun anActionOnAGroupWaitsForTheServerAndARefusalSaysWhy() =
         runBlocking {
             val s = store()
+            shell.answer = { name ->
+                if (name == "createGroup") reads.groups = listOf(group(admin = me))
+                emptyList()
+            }
             val created = scope.async { s.createGroup("trio") }
             while (shell.ran.none { it == "createGroup" }) delay(5)
             assertFalse(created.isCompleted)
@@ -363,8 +367,80 @@ class ChatStoreTest {
                 val invite = scope.async { s.inviteToGroup(trio, bob) }
                 while (shell.ran.count { it == "inviteToGroup" } == before) delay(5)
                 s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, code))
+                if (code == "STALE_VERSION") {
+                    // Sent once more by itself; refused again, it is said.
+                    while (shell.ran.count { it == "inviteToGroup" } == before + 1) delay(5)
+                    s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, code))
+                }
                 assertEquals(words, assertFailsWith<AppError> { invite.await() }.message)
             }
+        }
+
+    @Test
+    fun aNewGroupSaysWhichItIsAndInvitesWhoWasPicked() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            reads.groups = listOf(group(id = "8".repeat(64), name = "old"))
+            s.apply(Effect.GroupsChanged)
+            // The server makes the group while the command runs; the store hears of it as an effect.
+            shell.answer = { name ->
+                if (name == "createGroup") reads.groups = reads.groups + group(admin = me)
+                emptyList()
+            }
+            val answered = scope.async { s.createGroup("trio", listOf(alice, bob)) }
+            while (shell.ran.none { it == "createGroup" }) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_CREATE))
+            while (shell.ran.count { it == "inviteToGroup" } < 1) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE))
+            while (shell.ran.count { it == "inviteToGroup" } < 2) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE))
+            assertEquals(trio, answered.await())
+            assertEquals(listOf("8".repeat(64), trio), s.state.value.groups.map { it.id })
+        }
+
+    @Test
+    fun anInvitationRefusedBecauseTheGroupJustChangedIsSentOnceMore() =
+        runBlocking {
+            val s = store()
+            reads.groups = listOf(group(admin = me))
+            s.apply(Effect.GroupsChanged)
+            val invite = scope.async { s.inviteToGroup(trio, bob) }
+            while (shell.ran.count { it == "inviteToGroup" } < 1) delay(5)
+            s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, "STALE_VERSION"))
+            while (shell.ran.count { it == "inviteToGroup" } < 2) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE))
+            invite.await()
+            assertEquals(2, shell.ran.count { it == "inviteToGroup" })
+        }
+
+    @Test
+    fun whatTheCoreRefusesOfSomeoneWhoIsNotTheAdminIsSaidInTheServersWords() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            reads.groups = listOf(group(admin = alice))
+            s.apply(Effect.GroupsChanged)
+            shell.fail = CoreException.State("only the admin changes a group")
+            val calls: List<suspend () -> Unit> =
+                listOf(
+                    { s.inviteToGroup(trio, bob) },
+                    { s.cancelGroupInvite(trio, bob) },
+                    { s.removeFromGroup(trio, bob) },
+                    { s.handOverGroup(trio, bob) },
+                    { s.renameGroup(trio, "four") },
+                )
+            for (call in calls) {
+                val refused = assertFailsWith<AppError> { call() }
+                assertEquals("Only the group's admin can do that.", refused.message)
+                assertEquals("NOT_ADMIN", refused.code)
+            }
+            // The admin's own action refused by the core (the group froze, they left): never "your data couldn't be read".
+            reads.groups = listOf(group(admin = me))
+            s.apply(Effect.GroupsChanged)
+            assertEquals("That can't be done in this group any more.", assertFailsWith<AppError> { s.removeFromGroup(trio, bob) }.message)
         }
 
     @Test

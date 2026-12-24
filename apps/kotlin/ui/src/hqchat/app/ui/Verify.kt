@@ -30,6 +30,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hqchat.app.Chat
+import hqchat.app.Contact
+import hqchat.app.Presentation
 import kotlinx.coroutines.launch
 
 /**
@@ -42,15 +44,18 @@ fun VerifyScreen(
     chat: Chat,
     peer: String,
     back: () -> Unit,
+    /** The group [peer] is a member of, when the number is asked for from inside it: they need not be a contact. */
+    group: String? = null,
 ) {
     val state by chat.state.collectAsState()
-    val contact = state.contacts.firstOrNull { it.id == peer }
+    val inGroup = group?.let { id -> state.groups.firstOrNull { it.id == id } }
+    val contact = inGroup?.member(peer)?.let(Contact::of) ?: state.contacts.firstOrNull { it.id == peer }
     val name = contact?.username ?: peer.take(8)
     val number = remember(peer, contact?.hasKey) { chat.safetyNumber(peer) }
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
 
-    Header("contacts/$name/verify", back = back)
+    Header(if (inGroup != null) "groups/${Presentation.groupPath(inGroup.name)}/$name/verify" else "contacts/$name/verify", back = back)
     Column(Modifier.fillMaxWidth().padding(HQMetric.gutter), verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             "Compare this number with the one on $name's phone, in person or on a call you trust. If they match, no one is in the middle.",

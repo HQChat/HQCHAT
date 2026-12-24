@@ -12,7 +12,9 @@ class AppError(
     override val message: String,
     /** The server's code, when it gave one. */
     val code: String? = null,
-) : Exception(message) {
+    /** What the core threw, when it was the core that refused. */
+    cause: Throwable? = null,
+) : Exception(message, cause) {
     enum class Kind { NETWORK, SERVER, LOCKED, VALIDATION, CRYPTO, STORAGE, OTHER }
 
     /** The server will never give the username asked for (taken, reserved, malformed): another has to be picked. */
@@ -99,7 +101,7 @@ class AppError(
                 is CoreException.LegacyIdentity -> AppError(Kind.CRYPTO, "This profile's keys are too old to use. Renew them to continue.")
                 is CoreException.Vault -> AppError(Kind.CRYPTO, "The device key couldn't be used: ${error.reason}")
                 is CoreException.Store -> AppError(Kind.STORAGE, "Your messages couldn't be saved: ${error.reason}")
-                is CoreException.State -> AppError(Kind.STORAGE, "Your data couldn't be read: ${error.reason}")
+                is CoreException.State -> AppError(Kind.STORAGE, "Your data couldn't be read: ${error.reason}", cause = error)
                 is CoreException.Protocol -> AppError(Kind.OTHER, "Something went wrong: ${error.reason}")
             }
     }
