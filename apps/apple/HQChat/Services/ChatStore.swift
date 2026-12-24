@@ -669,21 +669,28 @@ final class ChatStore: ObservableObject {
             throw AppError.unknown("The group was not made. Try again.")
         }
         for peer in peers { try await inviteToGroup(id, peer: peer) }
+        reloadGroups()
         return id
     }
 
     /// Renames a group (its admin only); the members learn the name sealed.
     func renameGroup(_ group: String, to name: String) async throws {
         guard let shell else { return }
-        do {
-            try await shell.perform { engine, now in try engine.renameGroup(group: group, name: name, now: now) }
-        } catch {
-            throw Self.appError(error)
+        try await asAdmin(of: group) {
+            do {
+                try await shell.perform { engine, now in try engine.renameGroup(group: group, name: name, now: now) }
+            } catch {
+                throw Self.appError(error)
+            }
         }
     }
 
     /// Invites a friend to a group (its admin only). They join once they accept.
     func inviteToGroup(_ group: String, peer: String) async throws {
+        try await asAdmin(of: group) { try await self.sendGroupInvite(group, peer: peer) }
+    }
+
+    private func sendGroupInvite(_ group: String, peer: String) async throws {
         do {
             try await perform(.groupInvite, refusable: { engine, _ in try engine.inviteToGroup(group: group, peer: peer) })
         } catch let AppError.server(code, _) where code == "STALE_VERSION" {
@@ -696,7 +703,9 @@ final class ChatStore: ObservableObject {
 
     /// Withdraws an invitation to a group.
     func cancelGroupInvite(_ group: String, peer: String) async throws {
-        try await perform(.groupCancel, refusable: { engine, _ in try engine.cancelGroupInvite(group: group, peer: peer) })
+        try await asAdmin(of: group) {
+            try await self.perform(.groupCancel, refusable: { engine, _ in try engine.cancelGroupInvite(group: group, peer: peer) })
+        }
     }
 
     /// Joins a group this user was invited to.
@@ -711,13 +720,33 @@ final class ChatStore: ObservableObject {
 
     /// Removes a member (the admin only): nothing written from then on reaches them.
     func removeFromGroup(_ group: String, member: String) async throws {
-        try await perform(.groupRemove, refusable: { engine, _ in try engine.removeFromGroup(group: group, member: member) })
+        try await asAdmin(of: group) {
+            try await self.perform(.groupRemove, refusable: { engine, _ in try engine.removeFromGroup(group: group, member: member) })
+        }
     }
 
     /// Hands the group to another member; this user stays a member.
     func handOverGroup(_ group: String, to member: String) async throws {
-        try await perform(.groupHandOver, refusable: { engine, _ in try engine.handOverGroup(group: group, to: member) })
+        try await asAdmin(of: group) {
+            try await self.perform(.groupHandOver, refusable: { engine, _ in try engine.handOverGroup(group: group, to: member) })
+        }
     }
+
+    /// Runs an admin's action. The core refuses one from anyone else before
+    /// the server is asked, without words a person reads: when it does and
+    /// this user is not the admin, the refusal is said in the server's
+    /// words, so both read the same.
+    private func asAdmin(of group: String, _ action: () async throws -> Void) async throws {
+        do {
+            try await action()
+        } catch AppError.validation {
+            guard let g = groups.first(where: { $0.id == group }), !g.iAmAdmin else { throw AppError.validation(Self.groupRefused) }
+            throw AppError.server(code: "NOT_ADMIN",
+                                  message: GroupWords.refusal("NOT_ADMIN") ?? Self.groupRefused)
+        }
+    }
+
+    private nonisolated static let groupRefused = "That can't be done in this group any more."
 
     /// Leaves a group. What this device holds of it stays, read-only.
     func leaveGroup(_ group: String) async throws {
@@ -1094,7 +1123,7 @@ final class ChatStore: ObservableObject {
     /// The core's own refusals.
     nonisolated static func appError(_ error: Error) -> AppError {
         switch error {
-        case CoreError.State: return .validation("That can't be done in this group any more.")
+        case CoreError.State: return .validation(groupRefused)
         case CoreError.NotAFriend: return .validation("Nothing can be sent to this contact.")
         case CoreError.NoPrekeys: return .crypto("They haven't finished setting up yet. Try again in a moment.")
         case CoreError.Locked: return .keychain("Unlock HQChat to do that.")

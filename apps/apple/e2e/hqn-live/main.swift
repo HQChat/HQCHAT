@@ -164,7 +164,8 @@ func run() async throws {
     let gid = try await alice.createGroup("Swift trio", inviting: [bobID, carolID])
     check(alice.groups.contains { $0.id == gid && $0.title == "Swift trio" && $0.iAmAdmin },
           "alice's new group is listed, and she is its admin")
-    check(alice.groups.first { $0.id == gid }?.invited.count == 2, "both invitations show as pending")
+    check(await until { alice.groups.first { $0.id == gid }?.invited.count == 2 },
+          "both invitations show as pending")
     check(await until { bob.groupInvites.contains { $0.group == gid } && carol.groupInvites.contains { $0.group == gid } },
           "the invitations reach bob and carol")
     check(bob.groupInvites.first { $0.group == gid }?.fromUsername == aliceName, "an invitation says who sent it")
