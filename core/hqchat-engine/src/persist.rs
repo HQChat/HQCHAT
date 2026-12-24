@@ -436,6 +436,8 @@ pub(crate) struct StoredState {
     pub groups: Vec<StoredGroup>,
     /// The people this user shares a group with and is not friends with.
     pub members: Vec<StoredMember>,
+    /// Everyone this user blocked, as the server last listed them.
+    pub blocked: Vec<String>,
 }
 
 /// One copy of an outgoing message the broker has not acknowledged: who it
@@ -548,6 +550,8 @@ pub(crate) fn decode_state(plain: &[u8]) -> Result<StoredState, CoreError> {
                 sent: old.sent,
                 groups: Vec::new(),
                 members: Vec::new(),
+                // Every block of a format-2 state is a friend's, and on their row.
+                blocked: Vec::new(),
             };
             old.data_key.zeroize();
             Ok(state)
@@ -1814,8 +1818,10 @@ mod tests {
             sent: Vec::new(),
             groups: vec![group.clone(), waiting.clone()],
             members: vec![member.clone()],
+            blocked: vec!["ef".repeat(32)],
         };
         let again = decode_state(&encode(&state).unwrap()).unwrap();
+        assert_eq!(again.blocked, vec!["ef".repeat(32)]);
         assert_eq!(again.groups, vec![group, waiting]);
         assert_eq!(again.members, vec![member]);
         assert_eq!(again.outbox, vec![outgoing]);

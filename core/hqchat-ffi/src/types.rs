@@ -643,6 +643,10 @@ pub struct GroupMemberView {
     pub friend: bool,
     /// The user compared the safety number with them.
     pub verified: bool,
+    /// This user blocked them: nothing is sealed for them and nothing they
+    /// write is taken, here or anywhere.
+    #[uniffi(default = false)]
+    pub blocked: bool,
 }
 
 /// Someone the admin invited who has not answered.
@@ -686,6 +690,7 @@ impl From<core::GroupView> for GroupView {
                     me: m.me,
                     friend: m.friend,
                     verified: m.verified,
+                    blocked: m.blocked,
                 })
                 .collect(),
             invited: g
@@ -716,25 +721,30 @@ impl From<core::GroupInviteView> for GroupInviteView {
     }
 }
 
-/// A report about a friend's messages.
+/// A report about a friend, or about a member of a group.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ReportInput {
-    /// The reported friend.
+    /// Who is reported: a friend, or a member of `group`.
     pub peer: String,
     /// The reason chosen.
     pub reason: String,
-    /// The one message, sent by the friend, whose text is the excerpt.
+    /// The one message, sent by them, that the report hands in.
     pub msg_id: Option<String>,
     /// What the user added.
     pub note: Option<String>,
     /// Block them too, once the report is filed.
     pub block: bool,
+    /// The group it happened in, which this user is in or left; unset for a
+    /// conversation with a friend.
+    #[uniffi(default = None)]
+    pub group: Option<String>,
 }
 
 impl From<ReportInput> for core::ReportInput {
     fn from(r: ReportInput) -> Self {
         core::ReportInput {
             peer: r.peer,
+            group: r.group,
             reason: r.reason,
             msg_id: r.msg_id,
             note: r.note,
@@ -1346,6 +1356,7 @@ mod tests {
                 me: true,
                 friend: false,
                 verified: false,
+                blocked: true,
             }],
             invited: vec![core::GroupInviteeView {
                 id: "b".into(),
@@ -1366,6 +1377,7 @@ mod tests {
                 me: true,
                 friend: false,
                 verified: false,
+                blocked: true,
             }]
         );
         assert_eq!(

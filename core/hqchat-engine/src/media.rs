@@ -1156,21 +1156,27 @@ impl Core {
         media::open(&blob, &pointer.secret, &pointer.blob).map_err(protocol)
     }
 
-    /// The message a report hands in, which the friend sent: its text, or
-    /// its file and pointer sealed to the operator's moderation key. A file
-    /// must be on this device and its type allowed; the server only stores
-    /// the sealed bytes.
-    pub(crate) fn handed_in(&self, peer: &PeerId, msg_id: &str) -> Result<HandedIn, CoreError> {
+    /// The message a report hands in, which `peer` sent in `chat`: its text,
+    /// or its file and pointer sealed to the operator's moderation key. A
+    /// file must be on this device and its type allowed; the server only
+    /// stores the sealed bytes. In a group, a message another member wrote
+    /// is not theirs to answer for and is refused.
+    pub(crate) fn handed_in(
+        &self,
+        chat: ChatRef<'_>,
+        peer: &PeerId,
+        msg_id: &str,
+    ) -> Result<HandedIn, CoreError> {
         // Its text and file are only readable unlocked.
         self.unlocked()?;
         let m = self
-            .message_slot_of(peer, msg_id)
+            .message_slot_of(chat, msg_id)
             .map(|s| self.get_message(&s))
             .transpose()?
             .flatten()
-            .filter(|m| !m.outgoing)
+            .filter(|m| !m.outgoing && author(chat, m).as_ref() == Some(peer))
             .ok_or_else(|| {
-                CoreError::State("a report hands in one message the friend sent".into())
+                CoreError::State("a report hands in one message the person reported sent".into())
             })?;
         if m.attachment.is_none() {
             return Ok(HandedIn::Text {
@@ -1191,7 +1197,7 @@ impl Core {
             public: hqc::PublicKey::from_bytes(&key.public)
                 .map_err(|_| CoreError::State("the moderation key is malformed".into()))?,
         };
-        let file = self.media_content(peer.into(), msg_id)?;
+        let file = self.media_content(chat, msg_id)?;
         if file.len() > evidence::MAX_FILE_BYTES {
             return Err(CoreError::State("this file is too large to report".into()));
         }

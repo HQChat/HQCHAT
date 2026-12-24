@@ -182,6 +182,8 @@ export interface CoreGroupMember {
   /** A friend of this client; anyone else is reached through the group only. */
   friend: boolean;
   verified: boolean;
+  /** This client blocked them. */
+  blocked: boolean;
 }
 
 export interface CoreGroup {
@@ -269,7 +271,15 @@ export interface Engine {
   acceptReset(peer: string, now: number): CoreEffect[];
   /** Declines the reset `peer` asked for; the session stands. */
   declineReset(peer: string): CoreEffect[];
-  report(peer: string, reason: string, msgId: string | null, block: boolean, note?: string | null): CoreEffect[];
+  /** Reports a friend, or with `group` a member of that group; `msgId` is the one message of theirs handed in. */
+  report(
+    peer: string,
+    reason: string,
+    msgId: string | null,
+    block: boolean,
+    note?: string | null,
+    group?: string | null,
+  ): CoreEffect[];
   setUsername(username: string): CoreEffect[];
   deleteAccount(): CoreEffect[];
   registerApns(token: string, sandbox: boolean): CoreEffect[];

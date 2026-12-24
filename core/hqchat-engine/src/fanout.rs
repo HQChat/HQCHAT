@@ -131,12 +131,15 @@ impl Core {
         }
     }
 
-    /// Someone this user blocked, or whose identity was replaced: nothing is
-    /// sealed for them and nothing taken from them, in a group or not.
+    /// Someone this user blocked, friend or not, or whose identity was
+    /// replaced: nothing is sealed for them and nothing taken from them, in a
+    /// group or not.
     pub(crate) fn shut_out(&self, id: &PeerId) -> bool {
-        self.peers
-            .get(id)
-            .is_some_and(crate::core::Peer::is_read_only)
+        self.blocked.contains(id)
+            || self
+                .peers
+                .get(id)
+                .is_some_and(crate::core::Peer::is_read_only)
     }
 
     /// The group whose mailbox for this user `topic` is.

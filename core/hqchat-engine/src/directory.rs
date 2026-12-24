@@ -20,6 +20,7 @@ use crate::core::{Core, Peer, Prekeys, secs};
 use crate::effect::{Action, Effect, Method};
 use crate::http::{Answer, Pending};
 use crate::media::HandedIn;
+use crate::persist::ChatRef;
 use crate::types::{CoreError, InviteView, ReportInput, SentInviteView};
 
 /// One-time prekeys kept published.
@@ -111,10 +112,21 @@ impl Core {
                     _ => {}
                 }
             }
-            if changed {
+            // The whole list is kept: someone blocked may be no friend, only
+            // a member of a group, now or later.
+            let strangers = self.blocked != *blocked;
+            if strangers {
+                self.blocked.clone_from(blocked);
+            }
+            if changed || strangers {
                 self.persist_state();
+            }
+            if changed {
                 self.emit(Effect::FriendsChanged);
                 self.on_topics_changed(Vec::new(), unsubscribe);
+            }
+            if strangers {
+                self.emit(Effect::GroupsChanged);
             }
         }
         self.request(
@@ -496,22 +508,37 @@ impl Core {
         }
     }
 
-    /// Files a report about a friend, quoting at most one message they sent
-    /// (the user's copy of it), then blocks them if asked. Nothing the user
-    /// wrote, and no other message, leaves the device with it.
+    /// Files a report about a friend, or about a member of a group this user
+    /// is in or left, quoting at most one message they sent (the user's copy
+    /// of it), then blocks them if asked. Nothing the user wrote, nothing
+    /// anyone else wrote, and no other message, leaves the device with it.
     pub fn report(&mut self, r: &ReportInput) -> Result<(), CoreError> {
         let peer_id = PeerId::parse(&r.peer)?;
-        let convo = self
-            .peers
-            .get(&peer_id)
-            .and_then(|p| p.convo.clone())
-            .ok_or(CoreError::NotAFriend)?;
-        let quoted = match &r.msg_id {
-            Some(id) => Some(self.handed_in(&peer_id, id)?),
-            None => None,
-        };
         let mut body = serde_json::Map::new();
-        body.insert("conversation".into(), json!(convo.as_str()));
+        let quoted = if let Some(group) = &r.group {
+            let gid = crate::roster::group_id(group)
+                .filter(|gid| self.groups.contains_key(gid))
+                .ok_or_else(|| CoreError::State("not a group of this user".into()))?;
+            if Some(&peer_id) == self.me.as_ref() {
+                return Err(CoreError::State("a report is about someone else".into()));
+            }
+            body.insert("group".into(), json!(gid.to_string()));
+            match &r.msg_id {
+                Some(id) => Some(self.handed_in(ChatRef::Group(&gid), &peer_id, id)?),
+                None => None,
+            }
+        } else {
+            let convo = self
+                .peers
+                .get(&peer_id)
+                .and_then(|p| p.convo.clone())
+                .ok_or(CoreError::NotAFriend)?;
+            body.insert("conversation".into(), json!(convo.as_str()));
+            match &r.msg_id {
+                Some(id) => Some(self.handed_in(ChatRef::Peer(&peer_id), &peer_id, id)?),
+                None => None,
+            }
+        };
         body.insert("peer".into(), json!(peer_id.as_str()));
         body.insert("category".into(), json!(r.reason));
         match quoted {

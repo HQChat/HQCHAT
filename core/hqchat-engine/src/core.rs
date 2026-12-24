@@ -148,6 +148,9 @@ pub(crate) struct Core {
     /// The people this user shares a group with and is not friends with.
     /// Nobody is both here and in `peers`.
     pub members: BTreeMap<PeerId, CoMember>,
+    /// Everyone this user blocked, as the server last listed them: friends
+    /// (whose row says so too) and people reached only through a group.
+    pub blocked: std::collections::BTreeSet<PeerId>,
     pub convo: crate::convo::Convo,
     /// What sending to groups keeps while the process runs.
     pub fanout: crate::fanout::Fanout,
@@ -198,6 +201,7 @@ impl Core {
             peers: BTreeMap::new(),
             groups: BTreeMap::new(),
             members: BTreeMap::new(),
+            blocked: std::collections::BTreeSet::new(),
             convo: Default::default(),
             fanout: crate::fanout::Fanout::default(),
             last_stamp: 0,
@@ -333,6 +337,7 @@ impl Core {
                 .collect(),
             groups: self.groups.values().map(Group::stored).collect(),
             members: self.members.values().map(CoMember::stored).collect(),
+            blocked: self.blocked.iter().map(ToString::to_string).collect(),
         };
         let plain = persist::encode(&state)?;
         let blob = persist::seal_state(self.vault.as_ref(), &plain)?;
@@ -440,6 +445,11 @@ impl Core {
         self.peers = peers;
         self.groups = groups;
         self.members = members;
+        self.blocked = state
+            .blocked
+            .iter()
+            .map(|id| PeerId::parse(id))
+            .collect::<Result<_, _>>()?;
         self.sent = state
             .sent
             .iter()
@@ -553,6 +563,7 @@ impl Core {
         self.convo.outbox.clear();
         self.groups.clear();
         self.members.clear();
+        self.blocked.clear();
         self.names = Some(persist::SlotNames::of(&state.data_key));
         self.unlocked = Some(Unlocked {
             identity,
@@ -622,6 +633,7 @@ impl Core {
         self.convo.outbox.clear();
         self.groups.clear();
         self.members.clear();
+        self.blocked.clear();
         self.names = Some(persist::SlotNames::of(&state.data_key));
         self.unlocked = Some(Unlocked {
             identity,
