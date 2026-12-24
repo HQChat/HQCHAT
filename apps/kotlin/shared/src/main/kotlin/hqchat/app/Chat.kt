@@ -98,7 +98,11 @@ interface Chat {
         group: String,
     ) {}
 
-    suspend fun createGroup(name: String) {}
+    /** Makes a group, invites [inviting] to it, and says which group it made. */
+    suspend fun createGroup(
+        name: String,
+        inviting: List<String> = emptyList(),
+    ): String = ""
 
     suspend fun renameGroup(
         group: String,

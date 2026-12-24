@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,8 +57,24 @@ data class Contact(
     /** Nothing can be sent: blocked, or the account is gone. */
     val readOnly: Boolean get() = blocked || vanished
 
-    internal companion object {
-        fun of(
+    companion object {
+        /**
+         * A group's member who is not a contact, in the shape the screens made
+         * for a contact take (the safety number, a report, a file's opt-in).
+         * They have no conversation, no presence and no session of their own.
+         */
+        fun of(m: GroupMemberView) =
+            Contact(
+                id = m.id,
+                username = m.username?.takeIf { it.isNotEmpty() } ?: m.id.take(8),
+                kind = Kind.FRIEND,
+                hasKey = true,
+                verified = m.verified,
+                blocked = m.blocked,
+                mediaAllowed = m.mediaAllowed.toSet(),
+            )
+
+        internal fun of(
             f: FriendView,
             last: Message?,
         ) = Contact(
@@ -74,9 +91,9 @@ data class Contact(
             mediaAllowed = f.mediaAllowed.toSet(),
         )
 
-        fun of(i: InviteView) = Contact(i.id, i.username, Kind.INVITE_RECEIVED)
+        internal fun of(i: InviteView) = Contact(i.id, i.username, Kind.INVITE_RECEIVED)
 
-        fun of(s: SentInviteView) = Contact(s.to, s.to, Kind.INVITE_SENT)
+        internal fun of(s: SentInviteView) = Contact(s.to, s.to, Kind.INVITE_SENT)
     }
 }
 
@@ -97,15 +114,35 @@ data class GroupChat(
     /** It has no admin any more: nobody can change who is in it. */
     val frozen: Boolean = false,
 ) {
-    val iAmAdmin: Boolean get() = admin != null && members.any { it.me && it.id == admin }
+    val title: String get() = Presentation.groupTitle(name)
+
+    /** Nobody administers a group they left. */
+    val iAmAdmin: Boolean get() = !left && admin != null && members.any { it.me && it.id == admin }
+
+    /** This user blocked the admin: the admin's changes no longer reach them. */
+    val adminIsBlocked: Boolean get() = members.any { it.id == admin && it.blocked && !it.me }
+
+    /** Invitations, removals and the hand-over are possible at all. */
+    val canChange: Boolean get() = iAmAdmin && !frozen
 
     val canWrite: Boolean get() = !left
 
+    fun member(id: String): GroupMemberView? = members.firstOrNull { it.id == id }
+
     /** What a member is called: their username, else the start of their id (also for someone no longer in it). */
-    fun nameOf(member: String): String = members.firstOrNull { it.id == member }?.username ?: member.take(8)
+    fun nameOf(member: String): String = member(member)?.username?.takeIf { it.isNotEmpty() } ?: member.take(8)
 
     companion object {
-        fun of(
+        /** The most members a group holds, pending invitations included. */
+        const val MEMBER_LIMIT = 32
+
+        /** A name the protocol takes: something to show, in at most 64 bytes, with no control character. */
+        fun isValidName(name: String): Boolean {
+            val trimmed = name.trim()
+            return trimmed.isNotEmpty() && trimmed.toByteArray(Charsets.UTF_8).size <= 64 && trimmed.none { it.isISOControl() }
+        }
+
+        internal fun of(
             g: GroupView,
             last: Message?,
         ) = GroupChat(
@@ -253,6 +290,12 @@ data class ChatState(
     /** Counted apart from [unread]: a badge counts only what a screen can show and clear. */
     val groupsUnread: UInt get() = groups.fold(0u) { sum, g -> sum + g.unread }
 }
+
+/** What the admin is told when the core refuses a change to their group (it froze, they left). */
+private const val GROUP_REFUSED = "That can't be done in this group any more."
+
+/** How long an invitation waits before going once more, after the server said the group had just changed. */
+private const val STALE_RETRY_MS = 700L
 
 /**
  * The open profile's conversations as the screens read them, and every action
@@ -543,10 +586,22 @@ class ChatStore(
         run(Command("sendGroupText") { e, now -> e.sendGroupText(group, text, now) })
     }
 
-    /** The name is sealed for the members, so it needs the keys. */
-    override suspend fun createGroup(name: String) {
+    /**
+     * Makes a group and invites [inviting] to it; says which group it made.
+     * The name is sealed for the members, so it needs the keys.
+     */
+    override suspend fun createGroup(
+        name: String,
+        inviting: List<String>,
+    ): String {
         unlockToWrite()
+        val before = reads.groups().map { it.id }.toSet()
         perform(Action.GROUP_CREATE, Command("createGroup") { e, _ -> e.createGroup(name) })
+        val made = reads.groups().firstOrNull { it.id !in before }?.id ?: throw AppError(AppError.Kind.OTHER, "The group was not made. Try again.")
+        synchronized(lock) { reloadGroups() }
+        for (peer in inviting) inviteToGroup(made, peer)
+        synchronized(lock) { reloadGroups() }
+        return made
     }
 
     override suspend fun renameGroup(
@@ -554,18 +609,29 @@ class ChatStore(
         name: String,
     ) {
         unlockToWrite()
-        run(Command("renameGroup") { e, now -> e.renameGroup(group, name, now) })
+        asAdmin(group) { run(Command("renameGroup") { e, now -> e.renameGroup(group, name, now) }) }
     }
 
     override suspend fun inviteToGroup(
         group: String,
         peer: String,
-    ) = perform(Action.GROUP_INVITE, Command("inviteToGroup") { e, _ -> e.inviteToGroup(group, peer) })
+    ) = asAdmin(group) {
+        val invite = Command("inviteToGroup") { e, _ -> e.inviteToGroup(group, peer) }
+        try {
+            perform(Action.GROUP_INVITE, invite)
+        } catch (e: AppError) {
+            if (e.code != "STALE_VERSION") throw e
+            // The server orders a group's changes, and the one before this
+            // (another invitation, a moment ago) had not come back yet. Once more.
+            delay(STALE_RETRY_MS)
+            perform(Action.GROUP_INVITE, invite)
+        }
+    }
 
     override suspend fun cancelGroupInvite(
         group: String,
         peer: String,
-    ) = perform(Action.GROUP_CANCEL, Command("cancelGroupInvite") { e, _ -> e.cancelGroupInvite(group, peer) })
+    ) = asAdmin(group) { perform(Action.GROUP_CANCEL, Command("cancelGroupInvite") { e, _ -> e.cancelGroupInvite(group, peer) }) }
 
     override suspend fun acceptGroup(group: String) = perform(Action.GROUP_ACCEPT, Command("acceptGroup") { e, _ -> e.acceptGroup(group) })
 
@@ -577,7 +643,7 @@ class ChatStore(
         member: String,
     ) {
         unlockToWrite()
-        perform(Action.GROUP_REMOVE, Command("removeFromGroup") { e, _ -> e.removeFromGroup(group, member) })
+        asAdmin(group) { perform(Action.GROUP_REMOVE, Command("removeFromGroup") { e, _ -> e.removeFromGroup(group, member) }) }
     }
 
     override suspend fun handOverGroup(
@@ -585,7 +651,26 @@ class ChatStore(
         to: String,
     ) {
         unlockToWrite()
-        perform(Action.GROUP_HAND_OVER, Command("handOverGroup") { e, _ -> e.handOverGroup(group, to) })
+        asAdmin(group) { perform(Action.GROUP_HAND_OVER, Command("handOverGroup") { e, _ -> e.handOverGroup(group, to) }) }
+    }
+
+    /**
+     * Runs an admin's action. The core refuses one from anyone else before the
+     * server is asked, in words about stored state: when it does and this user
+     * is not the admin, the refusal is said in the server's words, so both
+     * read the same; the admin's own is said plainly.
+     */
+    private suspend fun asAdmin(
+        group: String,
+        action: suspend () -> Unit,
+    ) {
+        try {
+            action()
+        } catch (e: AppError) {
+            if (e.cause !is CoreException.State) throw e
+            val admin = _state.value.groups.firstOrNull { it.id == group }?.iAmAdmin ?: true
+            throw if (admin) AppError(AppError.Kind.VALIDATION, GROUP_REFUSED) else AppError.of(Action.GROUP_INVITE, 403u, "NOT_ADMIN")
+        }
     }
 
     override suspend fun leaveGroup(group: String) {
