@@ -308,6 +308,14 @@ test("an open report names both sides and marks the excerpt unverified, escaped"
   assert.match(r.body, /hi \\u202eevil/);
 });
 
+test("a report from a group is marked as one, and one from a conversation is not", async () => {
+  const [a, b] = [await account("grp_reporter"), await account("grp_reported")];
+  await report(a.id, b.id);
+  assert.doesNotMatch((await get("/reports")).body, /in a group/);
+  await DB.createReport({ reporterId: a.id, reportedId: b.id, groupId: "ab".repeat(32), category: "harassment" });
+  assert.match((await get("/reports")).body, /<span class="tag">in a group<\/span>/);
+});
+
 test("a reported file is only ever a download of its sealed bytes", async () => {
   const reporter = await account("filer");
   const reported = await account("sender");

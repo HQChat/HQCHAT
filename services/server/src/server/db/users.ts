@@ -60,6 +60,8 @@ async function deleteAccountRows(c: PoolClient, id: string): Promise<GroupEffect
   // Joining a group locks this row first: no membership can appear behind the delete.
   await c.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [id]);
   const left = await leaveAllGroups(c, id);
+  // After leaving, which records each group left: nothing is kept of where a deleted account was.
+  await c.query(`DELETE FROM ended_group_members WHERE user_id = $1`, [id]);
   await c.query(`DELETE FROM friendships WHERE id_lo = $1 OR id_hi = $1`, [id]);
   await c.query(`DELETE FROM ended_friendships WHERE id_lo = $1 OR id_hi = $1`, [id]);
   await c.query(`DELETE FROM invites WHERE to_id = $1 OR from_id = $1`, [id]);

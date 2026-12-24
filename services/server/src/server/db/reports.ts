@@ -9,7 +9,9 @@ export const reports = {
   async createReport(r: {
     reporterId: string;
     reportedId: string;
-    conversationId: string;
+    /** The conversation two friends share, or the group it happened in: one of the two. */
+    conversationId?: string | null;
+    groupId?: string | null;
     category: ReportCategory;
     note?: string | null;
     excerpt?: string | null;
@@ -19,19 +21,20 @@ export const reports = {
   }): Promise<string> {
     const row = await one<{ id: string }>(
       `INSERT INTO reports (reporter_id, reported_id, conversation_id, category,
-                            reporter_note, message_excerpt, message_frame, message_id, media_evidence)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                            reporter_note, message_excerpt, message_frame, message_id, media_evidence, group_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING id::text AS id`,
       [
         r.reporterId,
         r.reportedId,
-        r.conversationId,
+        r.conversationId ?? null,
         r.category,
         r.note ?? null,
         r.excerpt ?? null,
         r.frame ?? null,
         r.messageId ?? null,
         r.evidence ?? null,
+        r.groupId ?? null,
       ],
     );
     if (!row) throw new Error("report insert returned no id");
@@ -44,7 +47,10 @@ export const reports = {
       id: string;
       reporterId: string | null;
       reportedId: string;
-      conversationId: string;
+      /** Unset for a report from a group. */
+      conversationId: string | null;
+      /** Set for a report from a group. */
+      groupId: string | null;
       category: string;
       note: string | null;
       excerpt: string | null;
@@ -60,7 +66,8 @@ export const reports = {
       id: string;
       reporter_id: string | null;
       reported_id: string;
-      conversation_id: string;
+      conversation_id: string | null;
+      group_id: string | null;
       category: string;
       reporter_note: string | null;
       message_excerpt: string | null;
@@ -70,7 +77,7 @@ export const reports = {
       created_at: string;
       against_subject: number;
     }>(
-      `SELECT r.id::text AS id, r.reporter_id, r.reported_id, r.conversation_id, r.category,
+      `SELECT r.id::text AS id, r.reporter_id, r.reported_id, r.conversation_id, r.group_id, r.category,
               r.reporter_note, r.message_excerpt, (r.message_frame IS NOT NULL) AS has_frame,
               (r.media_evidence IS NOT NULL) AS has_evidence, r.message_id, r.created_at::text AS created_at,
               (SELECT count(*) FROM reports a WHERE a.reported_id = r.reported_id)::int AS against_subject
@@ -85,6 +92,7 @@ export const reports = {
       reporterId: x.reporter_id,
       reportedId: x.reported_id,
       conversationId: x.conversation_id,
+      groupId: x.group_id,
       category: x.category,
       note: x.reporter_note,
       excerpt: x.message_excerpt,
