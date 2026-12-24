@@ -30,5 +30,9 @@ The iOS app's design, component for component: `docs/product/design-system.md`
 - nothing about a contact hides behind a glyph or a menu: the conversation's
   header opens the contact's screen (`ContactScreen`), which holds the safety
   number, the session reset, what they may send, report, block and remove
+- a group reads the same way (`Groups.kt`, `GroupPages.kt`): its
+  conversation's header opens the group's screen (`GroupScreen`), and a
+  member's row there opens that member's screen (`GroupMemberScreen`), contact
+  or not
 - headers, cards, bubbles and the composer share one 16 dp gutter, and no text
   is under 12 sp
