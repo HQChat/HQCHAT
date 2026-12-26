@@ -271,5 +271,6 @@ active users to open the app once.
 | Differential | `hqchat-verdict` answers the fuzzers in `services/server/test/fuzz` (envelope decode and encode, handshake, hqn/1): Rust and the TS reference agree on every verdict, AAD and field |
 | Server | the unit and integration layers on the addon; the gateway driven by the TS initiator over real sockets |
 | Scenarios | the local stack (`run-local.sh`): the reference client against the server, the bot on the core, an engine user talking to a reference user, and the Apple app's `ChatStore` live (`apps/apple/e2e/hqn-live`: two users over hqn/1, a third falling back to WSS) |
+| Shape | the same stack with `SHAPE=1` (`services/server/test/shape`): two engine users, one on hqn/1 and one on the WebSocket path, each behind a relay that records the size, direction and time of every chunk; the checks say what that record gives away, and `expected-failures.json` lists the ones not fixed yet |
 | Apple | `verify.sh`: the core package's and `CoreShell`'s tests, the move from the Swift app on a session the shipped ratchet wrote, the store and reset, both builds, the UI tests |
 | CI | `scripts/check.sh core` on every pull request; the Apple release workflow builds the core from the commit it ships and refuses bindings that differ from the committed ones |

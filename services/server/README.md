@@ -32,6 +32,7 @@ npm ci
 npm run typecheck && npm run test:unit
 DATABASE_URL=postgres://… npm run migrate && npm run test:integration
 bash test/scenarios/run-local.sh    # the full stack in Docker, then the functional scenarios
+SCENARIOS=0 SHAPE=1 bash test/scenarios/run-local.sh    # the same stack, then what the wire gives away (test/shape)
 ```
 
 The server needs `DATABASE_URL` pointing at a migrated database and the Rust

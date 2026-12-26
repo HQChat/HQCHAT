@@ -7,6 +7,10 @@
 #
 #   bash services/server/test/scenarios/run-local.sh        # LOAD=1 adds the load test, SIM=1 the sim node
 #
+# SHAPE=1 adds the shape of the wire (test/shape): two clients behind a
+# recorder, about six minutes, most of them idle. SCENARIOS=0 skips the
+# functional scenarios and the app stores, for a run of the shape alone.
+#
 # Needs Docker and the core's Node addon (built with Nix when HQCHAT_NODE is
 # unset); the Swift client builds the core's Apple package with Nix and Xcode.
 set -euo pipefail
@@ -167,13 +171,18 @@ grep -q "connected to the broker" "$WORK/bot.log" || {
   exit 1
 }
 
-step "Scenarios"
-npm run --silent test:scenarios || {
-  tail -n 40 "$WORK/server.log" "$WORK/bot.log" "$WORK/anthropic-stub.log"
-  # A crashed connection process takes its client's session and queued frames with it.
-  docker logs "$NAME_MQ" 2>&1 | grep -E 'crasher|\[error\]' | cut -c1-600 | tail -n 10 || true
-  exit 1
-}
+if [ "${SCENARIOS:-1}" = 0 ]; then
+  APPLE=0
+  ANDROID=0
+else
+  step "Scenarios"
+  npm run --silent test:scenarios || {
+    tail -n 40 "$WORK/server.log" "$WORK/bot.log" "$WORK/anthropic-stub.log"
+    # A crashed connection process takes its client's session and queued frames with it.
+    docker logs "$NAME_MQ" 2>&1 | grep -E 'crasher|\[error\]' | cut -c1-600 | tail -n 10 || true
+    exit 1
+  }
+fi
 
 if [ "${APPLE:-1}" != 0 ] && [ "$(uname)" = "Darwin" ] && command -v xcrun >/dev/null; then
   step "The app's store over hqn/1 and WSS"
@@ -188,6 +197,14 @@ if [ "${ANDROID:-1}" != 0 ] && command -v nix >/dev/null; then
     echo "==> $WORK/bot.log <=="
     grep -v "dropped: own" "$WORK/bot.log" | tail -n 80
     tail -n 60 "$WORK/server.log"
+    exit 1
+  }
+fi
+
+if [ -n "${SHAPE:-}" ]; then
+  step "Shape of the wire"
+  npm run --silent test:shape || {
+    tail -n 40 "$WORK/server.log" "$WORK/noise-gw.log"
     exit 1
   }
 fi

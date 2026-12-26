@@ -5,6 +5,7 @@
 #   scripts/check.sh unit              fast tests, no I/O
 #   scripts/check.sh integration      server against real Postgres + EMQX (DATABASE_URL, TEST_EMQX_*)
 #   scripts/check.sh scenarios        end-to-end user scenarios on a full local stack
+#   scripts/check.sh shape            what the wire gives away, recorded on a full local stack
 #   scripts/check.sh infra             Terraform policy tests and NixOS evaluation
 #   scripts/check.sh core              the Rust core: format, lints, tests, the Node addon
 #   scripts/check.sh android           the core for Android and the Kotlin builds, JVM tests
@@ -104,6 +105,12 @@ scenarios() {
   finish
 }
 
+shape() {
+  core_addon
+  run "shape of the wire" env SCENARIOS=0 SHAPE=1 bash "$server/test/scenarios/run-local.sh"
+  finish
+}
+
 infra() {
   for m in "${tf_modules[@]}"; do
     run "terraform $m" bash -c "cd '$root/infra/$m' && terraform init -input=false -backend=false >/dev/null && terraform validate && terraform test"
@@ -183,13 +190,14 @@ android_device() {
   finish
 }
 
-cmd="${1:?usage: scripts/check.sh lint|unit|integration|scenarios|infra|core|android|android-device}"
+cmd="${1:?usage: scripts/check.sh lint|unit|integration|scenarios|shape|infra|core|android|android-device}"
 shift
 case "$cmd" in
   lint) lint "$@" ;;
   unit) unit ;;
   integration) integration ;;
   scenarios) scenarios ;;
+  shape) shape ;;
   infra) infra ;;
   core) core ;;
   android) android ;;
