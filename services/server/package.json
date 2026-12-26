@@ -9,6 +9,7 @@
     "migrate": "tsx src/server/db/migrate.ts",
     "check-push": "tsx scripts/check-push.ts",
     "check-media": "tsx scripts/check-media.ts",
+    "account": "tsx scripts/account.ts",
     "reports": "tsx scripts/reports.ts",
     "usage": "tsx scripts/usage.ts",
     "typecheck": "tsc --noEmit",

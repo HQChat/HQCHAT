@@ -13,6 +13,7 @@ callPackage ./hqcat-workspace.nix {
     reports = "scripts/reports.ts";
     check-push = "scripts/check-push.ts";
     check-media = "scripts/check-media.ts";
+    account = "scripts/account.ts";
     usage = "scripts/usage.ts";
     admin = "src/admin/main.ts";
   };
