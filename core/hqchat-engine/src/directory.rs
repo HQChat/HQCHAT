@@ -60,14 +60,17 @@ pub fn safety_number(mine: &[u8], theirs: &[u8]) -> String {
 impl Core {
     // ── Directory ──────────────────────────────────────────────────────────
 
-    /// Re-reads the block list, then invites, then friends.
+    /// Re-reads the block list, then invites, then friends. A read still
+    /// under way is overtaken: its remaining answers are dropped.
     pub fn sync_directory(&mut self) {
+        self.directory_read = self.directory_read.wrapping_add(1);
+        let read = self.directory_read;
         self.request(
             Method::Get,
             "/friends/blocked",
             None,
             true,
-            Pending::Blocked,
+            Pending::Blocked { read },
         );
     }
 
@@ -75,7 +78,7 @@ impl Core {
     /// or unblocked from another device), then reads invites. A blocked
     /// peer is absent from `/friends` by construction, so this has to land
     /// first or their conversation would be removed with them.
-    pub fn on_blocked(&mut self, a: Answer, now: i64) {
+    pub fn on_blocked(&mut self, a: Answer, read: u64, now: i64) {
         let blocked: Option<BTreeSet<PeerId>> = a
             .body
             .get("blocked")
@@ -136,6 +139,7 @@ impl Core {
             true,
             Pending::Invites {
                 can_remove: blocked.is_some(),
+                read,
             },
         );
     }
@@ -287,7 +291,7 @@ impl Core {
     }
 
     /// Adopts the invites waiting for an answer, then reads `/friends`.
-    pub fn on_invites(&mut self, a: Answer, can_remove: bool) {
+    pub fn on_invites(&mut self, a: Answer, can_remove: bool, read: u64) {
         let rows = a
             .body
             .get("invites")
@@ -300,6 +304,7 @@ impl Core {
             true,
             Pending::Friends {
                 can_remove: can_remove && rows.is_some(),
+                read,
             },
         );
         let Some(rows) = rows else {
@@ -370,8 +375,11 @@ impl Core {
         Ok(())
     }
 
-    /// A friendship action; the directory is re-read when it succeeds.
+    /// Sends a friendship action. A read of the directory under way was
+    /// started before the server knew of it: it is overtaken, and the answer
+    /// to the action starts a new one.
     pub fn friendship(&mut self, action: Action, path: &str, body: Value) {
+        self.directory_read = self.directory_read.wrapping_add(1);
         self.request(
             Method::Post,
             path,
@@ -384,10 +392,12 @@ impl Core {
     pub fn on_then_sync(&mut self, action: Action, a: Answer) {
         if a.ok() {
             self.emit(Effect::ActionDone { action });
-            self.sync_directory();
         } else {
             self.fail(action, &a);
         }
+        // Either way: the action overtook any read under way, so the
+        // directory is read again from the start.
+        self.sync_directory();
     }
 
     /// Sends a friend request to a username or id.

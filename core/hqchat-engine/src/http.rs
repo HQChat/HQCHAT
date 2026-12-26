@@ -34,13 +34,19 @@ pub(crate) enum Pending {
     /// The directory, read in this order: the block list, invites, then
     /// friends. Removals are applied only when the first two were read: a
     /// blocked friend is absent from `/friends` by construction, and a new
-    /// identity under an old username often arrives as an invite.
-    Blocked,
+    /// identity under an old username often arrives as an invite. `read`
+    /// says which read of the directory an answer belongs to: one that has
+    /// been overtaken is dropped where it stands.
+    Blocked {
+        read: u64,
+    },
     Invites {
         can_remove: bool,
+        read: u64,
     },
     Friends {
         can_remove: bool,
+        read: u64,
     },
     /// The groups and the invitations to groups, read after the friends:
     /// who is a friend decides how a member is held.
@@ -251,9 +257,15 @@ impl Core {
             Pending::Report { block } => self.on_reported(block, answer),
             Pending::DeleteAccount => self.on_account_deleted(answer),
             Pending::ThenSync(action) => self.on_then_sync(action, answer),
-            Pending::Blocked => self.on_blocked(answer, now),
-            Pending::Invites { can_remove } => self.on_invites(answer, can_remove),
-            Pending::Friends { can_remove } => self.on_friends(answer, can_remove, now),
+            // A read overtaken by a later one, or by a friendship action
+            // (which is followed by a read of its own), stops here.
+            Pending::Blocked { read }
+            | Pending::Invites { read, .. }
+            | Pending::Friends { read, .. }
+                if read != self.directory_read => {}
+            Pending::Blocked { read } => self.on_blocked(answer, read, now),
+            Pending::Invites { can_remove, read } => self.on_invites(answer, can_remove, read),
+            Pending::Friends { can_remove, .. } => self.on_friends(answer, can_remove, now),
             Pending::Groups => self.on_groups(&answer, now),
             Pending::GroupCreate { name } => self.on_group_created(name, &answer),
             Pending::GroupAdmin {
