@@ -1923,6 +1923,75 @@ mod tests {
     }
 
     #[test]
+    fn a_roster_first_taken_goes_three_more_times_soon_and_then_waits() {
+        let bo = peer("0b");
+        let (mut core, _vault, _store) = core();
+        let me = core.me.clone().unwrap();
+        let mut g = group_of(gid(1), "trip", &[&me, &bo]);
+        g.seal_next(&me, |r| r.name = "Lisbon".into()).unwrap();
+        core.groups.insert(gid(1), g);
+        assert_eq!(core.next_early_roster(NOW), None);
+
+        // Each time the broker takes it, the next copy is planned further
+        // away; the fourth plans none.
+        let mut at = NOW;
+        for wait in crate::fanout::ROSTER_EARLY_MS {
+            core.on_roster_puback(&gid(1), &bo, at);
+            assert_eq!(core.next_early_roster(at), Some(at + wait));
+            assert!(core.rosters_due(&bo, at + wait - 1).is_empty());
+            assert_eq!(core.rosters_due(&bo, at + wait), vec![gid(1)]);
+            // One already due is not a deadline to ask for.
+            assert_eq!(core.next_early_roster(at + wait), None);
+            at += wait;
+        }
+        core.on_roster_puback(&gid(1), &bo, at);
+        assert_eq!(core.next_early_roster(at), None);
+        assert!(core.rosters_due(&bo, at + 3_600_000).is_empty());
+        assert_eq!(
+            core.rosters_due(&bo, at + crate::fanout::ROSTER_RESEND_MS),
+            vec![gid(1)]
+        );
+    }
+
+    #[test]
+    fn the_first_early_copy_is_asked_for_as_a_tick() {
+        let bo = peer("0b");
+        let (mut core, _vault, _store) = core();
+        let me = core.me.clone().unwrap();
+        let mut g = group_of(gid(1), "trip", &[&me, &bo]);
+        g.seal_next(&me, |r| r.name = "Lisbon".into()).unwrap();
+        core.groups.insert(gid(1), g);
+        core.on_roster_puback(&gid(1), &bo, NOW);
+        core.schedule(NOW);
+        assert!(core.out.contains(&Effect::Timer { at: NOW + 10_000 }));
+    }
+
+    #[test]
+    fn an_early_copy_planned_for_someone_owed_nothing_is_forgotten() {
+        let (bo, cy) = (peer("0b"), peer("0c"));
+        let (mut core, _vault, _store) = core();
+        let me = core.me.clone().unwrap();
+        let mut g = group_of(gid(1), "trip", &[&me, &bo, &cy]);
+        g.seal_next(&me, |r| r.name = "Lisbon".into()).unwrap();
+        core.groups.insert(gid(1), g);
+        core.on_roster_puback(&gid(1), &bo, NOW);
+        core.on_roster_puback(&gid(1), &cy, NOW);
+        assert_eq!(core.next_early_roster(NOW), Some(NOW + 10_000));
+
+        // Confirmed in between: the tick drops what was planned for them.
+        assert!(core.groups.get_mut(&gid(1)).unwrap().confirmed(&bo, 2));
+        core.early_roster_tick(NOW + 1);
+        assert_eq!(core.next_early_roster(NOW), Some(NOW + 10_000), "cy's");
+        // The broker's word about a roster nobody is owed plans nothing.
+        assert!(core.groups.get_mut(&gid(1)).unwrap().confirmed(&cy, 2));
+        core.on_roster_puback(&gid(1), &cy, NOW + 2);
+        assert_eq!(core.next_early_roster(NOW), None);
+        // Nor does one about a group that is gone.
+        core.on_roster_puback(&gid(9), &bo, NOW + 3);
+        assert_eq!(core.next_early_roster(NOW), None);
+    }
+
+    #[test]
     fn a_roster_is_owed_until_confirmed_and_due_again_only_after_a_while() {
         let (bo, cy) = (peer("0b"), peer("0c"));
         let (mut core, _vault, _store) = core();
@@ -1932,9 +2001,25 @@ mod tests {
         core.groups.insert(gid(1), g);
 
         assert_eq!(core.rosters_due(&bo, NOW), vec![gid(1)]);
-        // The broker took it: not again for a while.
-        core.on_roster_puback(&gid(1), &bo, NOW);
+        // The broker took it on an earlier run: not again for a while, and
+        // taken once more it plans no early copy.
+        core.groups
+            .get_mut(&gid(1))
+            .unwrap()
+            .owed
+            .insert(bo.clone(), NOW);
         assert!(core.rosters_due(&bo, NOW + 60_000).is_empty());
+        assert!(
+            core.rosters_due(&bo, NOW + crate::fanout::ROSTER_RESEND_MS - 1)
+                .is_empty()
+        );
+        assert_eq!(
+            core.rosters_due(&bo, NOW + crate::fanout::ROSTER_RESEND_MS),
+            vec![gid(1)]
+        );
+        core.on_roster_puback(&gid(1), &bo, NOW);
+        assert_eq!(core.next_early_roster(NOW), None);
+        assert!(core.rosters_due(&bo, NOW + 700_000).is_empty());
         assert_eq!(
             core.rosters_due(&bo, NOW + crate::fanout::ROSTER_RESEND_MS),
             vec![gid(1)]
