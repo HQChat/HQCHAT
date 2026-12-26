@@ -87,9 +87,9 @@ run "production" {
   assert {
     condition = alltrue([
       for r in digitalocean_firewall.mqtt.inbound_rule :
-      !contains(["1883", "1884", "8083", "18083", "4370", "5369", "8081"], coalesce(r.port_range, "-"))
+      !contains(["1883", "1884", "8083", "8084", "18083", "4370", "5369", "8081"], coalesce(r.port_range, "-"))
     ])
-    error_message = "EMQX's listeners, Erlang distribution and noise-gw's health port must never be published."
+    error_message = "EMQX's listeners, Erlang distribution, and noise-gw's health port and WebSocket must never be published."
   }
   assert {
     condition = alltrue([

@@ -142,6 +142,7 @@ let
       HQN_ENABLED = "1";
       HQN_PUBLIC_HOST = env.hqnHost;
       HQN_PUBLIC_PORT = "443";
+      HQN_WS_PATH = "/hqn";
       HQN_GATEWAY_KEYS_URL = "http://${wg.mqtt}:8081/keys";
       APNS_KEY_ID = env.apns.keyId;
       APNS_TEAM_ID = env.apns.teamId;
