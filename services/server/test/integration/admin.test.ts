@@ -421,6 +421,56 @@ test("a user's page lists the reports against them", async () => {
   assert.equal((await get(`/users/${"0".repeat(64)}`)).status, 404);
 });
 
+// ── sims ───────────────────────────────────────────────────────────────────
+
+/** The dashboard as it reads at `now`, on a server of its own; far from today, so only this test's rows are in range. */
+async function simsAt(now: string): Promise<string> {
+  const at = new Date(now);
+  const s = http.createServer(createAdminHandler({ enforce, csrf: CSRF, now: () => at }));
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  try {
+    const res = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/sim`);
+    assert.equal(res.status, 200);
+    return await res.text();
+  } finally {
+    await new Promise((r) => s.close(r));
+  }
+}
+
+test("the sims page reads the sim node's reports: the latest hour, each sim, and a missed objective", async () => {
+  const metrics = (counts: Record<string, number>) => ({
+    windowMs: 3_600_000,
+    counts: { pingsSent: 300, echoesBack: 300, "invitesSent.sims": 4, "dials.wss": 2, ...counts },
+    ms: { "rtt.wss.online": { n: 150, p50: 200, p95: 640, p99: 900, max: 1200 } },
+    uptimePct: 100,
+  });
+  const add = (hour: string, sim: string, m: unknown) =>
+    q("INSERT INTO sim_reports (hour, sim, metrics) VALUES ($1, $2, $3)", [hour, sim, JSON.stringify(m)]);
+  try {
+    await add("2031-03-04T14:00:00Z", "all", metrics({}));
+    await add("2031-03-04T14:00:00Z", "echo_02", metrics({ pingsSent: 28 }));
+    await add("2031-03-04T13:00:00Z", "all", metrics({ lost: 30 }));
+    // Older than the page looks back.
+    await add("2031-03-03T10:00:00Z", "all", metrics({ pingsSent: 77777 }));
+
+    const body = await simsAt("2031-03-04T15:20:00Z");
+    assert.match(body, /Every objective met in the hour from 2031-03-04 14:00 UTC/);
+    assert.match(body, /<th>Pings sent<\/th><td class="num">300<\/td>/);
+    assert.match(body, /<td class="num">640 ms<\/td>/);
+    assert.match(body, /Invites sent to sims/);
+    assert.match(body, /<td>echo_02<\/td>\s*<td>WebSocket<\/td>\s*<td class="num">28<\/td>/);
+    assert.match(body, /<td class="nowrap">03-04 13:00<\/td>[\s\S]*?<span class="tag bad">loss<\/span>/);
+    assert.match(body, /<td class="nowrap">03-04 12:00<\/td><td colspan="7" class="bad">no report<\/td>/);
+    assert.doesNotMatch(body, /77777/);
+
+    // Two hours on with nothing new, the node has gone silent.
+    assert.match(await simsAt("2031-03-04T17:20:00Z"), /The sim node has stopped reporting: 2 hour\(s\) missing/);
+    assert.match(await simsAt("2031-06-01T00:00:00Z"), /No report in the last 24 hours/);
+  } finally {
+    await q("DELETE FROM sim_reports WHERE hour >= '2031-01-01'");
+  }
+});
+
 test("malformed ids and unknown decisions are refused without touching the database", async () => {
   assert.equal((await post("/reports/not-a-uuid/resolve", { disposition: "warned" })).status, 404);
   const reporter = await account("r9");

@@ -16,6 +16,7 @@ import type * as http from "node:http";
 import { logger } from "@hqchat/common/logger";
 import { type AdminUser, DB } from "../server/db/api";
 import { type Enforcement, isDisposition, removeAccount, resolveReport } from "./actions";
+import { HISTORY_HOURS, simPage } from "./sim-views";
 import {
   bansPage,
   confirmPage,
@@ -24,6 +25,7 @@ import {
   type Page,
   reportsPage,
   STYLE,
+  type Tab,
   uploadPage,
   userPage,
   usersPage,
@@ -54,8 +56,6 @@ export interface AdminOptions {
   csrf?: string;
   now?: () => Date;
 }
-
-type Tab = "reports" | "users" | "bans";
 
 class HttpError extends Error {
   constructor(
@@ -200,6 +200,11 @@ export function createAdminHandler(opts: AdminOptions): (req: http.IncomingMessa
       );
     }
     if (path === "/bans") return send(res, 200, bansPage(await page("Bans", url), await DB.adminBans()));
+    if (path === "/sim") {
+      const p = await page("Sims", url);
+      const since = new Date(p.now.getTime() - (HISTORY_HOURS + 1) * 3_600_000);
+      return send(res, 200, simPage(p, await DB.adminSimReports(since)));
+    }
     throw new HttpError(404, "Not found.");
   }
 
@@ -334,7 +339,8 @@ export function createAdminHandler(opts: AdminOptions): (req: http.IncomingMessa
         return send(res, e.status, e.message, "text/plain; charset=utf-8");
       }
       if (e instanceof HttpError) {
-        const tab: Tab = req.url?.startsWith("/users") ? "users" : req.url?.startsWith("/bans") ? "bans" : "reports";
+        const at = (prefix: string) => req.url?.startsWith(prefix);
+        const tab: Tab = at("/users") ? "users" : at("/bans") ? "bans" : at("/sim") ? "sim" : "reports";
         try {
           const p = await page("Error", new URL("http://admin.invalid/"));
           return send(res, e.status, messagePage(p, tab, e.status === 404 ? "Not found" : "Refused", e.message));

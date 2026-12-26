@@ -55,6 +55,13 @@ export interface AdminBan {
   bannedAt: Date;
 }
 
+/** One row of the sim node's report: `metrics` is whatever that node wrote. */
+export interface AdminSimReport {
+  hour: Date;
+  sim: string;
+  metrics: unknown;
+}
+
 export interface AdminStats {
   users: number;
   openReports: number;
@@ -258,5 +265,14 @@ export const admin = {
       [bound(limit, 1000)],
     );
     return res.rows.map((r) => ({ id: r.id, username: r.username, bannedAt: r.banned_at }));
+  },
+
+  /** The sim node's reports for the windows starting at or after `since`, newest first. */
+  async adminSimReports(since: Date): Promise<AdminSimReport[]> {
+    const res = await q<AdminSimReport>(
+      `SELECT hour, sim, metrics FROM sim_reports WHERE hour >= $1 ORDER BY hour DESC, sim LIMIT 5000`,
+      [since],
+    );
+    return res.rows;
   },
 };
