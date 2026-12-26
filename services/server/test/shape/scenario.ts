@@ -1,0 +1,189 @@
+/**
+ * The run the shape checks read: two users on the Rust core — A over hqn/1, B
+ * over the WebSocket fallback — sign up, become friends, write to each other,
+ * sit idle and part, each behind its own relays so every byte either of them
+ * exchanges with the stack is recorded. The marks left here are the steps
+ * checks.ts and report.ts name.
+ */
+
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import type { CoreEffect, CoreMessage } from "@hqchat/common/core";
+import { CoreClient } from "@hqchat/common/core-client";
+import { FLOWS, TOPIC_MARKER } from "./checks";
+import { type Event, Recorder } from "./recorder";
+
+export interface ScenarioOptions {
+  /** The server's origin, such as http://localhost:58080. */
+  serverUrl: string;
+  /** The broker's WebSocket endpoint, such as ws://localhost:58083/mqtt. */
+  wssUrl: string;
+  /** How long both clients sit idle. Four keep-alives are needed to read their spacing. */
+  idleMs: number;
+  /** How long the scenario waits after the first connect before anything else. */
+  settleMs: number;
+  log?: (line: string) => void;
+}
+
+interface User {
+  name: string;
+  client: CoreClient;
+  id: string;
+  username: string;
+  messages: CoreMessage[];
+  effects: CoreEffect[];
+}
+
+const QUIET_MS = 1_500;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function until(done: () => boolean, what: string, ms = 60_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await pause(50);
+  }
+}
+
+function hostPort(url: string): { host: string; port: number } {
+  const u = new URL(url);
+  const port = Number(u.port || (u.protocol === "https:" || u.protocol === "wss:" ? 443 : 80));
+  return { host: u.hostname, port };
+}
+
+/** The hqn/1 gateway the server names, or null when it offers none. */
+async function gateway(serverUrl: string): Promise<{ host: string; port: number } | null> {
+  const res = await fetch(`${serverUrl}/auth/transport`, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`/auth/transport answered ${res.status}`);
+  const { hqn } = (await res.json()) as { hqn: { host: string; port: number } | null };
+  return hqn ? { host: hqn.host, port: hqn.port } : null;
+}
+
+/** Runs the scenario and returns its record. Throws when a step does not happen. */
+export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
+  const say = o.log ?? (() => {});
+  const hqn = await gateway(o.serverUrl);
+  if (!hqn) throw new Error("the server offers no hqn/1 gateway: client A has no raw path to record");
+
+  const rec = new Recorder({ markers: { topic: TOPIC_MARKER } });
+  const server = hostPort(o.serverUrl);
+  const ports = {
+    aApi: await rec.relay(FLOWS.aApi, server),
+    aBroker: await rec.relay(FLOWS.aBroker, hqn),
+    bApi: await rec.relay(FLOWS.bApi, server),
+    bBroker: await rec.relay(FLOWS.bBroker, hostPort(o.wssUrl)),
+  };
+  const dirs: string[] = [];
+  const users: User[] = [];
+
+  const user = (name: string, options: Partial<ConstructorParameters<typeof CoreClient>[0]>, api: number): User => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `hqchat-shape-${name}-`));
+    dirs.push(dir);
+    const client = new CoreClient({
+      serverUrl: `http://127.0.0.1:${api}`,
+      profileId: "shape",
+      dir,
+      log: (line) => say(`${name}: ${line}`),
+      ...options,
+    });
+    const u: User = { name, client, id: "", username: "", messages: [], effects: [] };
+    client.onMessage((m) => u.messages.push(m));
+    client.onEffect((e) => u.effects.push(e));
+    users.push(u);
+    return u;
+  };
+
+  // A reaches the gateway through its relay; B is kept to the WebSocket path.
+  const a = user("a", { tcpVia: { host: "127.0.0.1", port: ports.aBroker } }, ports.aApi);
+  const b = user(
+    "b",
+    { hqn: false, wssUrl: `ws://127.0.0.1:${ports.bBroker}${new URL(o.wssUrl).pathname}` },
+    ports.bApi,
+  );
+
+  const did = (u: User, action: string) => u.effects.some((e) => e.kind === "actionDone" && e.action === action);
+  const connected = (u: User) => u.effects.some((e) => e.kind === "connection" && e.state === "connected");
+  const got = (u: User, text: string) => u.messages.some((m) => m.text === text);
+  const friendsWith = (u: User, other: User) => u.client.engine.friends().some((f) => f.id === other.id);
+  const mark = async (label: string) => {
+    await rec.settled(QUIET_MS);
+    rec.mark(label);
+    say(`── ${label}`);
+  };
+  /** `from` writes `text`; done when `to` has read it. */
+  const write = async (from: User, to: User, text: string) => {
+    from.client.send(to.id, text);
+    await until(() => got(to, text), `${to.name} to read "${text.slice(0, 24)}"`);
+  };
+
+  try {
+    await mark("signup");
+    for (const u of [a, b]) {
+      u.client.run(() => u.client.engine.createIdentity(Date.now()));
+      u.client.start();
+    }
+    await until(() => connected(a) && connected(b), "both clients to connect");
+    for (const u of [a, b]) {
+      u.username = `shape_${u.name}_${Math.random().toString(16).slice(2, 10)}`;
+      u.client.run(() => u.client.engine.setUsername(u.username));
+    }
+    await until(() => did(a, "setUsername") && did(b, "setUsername"), "both usernames");
+    a.id = a.client.engine.myId() ?? "";
+    b.id = b.client.engine.myId() ?? "";
+    const aOpens = a.effects.filter((e) => e.kind === "open").map((e) => e.transport);
+    if (!aOpens.every((t) => t === "tcp")) throw new Error(`client A left hqn/1: it opened ${aOpens.join(", ")}`);
+    await pause(o.settleMs);
+
+    await mark("invite");
+    a.client.run(() => a.client.engine.invite(b.username));
+    await until(() => b.client.engine.invites().some((i) => i.id === a.id), "the invite to reach B");
+
+    await mark("accept");
+    b.client.run(() => b.client.engine.accept(a.id));
+    await until(() => friendsWith(a, b) && friendsWith(b, a), "the friendship on both sides");
+
+    await mark("text a>b");
+    await write(a, b, "hello from a");
+
+    await mark("text b>a");
+    await write(b, a, "hello from b");
+
+    await mark("long text a>b");
+    await write(a, b, "long ".repeat(200));
+
+    await mark("rotate");
+    a.client.run(() => a.client.engine.rotateKeys(b.id));
+    await write(a, b, "after the rotation");
+
+    // B loses its network before the mark, so its going offline is not counted
+    // against the step: what comes back to A in it is the answer to A's own
+    // send. What A writes waits for B in the broker's queue.
+    b.client.setReachable(false);
+    await mark("absent");
+    a.client.send(b.id, "while you were away");
+    await pause(3_000);
+
+    await mark("back");
+    b.client.setReachable(true);
+    await until(() => got(b, "while you were away"), "B to read what waited for it");
+
+    await mark("idle");
+    await pause(o.idleMs);
+
+    await mark("unfriend");
+    a.client.run(() => a.client.engine.remove(b.id));
+    await until(() => !friendsWith(a, b) && !friendsWith(b, a), "the friendship to end on both sides");
+
+    await mark("delete");
+    for (const u of [a, b]) u.client.run(() => u.client.engine.deleteAccount());
+    await until(() => [a, b].every((u) => u.effects.some((e) => e.kind === "accountDeleted")), "both accounts deleted");
+
+    await mark("end");
+    return rec.events();
+  } finally {
+    for (const u of users) u.client.stop();
+    await rec.close();
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  }
+}
