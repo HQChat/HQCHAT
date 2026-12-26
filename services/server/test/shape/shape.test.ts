@@ -14,7 +14,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { BASE_URL, MQTT_URL, stackUp } from "../scenarios/stack";
+import { BASE_URL, HQN_WS_URL, MQTT_URL, stackUp } from "../scenarios/stack";
 import { CHECKS, judge } from "./checks";
 import { report } from "./report";
 import { run } from "./scenario";
@@ -32,6 +32,7 @@ test("the wire gives away only what is known and listed", async (t) => {
   const events = await run({
     serverUrl: BASE_URL,
     wssUrl: MQTT_URL,
+    ...(HQN_WS_URL ? { sealedWsUrl: HQN_WS_URL } : {}),
     idleMs: seconds("SHAPE_IDLE_S", 260),
     settleMs: seconds("SHAPE_SETTLE_S", 30),
     log: (line) => t.diagnostic(line),

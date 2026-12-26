@@ -18,6 +18,8 @@ import { ApiError, Client, type Endpoint, identityFromSeed, newSeed } from "../r
 
 export const BASE_URL = (process.env.TEST_BASE_URL || "http://127.0.0.1:8090").replace(/\/$/, "");
 export const MQTT_URL = process.env.TEST_MQTT_URL || "ws://127.0.0.1:8083/mqtt";
+/** The gateway's WebSocket, where the stack runs one with no web server in front; empty otherwise. */
+export const HQN_WS_URL = process.env.TEST_HQN_WS_URL || "";
 export const BOT_USERNAME = process.env.TEST_BOT_USERNAME || "helper";
 
 const created: Client[] = [];

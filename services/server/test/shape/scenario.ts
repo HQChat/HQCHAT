@@ -20,6 +20,9 @@ export interface ScenarioOptions {
   serverUrl: string;
   /** The broker's WebSocket endpoint, such as ws://localhost:58083/mqtt. */
   wssUrl: string;
+  /** The gateway's WebSocket, such as ws://127.0.0.1:58446/hqn, where the
+   *  stack has no web server in front of it. Used when the server offers one. */
+  sealedWsUrl?: string;
   /** How long both clients sit idle. Four keep-alives are needed to read their spacing. */
   idleMs: number;
   /** How long the scenario waits after the first connect before anything else. */
@@ -54,12 +57,15 @@ function hostPort(url: string): { host: string; port: number } {
 }
 
 /** The hqn/1 gateway the server names, or null when it offers none. */
-async function gateway(serverUrl: string): Promise<{ host: string; port: number } | null> {
+async function gateway(serverUrl: string): Promise<{ host: string; port: number; ws?: string } | null> {
   const res = await fetch(`${serverUrl}/auth/transport`, { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`/auth/transport answered ${res.status}`);
-  const { hqn } = (await res.json()) as { hqn: { host: string; port: number } | null };
-  return hqn ? { host: hqn.host, port: hqn.port } : null;
+  const { hqn } = (await res.json()) as { hqn: { host: string; port: number; ws?: string } | null };
+  return hqn ? { host: hqn.host, port: hqn.port, ...(hqn.ws ? { ws: hqn.ws } : {}) } : null;
 }
+
+/** A local port where nothing listens: a network that lets no raw TCP through. */
+const NOWHERE = { host: "127.0.0.1", port: 1 };
 
 /** Runs the scenario and returns its record. Throws when a step does not happen. */
 export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
@@ -67,13 +73,18 @@ export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
   const hqn = await gateway(o.serverUrl);
   if (!hqn) throw new Error("the server offers no hqn/1 gateway: client A has no raw path to record");
 
+  // B's fallback is the gateway's WebSocket when the server offers one and
+  // this stack says where it listens; else the broker's own.
+  const sealed = hqn.ws && o.sealedWsUrl ? o.sealedWsUrl : null;
+  say(sealed ? `B falls back to the gateway's WebSocket (${hqn.ws})` : "B falls back to the broker's WebSocket");
+
   const rec = new Recorder({ markers: { topic: TOPIC_MARKER } });
   const server = hostPort(o.serverUrl);
   const ports = {
     aApi: await rec.relay(FLOWS.aApi, server),
     aBroker: await rec.relay(FLOWS.aBroker, hqn),
     bApi: await rec.relay(FLOWS.bApi, server),
-    bBroker: await rec.relay(FLOWS.bBroker, hostPort(o.wssUrl)),
+    bBroker: await rec.relay(FLOWS.bBroker, hostPort(sealed ?? o.wssUrl)),
   };
   const dirs: string[] = [];
   const users: User[] = [];
@@ -95,11 +106,16 @@ export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
     return u;
   };
 
-  // A reaches the gateway through its relay; B is kept to the WebSocket path.
+  // A reaches the gateway through its relay. B is on a network that lets no
+  // raw TCP through, and falls back as an app would: to the gateway's
+  // WebSocket when there is one, else it is kept to the broker's.
   const a = user("a", { tcpVia: { host: "127.0.0.1", port: ports.aBroker } }, ports.aApi);
+  const viaRelay = (url: string) => `ws://127.0.0.1:${ports.bBroker}${new URL(url).pathname}`;
   const b = user(
     "b",
-    { hqn: false, wssUrl: `ws://127.0.0.1:${ports.bBroker}${new URL(o.wssUrl).pathname}` },
+    sealed
+      ? { tcpVia: NOWHERE, sealedWsUrl: viaRelay(sealed), wssUrl: `ws://${NOWHERE.host}:${NOWHERE.port}/mqtt` }
+      : { hqn: false, wssUrl: viaRelay(o.wssUrl) },
     ports.bApi,
   );
 

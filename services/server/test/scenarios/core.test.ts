@@ -10,8 +10,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, test } from "node:test";
 import type { CoreEffect, CoreMessage } from "@hqchat/common/core";
-import { CoreClient } from "@hqchat/common/core-client";
-import { BASE_URL, BOT_USERNAME, MQTT_URL, signedUp, stackUp, tag } from "./stack";
+import { CoreClient, type CoreClientOptions } from "@hqchat/common/core-client";
+import { BASE_URL, BOT_USERNAME, HQN_WS_URL, MQTT_URL, signedUp, stackUp, tag } from "./stack";
 
 const dirs: string[] = [];
 const clients: CoreClient[] = [];
@@ -36,10 +36,10 @@ interface CoreUser {
 }
 
 /** A user on the core, signed in and connected, with the effects and messages it saw. */
-async function coreUser(): Promise<CoreUser> {
+async function coreUser(network: Partial<CoreClientOptions> = {}): Promise<CoreUser> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-core-scenario-"));
   dirs.push(dir);
-  const client = new CoreClient({ serverUrl: BASE_URL, wssUrl: MQTT_URL, profileId: "scenario", dir });
+  const client = new CoreClient({ serverUrl: BASE_URL, wssUrl: MQTT_URL, profileId: "scenario", dir, ...network });
   clients.push(client);
   const messages: CoreMessage[] = [];
   const groupMessages: CoreMessage[] = [];
@@ -106,6 +106,33 @@ async function befriend(from: CoreUser, to: CoreUser): Promise<void> {
     "the friendship on both sides",
   );
 }
+
+test("a core user whose network lets no raw TCP through talks over the gateway's WebSocket", async (t) => {
+  if (!(await stackUp(t))) return;
+  const offered = (await (await fetch(`${BASE_URL}/auth/transport`)).json()) as { hqn: { ws?: string } | null };
+  if (!offered.hqn?.ws || !HQN_WS_URL) {
+    t.skip("this stack offers no gateway WebSocket");
+    return;
+  }
+  // Raw TCP is refused, and the broker's own WebSocket leads nowhere: the
+  // only way through is the sealed one.
+  const nowhere = { host: "127.0.0.1", port: 1 };
+  const blocked = await coreUser({ tcpVia: nowhere, sealedWsUrl: HQN_WS_URL, wssUrl: "ws://127.0.0.1:1/mqtt" });
+  const other = await coreUser();
+  const opened = blocked.effects.filter((e) => e.kind === "open");
+  assert.deepEqual(
+    opened.map((e) => (e.transport === "tcp" ? "tcp" : new URL(e.url!).pathname)),
+    ["tcp", offered.hqn.ws],
+    "raw TCP once, then the gateway's WebSocket",
+  );
+
+  await befriend(blocked, other);
+  const text = `through the websocket ${tag()}`;
+  blocked.client.send(other.id, text);
+  await until(() => other.messages.some((m) => m.text === text), "the message from the blocked network");
+  other.client.send(blocked.id, `and back ${text}`);
+  await until(() => blocked.messages.some((m) => m.text === `and back ${text}`), "the reply on the blocked network");
+});
 
 test("three core users hold a group, and two who are not friends read each other in it", async (t) => {
   if (!(await stackUp(t))) return;

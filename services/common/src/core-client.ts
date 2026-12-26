@@ -13,6 +13,10 @@ export interface CoreClientOptions extends EngineOptions {
   /** Where WSS connections go instead of `${serverUrl}/mqtt`: a stack whose
    *  broker listens elsewhere (local runs, the bot's private path). */
   wssUrl?: string;
+  /** Where the gateway's WebSocket is, instead of the path the server names
+   *  on its own domain: a stack with no web server in front of the gateway
+   *  (local runs), or a relay in front of it. */
+  sealedWsUrl?: string;
   /** Where hqn/1 connections go instead of the gateway the server names: a
    *  relay in front of it (the shape recorder, test/shape). Noise still checks
    *  the gateway's key, so a relay can carry the bytes and nothing more. */
@@ -239,7 +243,9 @@ export class CoreClient {
       this.conns.set(id, { write: (b) => sock.write(b), close: () => sock.destroy() });
       return;
     }
-    const url = this.o.wssUrl ?? e.url!;
+    // The broker's WebSocket is at /mqtt; any other path is the gateway's.
+    const brokers = new URL(e.url!).pathname === "/mqtt";
+    const url = (brokers ? this.o.wssUrl : this.o.sealedWsUrl) ?? e.url!;
     const ws = new WebSocket(url, ["mqtt"]);
     ws.binaryType = "arraybuffer";
     let failed = false;
