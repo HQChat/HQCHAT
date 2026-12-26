@@ -66,8 +66,8 @@ export interface RecorderOptions {
   now?: () => number;
   /**
    * Patterns to look for in the bytes, matched against them read as Latin-1
-   * (one character per byte). A match is found across chunk boundaries as long
-   * as it is no longer than `MARKER_SPAN` bytes.
+   * (one character per byte). A match of up to `MARKER_SPAN` bytes is found
+   * across chunk boundaries too.
    */
   markers?: Record<string, RegExp>;
 }

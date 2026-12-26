@@ -41,7 +41,9 @@ test("the wire gives away only what is known and listed", async (t) => {
     const verdict = check.run(events);
     return { verdict, judgement: judge(check, verdict, known) };
   });
-  const out = process.env.SHAPE_OUT || path.join(os.tmpdir(), "hqchat-shape");
+  // Unset, the report goes to a directory made for this run alone: a fixed
+  // name under the shared temp directory could be someone else's link.
+  const out = process.env.SHAPE_OUT || fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-shape-"));
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, "report.md"), report(events, results));
   fs.writeFileSync(path.join(out, "events.json"), JSON.stringify(events));

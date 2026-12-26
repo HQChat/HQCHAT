@@ -1,6 +1,6 @@
 // What the shape checks read out of a record (test/shape/measure.ts,
 // checks.ts, report.ts), on records written by hand: one as the wire looks
-// today, one as it should look once phase 1 of the transport work is in.
+// today, one as it should look once the planned fixes for both modes are in.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -65,7 +65,7 @@ const today = record([
   { kind: "seen", t: 46_000, flow: "b.broker", conn: 1, dir: "down", marker: "topic" },
 ]);
 
-/** The same run once phase 1 is in. */
+/** The same run once those fixes are in. */
 const after = record([
   chunk(1_000, "a.broker", "down", 300),
   chunk(1_200, "b.broker", "down", 300),
@@ -108,7 +108,7 @@ test("spread is how far the gaps between sends stray, against their mean", () =>
   assert.equal(spread([0, 60, 120]), null, "two gaps do not show a habit");
 });
 
-test("every check fails on today's wire and passes once phase 1 is in", () => {
+test("every check fails on today's wire and passes once the fixes are in", () => {
   for (const check of CHECKS) {
     const before = check.run(today);
     const then = check.run(after);

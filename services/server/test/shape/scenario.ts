@@ -6,6 +6,7 @@
  * checks.ts and report.ts name.
  */
 
+import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -125,7 +126,7 @@ export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
     }
     await until(() => connected(a) && connected(b), "both clients to connect");
     for (const u of [a, b]) {
-      u.username = `shape_${u.name}_${Math.random().toString(16).slice(2, 10)}`;
+      u.username = `shape_${u.name}_${crypto.randomBytes(4).toString("hex")}`;
       u.client.run(() => u.client.engine.setUsername(u.username));
     }
     await until(() => did(a, "setUsername") && did(b, "setUsername"), "both usernames");
