@@ -1,12 +1,17 @@
+import * as dns from "node:dns";
 import * as fs from "node:fs";
+import * as net from "node:net";
 
 /**
  * What `GET /auth/transport` tells a client about the hqn/1 raw-TCP transport:
- * the gateway's host, port and the public keys to pin. Advertised only when
- * HQN_ENABLED=1, so the gateway can be provisioned before clients use it.
+ * the gateway's host, its addresses, its port and the public keys to pin.
+ * Advertised only when HQN_ENABLED=1, so the gateway can be provisioned before
+ * clients use it.
  *
  *   HQN_ENABLED            "1" to advertise the gateway
  *   HQN_PUBLIC_HOST        the gateway's public host (DNS-only, not proxied)
+ *   HQN_PUBLIC_ADDRS       its addresses, comma-separated; unset, the server
+ *                          looks the host up itself
  *   HQN_PUBLIC_PORT        its port
  *   HQN_GATEWAY_KEYS_URL   the gateway's own /keys, so advertised keys always
  *                          match the gateway's; unreachable means not advertised
@@ -15,6 +20,11 @@ import * as fs from "node:fs";
  *
  * Nothing here is secret. Missing, malformed or unreachable configuration means
  * "no hqn", never an error, so clients fall back to WSS.
+ *
+ * The addresses are there so that a client dials the gateway without asking
+ * the network for its name: a name lookup leaves the device in clear, and
+ * hqn/1 has no other use for the name, since Noise proves the gateway by its
+ * key. No address served means the client uses the name.
  */
 
 export interface HqnPublicKey {
@@ -23,16 +33,35 @@ export interface HqnPublicKey {
   hqc: string;
 }
 export interface TransportInfo {
-  hqn: { enabled: boolean; host: string; port: number; keys: HqnPublicKey[] } | null;
+  hqn: { enabled: boolean; host: string; addrs: string[]; port: number; keys: HqnPublicKey[] } | null;
 }
+
+/** Looks a host name up: its addresses, IPv4 first. Rejects when there are none to be had. */
+export type Lookup = (host: string) => Promise<string[]>;
 
 type Env = NodeJS.ProcessEnv;
 
-function endpoint(env: Env): { host: string; port: number } | null {
+/** A client is given this many addresses at most: two of each family. */
+const ADDRS_MAX = 4;
+
+/**
+ * The addresses known without asking anyone: those set by hand, or the host
+ * itself when it is an address. Empty for a host that is only a name.
+ */
+function knownAddrs(env: Env, host: string): string[] {
+  const set = (env.HQN_PUBLIC_ADDRS || "")
+    .split(",")
+    .map((a) => a.trim())
+    .filter((a) => net.isIP(a) !== 0);
+  if (set.length) return set.slice(0, ADDRS_MAX);
+  return net.isIP(host) !== 0 ? [host] : [];
+}
+
+function endpoint(env: Env): { host: string; addrs: string[]; port: number } | null {
   const host = (env.HQN_PUBLIC_HOST || "").trim();
   const port = Number(env.HQN_PUBLIC_PORT || 0);
   if (!host || !/^[A-Za-z0-9.-]+$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) return null;
-  return { host, port };
+  return { host, addrs: knownAddrs(env, host), port };
 }
 
 /** Only well-formed keys survive; none at all means no hqn. */
@@ -78,9 +107,69 @@ const BAD_FOR_MS = 10_000;
 const FETCH_TIMEOUT_MS = 1_500;
 let cache: { url: string; keys: HqnPublicKey[]; until: number } | null = null;
 
-/** Clears the cached gateway keys. */
+const ADDRS_GOOD_FOR_MS = 5 * 60_000;
+const ADDRS_BAD_FOR_MS = 30_000;
+const LOOKUP_TIMEOUT_MS = 1_500;
+let addrCache: { host: string; addrs: string[]; until: number } | null = null;
+
+/** Clears the cached gateway keys and addresses. */
 export function __resetGatewayKeyCache(): void {
   cache = null;
+  addrCache = null;
+}
+
+/**
+ * Address ranges no client on the internet can reach: private, loopback,
+ * link-local, carrier NAT and unspecified. A resolver that answers one of
+ * these for the gateway's name is describing this host's inside view. One
+ * list per family: a list holding the IPv4-mapped range would match every
+ * IPv4 address.
+ */
+const UNREACHABLE_V4 = new net.BlockList();
+const UNREACHABLE_V6 = new net.BlockList();
+for (const [prefix, bits] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.168.0.0", 16],
+] as const)
+  UNREACHABLE_V4.addSubnet(prefix, bits, "ipv4");
+for (const [prefix, bits] of [
+  ["::", 127],
+  ["::ffff:0:0", 96],
+  ["fc00::", 7],
+  ["fe80::", 10],
+] as const)
+  UNREACHABLE_V6.addSubnet(prefix, bits, "ipv6");
+
+function reachable(addr: string): boolean {
+  const family = net.isIP(addr);
+  if (family === 4) return !UNREACHABLE_V4.check(addr, "ipv4");
+  return family === 6 && !UNREACHABLE_V6.check(addr, "ipv6");
+}
+
+/** The system resolver, both families, IPv4 first; a family with no record is left out. */
+const systemLookup: Lookup = async (host) => {
+  const resolver = new dns.promises.Resolver({ timeout: LOOKUP_TIMEOUT_MS, tries: 1 });
+  const [v4, v6] = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
+  if (v4.status === "rejected" && v6.status === "rejected") throw v4.reason;
+  return [...(v4.status === "fulfilled" ? v4.value : []), ...(v6.status === "fulfilled" ? v6.value : [])];
+};
+
+/** The gateway's addresses by its name: kept five minutes, a failure thirty seconds. */
+async function lookedUpAddrs(host: string, now: number, lookup: Lookup): Promise<string[]> {
+  if (addrCache && addrCache.host === host && addrCache.until > now) return addrCache.addrs;
+  let addrs: string[] = [];
+  try {
+    addrs = (await lookup(host)).filter(reachable).slice(0, ADDRS_MAX);
+  } catch {
+    /* no answer → none; the client uses the name */
+  }
+  addrCache = { host, addrs, until: now + (addrs.length ? ADDRS_GOOD_FOR_MS : ADDRS_BAD_FOR_MS) };
+  return addrs;
 }
 
 async function gatewayKeys(url: string, now: number, fetchImpl: typeof fetch): Promise<HqnPublicKey[]> {
@@ -99,16 +188,19 @@ async function gatewayKeys(url: string, now: number, fetchImpl: typeof fetch): P
 /**
  * What the route answers. With `HQN_GATEWAY_KEYS_URL` set, the keys come from
  * the gateway (cached a minute; a failure is retried after ten seconds), so an
- * unreachable gateway is simply not advertised. Otherwise static config.
+ * unreachable gateway is simply not advertised. Otherwise static config. A
+ * gateway known by name only is looked up here, once for every client.
  */
 export async function resolveTransportInfo(
   env: Env = process.env,
-  opts: { now?: number; fetchImpl?: typeof fetch } = {},
+  opts: { now?: number; fetchImpl?: typeof fetch; lookup?: Lookup } = {},
 ): Promise<TransportInfo> {
   const ep = endpoint(env);
   if (!ep || env.HQN_ENABLED !== "1") return { hqn: null };
+  const now = opts.now ?? Date.now();
   const url = (env.HQN_GATEWAY_KEYS_URL || "").trim();
-  if (!url) return transportInfo(env);
-  const keys = await gatewayKeys(url, opts.now ?? Date.now(), opts.fetchImpl ?? fetch);
-  return keys.length ? { hqn: { enabled: true, ...ep, keys } } : { hqn: null };
+  const keys = url ? await gatewayKeys(url, now, opts.fetchImpl ?? fetch) : staticKeys(env);
+  if (!keys.length) return { hqn: null };
+  const addrs = ep.addrs.length ? ep.addrs : await lookedUpAddrs(ep.host, now, opts.lookup ?? systemLookup);
+  return { hqn: { enabled: true, ...ep, addrs, keys } };
 }

@@ -81,12 +81,27 @@ pub(crate) enum InFlight {
     Other,
 }
 
+/// The most gateway addresses taken from one answer: two of each family.
+const HQN_ADDRS_MAX: usize = 4;
+
 /// The gateway, as `/auth/transport` advertises it.
 #[derive(Debug, Clone)]
 pub(crate) struct HqnInfo {
     host: String,
+    /// The gateway's addresses in the server's order; empty when it gave
+    /// none. Dialling one of them keeps the gateway's name off the network:
+    /// the Noise handshake proves the gateway by its key, not by its name.
+    addrs: Vec<String>,
     port: u16,
     server: ServerStaticPublic,
+}
+
+impl HqnInfo {
+    /// Where the `nth` attempt on a network goes: that address of the book,
+    /// or the name when the server gave no address.
+    fn dial(&self, nth: usize) -> &str {
+        self.addrs.get(nth).map_or(&self.host, String::as_str)
+    }
 }
 
 enum Noise {
@@ -121,6 +136,8 @@ pub(crate) struct Net {
     hqn: Option<HqnInfo>,
     transport_fetched: bool,
     hqn_failed: HashSet<String>,
+    /// Per network, which address of the gateway's book is dialled.
+    hqn_addr: HashMap<String, usize>,
     backoff_ms: i64,
     retry_at: Option<i64>,
     /// When a live link next reads the directory unasked.
@@ -219,9 +236,15 @@ impl Core {
         let use_hqn = self.config.allow_hqn
             && self.net.hqn.is_some()
             && !self.net.hqn_failed.contains(&self.network_key());
+        let nth = self
+            .net
+            .hqn_addr
+            .get(&self.network_key())
+            .copied()
+            .unwrap_or(0);
         let endpoint = match (&self.net.hqn, use_hqn) {
             (Some(h), true) => Endpoint::Tcp {
-                host: h.host.clone(),
+                host: h.dial(nth).to_owned(),
                 port: h.port,
             },
             _ => Endpoint::Wss {
@@ -631,9 +654,23 @@ impl Core {
             return;
         };
         if c.hqn && !c.up {
-            // This network blocks or breaks hqn/1: WSS from now on, at once.
+            // Nothing answered there: the next address of the book at once.
+            // With none left this network blocks or breaks hqn/1, and it is
+            // WSS from now on. The gateway's name is not a further try.
             let key = self.network_key();
-            self.net.hqn_failed.insert(key);
+            let next = self
+                .net
+                .hqn_addr
+                .get(&key)
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let more = self.net.hqn.as_ref().is_some_and(|h| next < h.addrs.len());
+            if more {
+                self.net.hqn_addr.insert(key, next);
+            } else {
+                self.net.hqn_failed.insert(key);
+            }
             self.net.retry_at = Some(now);
         } else if retry {
             self.back_off(now);
@@ -804,8 +841,22 @@ fn parse_hqn(a: &Answer) -> Option<HqnInfo> {
         .ok()?;
     let hqc = hqc::PublicKey::from_bytes(&STANDARD.decode(key.get("hqc")?.as_str()?).ok()?).ok()?;
     let key_id = u8::try_from(key.get("keyId")?.as_u64()?).ok()?;
+    let addrs = h
+        .get("addrs")
+        .and_then(Value::as_array)
+        .map(|served| {
+            served
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|a| a.parse::<std::net::IpAddr>().is_ok())
+                .take(HQN_ADDRS_MAX)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     Some(HqnInfo {
         host,
+        addrs,
         port,
         server: ServerStaticPublic {
             key_id,

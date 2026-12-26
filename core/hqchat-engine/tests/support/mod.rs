@@ -374,7 +374,8 @@ impl FakeServer {
                     let p = g.public();
                     (
                         200,
-                        json!({ "hqn": { "enabled": true, "host": "gw.hqchat.test", "port": 443, "keys": [{
+                        json!({ "hqn": { "enabled": true, "host": "gw.hqchat.test", "port": 443,
+                        "addrs": self.broker.gateway_addrs, "keys": [{
                         "keyId": p.key_id, "x25519": STANDARD.encode(p.x25519), "hqc": STANDARD.encode(p.hqc.as_bytes())
                     }] } }),
                     )
@@ -857,9 +858,17 @@ impl Client {
                         ));
                     }
                     Effect::Open { conn, endpoint } => {
-                        let tcp = matches!(endpoint, hqchat_engine::Endpoint::Tcp { .. });
+                        let tcp_host = match &endpoint {
+                            hqchat_engine::Endpoint::Tcp { host, .. } => Some(host.clone()),
+                            _ => None,
+                        };
                         self.seen.push(Effect::Open { conn, endpoint });
-                        if self.server.borrow_mut().mqtt_open(&self.profile, conn, tcp) {
+                        let open = self.server.borrow_mut().mqtt_open(
+                            &self.profile,
+                            conn,
+                            tcp_host.as_deref(),
+                        );
+                        if open {
                             queue.extend(self.engine.on_opened(conn, now));
                         } else {
                             let reason = hqchat_engine::CloseReason::Failed("refused".into());

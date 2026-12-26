@@ -43,6 +43,16 @@ that many bytes, a transport frame being ChaCha20-Poly1305 ciphertext.
 host's secret bundle; two during a rotation, distinguished by key id).
 `GET /auth/transport` advertises the gateway host, port and public keys,
 fetched from the gateway's own `/keys` over WireGuard so they always match.
+
+**Addresses:** the answer also carries the gateway's addresses (`addrs`, four
+at most). The server looks the gateway's name up itself, every five minutes,
+unless `HQN_PUBLIC_ADDRS` sets them by hand; an address no client could reach
+(private, loopback, link-local) is not served. The core dials the addresses in
+order and goes to WebSocket when none answers, so a device on hqn/1 never asks
+the network for the gateway's name: a name lookup leaves the device in clear,
+and Noise proves the gateway by its key, not by its name. With no address in
+the answer the core dials the name.
+
 A build can pin the gateway keys it trusts (`Deployment.hqnKeyPins`, passed
 to the core as `Config::hqn_pins`: SHA-256 over `"hqchat/hqn-key/v1"`, the key
 id and both public keys); a served key not in a non-empty list is refused and
