@@ -697,3 +697,17 @@ fn a_pinned_gateway_key_is_used() {
     assert_eq!(opens(&a), [true]);
     assert!(connected(&a));
 }
+
+#[test]
+fn a_subscription_the_broker_refuses_is_said_and_the_link_is_kept() {
+    let server = FakeServer::shared();
+    server.borrow_mut().broker.refuse_subscriptions = true;
+    let c = Client::signed_in(&server, "a");
+    assert!(
+        c.seen.iter().any(
+            |e| matches!(e, Effect::Dropped { reason } if reason.contains("refused a subscription"))
+        ),
+        "the refusal is reported"
+    );
+    assert!(connected(&c), "and the link is not given up for it");
+}
