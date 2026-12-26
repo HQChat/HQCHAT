@@ -5,6 +5,9 @@
 // HQN_ENABLED=1, whatever else is configured. And any missing, malformed or
 // unreachable setting yields "no hqn" (clients stay on WSS), never an error
 // that breaks sign-in.
+//
+// The answer also carries the gateway's addresses, so that a client dials the
+// gateway without ever asking the network for its name.
 
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
@@ -34,6 +37,17 @@ const EP = { HQN_PUBLIC_HOST: "mqtt.example.org", HQN_PUBLIC_PORT: "443" };
 
 beforeEach(() => __resetGatewayKeyCache());
 
+/** A name lookup that answers `reply()` and counts how often it was asked. */
+function fakeLookup(reply: () => string[] | Error, asked: string[] = []): (host: string) => Promise<string[]> {
+  return async (host) => {
+    asked.push(host);
+    const r = reply();
+    if (r instanceof Error) throw r;
+    return r;
+  };
+}
+const nowhere = fakeLookup(() => []);
+
 test("it is opt-in: a complete config advertises nothing without HQN_ENABLED=1", () => {
   const k = key();
   const env = { ...EP, NOISE_PUBLIC_KEYS: JSON.stringify({ keys: [k] }) };
@@ -41,7 +55,7 @@ test("it is opt-in: a complete config advertises nothing without HQN_ENABLED=1",
     assert.deepEqual(transportInfo({ ...env, HQN_ENABLED: off }), { hqn: null }, `HQN_ENABLED=${JSON.stringify(off)}`);
   }
   assert.deepEqual(transportInfo({ ...env, HQN_ENABLED: "1" }), {
-    hqn: { enabled: true, host: "mqtt.example.org", port: 443, keys: [k] },
+    hqn: { enabled: true, host: "mqtt.example.org", addrs: [], port: 443, keys: [k] },
   });
 });
 
@@ -92,11 +106,11 @@ test("with a gateway URL, the gateway's own keys are advertised — and cached",
     NOISE_PUBLIC_KEYS: JSON.stringify({ keys: [key(9)] }),
   };
   const f = fakeFetch(() => ({ keys: [k] }), calls);
-  const a = await resolveTransportInfo(env, { now: 1_000, fetchImpl: f });
+  const a = await resolveTransportInfo(env, { now: 1_000, fetchImpl: f, lookup: nowhere });
   assert.deepEqual(a.hqn?.keys, [k], "the gateway's keys win over static ones");
-  await resolveTransportInfo(env, { now: 30_000, fetchImpl: f });
+  await resolveTransportInfo(env, { now: 30_000, fetchImpl: f, lookup: nowhere });
   assert.equal(calls.n, 1, "cached for a minute");
-  await resolveTransportInfo(env, { now: 62_000, fetchImpl: f });
+  await resolveTransportInfo(env, { now: 62_000, fetchImpl: f, lookup: nowhere });
   assert.equal(calls.n, 2, "then asked again");
 });
 
@@ -104,19 +118,19 @@ test("an unreachable or broken gateway is not advertised, and is retried soon", 
   const calls = { n: 0 };
   const env = { ...EP, HQN_ENABLED: "1", HQN_GATEWAY_KEYS_URL: "http://noise-gw:8081/keys" };
   const down = fakeFetch(() => new Error("ECONNREFUSED"), calls);
-  assert.deepEqual(await resolveTransportInfo(env, { now: 0, fetchImpl: down }), { hqn: null });
-  assert.deepEqual(await resolveTransportInfo(env, { now: 5_000, fetchImpl: down }), { hqn: null });
+  assert.deepEqual(await resolveTransportInfo(env, { now: 0, fetchImpl: down, lookup: nowhere }), { hqn: null });
+  assert.deepEqual(await resolveTransportInfo(env, { now: 5_000, fetchImpl: down, lookup: nowhere }), { hqn: null });
   assert.equal(calls.n, 1, "a failure is cached briefly, not hammered");
   const k = key();
   const up = fakeFetch(() => ({ keys: [k] }), calls);
   assert.deepEqual(
-    (await resolveTransportInfo(env, { now: 11_000, fetchImpl: up })).hqn?.keys,
+    (await resolveTransportInfo(env, { now: 11_000, fetchImpl: up, lookup: nowhere })).hqn?.keys,
     [k],
     "and a recovered gateway is advertised within seconds",
   );
   __resetGatewayKeyCache();
   const junk = fakeFetch(() => ({ keys: [{ keyId: 1, x25519: "AA", hqc: "AA" }] }), calls);
-  assert.deepEqual(await resolveTransportInfo(env, { now: 0, fetchImpl: junk }), { hqn: null });
+  assert.deepEqual(await resolveTransportInfo(env, { now: 0, fetchImpl: junk, lookup: nowhere }), { hqn: null });
 });
 
 test("without HQN_ENABLED=1 the gateway is not even asked", async () => {
@@ -127,6 +141,68 @@ test("without HQN_ENABLED=1 the gateway is not even asked", async () => {
   );
   assert.deepEqual(r, { hqn: null });
   assert.equal(calls.n, 0);
+});
+
+// --- the gateway's addresses ----------------------------------------------------
+
+const withKeys = () => ({ HQN_ENABLED: "1", NOISE_PUBLIC_KEYS: JSON.stringify({ keys: [key()] }) });
+
+test("addresses set by hand are served in order, and the name is not looked up", async () => {
+  const asked: string[] = [];
+  const env = { ...EP, ...withKeys(), HQN_PUBLIC_ADDRS: " 203.0.113.7, 2001:db8::7 ,, not-an-address,203.0.113.7:443 " };
+  assert.deepEqual(transportInfo(env).hqn?.addrs, ["203.0.113.7", "2001:db8::7"]);
+  const r = await resolveTransportInfo(env, { lookup: fakeLookup(() => ["198.51.100.1"], asked) });
+  assert.deepEqual(r.hqn?.addrs, ["203.0.113.7", "2001:db8::7"]);
+  assert.deepEqual(asked, []);
+});
+
+test("at most four addresses are served", () => {
+  const env = { ...EP, ...withKeys(), HQN_PUBLIC_ADDRS: [1, 2, 3, 4, 5, 6].map((n) => `203.0.113.${n}`).join(",") };
+  assert.deepEqual(transportInfo(env).hqn?.addrs, ["203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4"]);
+});
+
+test("a public host that is an address already is its own address", async () => {
+  const asked: string[] = [];
+  const env = { ...withKeys(), HQN_PUBLIC_HOST: "127.0.0.1", HQN_PUBLIC_PORT: "8883" };
+  assert.deepEqual(transportInfo(env).hqn?.addrs, ["127.0.0.1"]);
+  const r = await resolveTransportInfo(env, { lookup: fakeLookup(() => ["198.51.100.1"], asked) });
+  assert.deepEqual(r.hqn?.addrs, ["127.0.0.1"]);
+  assert.deepEqual(asked, []);
+});
+
+test("a named gateway is looked up by the server, so the client does not have to", async () => {
+  const asked: string[] = [];
+  const env = { ...EP, ...withKeys() };
+  assert.deepEqual(transportInfo(env).hqn?.addrs, [], "static configuration alone knows no address");
+  const lookup = fakeLookup(() => ["203.0.113.7", "2001:db8::7"], asked);
+  const r = await resolveTransportInfo(env, { now: 0, lookup });
+  assert.deepEqual(r.hqn?.addrs, ["203.0.113.7", "2001:db8::7"]);
+  assert.equal(r.hqn?.host, "mqtt.example.org", "the name is still served, for a client that knows no better");
+  await resolveTransportInfo(env, { now: 4 * 60_000, lookup });
+  assert.deepEqual(asked, ["mqtt.example.org"], "kept for five minutes");
+  await resolveTransportInfo(env, { now: 5 * 60_000 + 1, lookup });
+  assert.equal(asked.length, 2, "then looked up again");
+});
+
+test("a lookup that fails serves no address, never an error, and is tried again soon", async () => {
+  const asked: string[] = [];
+  const env = { ...EP, ...withKeys() };
+  const down = fakeLookup(() => new Error("ESERVFAIL"), asked);
+  const a = await resolveTransportInfo(env, { now: 0, lookup: down });
+  assert.deepEqual(a.hqn?.addrs, [], "the gateway is still advertised, by name");
+  await resolveTransportInfo(env, { now: 20_000, lookup: down });
+  assert.equal(asked.length, 1, "a failure is kept briefly, not hammered");
+  const up = fakeLookup(() => ["203.0.113.7"], asked);
+  assert.deepEqual((await resolveTransportInfo(env, { now: 31_000, lookup: up })).hqn?.addrs, ["203.0.113.7"]);
+});
+
+test("a looked-up address no client could reach is not served", async () => {
+  const env = { ...EP, ...withKeys() };
+  const inside = ["10.110.0.3", "127.0.0.1", "192.168.1.9", "172.16.4.4", "169.254.1.1", "100.64.0.9", "0.0.0.0"];
+  const inside6 = ["::1", "fe80::1", "fd00::7", "::ffff:10.0.0.1", "::"];
+  const lookup = fakeLookup(() => [...inside, "junk", "203.0.113.7", ...inside6, "2001:db8::7"]);
+  const r = await resolveTransportInfo(env, { now: 0, lookup });
+  assert.deepEqual(r.hqn?.addrs, ["203.0.113.7", "2001:db8::7"]);
 });
 
 test("GET /auth/transport answers without a session", async () => {
