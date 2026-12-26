@@ -753,7 +753,7 @@ final class ChatStore: ObservableObject {
         try await perform(.groupLeave, refusable: { engine, now in try engine.leaveGroup(group: group, now: now) })
     }
 
-    /// Deletes what this device keeps of a group the user is no longer in.
+    /// Deletes what this device keeps of a group the user is out of.
     func forgetGroup(_ group: String) async throws {
         guard let shell else { return }
         do {

@@ -15,7 +15,7 @@ struct GroupChat: Identifiable, Equatable {
     var invited: [GroupInviteeView] = []
     /// Received messages not read yet.
     var unread = 0
-    /// This user left it or was removed: the history is kept, read-only.
+    /// This user left it or was taken out: the history is kept, read-only.
     var left = false
     /// Its admin's account is gone: nobody can be added or removed.
     var frozen = false
@@ -26,7 +26,7 @@ struct GroupChat: Identifiable, Equatable {
 
     var iAmAdmin: Bool { !left && members.contains { $0.me && $0.id == admin } }
 
-    /// This user blocked the admin: the admin's changes no longer reach them.
+    /// This user blocked the admin: the admin's changes stop reaching them.
     var adminIsBlocked: Bool { members.contains { $0.id == admin && $0.blocked && !$0.me } }
 
     /// Invitations, removals and the hand-over are possible at all.
