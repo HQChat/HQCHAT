@@ -175,13 +175,21 @@ function reachable(addr: string): boolean {
   return family === 6 && !UNREACHABLE_V6.check(addr, "ipv6");
 }
 
-/** The system resolver, both families, IPv4 first; a family with no record is left out. */
-const systemLookup: Lookup = async (host) => {
-  const resolver = new dns.promises.Resolver({ timeout: LOOKUP_TIMEOUT_MS, tries: 1 });
-  const [v4, v6] = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
-  if (v4.status === "rejected" && v6.status === "rejected") throw v4.reason;
-  return [...(v4.status === "fulfilled" ? v4.value : []), ...(v6.status === "fulfilled" ? v6.value : [])];
-};
+/**
+ * A lookup of both families, IPv4 first; a family with no record is left
+ * out. It asks the system's resolvers, or `servers` when given (a test's).
+ */
+export function resolverLookup(servers?: string[]): Lookup {
+  return async (host) => {
+    const resolver = new dns.promises.Resolver({ timeout: LOOKUP_TIMEOUT_MS, tries: 1 });
+    if (servers) resolver.setServers(servers);
+    const [v4, v6] = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
+    if (v4.status === "rejected" && v6.status === "rejected") throw v4.reason;
+    return [...(v4.status === "fulfilled" ? v4.value : []), ...(v6.status === "fulfilled" ? v6.value : [])];
+  };
+}
+
+const systemLookup = resolverLookup();
 
 /** The gateway's addresses by its name: kept five minutes, a failure thirty seconds. */
 async function lookedUpAddrs(host: string, now: number, lookup: Lookup): Promise<string[]> {

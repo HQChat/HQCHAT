@@ -43,6 +43,24 @@ export function inboxOf(m: CoreMessage): "friend" | "group" | null {
   return m.group ? "group" : "friend";
 }
 
+/** Where a link is opened: a TCP address, or a WebSocket URL. */
+export type Dial = { kind: "tcp"; host: string; port: number } | { kind: "ws"; url: string };
+
+/**
+ * Where the link the core asked for is opened. The core's own choice, unless
+ * the stack says otherwise: a relay in front of the gateway, or a stack with
+ * no web server, where the broker's WebSocket (`/mqtt`) and the gateway's
+ * (any other path) each have an address of their own.
+ */
+export function dialOf(
+  e: Pick<CoreEffect, "transport" | "host" | "port" | "url">,
+  o: Pick<CoreClientOptions, "tcpVia" | "wssUrl" | "sealedWsUrl">,
+): Dial {
+  if (e.transport === "tcp") return { kind: "tcp", ...(o.tcpVia ?? { host: e.host!, port: e.port! }) };
+  const brokers = new URL(e.url!).pathname === "/mqtt";
+  return { kind: "ws", url: (brokers ? o.wssUrl : o.sealedWsUrl) ?? e.url! };
+}
+
 /** The bytes a command put on the wire: the bodies of its writes. */
 export function wireBytes(effects: readonly CoreEffect[]): number {
   return effects.reduce((n, e) => (e.kind === "write" ? n + (e.body?.length ?? 0) : n), 0);
@@ -229,9 +247,9 @@ export class CoreClient {
       this.conns.delete(id);
       this.run(() => this.engine.onClosed(id, reason, Date.now()));
     };
-    if (e.transport === "tcp") {
-      const to = this.o.tcpVia ?? { host: e.host!, port: e.port! };
-      const sock = net.connect({ ...to, noDelay: true });
+    const to = dialOf(e, this.o);
+    if (to.kind === "tcp") {
+      const sock = net.connect({ host: to.host, port: to.port, noDelay: true });
       let failed = false;
       sock.on("connect", () => this.run(() => this.engine.onOpened(id, Date.now())));
       sock.on("data", (chunk: Buffer) => this.run(() => this.engine.onBytes(id, chunk, Date.now())));
@@ -243,10 +261,7 @@ export class CoreClient {
       this.conns.set(id, { write: (b) => sock.write(b), close: () => sock.destroy() });
       return;
     }
-    // The broker's WebSocket is at /mqtt; any other path is the gateway's.
-    const brokers = new URL(e.url!).pathname === "/mqtt";
-    const url = (brokers ? this.o.wssUrl : this.o.sealedWsUrl) ?? e.url!;
-    const ws = new WebSocket(url, ["mqtt"]);
+    const ws = new WebSocket(to.url, ["mqtt"]);
     ws.binaryType = "arraybuffer";
     let failed = false;
     ws.onopen = () => this.run(() => this.engine.onOpened(id, Date.now()));

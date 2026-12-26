@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
+import * as dgram from "node:dgram";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,7 +19,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { beforeEach, test } from "node:test";
 import { createAuthHandler } from "../../src/server/auth";
-import { __resetGatewayKeyCache, resolveTransportInfo, transportInfo } from "../../src/server/transport-config";
+import {
+  __resetGatewayKeyCache,
+  resolverLookup,
+  resolveTransportInfo,
+  transportInfo,
+} from "../../src/server/transport-config";
 
 const key = (keyId = 1) => ({
   keyId,
@@ -245,5 +251,62 @@ test("GET /auth/transport answers without a session", async () => {
     assert.ok("hqn" in (await r.json()));
   } finally {
     server.close();
+  }
+});
+
+/**
+ * A name server on loopback that knows one name: it answers with the
+ * records given for each family, "no such name" when there are none at all.
+ */
+async function nameServer(records: { a?: string; aaaa?: string }): Promise<{ at: string; close: () => void }> {
+  const A = 1;
+  const AAAA = 28;
+  const socket = dgram.createSocket("udp4");
+  socket.on("message", (query, from) => {
+    const end = query.indexOf(0, 12) + 5;
+    const type = query.readUInt16BE(end - 4);
+    const data =
+      type === A && records.a
+        ? Buffer.from(records.a.split(".").map(Number))
+        : type === AAAA && records.aaaa
+          ? Buffer.from(records.aaaa.replace(/:/g, ""), "hex")
+          : null;
+    const header = Buffer.alloc(12);
+    query.copy(header, 0, 0, 2);
+    header.writeUInt16BE(records.a || records.aaaa ? 0x8180 : 0x8183, 2);
+    header.writeUInt16BE(1, 4);
+    header.writeUInt16BE(data ? 1 : 0, 6);
+    const answer = data
+      ? Buffer.concat([Buffer.from([0xc0, 0x0c, 0, type, 0, 1, 0, 0, 0, 60, 0, data.length]), data])
+      : Buffer.alloc(0);
+    socket.send(Buffer.concat([header, query.subarray(12, end), answer]), from.port, from.address);
+  });
+  await new Promise<void>((r) => socket.bind(0, "127.0.0.1", r));
+  return { at: `127.0.0.1:${socket.address().port}`, close: () => socket.close() };
+}
+
+test("the resolver's lookup gives both families, IPv4 first, and leaves out the one with no record", async () => {
+  const both = await nameServer({ a: "203.0.113.7", aaaa: "2001:0db8:0000:0000:0000:0000:0000:0007" });
+  const v4 = await nameServer({ a: "203.0.113.8" });
+  const v6 = await nameServer({ aaaa: "2001:0db8:0000:0000:0000:0000:0000:0009" });
+  try {
+    assert.deepEqual(await resolverLookup([both.at])("mqtt.example.test"), ["203.0.113.7", "2001:db8::7"]);
+    assert.deepEqual(await resolverLookup([v4.at])("mqtt.example.test"), ["203.0.113.8"]);
+    assert.deepEqual(await resolverLookup([v6.at])("mqtt.example.test"), ["2001:db8::9"]);
+  } finally {
+    for (const s of [both, v4, v6]) s.close();
+  }
+});
+
+test("a name no resolver knows is an error, which the route turns into no addresses", async () => {
+  const none = await nameServer({});
+  try {
+    const lookup = resolverLookup([none.at]);
+    await assert.rejects(lookup("mqtt.example.test"));
+    const env = { ...EP, ...withKeys() };
+    const info = await resolveTransportInfo(env, { now: 1, lookup });
+    assert.deepEqual(info.hqn?.addrs, []);
+  } finally {
+    none.close();
   }
 });
