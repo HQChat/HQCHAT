@@ -8,7 +8,7 @@
 //
 // Not part of `test`: run by `:shared:liveTest` (apps/kotlin/e2e/run-live.sh),
 // which services/server/test/scenarios/run-local.sh calls with the stack's
-// environment (TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST, TEST_BOT_USERNAME).
+// environment (TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST, TEST_HQN_WS_URL, TEST_BOT_USERNAME).
 
 package hqchat.app.live
 
@@ -49,6 +49,7 @@ class LiveStackTest {
     private val base = env["TEST_BASE_URL"] ?: "http://127.0.0.1:8090"
     private val mqtt = env["TEST_MQTT_URL"] ?: "ws://127.0.0.1:8083/mqtt"
     private val hqnHost = env["TEST_HQN_HOST"]
+    private val hqnWs = env["TEST_HQN_WS_URL"]
     private val botName = env["TEST_BOT_USERNAME"] ?: "helper"
     private val root = Files.createTempDirectory("hqchat-live-")
     private val users = mutableListOf<User>()
@@ -78,7 +79,9 @@ class LiveStackTest {
                         }
                         is Endpoint.Wss -> {
                             opened.wss.incrementAndGet()
-                            platform.open(Endpoint.Wss(mqtt), events)
+                            // The broker's WebSocket is at /mqtt; any other path is the gateway's.
+                            val brokers = java.net.URI(endpoint.url).path == "/mqtt"
+                            platform.open(Endpoint.Wss(if (brokers) mqtt else hqnWs ?: endpoint.url), events)
                         }
                     }
                 },
