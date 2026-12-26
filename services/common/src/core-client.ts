@@ -13,6 +13,10 @@ export interface CoreClientOptions extends EngineOptions {
   /** Where WSS connections go instead of `${serverUrl}/mqtt`: a stack whose
    *  broker listens elsewhere (local runs, the bot's private path). */
   wssUrl?: string;
+  /** Where hqn/1 connections go instead of the gateway the server names: a
+   *  relay in front of it (the shape recorder, test/shape). Noise still checks
+   *  the gateway's key, so a relay can carry the bytes and nothing more. */
+  tcpVia?: { host: string; port: number };
   /** Named to the engine as the network, so a failed hqn/1 is remembered per network. */
   network?: string;
   /** Bound on each HTTP request. */
@@ -222,13 +226,14 @@ export class CoreClient {
       this.run(() => this.engine.onClosed(id, reason, Date.now()));
     };
     if (e.transport === "tcp") {
-      const sock = net.connect({ host: e.host!, port: e.port!, noDelay: true });
+      const to = this.o.tcpVia ?? { host: e.host!, port: e.port! };
+      const sock = net.connect({ ...to, noDelay: true });
       let failed = false;
       sock.on("connect", () => this.run(() => this.engine.onOpened(id, Date.now())));
       sock.on("data", (chunk: Buffer) => this.run(() => this.engine.onBytes(id, chunk, Date.now())));
       sock.on("error", (err) => {
         failed = true;
-        this.o.log?.(`tcp ${e.host}:${e.port}: ${err.message}`);
+        this.o.log?.(`tcp ${to.host}:${to.port}: ${err.message}`);
       });
       sock.on("close", () => closed(failed ? "failed" : "remote"));
       this.conns.set(id, { write: (b) => sock.write(b), close: () => sock.destroy() });
