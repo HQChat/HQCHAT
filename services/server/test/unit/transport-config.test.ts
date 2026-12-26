@@ -209,6 +209,32 @@ test("a looked-up address no client could reach is not served", async () => {
   assert.deepEqual(r.hqn?.addrs, ["203.0.113.7", "2001:db8::7"]);
 });
 
+// --- the gateway inside a WebSocket ---------------------------------------------
+
+test("the gateway's WebSocket path is offered only when one is set", async () => {
+  const env = { ...EP, ...withKeys() };
+  assert.equal("ws" in (transportInfo(env).hqn ?? {}), false);
+  assert.equal(transportInfo({ ...env, HQN_WS_PATH: "/hqn" }).hqn?.ws, "/hqn");
+  const r = await resolveTransportInfo({ ...env, HQN_WS_PATH: " /hqn " }, { lookup: nowhere });
+  assert.equal(r.hqn?.ws, "/hqn");
+});
+
+test("what is not a path of this domain is not offered as the gateway's WebSocket", () => {
+  const env = { ...EP, ...withKeys() };
+  for (const bad of [
+    "hqn",
+    "//evil.example/hqn",
+    "https://evil.example/hqn",
+    "/hqn?x=1",
+    "/hqn/../mqtt",
+    "/mqtt",
+    "/",
+  ]) {
+    assert.equal("ws" in (transportInfo({ ...env, HQN_WS_PATH: bad }).hqn ?? {}), false, bad);
+  }
+  assert.equal("ws" in (transportInfo({ ...env, HQN_WS_PATH: `/${"a".repeat(80)}` }).hqn ?? {}), false, "too long");
+});
+
 test("GET /auth/transport answers without a session", async () => {
   const server = http.createServer(createAuthHandler());
   await new Promise<void>((r) => server.listen(0, r));

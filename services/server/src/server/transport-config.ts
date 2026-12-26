@@ -13,6 +13,8 @@ import * as net from "node:net";
  *   HQN_PUBLIC_ADDRS       its addresses, comma-separated; unset, the server
  *                          looks the host up itself
  *   HQN_PUBLIC_PORT        its port
+ *   HQN_WS_PATH            the path of this domain where the web server hands
+ *                          a WebSocket to the gateway; unset, none is offered
  *   HQN_GATEWAY_KEYS_URL   the gateway's own /keys, so advertised keys always
  *                          match the gateway's; unreachable means not advertised
  *   NOISE_PUBLIC_KEYS      `{ keys: [{ keyId, x25519, hqc }] }` inline, as
@@ -25,6 +27,10 @@ import * as net from "node:net";
  * the network for its name: a name lookup leaves the device in clear, and
  * hqn/1 has no other use for the name, since Noise proves the gateway by its
  * key. No address served means the client uses the name.
+ *
+ * The WebSocket path is for a client whose network lets no raw TCP through:
+ * it runs hqn/1 inside that WebSocket, so whoever ends its TLS sees sealed
+ * frames, where the broker's own WebSocket would show topics and the CONNECT.
  */
 
 export interface HqnPublicKey {
@@ -33,7 +39,15 @@ export interface HqnPublicKey {
   hqc: string;
 }
 export interface TransportInfo {
-  hqn: { enabled: boolean; host: string; addrs: string[]; port: number; keys: HqnPublicKey[] } | null;
+  hqn: {
+    enabled: boolean;
+    host: string;
+    addrs: string[];
+    port: number;
+    /** Present when the gateway also answers inside a WebSocket at this path. */
+    ws?: string;
+    keys: HqnPublicKey[];
+  } | null;
 }
 
 /** Looks a host name up: its addresses, IPv4 first. Rejects when there are none to be had. */
@@ -57,11 +71,21 @@ function knownAddrs(env: Env, host: string): string[] {
   return net.isIP(host) !== 0 ? [host] : [];
 }
 
-function endpoint(env: Env): { host: string; addrs: string[]; port: number } | null {
+/**
+ * The gateway's WebSocket path, when one is set and is a path and nothing
+ * else: segments of letters, digits, `-` and `_`, not the broker's own.
+ */
+function wsPath(env: Env): { ws: string } | Record<string, never> {
+  const path = (env.HQN_WS_PATH || "").trim();
+  const plain = /^(?:\/[A-Za-z0-9_-]+)+$/.test(path) && path.length <= 64 && path !== "/mqtt";
+  return plain ? { ws: path } : {};
+}
+
+function endpoint(env: Env): { host: string; addrs: string[]; port: number; ws?: string } | null {
   const host = (env.HQN_PUBLIC_HOST || "").trim();
   const port = Number(env.HQN_PUBLIC_PORT || 0);
   if (!host || !/^[A-Za-z0-9.-]+$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) return null;
-  return { host, addrs: knownAddrs(env, host), port };
+  return { host, addrs: knownAddrs(env, host), port, ...wsPath(env) };
 }
 
 /** Only well-formed keys survive; none at all means no hqn. */
