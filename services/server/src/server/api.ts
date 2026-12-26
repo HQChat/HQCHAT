@@ -416,7 +416,7 @@ const authenticated: Record<string, Route> = {
     let group: string | null = null;
     if (inGroup) {
       group = groupArg(body);
-      // Whoever left or was removed still counts for a while, so neither removing
+      // Whoever left or was taken out still counts for a while, so neither removing
       // someone nor leaving makes abuse unreportable. From outside, a group that
       // exists and one that does not are the same answer.
       const members = await DB.reportableGroupMembers(group);

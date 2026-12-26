@@ -3,7 +3,7 @@ import type { PoolClient, QueryResultRow } from "pg";
 import { q, tx } from "./pg";
 
 /**
- * How long someone who left a group, or was removed from it, can still
+ * How long someone who left a group, or was taken out of it, can still
  * report what happened there and be reported for it: as long as an ended
  * friendship's conversation (users.ts ENDED_REPORTABLE_SECONDS).
  */
@@ -265,7 +265,7 @@ export async function leaveAllGroups(c: PoolClient, userId: string): Promise<Gro
 export const groups = {
   /**
    * Who may report, and be reported for, what happened in group `groupId`:
-   * its members, and whoever left it or was removed within
+   * its members, and whoever left it or was taken out within
    * LEFT_REPORTABLE_SECONDS.
    */
   async reportableGroupMembers(groupId: string): Promise<string[]> {
