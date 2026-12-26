@@ -160,6 +160,12 @@ pub(crate) struct Core {
     pub auth: crate::auth::Auth,
     pub http_next: u64,
     pub http_pending: HashMap<u64, crate::http::Sent>,
+    /// The read of the directory whose answers still count: the latest one
+    /// started, unless a friendship action was sent since. The lists are
+    /// read one after another, so an older read can hold a block list from
+    /// before a block and a friends list from after it, which reads as a
+    /// friend who is gone.
+    pub directory_read: u64,
     /// `start` was called: sign in and connect whenever possible.
     pub started: bool,
     pub network: Option<crate::types::NetworkInfo>,
@@ -208,6 +214,7 @@ impl Core {
             auth: Default::default(),
             http_next: 0,
             http_pending: HashMap::new(),
+            directory_read: 0,
             started: false,
             network: None,
             invites: Vec::new(),
