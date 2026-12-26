@@ -196,7 +196,7 @@ export interface CoreGroup {
   /** For the admin: the invitations nobody answered yet. */
   invited: { id: string; username?: string | null; sentAt: number }[];
   unread: number;
-  /** This client left it or was removed: the history is kept, read-only. */
+  /** This client left it or was taken out: the history is kept, read-only. */
   left: boolean;
   /** Its admin's account is gone: nobody can be added or removed. */
   frozen: boolean;

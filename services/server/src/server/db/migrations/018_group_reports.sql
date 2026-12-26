@@ -2,7 +2,7 @@
 -- share; members of a group share none, so a report now names either that
 -- conversation or the group it happened in.
 --
--- ended_group_members says who left a group, or was removed from it, for as
+-- ended_group_members says who left a group, or was taken out of it, for as
 -- long as an ended friendship is kept (30 days): removing someone, or leaving,
 -- must not make what happened there unreportable. A row is an id and a group
 -- id, nothing else; it goes when it lapses and with the account, and leaving
