@@ -161,10 +161,12 @@ hook is `/mqtt/authn/internal`.
 
 ## Transport discovery
 
-`GET /auth/transport` returns the hqn/1 gateway (host, addresses, port and its
-static public keys) when the deployment runs one. The app tries hqn/1 first,
-at the addresses given, and falls back to MQTT over WSS
-(`wss://<domain>/mqtt`). See [transport.md](transport.md).
+`GET /auth/transport` returns the hqn/1 gateway (host, addresses, port, its
+static public keys and the path of its WebSocket) when the deployment runs
+one. The app tries hqn/1 first, at the addresses given, then hqn/1 inside the
+gateway's WebSocket (`wss://<domain>/hqn`), and uses MQTT over the broker's
+WebSocket (`wss://<domain>/mqtt`) only when the server offers neither. See
+[transport.md](transport.md).
 
 ## Signing out and deleting
 
