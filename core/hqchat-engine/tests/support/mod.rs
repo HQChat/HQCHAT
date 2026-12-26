@@ -442,7 +442,10 @@ impl FakeServer {
                 let Some(to) = self.resolve(body["to"].as_str().unwrap_or("")) else {
                     return err(404, "USER_NOT_FOUND");
                 };
-                self.invites.push((id, to));
+                self.invites.push((id, to.clone()));
+                // The recipient is told, as the server does: an invite is
+                // not something a client finds by asking on a clock.
+                self.nudge_one(&to);
                 (200, json!({ "ok": true }))
             }
             (Method::Post, "/friends/cancel") => {

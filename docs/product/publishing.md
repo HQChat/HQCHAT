@@ -146,7 +146,7 @@ Two answers a reviewer may want, both stated on `/eula`:
 - ☐ Add a friend, message both ways, and verify the safety number.
 - ☐ Report a message: the sheet says the text is uploaded and cannot be
   verified; the report reaches `hqcat-ops reports`.
-- ☐ Block a contact, wait one directory poll (60 s), reopen: it is listed under
+- ☐ Block a contact, wait a few seconds, reopen: it is listed under
   *blocked* with its history.
 - ☐ Settings shows terms, privacy and support, each opening the live page.
 - ☐ Settings → Account → delete my account returns to profile selection without

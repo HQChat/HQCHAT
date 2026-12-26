@@ -461,9 +461,14 @@ impl FakeServer {
     /// Nudges both users of a friendship change, as the server does.
     pub fn nudge(&mut self, a: &str, b: &str) {
         for id in [a, b] {
-            if let Ok(id) = PeerId::parse(id) {
-                self.route(&topics::graph_topic(&id), b"{}".to_vec(), false);
-            }
+            self.nudge_one(id);
+        }
+    }
+
+    /// Nudges one user to read the directory again.
+    pub fn nudge_one(&mut self, id: &str) {
+        if let Ok(id) = PeerId::parse(id) {
+            self.route(&topics::graph_topic(&id), b"{}".to_vec(), false);
         }
     }
 }

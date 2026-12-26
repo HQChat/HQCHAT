@@ -110,7 +110,7 @@ async function befriendBot(id: string): Promise<void> {
     const bot = await DB.currentId(BOT_ID);
     if (!bot || bot === id) return;
     await DB.createFriendship(id, bot);
-    // As for an accepted invite: the bot greets now, not at its next poll.
+    // As for an accepted invite: the bot greets now, on the nudge.
     await EMQX.notifyGraphChanged([bot, id]);
   } catch (e) {
     logger.warn(`[auth] befriending the bot failed for ${id.slice(0, 12)}…: ${(e as Error).message}`);

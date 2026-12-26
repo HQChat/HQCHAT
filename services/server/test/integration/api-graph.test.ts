@@ -173,6 +173,60 @@ test("the stubbed broker client still matches the real one", () => {
   assert.equal(typeof REAL_EMQX.EMQX.enabled, "boolean");
 });
 
+// --- a username changes ---------------------------------------------------------------------
+
+test("a changed username is told to everyone whose lists show it", async () => {
+  // Clients do not read the friends list on a clock: a new name reaches
+  // them only if the server says there is something to read.
+  const [a, b] = await friends();
+  const invited = await account();
+  const inviter = await account();
+  const stranger = await account();
+  await call("POST", "/friends/invite", { to: invited.username }, a.token);
+  await call("POST", "/friends/invite", { to: a.username }, inviter.token);
+  emqxCalls.length = 0;
+
+  const renamed = `r${crypto.randomBytes(6).toString("hex")}`;
+  const res = await call("POST", "/username", { username: renamed }, a.token);
+  assert.equal(res.status, 200, res.text);
+
+  const nudges = called("notifyGraphChanged");
+  assert.equal(nudges.length, 1, "one nudge for the change");
+  const told = [...(nudges[0]!.args[0] as string[])].sort();
+  assert.deepEqual(told, [b.id, invited.id, inviter.id].sort(), "the friend and both ends of pending invites");
+  assert.ok(!told.includes(a.id), "the one who changed it already knows");
+  assert.ok(!told.includes(stranger.id));
+});
+
+test("claiming the username already held tells nobody", async () => {
+  const [a] = await friends();
+  emqxCalls.length = 0;
+
+  const res = await call("POST", "/username", { username: a.username }, a.token);
+  assert.equal(res.status, 200, res.text);
+
+  assert.equal(called("notifyGraphChanged").length, 0, "nothing changed, nothing to read");
+});
+
+test("a refused username tells nobody", async () => {
+  const [a, b] = await friends();
+  emqxCalls.length = 0;
+
+  const res = await call("POST", "/username", { username: b.username }, a.token);
+  assert.equal(res.status, 409, res.text);
+
+  assert.equal(called("notifyGraphChanged").length, 0);
+});
+
+test("a first username with nobody to tell sends no nudge", async () => {
+  const a = await nameless();
+
+  const res = await call("POST", "/username", { username: a.username }, a.token);
+  assert.equal(res.status, 200, res.text);
+
+  assert.equal(called("notifyGraphChanged").length, 0, "an empty nudge would be a broker call for nothing");
+});
+
 // --- inviting -----------------------------------------------------------------------------
 
 test("an invite reaches the recipient, and they are told it happened", async () => {

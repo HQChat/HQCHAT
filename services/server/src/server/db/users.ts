@@ -282,13 +282,14 @@ export const users = {
   /**
    * Claims a username for `id`. Reserved names are claimable only by
    * `reservedOwner` (the deployment's bot). Throws `USERNAME_TAKEN`,
-   * `USERNAME_RESERVED`, `INVALID_USERNAME` or `UNKNOWN_IDENTITY`.
+   * `USERNAME_RESERVED`, `INVALID_USERNAME` or `UNKNOWN_IDENTITY`. Resolves
+   * with whether the name changed: false when `id` already held it.
    */
-  async setUsername(id: string, username: string, reservedOwner: string | null = null): Promise<void> {
+  async setUsername(id: string, username: string, reservedOwner: string | null = null): Promise<boolean> {
     if (!/^[a-zA-Z0-9_]{3,32}$/.test(username)) throw new Error("INVALID_USERNAME");
     if (RESERVED_USERNAMES.has(username.toLowerCase()) && id !== reservedOwner) throw new Error("USERNAME_RESERVED");
     const owner = await users.getIdByUsername(username);
-    if (owner === id) return;
+    if (owner === id) return false;
     if (owner) throw new Error("USERNAME_TAKEN");
     let res: Awaited<ReturnType<typeof q>>;
     try {
@@ -299,6 +300,26 @@ export const users = {
       throw e;
     }
     if (!res.rowCount) throw new Error("UNKNOWN_IDENTITY");
+    return true;
+  },
+
+  /**
+   * Everyone whose lists show `id`'s username: its friends, both ends of its
+   * pending invites, and the members of the groups it is in or invited to.
+   * They are the ones to nudge when the name changes.
+   */
+  async shownTo(id: string): Promise<string[]> {
+    const { rows } = await q<{ id: string }>(
+      `SELECT CASE WHEN id_lo = $1 THEN id_hi ELSE id_lo END AS id
+         FROM friendships WHERE id_lo = $1 OR id_hi = $1
+       UNION SELECT to_id FROM invites WHERE from_id = $1
+       UNION SELECT from_id FROM invites WHERE to_id = $1
+       UNION SELECT m.user_id FROM group_members m
+              WHERE m.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1
+                                   UNION SELECT group_id FROM group_invites WHERE to_id = $1)`,
+      [id],
+    );
+    return rows.map((r) => r.id).filter((other) => other !== id);
   },
 
   /**
