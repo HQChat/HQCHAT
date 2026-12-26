@@ -116,6 +116,8 @@ pub struct FakeServer {
     pub now_sec: i64,
     /// Every request, for assertions: (method, path).
     pub log: Vec<(Method, String)>,
+    /// How many keep-alives the broker was sent.
+    pub pings: usize,
     /// Refuse `/auth/refresh` as if the session lapsed.
     pub expire_sessions: bool,
     /// Refuses every session request, whatever token it carries.

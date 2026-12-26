@@ -392,7 +392,10 @@ impl FakeServer {
                     .retain(|(f, _)| !filters.contains(f));
                 self.send(key, &Packet::Unsuback { packet_id });
             }
-            (Packet::Pingreq, Some(_)) => self.send(key, &Packet::Pingresp),
+            (Packet::Pingreq, Some(_)) => {
+                self.pings += 1;
+                self.send(key, &Packet::Pingresp);
+            }
             (Packet::Disconnect, Some(me)) => {
                 if let Some(s) = self.broker.sessions.get_mut(&me) {
                     s.will = None;
