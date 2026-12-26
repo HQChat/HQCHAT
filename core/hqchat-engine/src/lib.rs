@@ -20,6 +20,7 @@ mod fanout;
 mod group;
 mod http;
 mod import;
+mod jitter;
 mod media;
 mod net;
 mod persist;

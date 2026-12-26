@@ -392,7 +392,10 @@ impl FakeServer {
                     .retain(|(f, _)| !filters.contains(f));
                 self.send(key, &Packet::Unsuback { packet_id });
             }
-            (Packet::Pingreq, Some(_)) => self.send(key, &Packet::Pingresp),
+            (Packet::Pingreq, Some(_)) => {
+                self.pings += 1;
+                self.send(key, &Packet::Pingresp);
+            }
             (Packet::Disconnect, Some(me)) => {
                 if let Some(s) = self.broker.sessions.get_mut(&me) {
                     s.will = None;
@@ -461,9 +464,14 @@ impl FakeServer {
     /// Nudges both users of a friendship change, as the server does.
     pub fn nudge(&mut self, a: &str, b: &str) {
         for id in [a, b] {
-            if let Ok(id) = PeerId::parse(id) {
-                self.route(&topics::graph_topic(&id), b"{}".to_vec(), false);
-            }
+            self.nudge_one(id);
+        }
+    }
+
+    /// Nudges one user to read the directory again.
+    pub fn nudge_one(&mut self, id: &str) {
+        if let Ok(id) = PeerId::parse(id) {
+            self.route(&topics::graph_topic(&id), b"{}".to_vec(), false);
         }
     }
 }

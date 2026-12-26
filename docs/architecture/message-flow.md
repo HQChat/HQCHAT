@@ -40,8 +40,14 @@ sequenceDiagram
     A->>A: check the record hashes to id (V1), pin it
 ```
 
-Both clients re-read `/friends` on every nudge and every 60 seconds, subscribe
-to each friendship's `cv/` and `hs/` topics and to each friend's presence, and
+Both clients re-read `/friends` on every nudge, and never on a clock: a read
+every minute was a beat a viewer of the network could count. Besides the
+nudge, a client reads at sign-in and on every resume; once its subscriptions
+are confirmed on a connection the broker kept no session for (nothing was
+queued for it while away); and once more at a random moment 15 to 30 minutes
+into a live connection, the net under a nudge that was lost. The server
+nudges for every change those lists show, a changed username included. Both
+clients subscribe to each friendship's `cv/` and `hs/` topics and to each friend's presence, and
 fetch any identity record they lack (once per contact, verified against its
 id, and never replaced once pinned). `was` names the v2 id a friend's account
 had before it moved to protocol v3 (see auth-flow.md); the contact under that

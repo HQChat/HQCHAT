@@ -12,7 +12,7 @@ use support::{Client, FakeServer, settle};
 
 type Server = std::rc::Rc<std::cell::RefCell<FakeServer>>;
 
-/// Reads the directory again, as a nudge or the minute's poll does.
+/// Reads the directory again, as a nudge does.
 fn sync(c: &mut Client) {
     c.start(c.now);
 }

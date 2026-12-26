@@ -142,11 +142,12 @@ Two answers a reviewer may want, both stated on `/eula`:
 
 - ☐ The TestFlight build installs and launches.
 - ☐ A fresh install creates a profile (handle, protection, terms), signs in,
-  and the helper's welcome arrives.
+  and the helper's welcome arrives within ten minutes, or at once after
+  writing `/help` to @helper.
 - ☐ Add a friend, message both ways, and verify the safety number.
 - ☐ Report a message: the sheet says the text is uploaded and cannot be
   verified; the report reaches `hqcat-ops reports`.
-- ☐ Block a contact, wait one directory poll (60 s), reopen: it is listed under
+- ☐ Block a contact, wait a few seconds, reopen: it is listed under
   *blocked* with its history.
 - ☐ Settings shows terms, privacy and support, each opening the live page.
 - ☐ Settings → Account → delete my account returns to profile selection without

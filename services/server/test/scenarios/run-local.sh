@@ -7,6 +7,15 @@
 #
 #   bash services/server/test/scenarios/run-local.sh        # LOAD=1 adds the load test, SIM=1 the sim node
 #
+# SHAPE=1 adds the shape of the wire (test/shape): two clients behind a
+# recorder, about six minutes, most of them idle. SCENARIOS=0 skips the
+# functional scenarios and the app stores, for a run of the shape alone.
+#
+# The helper bot welcomes a new account at once here, so the scenarios that
+# wait for the welcome do not wait minutes. A run of the shape alone
+# (SCENARIOS=0) holds the welcome back past its own end, the way a deployed
+# bot holds it back for minutes: it must not land in the middle of the run.
+#
 # Needs Docker and the core's Node addon (built with Nix when HQCHAT_NODE is
 # unset); the Swift client builds the core's Apple package with Nix and Xcode.
 set -euo pipefail
@@ -153,8 +162,14 @@ printf 'stub-key' >"$WORK/anthropic_key"
 export TEST_BOT_AI=stub
 
 step "Helper bot"
+if [ "${SCENARIOS:-1}" = 0 ] && [ -n "${SHAPE:-}" ]; then
+  WELCOME_MIN_S=1800 WELCOME_MAX_S=3600
+else
+  WELCOME_MIN_S=0 WELCOME_MAX_S=0
+fi
 setsid env BASE_URL="$TEST_BASE_URL" MQTT_URL="$TEST_MQTT_URL" BOT_STATE_DIR="$WORK/bot" \
   BOT_USERNAME=helper LOG_LEVEL=debug \
+  BOT_WELCOME_MIN_S="$WELCOME_MIN_S" BOT_WELCOME_MAX_S="$WELCOME_MAX_S" \
   ANTHROPIC_API_KEY_PATH="$WORK/anthropic_key" ANTHROPIC_BASE_URL="http://127.0.0.1:${ANTHROPIC_STUB_PORT}" \
   npm run bot --prefix "$ROOT/services/bot" >"$WORK/bot.log" 2>&1 &
 BOT_PID=$!
@@ -167,13 +182,18 @@ grep -q "connected to the broker" "$WORK/bot.log" || {
   exit 1
 }
 
-step "Scenarios"
-npm run --silent test:scenarios || {
-  tail -n 40 "$WORK/server.log" "$WORK/bot.log" "$WORK/anthropic-stub.log"
-  # A crashed connection process takes its client's session and queued frames with it.
-  docker logs "$NAME_MQ" 2>&1 | grep -E 'crasher|\[error\]' | cut -c1-600 | tail -n 10 || true
-  exit 1
-}
+if [ "${SCENARIOS:-1}" = 0 ]; then
+  APPLE=0
+  ANDROID=0
+else
+  step "Scenarios"
+  npm run --silent test:scenarios || {
+    tail -n 40 "$WORK/server.log" "$WORK/bot.log" "$WORK/anthropic-stub.log"
+    # A crashed connection process takes its client's session and queued frames with it.
+    docker logs "$NAME_MQ" 2>&1 | grep -E 'crasher|\[error\]' | cut -c1-600 | tail -n 10 || true
+    exit 1
+  }
+fi
 
 if [ "${APPLE:-1}" != 0 ] && [ "$(uname)" = "Darwin" ] && command -v xcrun >/dev/null; then
   step "The app's store over hqn/1 and WSS"
@@ -188,6 +208,14 @@ if [ "${ANDROID:-1}" != 0 ] && command -v nix >/dev/null; then
     echo "==> $WORK/bot.log <=="
     grep -v "dropped: own" "$WORK/bot.log" | tail -n 80
     tail -n 60 "$WORK/server.log"
+    exit 1
+  }
+fi
+
+if [ -n "${SHAPE:-}" ]; then
+  step "Shape of the wire"
+  npm run --silent test:shape || {
+    tail -n 40 "$WORK/server.log" "$WORK/noise-gw.log"
     exit 1
   }
 fi

@@ -150,8 +150,9 @@ export const EMQX = {
 
   /**
    * Publishes a content-free `{t:"graph"}` nudge on each owner-only
-   * `u/<id>/graph` topic, so clients refetch `/friends` and `/groups` now instead of on
-   * their next poll. Not retained: clients fetch the directory on connect.
+   * `u/<id>/graph` topic, so clients refetch `/friends` and `/groups`. Clients
+   * do not poll: this nudge is how a change reaches them. Not retained: a
+   * client the broker holds no session for reads the directory once subscribed.
    */
   async notifyGraphChanged(ids: string[]): Promise<void> {
     if (!EMQX.enabled) return;

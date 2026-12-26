@@ -212,25 +212,217 @@ fn moving_to_another_network_reconnects() {
     assert!(connected(&a));
 }
 
+/// How many times the server was asked for the friends list.
+fn friends_reads(server: &std::rc::Rc<std::cell::RefCell<FakeServer>>) -> usize {
+    server
+        .borrow()
+        .log
+        .iter()
+        .filter(|(_, p)| p == "/friends")
+        .count()
+}
+
+/// A tick a minute from `from` to `to` minutes after the start, as the
+/// shell's timer gives a live link.
+fn minutes(c: &mut Client, from: i64, to: i64) {
+    for m in from..=to {
+        c.tick(NOW + m * 60_000);
+    }
+}
+
+/// The broker closes `c`'s link and the shell says so.
+fn lose_link(server: &std::rc::Rc<std::cell::RefCell<FakeServer>>, c: &mut Client) {
+    let conn = c
+        .seen
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Effect::Open { conn, .. } => Some(*conn),
+            _ => None,
+        })
+        .unwrap();
+    let profile = c.profile.clone();
+    server.borrow_mut().mqtt_closed(&profile, conn);
+    let e = c
+        .engine
+        .on_closed(conn, hqchat_engine::CloseReason::Remote, NOW);
+    c.pump(e);
+}
+
+/// The seconds after the start at which a silent link sent its keep-alives,
+/// ticking once a second for `secs` seconds.
+fn ping_moments(
+    server: &std::rc::Rc<std::cell::RefCell<FakeServer>>,
+    c: &mut Client,
+    secs: i64,
+) -> Vec<i64> {
+    let mut moments = Vec::new();
+    let mut seen = server.borrow().pings;
+    for s in 1..=secs {
+        c.tick(NOW + s * 1000);
+        let now = server.borrow().pings;
+        if now != seen {
+            seen = now;
+            moments.push(s);
+        }
+    }
+    moments
+}
+
 #[test]
-fn a_live_link_pings_and_polls_the_directory_every_minute() {
+fn a_silent_link_sends_its_keep_alives_25_to_55_seconds_apart() {
+    // The broker is told 60 seconds and drops a client silent for one and a
+    // half times that: every keep-alive has to leave well inside it.
     let server = FakeServer::shared();
     let mut a = Client::signed_in(&server, "a");
-    let friends_before = server
-        .borrow()
-        .log
-        .iter()
-        .filter(|(_, p)| p == "/friends")
-        .count();
-    a.tick(NOW + 60_000);
-    assert!(connected(&a), "the ping was answered");
-    let friends_after = server
-        .borrow()
-        .log
-        .iter()
-        .filter(|(_, p)| p == "/friends")
-        .count();
-    assert_eq!(friends_after, friends_before + 1);
+    let moments = ping_moments(&server, &mut a, 30 * 60);
+    assert!(
+        moments.len() >= 30,
+        "half an hour holds at least 30: {moments:?}"
+    );
+    let first = moments[0];
+    assert!(
+        (25..=55).contains(&first),
+        "the first, after the connect: {first}"
+    );
+    for pair in moments.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!((25..=55).contains(&gap), "a gap of {gap} s in {moments:?}");
+    }
+    assert!(connected(&a), "and each was answered");
+}
+
+#[test]
+fn keep_alives_do_not_come_at_a_fixed_beat() {
+    // A viewer of the network who sees the same small packet every 60
+    // seconds knows the app and knows it is idle. Each silence is drawn
+    // afresh, so the gaps have no period to count.
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let moments = ping_moments(&server, &mut a, 30 * 60);
+    let mut gaps: Vec<i64> = moments.windows(2).map(|p| p[1] - p[0]).collect();
+    gaps.sort_unstable();
+    gaps.dedup();
+    assert!(
+        gaps.len() >= 8,
+        "30 draws over 31 values give many distinct gaps: {gaps:?}"
+    );
+    let spread = gaps[gaps.len() - 1] - gaps[0];
+    assert!(
+        spread >= 15,
+        "and they cover at least half of the range: {gaps:?}"
+    );
+}
+
+#[test]
+fn a_write_puts_the_next_keep_alive_off() {
+    // Anything sent proves the link alive: the keep-alive counts from it.
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let before = server.borrow().pings;
+    for s in 1..=120 {
+        if s % 20 == 0 {
+            // Presence flips each time, so each call publishes.
+            let e = a.engine.set_presence(s % 40 == 0, NOW + s * 1000);
+            a.pump(e);
+        }
+        a.tick(NOW + s * 1000);
+    }
+    assert_eq!(
+        server.borrow().pings,
+        before,
+        "a link that writes every 20 s needs none"
+    );
+}
+
+#[test]
+fn a_live_link_pings_and_leaves_the_directory_alone() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let before = friends_reads(&server);
+    minutes(&mut a, 1, 14);
+    assert!(connected(&a), "the pings were answered");
+    assert_eq!(
+        friends_reads(&server),
+        before,
+        "nothing is read on a clock: a viewer sees no second beat beside the keep-alive"
+    );
+}
+
+#[test]
+fn a_live_link_reads_the_directory_again_at_some_point_between_15_and_30_minutes() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    minutes(&mut a, 1, 14);
+    let before = friends_reads(&server);
+    minutes(&mut a, 15, 30);
+    assert!(connected(&a));
+    assert_eq!(
+        friends_reads(&server),
+        before + 1,
+        "one read in the window: the net under a nudge that was lost"
+    );
+    // And the next one is drawn afresh, 15 to 30 minutes after that one.
+    minutes(&mut a, 31, 60);
+    let more = friends_reads(&server) - before - 1;
+    assert!(
+        (1..=2).contains(&more),
+        "between one and two more by the hour, saw {more}"
+    );
+}
+
+#[test]
+fn a_new_broker_session_reads_the_directory_once_it_is_subscribed() {
+    // The read at sign-in comes before the subscription to the nudge topic:
+    // what changes in between would go unseen. The broker saying "no session
+    // kept" is the sign that nothing was queued for this client either.
+    let server = FakeServer::shared();
+    let _a = Client::signed_in(&server, "a");
+    assert_eq!(
+        friends_reads(&server),
+        2,
+        "one at sign-in, one once the broker confirmed the subscriptions"
+    );
+}
+
+#[test]
+fn a_reconnect_into_a_kept_session_reads_nothing_and_hears_what_waited() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    lose_link(&server, &mut a);
+    // b invites a meanwhile: the nudge waits in a's session at the broker.
+    let e = b.engine.invite(a.id());
+    b.pump(e);
+    let before = friends_reads(&server);
+    a.tick(NOW + 2_000);
+    assert!(connected(&a));
+    assert_eq!(a.engine.invites().len(), 1, "the queued nudge was heard");
+    assert_eq!(
+        friends_reads(&server),
+        before + 1,
+        "the nudge's read, and none for the reconnect itself"
+    );
+}
+
+#[test]
+fn a_reconnect_into_a_new_session_reads_the_directory() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    lose_link(&server, &mut a);
+    // The broker lets a's session go, as it does after two hours away or a
+    // restart: the nudge for b's invite has nowhere to wait.
+    server.borrow_mut().expire_session(&a.id());
+    let e = b.engine.invite(a.id());
+    b.pump(e);
+    a.tick(NOW + 2_000);
+    assert!(connected(&a));
+    assert_eq!(
+        a.engine.invites().len(),
+        1,
+        "read once subscribed, with no nudge and no clock to say so"
+    );
 }
 
 #[test]

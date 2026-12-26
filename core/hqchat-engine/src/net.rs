@@ -6,9 +6,18 @@
 //! Subscriptions follow MQTTService.swift: the client's own inbox and graph
 //! nudge, and per friend the conversation and handshake topics (QoS 1) and
 //! their presence (QoS 0). Presence is published retained, with a last will
-//! saying offline. Keep-alive 60 s, a directory poll every 60 s while up,
-//! reconnect with backoff (2 s doubling to 30 s), and a failed hqn/1 attempt
+//! saying offline. The broker is told a keep-alive of 60 s; a silent link
+//! sends its PINGREQ after a silence drawn from 25 to 55 s, drawn afresh
+//! for each one, so the keep-alives show a viewer of the network no beat.
+//! Reconnect with backoff (2 s doubling to 30 s), and a failed hqn/1 attempt
 //! falls back to WSS at once and is not retried on that network.
+//!
+//! The directory is not read on a clock. It is read at sign-in and on every
+//! resume, when the server nudges, and once the subscriptions are confirmed
+//! on a link the broker kept no session for (nothing was queued while away,
+//! and the sign-in's read came before the subscriptions). A live link reads
+//! it once more at a random moment 15 to 30 minutes on, drawn afresh each
+//! time: the net under a nudge that was lost.
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,15 +35,31 @@ use crate::core::Core;
 use crate::effect::{CloseReason, ConnState, Effect, Endpoint, Method};
 use crate::http::{Answer, Pending};
 
+/// The keep-alive the broker is told: it drops a client silent for one and a
+/// half times this, publishes its last will, and a push follows.
 pub(crate) const KEEP_ALIVE_SECS: u16 = 60;
 /// [`KEEP_ALIVE_SECS`] in milliseconds; a test keeps the two equal.
 const KEEP_ALIVE_MS: i64 = 60_000;
+/// A link that has written nothing sends a PINGREQ after a silence drawn
+/// from this window, afresh for each one. A fixed 60 s is a beat that names
+/// the app and says it is idle. The window ends before the declared
+/// keep-alive, so the broker's view of a dead client is not slowed.
+const PING_AFTER_MIN_MS: i64 = 25_000;
+const PING_AFTER_MAX_MS: i64 = 55_000;
+// Checked when the crate is built: a window that reached the declared
+// keep-alive would let the broker drop a live client.
+const _: () = assert!(PING_AFTER_MIN_MS < PING_AFTER_MAX_MS && PING_AFTER_MAX_MS < KEEP_ALIVE_MS);
 const CONNACK_TIMEOUT_MS: i64 = 15_000;
 /// No byte for this long on a live connection means it is dead.
 const READ_TIMEOUT_MS: i64 = 2 * KEEP_ALIVE_MS;
 const BACKOFF_START_MS: i64 = 2_000;
 const BACKOFF_MAX_MS: i64 = 30_000;
-pub(crate) const DIRECTORY_POLL_MS: i64 = 60_000;
+/// A live link reads the directory again at a moment drawn from this window:
+/// the net under a nudge that was lost (the server's publish failed, the
+/// broker restarted). Drawn afresh each time, so it shows a viewer of the
+/// network no beat.
+const DIRECTORY_REREAD_MIN_MS: i64 = 15 * 60_000;
+const DIRECTORY_REREAD_MAX_MS: i64 = 30 * 60_000;
 /// QoS 1 publishes awaiting a PUBACK at once. Past it, messages wait in the
 /// outbox for the next PUBACK, so a broker that stops acknowledging (or a
 /// flood of challenges to answer) cannot exhaust the 16-bit packet ids.
@@ -83,6 +108,8 @@ pub(crate) struct Conn {
     opened_at: i64,
     last_write: i64,
     last_read: i64,
+    /// The silence after `last_write` that the next keep-alive ends.
+    ping_after: i64,
     next_packet_id: u16,
     pub inflight: HashMap<u16, InFlight>,
 }
@@ -96,11 +123,29 @@ pub(crate) struct Net {
     hqn_failed: HashSet<String>,
     backoff_ms: i64,
     retry_at: Option<i64>,
-    next_poll: Option<i64>,
+    /// When a live link next reads the directory unasked.
+    next_reread: Option<i64>,
+    /// The SUBSCRIBE whose confirmation is followed by a read of the
+    /// directory: the one sent on a link the broker kept no session for.
+    reread_on_suback: Option<u16>,
     scheduled: Option<i64>,
     /// The app went to the background: presence says offline, so the push
     /// bridge wakes this device for what arrives.
     away: bool,
+}
+
+/// The silence that the next keep-alive of a link ends.
+fn ping_after() -> i64 {
+    crate::jitter::between(PING_AFTER_MIN_MS, PING_AFTER_MAX_MS, &mut OsEntropy)
+}
+
+/// When a link that is up at `now` next reads the directory unasked.
+fn reread_at(now: i64) -> i64 {
+    now.saturating_add(crate::jitter::between(
+        DIRECTORY_REREAD_MIN_MS,
+        DIRECTORY_REREAD_MAX_MS,
+        &mut OsEntropy,
+    ))
 }
 
 fn presence_payload(online: bool) -> Vec<u8> {
@@ -194,6 +239,7 @@ impl Core {
             opened_at: now,
             last_write: now,
             last_read: now,
+            ping_after: ping_after(),
             next_packet_id: 0,
             inflight: HashMap::new(),
         });
@@ -308,7 +354,10 @@ impl Core {
 
     fn on_packet(&mut self, conn: u64, packet: Packet, now: i64) {
         match packet {
-            Packet::Connack { code: 0, .. } => self.on_connected(conn, now),
+            Packet::Connack {
+                code: 0,
+                session_present,
+            } => self.on_connected(conn, session_present, now),
             Packet::Connack { code, .. } => {
                 if code == 4 || code == 5 {
                     // Refused credentials: the next attempt gets fresh ones.
@@ -358,21 +407,27 @@ impl Core {
                     Some(InFlight::Other) | None => {}
                 }
             }
-            Packet::Suback { codes, .. } if codes.contains(&0x80) => {
-                self.emit(Effect::Dropped {
-                    reason: "the broker refused a subscription".into(),
-                });
+            Packet::Suback { packet_id, codes } => {
+                if codes.contains(&0x80) {
+                    self.emit(Effect::Dropped {
+                        reason: "the broker refused a subscription".into(),
+                    });
+                }
+                if self.net.reread_on_suback == Some(packet_id) {
+                    self.net.reread_on_suback = None;
+                    self.sync_directory();
+                }
             }
             _ => {}
         }
     }
 
-    fn on_connected(&mut self, conn: u64, now: i64) {
+    fn on_connected(&mut self, conn: u64, session_present: bool, now: i64) {
         let Some(me) = self.me.clone() else { return };
         let Some(c) = self.current(conn) else { return };
         c.up = true;
         self.net.backoff_ms = 0;
-        self.net.next_poll = Some(now.saturating_add(DIRECTORY_POLL_MS));
+        self.net.next_reread = Some(reread_at(now));
         self.emit(Effect::Connection(ConnState::Connected));
         let mut filters = vec![
             (topics::inbox_topic(&me), QoS::AtLeastOnce),
@@ -382,7 +437,12 @@ impl Core {
             filters.extend(crate::directory::peer_filters(p));
         }
         filters.extend(self.group_filters());
-        self.subscribe(filters, now);
+        let subscribed = self.subscribe(filters, now);
+        // A session the broker kept holds the nudges sent while this client
+        // was away, and they arrive now. Without one nothing was queued, and
+        // the read at sign-in came before these subscriptions: read again
+        // once they are confirmed, so no change falls between the two.
+        self.net.reread_on_suback = if session_present { None } else { subscribed };
         let online = !self.net.away;
         self.publish(
             topics::presence_topic(&me),
@@ -518,13 +578,15 @@ impl Core {
         self.net.conn.as_ref().is_some_and(|c| c.up)
     }
 
-    fn subscribe(&mut self, filters: Vec<(String, QoS)>, now: i64) {
+    /// Subscribes to `filters`; the packet id its SUBACK will carry, when
+    /// one went out.
+    fn subscribe(&mut self, filters: Vec<(String, QoS)>, now: i64) -> Option<u16> {
         if filters.is_empty() {
-            return;
+            return None;
         }
-        if let Some(packet_id) = self.packet_id() {
-            self.send_packet(&Packet::Subscribe { packet_id, filters }, now);
-        }
+        let packet_id = self.packet_id()?;
+        self.send_packet(&Packet::Subscribe { packet_id, filters }, now);
+        Some(packet_id)
     }
 
     /// Friend topics changed: follow them on a live link (a reconnect
@@ -576,7 +638,8 @@ impl Core {
         } else if retry {
             self.back_off(now);
         }
-        self.net.next_poll = None;
+        self.net.next_reread = None;
+        self.net.reread_on_suback = None;
         self.emit(Effect::Connection(ConnState::Offline));
         let online: Vec<PeerId> = self
             .peers
@@ -648,12 +711,15 @@ impl Core {
             let silent = c.up && now.saturating_sub(c.last_read) >= READ_TIMEOUT_MS;
             if connack_late || silent {
                 self.drop_conn(id, now, true);
-            } else if c.up && now.saturating_sub(c.last_write) >= KEEP_ALIVE_MS {
+            } else if c.up && now.saturating_sub(c.last_write) >= c.ping_after {
                 self.send_packet(&Packet::Pingreq, now);
+                if let Some(c) = self.net.conn.as_mut() {
+                    c.ping_after = ping_after();
+                }
             }
         }
-        if self.link_up() && self.net.next_poll.is_some_and(|t| now >= t) {
-            self.net.next_poll = Some(now.saturating_add(DIRECTORY_POLL_MS));
+        if self.link_up() && self.net.next_reread.is_some_and(|t| now >= t) {
+            self.net.next_reread = Some(reread_at(now));
             self.sync_directory();
         }
         if self.net.conn.is_none() && self.net.retry_at.is_some_and(|t| now >= t) {
@@ -672,7 +738,7 @@ impl Core {
         let mut at = |t: i64| next = Some(next.map_or(t, |n: i64| n.min(t)));
         if let Some(c) = self.net.conn.as_ref() {
             if c.up {
-                at(c.last_write.saturating_add(KEEP_ALIVE_MS));
+                at(c.last_write.saturating_add(c.ping_after));
                 at(c.last_read.saturating_add(READ_TIMEOUT_MS));
             } else {
                 at(c.opened_at.saturating_add(CONNACK_TIMEOUT_MS));
@@ -681,7 +747,7 @@ impl Core {
         if let Some(t) = self.net.retry_at {
             at(t);
         }
-        if let Some(t) = self.net.next_poll {
+        if let Some(t) = self.net.next_reread {
             at(t);
         }
         for (t, _) in self.convo.unanswered.values() {
@@ -756,6 +822,13 @@ mod tests {
     #[test]
     fn the_keep_alive_is_the_same_in_both_units() {
         assert_eq!(i64::from(KEEP_ALIVE_SECS) * 1000, KEEP_ALIVE_MS);
+    }
+
+    #[test]
+    fn every_keep_alive_leaves_inside_its_window() {
+        for _ in 0..200 {
+            assert!((PING_AFTER_MIN_MS..=PING_AFTER_MAX_MS).contains(&ping_after()));
+        }
     }
 
     #[test]

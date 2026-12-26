@@ -130,8 +130,12 @@ conversation starts with something in it. A contact with no session reads
 
 ### 3.7 The helper bot
 
-Every new account is befriended by **@helper**, which sends a welcome once the
-conversation is open. It answers `/help`, `/support`, `/game prc` and
+Every new account is befriended by **@helper**, which sends a welcome 2 to 10
+minutes later, at a moment drawn for each account, or at once if the person
+writes to it first. A welcome sent at once put the same key exchange on the
+wire seconds after every account's first connect, which tells someone
+watching the network that the app is this one and the account is new
+(`BOT_WELCOME_MIN_S` and `BOT_WELCOME_MAX_S` move the window). It answers `/help`, `/support`, `/game prc` and
 `/game guess <n>` itself.
 
 Where the deployment gives it a key, it can also answer anything else with AI

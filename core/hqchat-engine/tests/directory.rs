@@ -148,7 +148,7 @@ fn a_blocked_friend_is_kept_read_only_until_unblocked() {
         "nothing is sent to a blocked friend"
     );
 
-    // A sync later (the next poll, another device) keeps them.
+    // A sync later (a nudge, another device) keeps them.
     a.start(a.now);
     assert!(a.engine.friends()[0].blocked_at.is_some());
 
