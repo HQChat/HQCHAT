@@ -164,12 +164,13 @@ let
   opsCreds = serverCreds ++ mediaCreds ++ lib.optional (sales != null) "asc_sales_key_p8";
 
   # Operator tools (scripts/reports.ts, scripts/check-push.ts, scripts/check-media.ts,
-  # scripts/usage.ts)
+  # scripts/usage.ts, scripts/account.ts)
   # run as a transient unit with the server's environment, credentials and sandbox:
   #   hqcat-ops reports [<report-id> <disposition>]
   #   hqcat-ops check-push <username>
   #   hqcat-ops check-media
   #   hqcat-ops usage
+  #   hqcat-ops account <username|id> [--json]
   sandboxProp = v: if builtins.isBool v then (if v then "yes" else "no") else toString v;
   sandboxArgs = lib.concatStringsSep " " (
     lib.concatLists (
@@ -200,10 +201,10 @@ let
   ops = pkgs.writeShellApplication {
     name = "hqcat-ops";
     text = ''
-      tool="''${1:?usage: hqcat-ops reports|check-push|check-media|usage [args...]}"
+      tool="''${1:?usage: hqcat-ops reports|check-push|check-media|usage|account [args...]}"
       shift
       case "$tool" in
-        reports | check-push | check-media | usage) ;;
+        reports | check-push | check-media | usage | account) ;;
         *)
           echo "unknown tool: $tool" >&2
           exit 2
