@@ -93,6 +93,11 @@ pub(crate) struct HqnInfo {
     /// the Noise handshake proves the gateway by its key, not by its name.
     addrs: Vec<String>,
     port: u16,
+    /// The path of the gateway's own WebSocket on the server, when it has
+    /// one: hqn/1 inside a WebSocket, for a network that lets no raw TCP
+    /// through. Whoever ends that WebSocket's TLS then sees sealed frames
+    /// where the broker's WebSocket would show it topics and the CONNECT.
+    ws: Option<String>,
     server: ServerStaticPublic,
 }
 
@@ -114,7 +119,10 @@ enum Noise {
 
 pub(crate) struct Conn {
     pub id: u64,
+    /// hqn/1 runs on this link: Noise, then MQTT inside it.
     hqn: bool,
+    /// The link is raw TCP to the gateway, not a WebSocket.
+    raw: bool,
     noise: Noise,
     frames: FrameReader,
     mqtt: Decoder,
@@ -171,13 +179,33 @@ fn presence_payload(online: bool) -> Vec<u8> {
         .into_bytes()
 }
 
-fn wss_url(server_url: &str) -> String {
+/// The WebSocket at `path` of the server.
+fn ws_url(server_url: &str, path: &str) -> String {
     let base = server_url.trim_end_matches('/');
     let base = base.strip_prefix("https://").map_or_else(
         || base.replacen("http://", "ws://", 1),
         |r| format!("wss://{r}"),
     );
-    format!("{base}/mqtt")
+    format!("{base}{path}")
+}
+
+/// The longest path taken for the gateway's WebSocket.
+const HQN_WS_PATH_MAX: usize = 64;
+
+/// A path of the server and nothing else: one or more segments of letters,
+/// digits, `-` and `_`. No host, no query, no way up, and not the broker's
+/// own path, which takes no handshake.
+fn plain_path(path: &str) -> bool {
+    let segment = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    path.len() <= HQN_WS_PATH_MAX
+        && path != "/mqtt"
+        && path
+            .strip_prefix('/')
+            .is_some_and(|rest| rest.split('/').all(segment))
 }
 
 impl Core {
@@ -233,7 +261,7 @@ impl Core {
         self.net.retry_at = None;
         self.net.next_conn = self.net.next_conn.wrapping_add(1);
         let id = self.net.next_conn;
-        let use_hqn = self.config.allow_hqn
+        let raw = self.config.allow_hqn
             && self.net.hqn.is_some()
             && !self.net.hqn_failed.contains(&self.network_key());
         let nth = self
@@ -242,18 +270,40 @@ impl Core {
             .get(&self.network_key())
             .copied()
             .unwrap_or(0);
-        let endpoint = match (&self.net.hqn, use_hqn) {
-            (Some(h), true) => Endpoint::Tcp {
-                host: h.dial(nth).to_owned(),
-                port: h.port,
-            },
-            _ => Endpoint::Wss {
-                url: wss_url(&self.config.server_url),
-            },
+        // Raw TCP first. Where a network lets none through, the gateway's
+        // own WebSocket when the server has one, and only without one the
+        // broker's WebSocket, which carries MQTT as it is.
+        let sealed_ws = self
+            .net
+            .hqn
+            .as_ref()
+            .filter(|_| self.config.allow_hqn)
+            .and_then(|h| h.ws.as_deref());
+        let (endpoint, hqn) = match (&self.net.hqn, raw, sealed_ws) {
+            (Some(h), true, _) => (
+                Endpoint::Tcp {
+                    host: h.dial(nth).to_owned(),
+                    port: h.port,
+                },
+                true,
+            ),
+            (_, _, Some(path)) => (
+                Endpoint::Wss {
+                    url: ws_url(&self.config.server_url, path),
+                },
+                true,
+            ),
+            _ => (
+                Endpoint::Wss {
+                    url: ws_url(&self.config.server_url, "/mqtt"),
+                },
+                false,
+            ),
         };
         self.net.conn = Some(Conn {
             id,
-            hqn: use_hqn,
+            hqn,
+            raw,
             noise: Noise::None,
             frames: FrameReader::default(),
             mqtt: Decoder::default(),
@@ -653,10 +703,11 @@ impl Core {
         let Some(c) = self.net.conn.take_if(|c| c.id == conn) else {
             return;
         };
-        if c.hqn && !c.up {
+        if c.raw && !c.up {
             // Nothing answered there: the next address of the book at once.
-            // With none left this network blocks or breaks hqn/1, and it is
-            // WSS from now on. The gateway's name is not a further try.
+            // With none left this network blocks or breaks raw TCP, and it
+            // is a WebSocket from now on. The gateway's name is not a
+            // further try.
             let key = self.network_key();
             let next = self
                 .net
@@ -854,10 +905,16 @@ fn parse_hqn(a: &Answer) -> Option<HqnInfo> {
                 .collect()
         })
         .unwrap_or_default();
+    let ws = h
+        .get("ws")
+        .and_then(Value::as_str)
+        .filter(|p| plain_path(p))
+        .map(str::to_owned);
     Some(HqnInfo {
         host,
         addrs,
         port,
+        ws,
         server: ServerStaticPublic {
             key_id,
             x25519,
@@ -884,8 +941,17 @@ mod tests {
 
     #[test]
     fn the_wss_url_follows_the_server_url() {
-        assert_eq!(wss_url("https://hqchat.app"), "wss://hqchat.app/mqtt");
-        assert_eq!(wss_url("https://hqchat.app/"), "wss://hqchat.app/mqtt");
-        assert_eq!(wss_url("http://127.0.0.1:8090"), "ws://127.0.0.1:8090/mqtt");
+        assert_eq!(
+            ws_url("https://hqchat.app", "/mqtt"),
+            "wss://hqchat.app/mqtt"
+        );
+        assert_eq!(
+            ws_url("https://hqchat.app/", "/hqn"),
+            "wss://hqchat.app/hqn"
+        );
+        assert_eq!(
+            ws_url("http://127.0.0.1:8090", "/mqtt"),
+            "ws://127.0.0.1:8090/mqtt"
+        );
     }
 }

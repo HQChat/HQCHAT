@@ -12,8 +12,10 @@ pub struct Config {
     /// What the engine runs on: names the push platform.
     pub device: Device,
     /// Whether the broker may be reached over hqn/1 when the server offers
-    /// it. The apps always allow it; a server-side client (the bot) that has
-    /// a private path to the broker's WebSocket keeps to WSS.
+    /// it: on raw TCP, or inside the gateway's WebSocket where a network lets
+    /// no raw TCP through. The apps always allow it; a server-side client
+    /// (the bot) that has a private path to the broker's WebSocket keeps to
+    /// that one.
     pub allow_hqn: bool,
     /// Fingerprints ([`hqn_key_fingerprint`](crate::hqn_key_fingerprint)) of
     /// the gateway keys this build trusts. Empty: the key `/auth/transport`

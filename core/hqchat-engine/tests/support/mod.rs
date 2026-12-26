@@ -375,7 +375,7 @@ impl FakeServer {
                     (
                         200,
                         json!({ "hqn": { "enabled": true, "host": "gw.hqchat.test", "port": 443,
-                        "addrs": self.broker.gateway_addrs, "keys": [{
+                        "addrs": self.broker.gateway_addrs, "ws": self.broker.sealed_ws, "keys": [{
                         "keyId": p.key_id, "x25519": STANDARD.encode(p.x25519), "hqc": STANDARD.encode(p.hqc.as_bytes())
                     }] } }),
                     )
@@ -858,16 +858,16 @@ impl Client {
                         ));
                     }
                     Effect::Open { conn, endpoint } => {
-                        let tcp_host = match &endpoint {
-                            hqchat_engine::Endpoint::Tcp { host, .. } => Some(host.clone()),
-                            _ => None,
+                        let to = match &endpoint {
+                            hqchat_engine::Endpoint::Tcp { host, .. } => {
+                                broker::Dial::Tcp(host.clone())
+                            }
+                            hqchat_engine::Endpoint::Wss { url } => {
+                                broker::Dial::Ws(ws_path(url).to_owned())
+                            }
                         };
                         self.seen.push(Effect::Open { conn, endpoint });
-                        let open = self.server.borrow_mut().mqtt_open(
-                            &self.profile,
-                            conn,
-                            tcp_host.as_deref(),
-                        );
+                        let open = self.server.borrow_mut().mqtt_open(&self.profile, conn, &to);
                         if open {
                             queue.extend(self.engine.on_opened(conn, now));
                         } else {
@@ -963,4 +963,10 @@ pub fn settle(clients: &mut [&mut Client]) {
             break;
         }
     }
+}
+
+/// The path of a WebSocket URL: what follows the host.
+pub fn ws_path(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.find('/').map_or("", |i| &rest[i..])
 }
