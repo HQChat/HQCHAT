@@ -742,6 +742,41 @@ test("the last member leaving deletes the group and its invitations", async () =
   assert.deepEqual(nudged(), ids(a, b), "the invitee is told the invitation is gone");
 });
 
+// --- a member's username changes ---------------------------------------------------------
+
+test("a member's new username is told to the group, friends or not, and to nobody outside", async () => {
+  const [ana, ben, cy, guest, outsider] = [
+    await account(),
+    await account(),
+    await account(),
+    await account(),
+    await account(),
+  ];
+  const gid = await groupOf(ana, ben, cy);
+  // A fourth is invited and has not answered: the members' list shows them.
+  await DB.createFriendship(ana.id, guest.id);
+  const sent = await call(
+    "POST",
+    "/groups/invite",
+    { group: gid, to: guest.id, version: await version(gid) },
+    ana.token,
+  );
+  assert.equal(sent.status, 200, sent.text);
+  emqxCalls.length = 0;
+
+  // Cy is a friend of Ana only: Ben shows Cy's name through the group alone.
+  const renamed = await call("POST", "/username", { username: `n${crypto.randomBytes(6).toString("hex")}` }, cy.token);
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.deepEqual(nudged(), ids(ana, ben), "the members who show Cy's name");
+
+  // The invited one renames: every member shows them as invited.
+  emqxCalls.length = 0;
+  const again = await call("POST", "/username", { username: `n${crypto.randomBytes(6).toString("hex")}` }, guest.token);
+  assert.equal(again.status, 200, again.text);
+  assert.deepEqual(nudged(), ids(ana, ben, cy));
+  assert.ok(!nudged().includes(outsider.id));
+});
+
 // --- handing the admin role over -----------------------------------------------------
 
 test("the admin hands the role to a member, and the version goes up by one", async () => {

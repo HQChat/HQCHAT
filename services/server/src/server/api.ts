@@ -230,14 +230,19 @@ const USERNAME_REFUSALS = new Set(["USERNAME_RESERVED", "INVALID_USERNAME", "UNK
 const authenticated: Record<string, Route> = {
   "POST /username": async ({ req, res, id }) => {
     const username = requireString(await readJson(req), "username", { min: 3, max: 32 });
+    let changed: boolean;
     try {
-      await DB.setUsername(id, username, BOT_ID && (await DB.currentId(BOT_ID)));
+      changed = await DB.setUsername(id, username, BOT_ID && (await DB.currentId(BOT_ID)));
     } catch (e) {
       const code = (e as Error).message;
       if (code === "USERNAME_TAKEN") throw new HttpError(409, code, "That username is taken");
       if (USERNAME_REFUSALS.has(code)) throw new HttpError(400, code, "That username is not allowed");
       throw e; // anything else is a 500 with no detail
     }
+    // Clients read the directory when told to, not on a clock: without this
+    // the new name would wait for each of them to reconnect.
+    const shownTo = changed ? await DB.shownTo(id) : [];
+    if (shownTo.length) await EMQX.notifyGraphChanged(shownTo);
     ok(res, { username });
   },
 
@@ -572,7 +577,7 @@ const authenticated: Record<string, Route> = {
     await DB.revokeSessionToken(bearer(req));
     await EMQX.kick(id);
     // Former friends are taken off the retired topics and told to refetch,
-    // as for an unfriend, rather than finding out at their next poll.
+    // as for an unfriend: clients read the directory when told to.
     await Promise.all(
       friends.map((f) => EMQX.revokeFriendshipTopics(id, f.id, { convoId: f.convo_id, handshakeId: f.handshake_id })),
     );
