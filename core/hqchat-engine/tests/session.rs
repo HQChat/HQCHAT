@@ -249,6 +249,92 @@ fn lose_link(server: &std::rc::Rc<std::cell::RefCell<FakeServer>>, c: &mut Clien
     c.pump(e);
 }
 
+/// The seconds after the start at which a silent link sent its keep-alives,
+/// ticking once a second for `secs` seconds.
+fn ping_moments(
+    server: &std::rc::Rc<std::cell::RefCell<FakeServer>>,
+    c: &mut Client,
+    secs: i64,
+) -> Vec<i64> {
+    let mut moments = Vec::new();
+    let mut seen = server.borrow().pings;
+    for s in 1..=secs {
+        c.tick(NOW + s * 1000);
+        let now = server.borrow().pings;
+        if now != seen {
+            seen = now;
+            moments.push(s);
+        }
+    }
+    moments
+}
+
+#[test]
+fn a_silent_link_sends_its_keep_alives_25_to_55_seconds_apart() {
+    // The broker is told 60 seconds and drops a client silent for one and a
+    // half times that: every keep-alive has to leave well inside it.
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let moments = ping_moments(&server, &mut a, 30 * 60);
+    assert!(
+        moments.len() >= 30,
+        "half an hour holds at least 30: {moments:?}"
+    );
+    let first = moments[0];
+    assert!(
+        (25..=55).contains(&first),
+        "the first, after the connect: {first}"
+    );
+    for pair in moments.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!((25..=55).contains(&gap), "a gap of {gap} s in {moments:?}");
+    }
+    assert!(connected(&a), "and each was answered");
+}
+
+#[test]
+fn keep_alives_do_not_come_at_a_fixed_beat() {
+    // A viewer of the network who sees the same small packet every 60
+    // seconds knows the app and knows it is idle. Each silence is drawn
+    // afresh, so the gaps have no period to count.
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let moments = ping_moments(&server, &mut a, 30 * 60);
+    let mut gaps: Vec<i64> = moments.windows(2).map(|p| p[1] - p[0]).collect();
+    gaps.sort_unstable();
+    gaps.dedup();
+    assert!(
+        gaps.len() >= 8,
+        "30 draws over 31 values give many distinct gaps: {gaps:?}"
+    );
+    let spread = gaps[gaps.len() - 1] - gaps[0];
+    assert!(
+        spread >= 15,
+        "and they cover at least half of the range: {gaps:?}"
+    );
+}
+
+#[test]
+fn a_write_puts_the_next_keep_alive_off() {
+    // Anything sent proves the link alive: the keep-alive counts from it.
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let before = server.borrow().pings;
+    for s in 1..=120 {
+        if s % 20 == 0 {
+            // Presence flips each time, so each call publishes.
+            let e = a.engine.set_presence(s % 40 == 0, NOW + s * 1000);
+            a.pump(e);
+        }
+        a.tick(NOW + s * 1000);
+    }
+    assert_eq!(
+        server.borrow().pings,
+        before,
+        "a link that writes every 20 s needs none"
+    );
+}
+
 #[test]
 fn a_live_link_pings_and_leaves_the_directory_alone() {
     let server = FakeServer::shared();

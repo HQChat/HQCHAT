@@ -6,9 +6,11 @@
 //! Subscriptions follow MQTTService.swift: the client's own inbox and graph
 //! nudge, and per friend the conversation and handshake topics (QoS 1) and
 //! their presence (QoS 0). Presence is published retained, with a last will
-//! saying offline. Keep-alive 60 s, reconnect with backoff (2 s doubling to
-//! 30 s), and a failed hqn/1 attempt falls back to WSS at once and is not
-//! retried on that network.
+//! saying offline. The broker is told a keep-alive of 60 s; a silent link
+//! sends its PINGREQ after a silence drawn from 25 to 55 s, drawn afresh
+//! for each one, so the keep-alives show a viewer of the network no beat.
+//! Reconnect with backoff (2 s doubling to 30 s), and a failed hqn/1 attempt
+//! falls back to WSS at once and is not retried on that network.
 //!
 //! The directory is not read on a clock. It is read at sign-in and on every
 //! resume, when the server nudges, and once the subscriptions are confirmed
@@ -33,9 +35,20 @@ use crate::core::Core;
 use crate::effect::{CloseReason, ConnState, Effect, Endpoint, Method};
 use crate::http::{Answer, Pending};
 
+/// The keep-alive the broker is told: it drops a client silent for one and a
+/// half times this, publishes its last will, and a push follows.
 pub(crate) const KEEP_ALIVE_SECS: u16 = 60;
 /// [`KEEP_ALIVE_SECS`] in milliseconds; a test keeps the two equal.
 const KEEP_ALIVE_MS: i64 = 60_000;
+/// A link that has written nothing sends a PINGREQ after a silence drawn
+/// from this window, afresh for each one. A fixed 60 s is a beat that names
+/// the app and says it is idle. The window ends before the declared
+/// keep-alive, so the broker's view of a dead client is not slowed.
+const PING_AFTER_MIN_MS: i64 = 25_000;
+const PING_AFTER_MAX_MS: i64 = 55_000;
+// Checked when the crate is built: a window that reached the declared
+// keep-alive would let the broker drop a live client.
+const _: () = assert!(PING_AFTER_MIN_MS < PING_AFTER_MAX_MS && PING_AFTER_MAX_MS < KEEP_ALIVE_MS);
 const CONNACK_TIMEOUT_MS: i64 = 15_000;
 /// No byte for this long on a live connection means it is dead.
 const READ_TIMEOUT_MS: i64 = 2 * KEEP_ALIVE_MS;
@@ -95,6 +108,8 @@ pub(crate) struct Conn {
     opened_at: i64,
     last_write: i64,
     last_read: i64,
+    /// The silence after `last_write` that the next keep-alive ends.
+    ping_after: i64,
     next_packet_id: u16,
     pub inflight: HashMap<u16, InFlight>,
 }
@@ -117,6 +132,11 @@ pub(crate) struct Net {
     /// The app went to the background: presence says offline, so the push
     /// bridge wakes this device for what arrives.
     away: bool,
+}
+
+/// The silence that the next keep-alive of a link ends.
+fn ping_after() -> i64 {
+    crate::jitter::between(PING_AFTER_MIN_MS, PING_AFTER_MAX_MS, &mut OsEntropy)
 }
 
 /// When a link that is up at `now` next reads the directory unasked.
@@ -219,6 +239,7 @@ impl Core {
             opened_at: now,
             last_write: now,
             last_read: now,
+            ping_after: ping_after(),
             next_packet_id: 0,
             inflight: HashMap::new(),
         });
@@ -690,8 +711,11 @@ impl Core {
             let silent = c.up && now.saturating_sub(c.last_read) >= READ_TIMEOUT_MS;
             if connack_late || silent {
                 self.drop_conn(id, now, true);
-            } else if c.up && now.saturating_sub(c.last_write) >= KEEP_ALIVE_MS {
+            } else if c.up && now.saturating_sub(c.last_write) >= c.ping_after {
                 self.send_packet(&Packet::Pingreq, now);
+                if let Some(c) = self.net.conn.as_mut() {
+                    c.ping_after = ping_after();
+                }
             }
         }
         if self.link_up() && self.net.next_reread.is_some_and(|t| now >= t) {
@@ -714,7 +738,7 @@ impl Core {
         let mut at = |t: i64| next = Some(next.map_or(t, |n: i64| n.min(t)));
         if let Some(c) = self.net.conn.as_ref() {
             if c.up {
-                at(c.last_write.saturating_add(KEEP_ALIVE_MS));
+                at(c.last_write.saturating_add(c.ping_after));
                 at(c.last_read.saturating_add(READ_TIMEOUT_MS));
             } else {
                 at(c.opened_at.saturating_add(CONNACK_TIMEOUT_MS));
@@ -798,6 +822,13 @@ mod tests {
     #[test]
     fn the_keep_alive_is_the_same_in_both_units() {
         assert_eq!(i64::from(KEEP_ALIVE_SECS) * 1000, KEEP_ALIVE_MS);
+    }
+
+    #[test]
+    fn every_keep_alive_leaves_inside_its_window() {
+        for _ in 0..200 {
+            assert!((PING_AFTER_MIN_MS..=PING_AFTER_MAX_MS).contains(&ping_after()));
+        }
     }
 
     #[test]
