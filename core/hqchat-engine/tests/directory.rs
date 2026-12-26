@@ -161,6 +161,75 @@ fn a_blocked_friend_is_kept_read_only_until_unblocked() {
 }
 
 #[test]
+fn a_read_of_the_directory_under_way_during_a_block_keeps_the_blocked_friend() {
+    // The lists are read one after another. A block that reaches the server
+    // between the block list and the friends list leaves the read with a
+    // block list that lacks the friend and a friends list that lacks them
+    // too: read alone, that is a friend who is gone.
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let e = a.engine.send_text(b.id(), "before".into(), a.now).unwrap();
+    a.pump(e);
+    support::settle(&mut [&mut a, &mut b]);
+
+    // A read starts, and its block list comes back: nobody is blocked.
+    let mut reading = a.engine.start(
+        a.now,
+        hqchat_engine::NetworkInfo {
+            key: "test".into(),
+            expensive: false,
+        },
+    );
+    a.pump_one_http(&mut reading);
+    // The block reaches the server. Its nudge has not reached this client.
+    let mut blocking = a.engine.block(b.id());
+    a.pump_one_http(&mut blocking);
+    // The read goes on: invites, then a friends list without the friend.
+    a.pump_one_http(&mut reading);
+    a.pump_one_http(&mut reading);
+    a.pump(reading);
+    a.pump(blocking);
+
+    let friends = a.engine.friends();
+    assert_eq!(friends.len(), 1, "the blocked friend is still listed");
+    assert!(friends[0].blocked_at.is_some(), "as blocked");
+    assert_eq!(
+        a.engine.history(b.id(), None, 10).unwrap().len(),
+        1,
+        "and the history stays"
+    );
+}
+
+#[test]
+fn a_block_the_server_refuses_leaves_the_friend_as_they_were() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    server.borrow_mut().refuse_sessions = true;
+    let e = a.engine.block(b.id());
+    a.pump(e);
+    server.borrow_mut().refuse_sessions = false;
+    a.start(a.now);
+
+    let friends = a.engine.friends();
+    assert_eq!(friends.len(), 1);
+    assert!(
+        friends[0].blocked_at.is_none(),
+        "not blocked: the server never took it"
+    );
+    let e = a.engine.remove(b.id());
+    a.pump(e);
+    a.start(a.now);
+    assert!(
+        a.engine.friends().is_empty(),
+        "and a later removal is not held back by the failed block"
+    );
+}
+
+#[test]
 fn a_block_from_another_device_arrives_and_is_lifted_the_same_way() {
     let server = FakeServer::shared();
     let mut a = Client::signed_in(&server, "a");
