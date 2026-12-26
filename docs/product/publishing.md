@@ -142,7 +142,8 @@ Two answers a reviewer may want, both stated on `/eula`:
 
 - ☐ The TestFlight build installs and launches.
 - ☐ A fresh install creates a profile (handle, protection, terms), signs in,
-  and the helper's welcome arrives.
+  and the helper's welcome arrives within ten minutes, or at once after
+  writing `/help` to @helper.
 - ☐ Add a friend, message both ways, and verify the safety number.
 - ☐ Report a message: the sheet says the text is uploaded and cannot be
   verified; the report reaches `hqcat-ops reports`.
