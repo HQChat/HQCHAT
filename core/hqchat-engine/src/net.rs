@@ -46,6 +46,9 @@ const KEEP_ALIVE_MS: i64 = 60_000;
 /// keep-alive, so the broker's view of a dead client is not slowed.
 const PING_AFTER_MIN_MS: i64 = 25_000;
 const PING_AFTER_MAX_MS: i64 = 55_000;
+// Checked when the crate is built: a window that reached the declared
+// keep-alive would let the broker drop a live client.
+const _: () = assert!(PING_AFTER_MIN_MS < PING_AFTER_MAX_MS && PING_AFTER_MAX_MS < KEEP_ALIVE_MS);
 const CONNACK_TIMEOUT_MS: i64 = 15_000;
 /// No byte for this long on a live connection means it is dead.
 const READ_TIMEOUT_MS: i64 = 2 * KEEP_ALIVE_MS;
@@ -822,9 +825,7 @@ mod tests {
     }
 
     #[test]
-    fn every_keep_alive_leaves_before_the_one_the_broker_was_told() {
-        assert!(PING_AFTER_MIN_MS < PING_AFTER_MAX_MS);
-        assert!(PING_AFTER_MAX_MS < KEEP_ALIVE_MS);
+    fn every_keep_alive_leaves_inside_its_window() {
         for _ in 0..200 {
             assert!((PING_AFTER_MIN_MS..=PING_AFTER_MAX_MS).contains(&ping_after()));
         }
