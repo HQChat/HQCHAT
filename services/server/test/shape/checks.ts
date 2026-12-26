@@ -47,8 +47,13 @@ const BEAT_GAP_MS = 1_000;
 export const QUIET_START_MIN_MS = 25_000;
 /** An idle step shorter than this could miss a habit that comes once a minute. */
 export const IDLE_MIN_MS = 150_000;
-/** Below this the gaps between keep-alives read as a clock. */
-export const BEAT_SPREAD = 0.2;
+/**
+ * Below this the gaps between keep-alives read as a clock. A timer gives
+ * 0.00 to 0.02. Gaps drawn from 25 to 55 s give 0.5 on average over an idle
+ * step, and fall under 0.1 by chance about once in a thousand runs: low
+ * enough for a test, far enough from a clock to tell the two apart.
+ */
+export const BEAT_SPREAD = 0.1;
 
 /** A failure to measure when `span` is shorter than `needMs`: a short quiet time proves nothing. */
 function tooShort(span: Span, needMs: number, name: string): Verdict | null {

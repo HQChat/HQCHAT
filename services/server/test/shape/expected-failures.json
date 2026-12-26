@@ -1,6 +1,5 @@
 {
   "quiet-start": "1.4 bot-welcome-delay",
-  "idle-beat": "1.2 keepalive-jitter",
   "no-mirror": "1.3 split-cv",
   "fallback-sealed": "1.7 wss-noise"
 }
