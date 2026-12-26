@@ -28,6 +28,12 @@ One process, `hqcat-sim` (`services/server/src/sim/`), runs ten accounts,
   so messages to it wait in the broker's offline queue, which is measured too.
 - **Uses both transports.** Odd sims (`echo_01`, `echo_03`, …) reach the
   broker over hqn/1, even ones over WebSocket, so the report compares the two.
+- **Holds one group.** The first sim (`echo_01`) founds a group and, once an
+  hour, invites two of its sim friends who are not in it yet. A sim joins a
+  group only on another sim's invitation and declines anyone else's. Every
+  5 min or so (1 to 15) each member writes a ping to the group; the others
+  time it from the time it carries, since the sims share one clock. Nothing
+  written to a group is ever echoed.
 
 At the top of every UTC hour each sim's hour becomes one row of
 `sim_reports(hour, sim, metrics jsonb)`, and the fleet's sums become a row with
@@ -39,6 +45,24 @@ At the top of every UTC hour each sim's hour becomes one row of
 | `counts` | Counters: `pingsSent`, `lost`, `late`, `lateAfterLost`, `duplicates`, `corrupted`, `connects`, `drops`, `aways`, `dials.hqn` / `dials.wss`, `sent.<kind>`, `delivery.<kind>.<state>`, `accepted.<who>`, `declined.<who>`, `invitesSent.sims` / `.real`, `echoesBack`, `echoesCapped`, `realUsers`, `failed.<action>.<status>`, … |
 | `ms` | Latency percentiles `{n, p50, p95, p99, max}` by bucket: `rtt.hqn.online`, `rtt.wss.offline`, `connect.<from>`, `<state>.<kind>`, … |
 | `uptimePct` | Share of the window connected, leaving out the time the sim chose to be away; null when it was away throughout |
+
+The group's numbers are in the same row:
+
+| Key | |
+|---|---|
+| `counts.groupPingsSent` | Pings this sim wrote to its group |
+| `counts.groupCopies` | Copies those pings were sealed for: one per other member |
+| `counts.groupBytes` | Bytes the sends put on the wire at once; over `groupCopies`, the bytes one copy costs (a copy held back by the pace or by a lost link is counted in the copies and not in the bytes) |
+| `counts.groupCopiesConfirmed`, `groupCopiesUnconfirmed` | Copies whose member confirmed them within 5 min, and those not |
+| `counts.groupReceived` | Other sims' pings received |
+| `counts.groupMissed` | Messages the core counted as never arrived, from the gaps in each writer's numbering |
+| `counts.groupOther` | Anything else received in a group: left alone |
+| `counts.groupsCreated`, `groupInvitesSent`, `groupInvites.accepted`, `groupInvites.declined` | The group's upkeep |
+| `ms.group.latency` | From a ping's writing to its arrival at one member, the member's time away included |
+| `ms.group.allConfirmed` | From a ping's writing to its last member's confirmation |
+
+No alert reads these yet: the thresholds, and the broker's queue length per
+client (`max_mqueue_len`), are to be set from a day of them.
 
 A row the database refused waits for the next hour (about a day's worth). The
 sim may only add rows and read them back, so a row once written stays as it

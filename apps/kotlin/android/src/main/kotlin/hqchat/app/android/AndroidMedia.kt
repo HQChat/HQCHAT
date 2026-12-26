@@ -77,6 +77,10 @@ class AndroidMedia(
     /** Pictures from others, and previews: refused above what HQChat sends. */
     private val receivedSandbox = MediaSandbox(app, mediaReceivedLimits())
 
+    /** A message's file as the core keeps it: a group's is read by its group, never by who wrote it. */
+    private fun content(message: Message): ByteArray? =
+        message.group?.let { chat.groupMediaContent(it, message.msgId) } ?: chat.mediaContent(message.peer, message.msgId)
+
     /** Few workers at once: each is a process of its own. */
     private val workers = Semaphore(2)
     private val anyway = ConcurrentHashMap.newKeySet<String>()
@@ -120,7 +124,7 @@ class AndroidMedia(
     ): Shown? =
         withContext(Dispatchers.IO) {
             try {
-                val content = chat.mediaContent(message.peer, message.msgId) ?: return@withContext null
+                val content = content(message) ?: return@withContext null
                 when (kind) {
                     MediaKind.IMAGE -> Shown.Image(picture(message, content, clear))
                     MediaKind.VIDEO -> clip(message, content, clear)
@@ -201,7 +205,7 @@ class AndroidMedia(
                 first.recycle()
             }
         val player: (@Composable (Modifier) -> Unit)? =
-            if (blurred) null else ({ modifier -> VideoPlayer(modifier) { chat.mediaContent(message.peer, message.msgId) } })
+            if (blurred) null else ({ modifier -> VideoPlayer(modifier) { content(message) } })
         return Shown.Video(Clip(poster, duration, player).also { clips.put(key, it) })
     }
 

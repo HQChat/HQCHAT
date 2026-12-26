@@ -27,7 +27,8 @@
 //! time of each message stays in its name, which orders the history.
 
 use hqc::{Ciphertext, KeyPair, PublicKey, SecretKey};
-use hqchat_protocol::body::Body;
+use hqchat_protocol::body::{Body, GROUP};
+use hqchat_protocol::group::{GroupId, GroupMessage};
 use hqchat_protocol::kdf::hkdf_sha256;
 use hqchat_protocol::media::MediaPointer;
 use hqchat_protocol::ratchet::{
@@ -42,19 +43,24 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::ports::{KeyVault, Store};
 use crate::types::{Attachment, CoreError, Delivery, MediaSummary, Message};
 
-/// The version of every record this module writes, but sessions. 2 is
-/// protocol v3: a prekey schedule, and friends pinned by identity record.
-/// A format-1 state is protocol v2, moved to v3 at its first unlock, or older
-/// than HQC v5.1, which opens as [`CoreError::LegacyIdentity`].
-pub(crate) const FORMAT: u16 = 2;
+/// The version of the `state` record. 3 adds groups: the groups this user
+/// is in, the people they share one with and are not friends with, and the
+/// group an outgoing message belongs to. A format-2 state (protocol v3: a
+/// prekey schedule, and friends pinned by identity record) is read as it is
+/// and written back as format 3. A format-1 state is protocol v2, moved to v3
+/// at its first unlock, or older than HQC v5.1, which opens as
+/// [`CoreError::LegacyIdentity`].
+pub(crate) const FORMAT: u16 = 3;
 /// The version of a session record. 3 is protocol v3, whose init names the
 /// responder's prekey period. Sessions of earlier formats ran between v2 ids,
 /// which no longer exist, and are not read.
 pub(crate) const SESSION_FORMAT: u16 = 3;
-/// The version of a message record. 3 adds what a message carries besides
-/// text (a media pointer, or a typed body this version cannot read). Format-2
-/// messages, text only, are read as they are and written back as format 3.
-pub(crate) const MESSAGE_FORMAT: u16 = 3;
+/// The version of a message record. 3 added what a message carries besides
+/// text (a media pointer, or a typed body this version cannot read); 4 adds
+/// what a message of a group has besides: who wrote it, and their count.
+/// Format-2 messages (text only) and format-3 ones are read as they are and
+/// written back as format 4.
+pub(crate) const MESSAGE_FORMAT: u16 = 4;
 const SEAL_VERSION: u8 = 1;
 const STATE_SEAL_VERSION: u8 = 2;
 const P256_POINT: usize = 65;
@@ -73,9 +79,53 @@ pub(crate) const UPLOADS: &str = "uploads";
 /// The media types allowed per friend, sealed with `data_key`.
 pub(crate) const OPT_IN: &str = "optin";
 
-/// Names slots by keyed tags of a friend's id and of message ids. Derived
-/// from `data_key`, and kept after a lock: a friend can be forgotten, and
-/// the list can tell who has a session, while locked.
+/// Where messages are kept: with one friend, or in one group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChatRef<'a> {
+    Peer(&'a PeerId),
+    Group(&'a GroupId),
+}
+
+impl<'a> From<&'a PeerId> for ChatRef<'a> {
+    fn from(peer: &'a PeerId) -> Self {
+        ChatRef::Peer(peer)
+    }
+}
+
+impl<'a> From<&'a GroupId> for ChatRef<'a> {
+    fn from(group: &'a GroupId) -> Self {
+        ChatRef::Group(group)
+    }
+}
+
+impl ChatRef<'_> {
+    pub(crate) fn to_chat(self) -> Chat {
+        match self {
+            ChatRef::Peer(peer) => Chat::Peer(peer.clone()),
+            ChatRef::Group(group) => Chat::Group(*group),
+        }
+    }
+}
+
+/// A chat, owned: what a list or a request in flight remembers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Chat {
+    Peer(PeerId),
+    Group(GroupId),
+}
+
+impl Chat {
+    pub(crate) fn as_ref(&self) -> ChatRef<'_> {
+        match self {
+            Chat::Peer(peer) => ChatRef::Peer(peer),
+            Chat::Group(group) => ChatRef::Group(group),
+        }
+    }
+}
+
+/// Names slots by keyed tags of a friend's id, of a group's id and of
+/// message ids. Derived from `data_key`, and kept after a lock: a friend can
+/// be forgotten, and the list can tell who has a session, while locked.
 pub(crate) struct SlotNames(Zeroizing<[u8; 32]>);
 
 impl SlotNames {
@@ -102,18 +152,32 @@ impl SlotNames {
         )
     }
 
-    pub(crate) fn messages_prefix(&self, peer: &PeerId) -> String {
-        format!(
-            "{MESSAGE_PREFIX}{}/",
-            self.tag("hqchat/v1/slot/peer", peer.as_str())
-        )
+    /// The tag a chat's messages sit under. A friend and a group are tagged
+    /// under labels of their own, so the two never share a tag, and both
+    /// tags look alike: a slot's name does not say which kind it holds.
+    fn chat_tag(&self, chat: ChatRef<'_>) -> String {
+        match chat {
+            ChatRef::Peer(peer) => self.tag("hqchat/v1/slot/peer", peer.as_str()),
+            ChatRef::Group(group) => self.tag("hqchat/v1/slot/group", &group.to_string()),
+        }
+    }
+
+    /// The prefix of every message slot of a chat: all the messages of a
+    /// group sit under its one tag, whoever wrote them.
+    pub(crate) fn messages_prefix<'a>(&self, chat: impl Into<ChatRef<'a>>) -> String {
+        format!("{MESSAGE_PREFIX}{}/", self.chat_tag(chat.into()))
     }
 
     /// Sorted by time, then id: the store lists keys in order.
-    pub(crate) fn message(&self, peer: &PeerId, at: i64, msg_id: &str) -> String {
+    pub(crate) fn message<'a>(
+        &self,
+        chat: impl Into<ChatRef<'a>>,
+        at: i64,
+        msg_id: &str,
+    ) -> String {
         format!(
             "{}{:020}/{}",
-            self.messages_prefix(peer),
+            self.messages_prefix(chat),
             at.max(0),
             self.message_tag(msg_id)
         )
@@ -123,16 +187,13 @@ impl SlotNames {
         self.tag("hqchat/v1/slot/message", msg_id)
     }
 
-    pub(crate) fn media_prefix(&self, peer: &PeerId) -> String {
-        format!(
-            "{MEDIA_PREFIX}{}/",
-            self.tag("hqchat/v1/slot/peer", peer.as_str())
-        )
+    pub(crate) fn media_prefix<'a>(&self, chat: impl Into<ChatRef<'a>>) -> String {
+        format!("{MEDIA_PREFIX}{}/", self.chat_tag(chat.into()))
     }
 
     /// The blob a message carries, kept sealed under its file secret.
-    pub(crate) fn media(&self, peer: &PeerId, msg_id: &str) -> String {
-        format!("{}{}", self.media_prefix(peer), self.message_tag(msg_id))
+    pub(crate) fn media<'a>(&self, chat: impl Into<ChatRef<'a>>, msg_id: &str) -> String {
+        format!("{}{}", self.media_prefix(chat), self.message_tag(msg_id))
     }
 }
 
@@ -367,10 +428,137 @@ pub(crate) struct StoredState {
     pub schedule: StoredSchedule,
     pub prekeys: Option<StoredPrekeys>,
     pub peers: Vec<StoredPeer>,
-    /// Outgoing messages not yet acknowledged by the broker: (peer, msg id).
-    pub outbox: Vec<(String, String)>,
+    /// Outgoing messages not yet acknowledged by the broker.
+    pub outbox: Vec<StoredOutgoing>,
     /// Friend requests sent and not answered: (to, at).
     pub sent: Vec<(String, i64)>,
+    /// The groups this user is in, or was and still keeps the history of.
+    pub groups: Vec<StoredGroup>,
+    /// The people this user shares a group with and is not friends with.
+    pub members: Vec<StoredMember>,
+    /// Everyone this user blocked, as the server last listed them.
+    pub blocked: Vec<String>,
+}
+
+/// One copy of an outgoing message the broker has not acknowledged: who it
+/// is sealed for, and the group it belongs to when it is a group's. A group
+/// message is kept once and has one of these per member.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredOutgoing {
+    pub peer: String,
+    pub msg_id: String,
+    pub group: Option<[u8; 32]>,
+}
+
+/// A group, as this client holds it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredGroup {
+    pub id: [u8; 32],
+    /// The roster this client believes; none until the first one arrives.
+    pub roster: Option<StoredRoster>,
+    /// The roster by which this user handed the role over, while it is
+    /// still owed to someone.
+    pub handed: Option<StoredRoster>,
+    /// The friend whose invitation this user accepted.
+    pub invited_by: Option<String>,
+    /// Each member's mailbox id, as the server last listed them: (member, id).
+    pub mailboxes: Vec<(String, String)>,
+    pub unread: u32,
+    pub read_until: i64,
+    /// When this user left or was removed: the history is kept, read-only.
+    pub left_at: Option<i64>,
+    /// The server's count of changes to its list: what an admin's request
+    /// says it has seen. Not the roster's version.
+    pub server_version: u64,
+    /// The server says the admin's account is gone.
+    pub frozen: bool,
+    /// As admin: who this user invited and no roster names yet, and
+    /// whether the server has listed the invitation since.
+    pub asked: Vec<(String, bool)>,
+    /// Who has not confirmed the roster this user sealed last, and when
+    /// the broker last took it for them (0: not yet).
+    pub owed: Vec<(String, i64)>,
+    /// Members who said they leave, and the roster version held then.
+    pub left: Vec<(String, u32)>,
+    /// This user's count of the messages they sent to the group.
+    pub seq: u32,
+    /// The highest count seen from each member.
+    pub seen: Vec<(String, u32)>,
+}
+
+/// A roster and the version it is, as its admin sealed it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredRoster {
+    pub version: u32,
+    pub admin: String,
+    pub members: Vec<String>,
+    pub name: String,
+    pub prev_hash: [u8; 32],
+}
+
+/// Someone this user shares a group with and is not friends with: what a
+/// session with them needs, and no conversation.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredMember {
+    pub id: String,
+    pub username: Option<String>,
+    /// Their identity record, once fetched and checked.
+    pub pinned_record: Option<Vec<u8>>,
+    pub verified: bool,
+}
+
+/// The format-2 `state`: before groups. Postcard reads fields by position, so
+/// this is the current record without what format 3 added.
+#[derive(Deserialize)]
+struct StoredStateV2 {
+    _format: u16,
+    identity_pk: Vec<u8>,
+    identity_sk: Vec<u8>,
+    data_key: [u8; 32],
+    schedule: StoredSchedule,
+    prekeys: Option<StoredPrekeys>,
+    peers: Vec<StoredPeer>,
+    outbox: Vec<(String, String)>,
+    sent: Vec<(String, i64)>,
+}
+
+/// Reads a `state` record of format 2 or 3. A format-2 state has no groups:
+/// everyone in it is a friend and every outgoing message is one-to-one.
+pub(crate) fn decode_state(plain: &[u8]) -> Result<StoredState, CoreError> {
+    let (StoredFormat { format }, _) =
+        postcard::take_from_bytes(plain).map_err(|e| CoreError::State(format!("{STATE}: {e}")))?;
+    match format {
+        2 => {
+            let mut old: StoredStateV2 = decode(STATE, plain)?;
+            let state = StoredState {
+                format: FORMAT,
+                identity_pk: core::mem::take(&mut old.identity_pk),
+                identity_sk: core::mem::take(&mut old.identity_sk),
+                data_key: old.data_key,
+                schedule: old.schedule,
+                prekeys: old.prekeys,
+                peers: old.peers,
+                outbox: old
+                    .outbox
+                    .into_iter()
+                    .map(|(peer, msg_id)| StoredOutgoing {
+                        peer,
+                        msg_id,
+                        group: None,
+                    })
+                    .collect(),
+                sent: old.sent,
+                groups: Vec::new(),
+                members: Vec::new(),
+                // Every block of a format-2 state is a friend's, and on their row.
+                blocked: Vec::new(),
+            };
+            old.data_key.zeroize();
+            Ok(state)
+        }
+        FORMAT => decode(STATE, plain),
+        other => Err(CoreError::State(format!("state format {other}"))),
+    }
 }
 
 /// The secret half of the prekey schedule; the tree is in [`SCHEDULE`].
@@ -471,6 +659,23 @@ pub(crate) struct StoredMessage {
     pub at: i64,
     pub delivery: Option<u8>,
     pub attachment: Option<StoredAttachment>,
+    /// What a message of a group has besides; none for a one-to-one message.
+    pub group: Option<GroupPart>,
+}
+
+/// What a message of a group has besides its text or file.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GroupPart {
+    /// The member who wrote it: this user for an outgoing one.
+    pub sender: String,
+    /// The writer's count of the messages they sent to the group.
+    pub seq: u32,
+    /// For a received one: how many of the writer's messages before it never
+    /// came (their counts were skipped).
+    pub missed: u32,
+    /// For an outgoing one: each member it was sealed for, and how far that
+    /// copy got ([`delivery_byte`]).
+    pub recipients: Vec<(String, u8)>,
 }
 
 /// What a message carries besides text, as the store keeps it. A pointer's
@@ -498,6 +703,18 @@ struct StoredMessageV2 {
     delivery: Option<u8>,
 }
 
+/// A format-3 message: before groups.
+#[derive(Deserialize)]
+struct StoredMessageV3 {
+    _format: u16,
+    msg_id: String,
+    outgoing: bool,
+    text: String,
+    at: i64,
+    delivery: Option<u8>,
+    attachment: Option<StoredAttachment>,
+}
+
 impl StoredMessage {
     /// A message holding `body`, as received or about to be sent.
     pub fn of_body(
@@ -517,6 +734,17 @@ impl StoredMessage {
                 String::new(),
                 Some(StoredAttachment::Unsupported { kind, bytes }),
             ),
+            // This is a one-to-one message: what a group body says is
+            // kept by [`StoredMessage::of_group`], under its group. One that
+            // comes here is kept as the typed bytes it came as, which is how
+            // it was kept before the protocol could read one.
+            Body::Group(group) => (
+                String::new(),
+                Some(StoredAttachment::Unsupported {
+                    kind: GROUP,
+                    bytes: group.encode().map_err(protocol)?,
+                }),
+            ),
             Body::Open => {
                 return Err(CoreError::State("an open body is never kept".into()));
             }
@@ -529,11 +757,115 @@ impl StoredMessage {
             at,
             delivery,
             attachment,
+            group: None,
         })
     }
 
-    /// The plaintext to seal for this message, before padding.
+    /// A message of a group, as received or about to be sent: words or a
+    /// file, written by `sender` (this user when `outgoing`) as their
+    /// `seq`th to the group.
+    pub fn of_group(
+        msg_id: String,
+        outgoing: bool,
+        sender: &PeerId,
+        message: GroupMessage,
+        seq: u32,
+        at: i64,
+        delivery: Option<u8>,
+    ) -> Result<Self, CoreError> {
+        let (text, attachment) = match message {
+            GroupMessage::Text(text) => (text, None),
+            GroupMessage::Media(p) => (
+                String::new(),
+                Some(StoredAttachment::Media(p.encode().map_err(protocol)?)),
+            ),
+        };
+        Ok(StoredMessage {
+            format: MESSAGE_FORMAT,
+            msg_id,
+            outgoing,
+            text,
+            at,
+            delivery,
+            attachment,
+            group: Some(GroupPart {
+                sender: sender.to_string(),
+                seq,
+                missed: 0,
+                recipients: Vec::new(),
+            }),
+        })
+    }
+
+    /// What a message of a group says, to seal in a group body.
+    pub fn group_message(&self) -> Result<GroupMessage, CoreError> {
+        match &self.attachment {
+            None => Ok(GroupMessage::Text(self.text.clone())),
+            Some(StoredAttachment::Media(bytes)) => Ok(GroupMessage::Media(
+                MediaPointer::decode(bytes).map_err(protocol)?,
+            )),
+            Some(StoredAttachment::Unsupported { .. }) => Err(CoreError::State(
+                "a message this version cannot read".into(),
+            )),
+            Some(StoredAttachment::Unsent(_)) => {
+                Err(CoreError::State("a file not uploaded yet".into()))
+            }
+        }
+    }
+
+    /// How far an outgoing message of a group got, over every member it was
+    /// sealed for: sending while a copy still is; failed when one failed, so
+    /// that it can be sent again; delivered when every member confirmed it;
+    /// sent otherwise.
+    pub fn fold_recipients(&mut self) {
+        let Some(part) = self.group.as_ref() else {
+            return;
+        };
+        let of = |d: Delivery| {
+            part.recipients
+                .iter()
+                .filter(|(_, b)| delivery_of(*b) == d)
+                .count()
+        };
+        let all = part.recipients.len();
+        let folded = if of(Delivery::Sending) > 0 {
+            Delivery::Sending
+        } else if of(Delivery::Failed) > 0 {
+            Delivery::Failed
+        } else if all > 0 && of(Delivery::Delivered) == all {
+            Delivery::Delivered
+        } else {
+            Delivery::Sent
+        };
+        self.delivery = Some(delivery_byte(folded));
+    }
+
+    /// For an outgoing message of a group: how many members confirmed it,
+    /// and how many it was sealed for.
+    pub fn receipts(&self) -> (u32, u32) {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        self.group.as_ref().map_or((0, 0), |part| {
+            (
+                count(
+                    part.recipients
+                        .iter()
+                        .filter(|(_, b)| delivery_of(*b) == Delivery::Delivered)
+                        .count(),
+                ),
+                count(part.recipients.len()),
+            )
+        })
+    }
+
+    /// The plaintext to seal for this message, before padding. A message of
+    /// a group has none: it is sealed once per member, inside a group body
+    /// that names the roster its sender holds then.
     pub fn wire_body(&self) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+        if self.group.is_some() {
+            return Err(CoreError::State(
+                "a group message is sealed in a group body".into(),
+            ));
+        }
         let body = match &self.attachment {
             None => Body::Text(self.text.clone()),
             Some(StoredAttachment::Media(bytes)) => {
@@ -582,21 +914,45 @@ impl StoredMessage {
         }
     }
 
-    /// The message as the UI shows it.
+    /// A one-to-one message as the UI shows it.
     pub fn view(&self, peer: &PeerId) -> Message {
         Message {
             msg_id: self.msg_id.clone(),
             peer: peer.to_string(),
+            group: None,
             outgoing: self.outgoing,
             text: self.text.clone(),
             at: self.at,
             delivery: self.delivery.map(delivery_of),
             attachment: self.attachment_view(),
+            missed: 0,
+            delivered: 0,
+            recipients: 0,
         }
+    }
+
+    /// A message of `group` as the UI shows it; none for a record that does
+    /// not say who wrote it, which is no group message.
+    pub fn group_view(&self, group: &GroupId) -> Option<Message> {
+        let part = self.group.as_ref()?;
+        let attachment = self.attachment_view();
+        Some(Message {
+            msg_id: self.msg_id.clone(),
+            peer: part.sender.clone(),
+            group: Some(group.to_string()),
+            outgoing: self.outgoing,
+            text: self.text.clone(),
+            at: self.at,
+            delivery: self.delivery.map(delivery_of),
+            attachment,
+            missed: part.missed,
+            delivered: self.receipts().0,
+            recipients: self.receipts().1,
+        })
     }
 }
 
-/// Reads a message record of format 2 or 3.
+/// Reads a message record of format 2, 3 or 4.
 pub(crate) fn decode_message(slot: &str, plain: &[u8]) -> Result<StoredMessage, CoreError> {
     let StoredFormat { format } = decode(slot, plain)?;
     match format {
@@ -617,6 +973,28 @@ pub(crate) fn decode_message(slot: &str, plain: &[u8]) -> Result<StoredMessage, 
                 at,
                 delivery,
                 attachment: None,
+                group: None,
+            })
+        }
+        3 => {
+            let StoredMessageV3 {
+                _format: _,
+                msg_id,
+                outgoing,
+                text,
+                at,
+                delivery,
+                attachment,
+            } = decode(slot, plain)?;
+            Ok(StoredMessage {
+                format: MESSAGE_FORMAT,
+                msg_id,
+                outgoing,
+                text,
+                at,
+                delivery,
+                attachment,
+                group: None,
             })
         }
         MESSAGE_FORMAT => decode(slot, plain),
@@ -895,7 +1273,7 @@ mod tests {
     }
 
     #[test]
-    fn a_format_2_message_reads_as_text_and_writes_back_as_format_3() {
+    fn a_format_2_message_reads_as_text_and_writes_back_as_the_current_format() {
         let old = encode(&WrittenV2 {
             format: 2,
             msg_id: "m1".into(),
@@ -917,34 +1295,118 @@ mod tests {
             ),
             ("m1", true, "from before media", 42, Some(3))
         );
-        assert!(m.attachment.is_none());
+        assert!(m.attachment.is_none() && m.group.is_none());
         let again = decode_message("slot", &encode(&m).unwrap()).unwrap();
         assert_eq!(again, m);
     }
 
+    /// The format-3 record as clients before groups wrote it.
+    #[derive(Serialize)]
+    struct WrittenV3 {
+        format: u16,
+        msg_id: String,
+        outgoing: bool,
+        text: String,
+        at: i64,
+        delivery: Option<u8>,
+        attachment: Option<StoredAttachment>,
+    }
+
     #[test]
-    fn a_format_3_message_keeps_its_attachment() {
-        let m = StoredMessage {
-            format: MESSAGE_FORMAT,
+    fn a_format_3_message_keeps_its_attachment_and_is_one_to_one() {
+        let attachment = || {
+            Some(StoredAttachment::Unsupported {
+                kind: 9,
+                bytes: vec![1, 2, 3],
+            })
+        };
+        let old = encode(&WrittenV3 {
+            format: 3,
             msg_id: "m2".into(),
             outgoing: false,
             text: String::new(),
             at: 7,
             delivery: None,
-            attachment: Some(StoredAttachment::Unsupported {
-                kind: 9,
-                bytes: vec![1, 2, 3],
-            }),
-        };
+            attachment: attachment(),
+        })
+        .unwrap();
+        let m = decode_message("slot", &old).unwrap();
+        assert_eq!(m.format, MESSAGE_FORMAT);
+        assert_eq!((m.msg_id.as_str(), m.at), ("m2", 7));
+        assert_eq!(m.attachment, attachment());
+        assert_eq!(m.group, None, "nothing before groups is a group's");
         assert_eq!(decode_message("slot", &encode(&m).unwrap()).unwrap(), m);
         assert_eq!(m.attachment_view(), Some(Attachment::Unsupported));
         assert!(m.wire_body().is_err(), "never sent back out");
     }
 
+    fn peer(byte: &str) -> PeerId {
+        PeerId::parse(&byte.repeat(32)).unwrap()
+    }
+
+    #[test]
+    fn a_group_message_keeps_who_wrote_it_and_their_count() {
+        let (gid, writer) = (GroupId::from_bytes([7; 32]), peer("ab"));
+        let m = StoredMessage::of_group(
+            "m4".into(),
+            false,
+            &writer,
+            GroupMessage::Text("hello all".into()),
+            12,
+            99,
+            None,
+        )
+        .unwrap();
+        let again = decode_message("slot", &encode(&m).unwrap()).unwrap();
+        assert_eq!(again, m);
+        assert_eq!(
+            again.group,
+            Some(GroupPart {
+                sender: writer.to_string(),
+                seq: 12,
+                missed: 0,
+                recipients: Vec::new(),
+            })
+        );
+
+        let shown = again.group_view(&gid).unwrap();
+        assert_eq!(shown.group, Some(gid.to_string()));
+        assert_eq!(shown.peer, writer.to_string(), "the member who wrote it");
+        assert_eq!(
+            (shown.text.as_str(), shown.at, shown.outgoing),
+            ("hello all", 99, false)
+        );
+    }
+
+    #[test]
+    fn a_one_to_one_message_is_no_group_message_and_the_reverse() {
+        let (gid, friend) = (GroupId::from_bytes([7; 32]), peer("ab"));
+        let direct =
+            StoredMessage::of_body("m".into(), true, Body::Text("hi".into()), 1, Some(0)).unwrap();
+        assert_eq!(direct.group_view(&gid), None);
+        assert_eq!(direct.view(&friend).group, None);
+        assert!(direct.wire_body().is_ok());
+
+        let grouped = StoredMessage::of_group(
+            "g".into(),
+            true,
+            &friend,
+            GroupMessage::Text("hi".into()),
+            1,
+            1,
+            Some(0),
+        )
+        .unwrap();
+        assert!(
+            grouped.wire_body().is_err(),
+            "sealed per member in a group body, never as a one-to-one body"
+        );
+    }
+
     #[test]
     fn a_message_of_an_unknown_format_is_refused() {
         let future = encode(&WrittenV2 {
-            format: 4,
+            format: 5,
             msg_id: "m3".into(),
             outgoing: false,
             text: "?".into(),
@@ -958,6 +1420,28 @@ mod tests {
     #[test]
     fn an_open_body_is_never_kept() {
         assert!(StoredMessage::of_body("m".into(), false, Body::Open, 1, None).is_err());
+    }
+
+    #[test]
+    fn a_group_body_is_kept_as_the_typed_bytes_it_came_as() {
+        use hqchat_protocol::group::{GroupBody, GroupContent, GroupId};
+        let group = || GroupBody {
+            gid: GroupId::from_bytes([7; 32]),
+            version: 1,
+            roster_hash: [8; 32],
+            seq: 3,
+            content: GroupContent::Leave,
+        };
+        let wire = Body::Group(group()).encode().unwrap();
+        let m = StoredMessage::of_body("m".into(), false, Body::Group(group()), 1, None).unwrap();
+        assert_eq!(
+            m.attachment,
+            Some(StoredAttachment::Unsupported {
+                kind: GROUP,
+                bytes: wire[2..].to_vec(),
+            })
+        );
+        assert_eq!(m.attachment_view(), Some(Attachment::Unsupported));
     }
 
     fn vault() -> SoftwareVault {
@@ -1152,10 +1636,216 @@ mod tests {
     }
 
     #[test]
-    fn slot_names_carry_no_friend_or_message_id() {
+    fn the_messages_of_a_group_sit_under_one_tag_that_is_no_friends() {
+        let names = SlotNames::of(&[3; 32]);
+        let gid = GroupId::from_bytes([0xab; 32]);
+        // A friend whose id has the same bytes as the group's: still apart.
+        let friend = peer("ab");
+        let prefix = names.messages_prefix(&gid);
+        for (at, id) in [(5, "from-ana"), (6, "from-bo"), (7, "mine")] {
+            assert!(names.message(&gid, at, id).starts_with(&prefix));
+        }
+        assert!(names.message(&gid, 5, "z") < names.message(&gid, 40, "a"));
+        assert_ne!(prefix, names.messages_prefix(&friend));
+        assert_ne!(
+            prefix,
+            names.messages_prefix(&GroupId::from_bytes([0xac; 32]))
+        );
+    }
+
+    #[test]
+    fn a_slot_name_does_not_say_whether_it_holds_a_friend_or_a_group() {
+        let names = SlotNames::of(&[3; 32]);
+        let shape = |slot: String| -> String {
+            slot.chars()
+                .map(|c| if c.is_ascii_hexdigit() { 'x' } else { c })
+                .collect()
+        };
+        assert_eq!(
+            shape(names.message(&GroupId::from_bytes([0xab; 32]), 7, "m")),
+            shape(names.message(&peer("ab"), 7, "m"))
+        );
+    }
+
+    /// The format-2 `state` as clients before groups wrote it.
+    #[derive(Serialize)]
+    struct StateV2 {
+        format: u16,
+        identity_pk: Vec<u8>,
+        identity_sk: Vec<u8>,
+        data_key: [u8; 32],
+        schedule: StoredSchedule,
+        prekeys: Option<StoredPrekeys>,
+        peers: Vec<StoredPeer>,
+        outbox: Vec<(String, String)>,
+        sent: Vec<(String, i64)>,
+    }
+
+    fn schedule() -> StoredSchedule {
+        StoredSchedule {
+            epoch: 1_778_112_000,
+            root: [1; 32],
+            chain: [2; 32],
+            index: 3,
+            grace: Some((2, [4; 32])),
+            published_until: 5,
+        }
+    }
+
+    fn friend_row() -> StoredPeer {
+        StoredPeer {
+            id: "ab".repeat(32),
+            username: Some("bo".into()),
+            convo_id: Some("cd".repeat(32)),
+            handshake_id: Some("ef".repeat(32)),
+            pinned_record: None,
+            unread: 2,
+            read_until: 5,
+            blocked_at: None,
+            vanished_at: None,
+            verified: true,
+        }
+    }
+
+    #[test]
+    fn a_format_2_state_opens_with_no_groups_and_a_one_to_one_outbox() {
+        let old = encode(&StateV2 {
+            format: 2,
+            identity_pk: vec![1; 8],
+            identity_sk: vec![2; 8],
+            data_key: [3; 32],
+            schedule: schedule(),
+            prekeys: Some(StoredPrekeys {
+                one_time: vec![(7, vec![9; 4])],
+                next_id: 8,
+            }),
+            peers: vec![friend_row()],
+            outbox: vec![("ab".repeat(32), "m1".into())],
+            sent: vec![("carol".into(), 3)],
+        })
+        .unwrap();
+        let state = decode_state(&old).unwrap();
+        assert_eq!(state.format, FORMAT);
+        assert_eq!(
+            (&state.identity_pk, &state.identity_sk, state.data_key),
+            (&vec![1; 8], &vec![2; 8], [3; 32])
+        );
+        assert_eq!(
+            (state.schedule.index, state.schedule.grace),
+            (3, Some((2, [4; 32])))
+        );
+        assert_eq!(state.prekeys.as_ref().map(|p| p.next_id), Some(8));
+        assert_eq!(state.peers.len(), 1);
+        assert_eq!(state.peers[0].username.as_deref(), Some("bo"));
+        assert_eq!(
+            state.outbox,
+            vec![StoredOutgoing {
+                peer: "ab".repeat(32),
+                msg_id: "m1".into(),
+                group: None
+            }]
+        );
+        assert_eq!(state.sent, vec![("carol".to_string(), 3)]);
+        assert!(state.groups.is_empty() && state.members.is_empty());
+
+        let again = decode_state(&encode(&state).unwrap()).unwrap();
+        assert_eq!(again.outbox, state.outbox);
+        assert_eq!(again.format, FORMAT);
+    }
+
+    #[test]
+    fn a_state_keeps_its_groups_their_rosters_and_mailboxes_and_who_is_no_friend() {
+        let group = StoredGroup {
+            id: [7; 32],
+            roster: Some(StoredRoster {
+                version: 4,
+                admin: "ab".repeat(32),
+                members: vec!["ab".repeat(32), "cd".repeat(32)],
+                name: "Famille / Amis".into(),
+                prev_hash: [6; 32],
+            }),
+            handed: None,
+            invited_by: Some("ab".repeat(32)),
+            mailboxes: vec![("cd".repeat(32), "12".repeat(32))],
+            unread: 3,
+            read_until: 40,
+            left_at: None,
+            server_version: 9,
+            frozen: false,
+            asked: vec![("ef".repeat(32), true)],
+            owed: vec![("cd".repeat(32), 55)],
+            left: vec![("cd".repeat(32), 4)],
+            seq: 12,
+            seen: vec![("ab".repeat(32), 30)],
+        };
+        let waiting = StoredGroup {
+            id: [8; 32],
+            roster: None,
+            handed: None,
+            invited_by: Some("ab".repeat(32)),
+            mailboxes: Vec::new(),
+            unread: 0,
+            read_until: 0,
+            left_at: Some(77),
+            server_version: 0,
+            frozen: true,
+            asked: Vec::new(),
+            owed: Vec::new(),
+            left: Vec::new(),
+            seq: 0,
+            seen: Vec::new(),
+        };
+        let member = StoredMember {
+            id: "cd".repeat(32),
+            username: Some("cy".into()),
+            pinned_record: Some(vec![5; 16]),
+            verified: true,
+        };
+        let outgoing = StoredOutgoing {
+            peer: "cd".repeat(32),
+            msg_id: "g1".into(),
+            group: Some([7; 32]),
+        };
+        let state = StoredState {
+            format: FORMAT,
+            identity_pk: vec![1; 8],
+            identity_sk: vec![2; 8],
+            data_key: [3; 32],
+            schedule: schedule(),
+            prekeys: None,
+            peers: vec![friend_row()],
+            outbox: vec![outgoing.clone()],
+            sent: Vec::new(),
+            groups: vec![group.clone(), waiting.clone()],
+            members: vec![member.clone()],
+            blocked: vec!["ef".repeat(32)],
+        };
+        let again = decode_state(&encode(&state).unwrap()).unwrap();
+        assert_eq!(again.blocked, vec!["ef".repeat(32)]);
+        assert_eq!(again.groups, vec![group, waiting]);
+        assert_eq!(again.members, vec![member]);
+        assert_eq!(again.outbox, vec![outgoing]);
+    }
+
+    #[test]
+    fn a_state_of_a_format_this_version_does_not_know_is_refused() {
+        for format in [0u16, 4, 9] {
+            let mut bytes = encode(&format).unwrap().to_vec();
+            bytes.extend_from_slice(&[0; 64]);
+            assert!(decode_state(&bytes).is_err(), "format {format}");
+        }
+    }
+
+    #[test]
+    fn slot_names_carry_no_friend_group_or_message_id() {
         let names = SlotNames::of(&[3; 32]);
         let peer = PeerId::parse(&"ab".repeat(32)).unwrap();
-        for slot in [names.session(&peer), names.message(&peer, 7, "msg-1234")] {
+        let gid = GroupId::from_bytes([0xab; 32]);
+        for slot in [
+            names.session(&peer),
+            names.message(&peer, 7, "msg-1234"),
+            names.message(&gid, 7, "msg-1234"),
+        ] {
             assert!(!slot.contains("abab"), "{slot}");
             assert!(!slot.contains(&hex::encode("msg-1234")), "{slot}");
         }

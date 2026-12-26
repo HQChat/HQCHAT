@@ -6,12 +6,17 @@
  * sims, and now and then loses its network so messages wait in the broker's
  * offline queue.
  *
+ * The sims also hold one group among themselves: the first of them founds it
+ * and invites its sim friends, a sim joins a group only on another sim's
+ * invitation, and each member pings the group and times the others' pings.
+ * Nothing in a group is ever echoed.
+ *
  * Real users' text is held only long enough to send it back: never logged,
  * never stored, never in a report. Reports carry counts and milliseconds.
  */
 
 import * as fs from "node:fs";
-import type { CoreEffect, CoreInvite, CoreMessage } from "@hqchat/common/core";
+import type { CoreEffect, CoreGroup, CoreInvite, CoreMessage } from "@hqchat/common/core";
 import type { CoreClient } from "@hqchat/common/core-client";
 import { logger } from "@hqchat/common/logger";
 import { Tally } from "./stats";
@@ -44,15 +49,40 @@ const AWAY_MAX_MS = 10 * 60_000;
 const RETRY_MS = 30_000;
 const MAX_RETRIES = 3;
 const SWEEP_MS = 60_000;
+/** Mean wait between two pings from one sim to its group, and its bounds. */
+const GROUP_PING_MEAN_MS = 300_000;
+const GROUP_PING_MIN_MS = 60_000;
+const GROUP_PING_MAX_MS = 900_000;
+/** The name of the group the sims hold; it is sealed for its members like any other. */
+const GROUP_NAME = "sims";
+/** How many sims the group's admin invites in one round. */
+const GROUP_INVITES_PER_ROUND = 2;
 
 export type Transport = "hqn" | "wss";
 type Kind = "ping" | "echoSim" | "echoReal";
 
 /** The client calls a sim makes; a CoreClient, or a fake in the tests. */
-export type SimClient = Pick<CoreClient, "start" | "send" | "run" | "onMessage" | "onEffect" | "setReachable"> & {
+export type SimClient = Pick<
+  CoreClient,
+  "start" | "send" | "sendGroup" | "run" | "onMessage" | "onGroupMessage" | "onEffect" | "setReachable"
+> & {
   engine: Pick<
     CoreClient["engine"],
-    "friends" | "invites" | "sentInvites" | "invite" | "accept" | "cancel" | "remove" | "retry" | "setUsername"
+    | "friends"
+    | "invites"
+    | "sentInvites"
+    | "invite"
+    | "accept"
+    | "cancel"
+    | "remove"
+    | "retry"
+    | "setUsername"
+    | "groups"
+    | "groupInvites"
+    | "createGroup"
+    | "inviteToGroup"
+    | "acceptGroup"
+    | "declineGroup"
   >;
 };
 
@@ -153,6 +183,13 @@ interface Ping {
   state: "open" | "lost" | "done";
 }
 
+/** A ping to a group still waiting for its members' receipts. */
+interface GroupPing {
+  at: number;
+  recipients: number;
+  delivered: number;
+}
+
 interface Outgoing {
   kind: Kind;
   at: number;
@@ -161,6 +198,8 @@ interface Outgoing {
 }
 
 const PING = /^ping (\S+)·(\d+)·[0-9a-f]+$/;
+/** A ping to a group: its writer's handle, its number, when it left (Unix ms), a nonce. */
+const GROUP_PING = /^gping (\S+)·(\d+)·(\d+)·[0-9a-f]+$/;
 
 /**
  * A core reason as a counter key: the words before any detail (`:` or `(`),
@@ -183,6 +222,8 @@ export class Sim {
   private seq = 0;
   private readonly pings = new Map<number, Ping>();
   private readonly outgoing = new Map<string, Outgoing>();
+  private readonly groupPings = new Map<string, GroupPing>();
+  private groupSeq = 0;
   private readonly echoes = new Map<string, number[]>();
   /** Invites being decided, by inviter, with when the decision was taken. */
   private readonly deciding = new Map<string, number>();
@@ -207,6 +248,7 @@ export class Sim {
   ) {
     this.windowStart = env.now();
     client.onMessage((m) => this.onMessage(m));
+    client.onGroupMessage((m) => this.onGroupMessage(m));
     client.onEffect((e) => this.onEffect(e));
   }
 
@@ -214,6 +256,7 @@ export class Sim {
     this.reconnectFrom = { at: this.env.now(), kind: "start" };
     this.client.start();
     this.env.later(this.pingWait(), () => this.pingLoop());
+    this.env.later(this.groupPingWait(), () => this.groupPingLoop());
     this.env.later(SWEEP_MS, () => this.sweepLoop());
     this.env.later(this.uniform(10_000, 120_000), () => this.socialLoop());
     this.env.later(this.exp(AWAY_MEAN_MS, AWAY_MIN_MS, 4 * AWAY_MEAN_MS), () => this.goAway());
@@ -336,8 +379,127 @@ export class Sim {
       }
       if (now - p.at > OWN_MEMORY_MS) this.pings.delete(seq);
     }
+    for (const [id, p] of this.groupPings) if (now - p.at > LOST_MS) this.closeGroupPing(id, p);
     for (const [id, o] of this.outgoing) if (now - o.at > OWN_MEMORY_MS) this.outgoing.delete(id);
     for (const [peer, times] of this.echoes) if (times.every((t) => now - t >= 60_000)) this.echoes.delete(peer);
+  }
+
+  // ── groups ──
+
+  /** This sim's id, as the fleet knows it. */
+  private me(): string | undefined {
+    for (const [id, handle] of this.fleet.sims) if (handle === this.handle) return id;
+    return undefined;
+  }
+
+  /** The groups this sim is in and may write to. */
+  private myGroups(): CoreGroup[] {
+    return this.client.engine.groups().filter((g) => !g.left);
+  }
+
+  /**
+   * Another member's message. A sim's ping is timed from the time it carries
+   * (the sims share one clock) and whatever the core counted as missed before
+   * it is added up. Nothing is echoed: an echo would go to every member, and
+   * every sim among them would echo that.
+   */
+  private onGroupMessage(m: CoreMessage): void {
+    const ping = GROUP_PING.exec(m.text);
+    if (!ping || !this.fleet.sims.has(m.peer)) {
+      this.tally.count("groupOther");
+      return;
+    }
+    this.tally.count("groupReceived");
+    if (m.missed) this.tally.count("groupMissed", m.missed);
+    this.tally.sample("group.latency", Math.max(0, this.env.now() - Number(ping[3])));
+  }
+
+  /** Pings one of this sim's groups that has someone else in it. */
+  groupPing(): void {
+    if (this.away) {
+      this.tally.count("groupPingsWhileAway");
+      return;
+    }
+    const group = this.pick(this.myGroups().filter((g) => g.members.length > 1));
+    if (!group) {
+      this.tally.count("groupPingsNoGroup");
+      return;
+    }
+    const now = this.env.now();
+    const nonce = Math.floor(this.env.rng() * 2 ** 32)
+      .toString(16)
+      .padStart(8, "0");
+    const text = `gping ${this.handle}·${++this.groupSeq}·${now}·${nonce}`;
+    try {
+      const sent = this.client.sendGroup(group.id, text);
+      this.groupPings.set(sent.msgId, { at: now, recipients: sent.recipients, delivered: 0 });
+      this.tally.count("groupPingsSent");
+      this.tally.count("groupCopies", sent.recipients);
+      this.tally.count("groupBytes", sent.bytes);
+    } catch (e) {
+      this.tally.count("groupPingsRefused");
+      logger.warn(`[sim ${this.handle}] a group ping was refused: ${(e as Error).message}`);
+    }
+  }
+
+  /** A member's receipt for one of this sim's group pings. */
+  private onReceipts(msgId: string, delivered: number): void {
+    const p = this.groupPings.get(msgId);
+    if (!p) return;
+    p.delivered = Math.max(p.delivered, delivered);
+    if (p.delivered < p.recipients) return;
+    this.tally.sample("group.allConfirmed", this.env.now() - p.at);
+    this.closeGroupPing(msgId, p);
+  }
+
+  /** Counts a group ping's copies as confirmed or not, once. */
+  private closeGroupPing(msgId: string, p: GroupPing): void {
+    this.groupPings.delete(msgId);
+    const confirmed = Math.min(p.delivered, p.recipients);
+    if (confirmed > 0) this.tally.count("groupCopiesConfirmed", confirmed);
+    if (p.recipients > confirmed) this.tally.count("groupCopiesUnconfirmed", p.recipients - confirmed);
+  }
+
+  /** Joins a group a sim invites to; declines anyone else's. */
+  private onGroupInvites(): void {
+    const engine = this.client.engine;
+    for (const invite of engine.groupInvites()) {
+      if (this.fleet.sims.has(invite.from)) {
+        this.client.run(() => engine.acceptGroup(invite.group));
+        this.tally.count("groupInvites.accepted");
+      } else {
+        this.client.run(() => engine.declineGroup(invite.group));
+        this.tally.count("groupInvites.declined");
+      }
+    }
+  }
+
+  /**
+   * The group's upkeep, once a round. The first sim of the fleet founds the
+   * group when it is the admin of none; an admin invites a few of its sim
+   * friends who are neither in the group nor invited.
+   */
+  private groupRound(): void {
+    const engine = this.client.engine;
+    const me = this.me();
+    const own = this.myGroups().filter((g) => g.admin === me && !g.frozen);
+    const first = [...this.fleet.sims.values()].sort()[0];
+    if (own.length === 0) {
+      if (first !== this.handle) return;
+      this.client.run(() => engine.createGroup(GROUP_NAME));
+      this.tally.count("groupsCreated");
+      return;
+    }
+    const friends = engine.friends().filter((f) => this.fleet.sims.has(f.id) && !f.blockedAt);
+    for (const g of own) {
+      const taken = new Set([...g.members.map((m) => m.id), ...g.invited.map((i) => i.id)]);
+      const candidates = friends.filter((f) => !taken.has(f.id));
+      for (let i = 0; i < GROUP_INVITES_PER_ROUND && candidates.length > 0; i++) {
+        const friend = candidates.splice(Math.floor(this.env.rng() * candidates.length), 1)[0]!;
+        this.client.run(() => engine.inviteToGroup(g.id, friend.id));
+        this.tally.count("groupInvitesSent");
+      }
+    }
   }
 
   // ── friends ──
@@ -411,6 +573,7 @@ export class Sim {
       this.client.run(() => engine.invite(back.username));
       this.tally.count("invitesSent.real");
     }
+    this.groupRound();
   }
 
   // ── connection ──
@@ -422,6 +585,12 @@ export class Sim {
         return;
       case "invitesChanged":
         this.onInvites();
+        return;
+      case "groupInvitesChanged":
+        this.onGroupInvites();
+        return;
+      case "messageReceipts":
+        this.onReceipts(e.msgId!, e.delivered ?? 0);
         return;
       case "open":
         // While away every dial fails on purpose (and may fall back to WSS): not the sim's transport.
@@ -510,6 +679,15 @@ export class Sim {
   private pingLoop(): void {
     this.ping();
     this.env.later(this.pingWait(), () => this.pingLoop());
+  }
+
+  private groupPingLoop(): void {
+    this.groupPing();
+    this.env.later(this.groupPingWait(), () => this.groupPingLoop());
+  }
+
+  private groupPingWait(): number {
+    return this.exp(GROUP_PING_MEAN_MS, GROUP_PING_MIN_MS, GROUP_PING_MAX_MS);
   }
 
   private sweepLoop(): void {

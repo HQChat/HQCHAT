@@ -55,6 +55,20 @@ final class NotificationService: NSObject, ObservableObject {
              body: "\(sender) wants to connect")
     }
 
+    /// Something was written in a group: its name, never who wrote it or what.
+    func notifyGroupMessage(in group: String) {
+        guard !(isForeground && group == visibleConversation) else { return }
+        post(id: "group.\(group).\(UUID().uuidString)",
+             title: group,
+             body: "New encrypted message in this group")
+    }
+
+    func notifyGroupInvite(from sender: String) {
+        post(id: "group-invite.\(sender)",
+             title: "Group invitation",
+             body: "\(sender) invited you to a group")
+    }
+
     private func post(id: String, title: String, body: String) {
         let content = UNMutableNotificationContent()
         content.title = title

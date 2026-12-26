@@ -2,12 +2,21 @@ import type * as http from "node:http";
 import { core, isPeerId } from "@hqchat/common/core";
 import { logger } from "@hqchat/common/logger";
 import { DONATIONS_ENABLED } from "../common/config";
-import { DB, type PushEnvironment, type PushPlatform, REPORT_CATEGORIES, type ReportCategory } from "./db/api";
+import {
+  type AdminRefusal,
+  DB,
+  type GroupEffects,
+  type PushEnvironment,
+  type PushPlatform,
+  REPORT_CATEGORIES,
+  type ReportCategory,
+} from "./db/api";
 import { handleDonate, notFoundPage } from "./donate";
 import { EMQX } from "./emqx";
 import {
   bearer,
   HttpError,
+  type JsonBody,
   MAX_BODY_BYTES,
   optionalBase64,
   optionalString,
@@ -36,6 +45,13 @@ const ONETIME_CLAIM_WINDOW_SECONDS = 10 * 60;
 const MAX_PEER_IDENTIFIER = 128;
 const FRIEND_CAP = Number(process.env.FRIEND_CAP || 150);
 const INVITES_PER_DAY = Number(process.env.INVITES_PER_DAY || 20);
+/** Members of a group, pending invitations included. */
+const GROUP_MEMBER_CAP = 32;
+/**
+ * Groups per user. A client holds one subscription per group beside about
+ * three per friend, and the broker allows 512: 150 friends leave room for 50.
+ */
+const GROUP_CAP = 50;
 const REPORTS_PER_DAY = Number(process.env.REPORTS_PER_DAY || 20);
 const MAX_REPORT_NOTE = 2000;
 const MAX_REPORT_EXCERPT = 4000;
@@ -87,6 +103,73 @@ async function friendCapReached(id: string): Promise<boolean> {
  */
 async function requireUsername(id: string): Promise<void> {
   if (!(await DB.hasUsername(id))) throw new HttpError(403, "USERNAME_REQUIRED", "Choose a username first");
+}
+
+const groupArg = (body: JsonBody) => requireHex(body, "group", 32).toLowerCase();
+
+/** The roster version an admin's request was made against. */
+function versionArg(body: JsonBody): number {
+  const version = body.version;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
+    throw new HttpError(400, "INVALID_FIELD", "version must be a positive integer");
+  }
+  return version;
+}
+
+/** A member or invitee named by id or username; null when the server knows nobody by it. */
+function groupPeerArg(body: JsonBody, field: string): Promise<string | null> {
+  return DB.resolveToId(requireString(body, field, { max: MAX_PEER_IDENTIFIER }));
+}
+
+type GroupRefusal =
+  | AdminRefusal
+  | { outcome: "not-friends" | "already-member" | "full" | "limit" | "no-invitation" | "no-member" }
+  | { outcome: "admin-must-hand-over" };
+
+/**
+ * Answers a group request that was not carried out. An unknown group and a
+ * group the caller is not in are one answer: a non-member learns nothing.
+ */
+function refuseGroup(res: http.ServerResponse, refusal: GroupRefusal): void {
+  const [status, body] = groupRefusal(refusal);
+  send(res, status, body);
+}
+
+function groupRefusal(refusal: GroupRefusal): [status: number, body: object] {
+  switch (refusal.outcome) {
+    case "not-found":
+      return [404, { error: "NOT_FOUND" }];
+    case "not-admin":
+      return [403, { error: "NOT_ADMIN" }];
+    case "frozen":
+      return [409, { error: "GROUP_FROZEN" }];
+    case "stale":
+      return [409, { error: "STALE_VERSION", version: refusal.version }];
+    case "not-friends":
+      return [403, { error: "NOT_FRIENDS" }];
+    case "already-member":
+      return [409, { error: "ALREADY_MEMBER" }];
+    case "full":
+      return [409, { error: "GROUP_FULL", limit: GROUP_MEMBER_CAP }];
+    case "limit":
+      return [409, { error: "GROUP_LIMIT", limit: GROUP_CAP }];
+    case "no-invitation":
+      return [404, { error: "NO_INVITATION" }];
+    case "no-member":
+      return [404, { error: "NO_SUCH_MEMBER" }];
+    case "admin-must-hand-over":
+      return [409, { error: "ADMIN_MUST_HAND_OVER" }];
+  }
+}
+
+/**
+ * Tells the broker about a roster change: the retired mailboxes lose their
+ * live subscriptions, then everyone whose /groups answer changed is nudged
+ * to read it again.
+ */
+async function groupChanged(effects: GroupEffects): Promise<void> {
+  await EMQX.revokeMailboxes(effects.retired);
+  await EMQX.notifyGraphChanged(effects.notify);
 }
 
 /** C0 except tab and newline, DEL, C1. */
@@ -243,22 +326,117 @@ const authenticated: Record<string, Route> = {
 
   "GET /friends/blocked": async ({ res, id }) => send(res, 200, { blocked: await DB.blockedIds(id) }),
 
+  "GET /groups": async ({ res, id }) => send(res, 200, await DB.listGroups(id)),
+
+  "POST /groups/create": async ({ res, id }) => {
+    const group = await DB.createGroup(id, GROUP_CAP);
+    if (group === "limit") return refuseGroup(res, { outcome: "limit" });
+    await EMQX.notifyGraphChanged([id]);
+    ok(res, { group });
+  },
+
+  "POST /groups/invite": async ({ req, res, id }) => {
+    await requireUsername(id);
+    // The same allowance as friend invites: either is a way to reach someone unasked.
+    if (!(await withinDailyLimit(`invite:day:${id}`, INVITES_PER_DAY))) {
+      return send(res, 429, { error: "RATE_LIMITED", limit: INVITES_PER_DAY });
+    }
+    const body = await readJson(req);
+    const [group, version, to] = [groupArg(body), versionArg(body), await groupPeerArg(body, "to")];
+    const done = await DB.inviteToGroup(id, group, to, version, GROUP_MEMBER_CAP);
+    if (done.outcome !== "invited") return refuseGroup(res, done);
+    await groupChanged(done);
+    ok(res, { version: done.version });
+  },
+
+  "POST /groups/accept": async ({ req, res, id }) => {
+    await requireUsername(id);
+    const done = await DB.acceptGroupInvite(id, groupArg(await readJson(req)), GROUP_CAP);
+    if (done.outcome !== "accepted") return refuseGroup(res, done);
+    await groupChanged(done);
+    // The accepter needs every member's mailbox now, not after a /groups round trip.
+    ok(res, { group: done.group });
+  },
+
+  "POST /groups/decline": async ({ req, res, id }) => {
+    const done = await DB.declineGroupInvite(id, groupArg(await readJson(req)));
+    if (done.outcome !== "declined") return refuseGroup(res, done);
+    await groupChanged(done);
+    ok(res);
+  },
+
+  "POST /groups/cancel": async ({ req, res, id }) => {
+    const body = await readJson(req);
+    const [group, version, to] = [groupArg(body), versionArg(body), await groupPeerArg(body, "to")];
+    const done = await DB.cancelGroupInvite(id, group, to, version);
+    if (done.outcome !== "cancelled") return refuseGroup(res, done);
+    await groupChanged(done);
+    ok(res, { version: done.version });
+  },
+
+  "POST /groups/remove": async ({ req, res, id }) => {
+    const body = await readJson(req);
+    const [group, version, member] = [groupArg(body), versionArg(body), await groupPeerArg(body, "member")];
+    const done = await DB.removeGroupMember(id, group, member, version);
+    if (done.outcome === "self") throw new HttpError(400, "SELF_REMOVE", "Hand the group over, then leave it");
+    if (done.outcome !== "removed") return refuseGroup(res, done);
+    await groupChanged(done);
+    ok(res, { version: done.version });
+  },
+
+  "POST /groups/leave": async ({ req, res, id }) => {
+    const done = await DB.leaveGroup(id, groupArg(await readJson(req)));
+    if (done.outcome !== "left") return refuseGroup(res, done);
+    await groupChanged(done);
+    ok(res);
+  },
+
+  "POST /groups/handover": async ({ req, res, id }) => {
+    const body = await readJson(req);
+    const [group, version, to] = [groupArg(body), versionArg(body), await groupPeerArg(body, "to")];
+    const done = await DB.handOverGroup(id, group, to, version);
+    if (done.outcome === "self") throw new HttpError(400, "SELF_HANDOVER", "You are already the admin");
+    if (done.outcome !== "handed-over") return refuseGroup(res, done);
+    await groupChanged(done);
+    ok(res, { version: done.version });
+  },
+
   "POST /report": async ({ req, res, id }) => {
     if (!(await withinDailyLimit(`report:day:${id}`, REPORTS_PER_DAY))) {
       return send(res, 429, { error: "RATE_LIMITED", limit: REPORTS_PER_DAY });
     }
     const body = await readJson(req, MAX_REPORT_BODY_BYTES);
-    const conversation = requireHex(body, "conversation", 32).toLowerCase();
-    // An ended friendship still counts for a while, so unfriending first does not make abuse unreportable.
-    const members = await DB.reportableMembers(conversation);
-    if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
-    if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
-    const reportedId = members[0] === id ? members[1]! : members[0]!;
+    const inGroup = body.group !== undefined && body.group !== null;
+    if (inGroup && body.conversation !== undefined && body.conversation !== null) {
+      throw new HttpError(400, "INVALID_FIELD", "a report names a conversation or a group, not both");
+    }
     const peer = requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase();
-    // A conversation from before the reported account moved to protocol v3
-    // is the reporter's read-only contact, which still names the old id.
-    if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
-      return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
+    let reportedId: string;
+    let conversation: string | null = null;
+    let group: string | null = null;
+    if (inGroup) {
+      group = groupArg(body);
+      // Whoever left or was removed still counts for a while, so neither removing
+      // someone nor leaving makes abuse unreportable. From outside, a group that
+      // exists and one that does not are the same answer.
+      const members = await DB.reportableGroupMembers(group);
+      if (!members.includes(id)) return send(res, 404, { error: "NO_GROUP" });
+      if (peer === id || !members.includes(peer)) {
+        return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not another member of that group" });
+      }
+      reportedId = peer;
+    } else {
+      conversation = requireHex(body, "conversation", 32).toLowerCase();
+      // An ended friendship still counts for a while, so unfriending first does not make abuse unreportable.
+      const members = await DB.reportableMembers(conversation);
+      if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
+      if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
+      reportedId = members[0] === id ? members[1]! : members[0]!;
+      // A conversation from before the reported account moved to protocol v3
+      // is the reporter's read-only contact, which still names the old id.
+      if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
+        return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
+      }
     }
     const category = requireString(body, "category", { max: 32 }).toLowerCase();
     if (!(REPORT_CATEGORIES as readonly string[]).includes(category)) {
@@ -268,6 +446,7 @@ const authenticated: Record<string, Route> = {
       reporterId: id,
       reportedId,
       conversationId: conversation,
+      groupId: group,
       category: category as ReportCategory,
       note: reportNote(body),
       excerpt: reportExcerpt(body),
@@ -337,7 +516,10 @@ const authenticated: Record<string, Route> = {
       return send(res, 429, { error: "RATE_LIMITED", limit: PREKEY_CLAIMS_PER_HOUR });
     }
     const peer = await peerArg(req, "peer");
-    if (!peer || !(await DB.areFriends(id, peer))) return send(res, 403, { error: "NOT_FRIENDS" });
+    // A session starts from the other side's prekeys, so a claim is allowed to
+    // whoever may open one: a friend, or a member of a group the two share.
+    // The answer to anyone else keeps the name clients already know.
+    if (!peer || !(await DB.canReach(id, peer))) return send(res, 403, { error: "NOT_FRIENDS" });
     // One friend cannot drain another's pool: past the per-pair allowance a
     // claim still gets the medium-term key, and the one-time keys stay for others.
     const record = await DB.identityRecord(peer);
@@ -386,7 +568,7 @@ const authenticated: Record<string, Route> = {
 
   "POST /account/delete": async ({ req, res, id }) => {
     const friends = await DB.getFriendsList(id);
-    await DB.deleteUser(id);
+    const groups = await DB.deleteUser(id);
     await DB.revokeSessionToken(bearer(req));
     await EMQX.kick(id);
     // Former friends are taken off the retired topics and told to refetch,
@@ -394,7 +576,9 @@ const authenticated: Record<string, Route> = {
     await Promise.all(
       friends.map((f) => EMQX.revokeFriendshipTopics(id, f.id, { convoId: f.convo_id, handshakeId: f.handshake_id })),
     );
-    await EMQX.notifyGraphChanged(friends.map((f) => f.id));
+    // The groups it was in lose it as a member who left, their mailboxes rotated.
+    await EMQX.revokeMailboxes(groups.retired);
+    await EMQX.notifyGraphChanged([...new Set([...friends.map((f) => f.id), ...groups.notify])]);
     ok(res);
   },
 };

@@ -131,4 +131,51 @@ class HQChatCoreTest {
             assertNull(runCatching { restarted.history(peerA, null, 5u) }.getOrNull(), "locked again")
         }
     }
+
+    @Test
+    fun aGroupIsCreatedWrittenToAndReadBack() {
+        val now = System.currentTimeMillis()
+        val gid = "c".repeat(64)
+        Engine(config, SoftwareVault(), MapStore()).use { engine ->
+            engine.createIdentity(now)
+            val me = engine.myId()!!
+            assertEquals(emptyList(), engine.groups())
+            assertEquals(emptyList(), engine.groupInvites())
+            assertEquals(emptyList(), engine.groupHistory(gid, null, 5u))
+            assertFailsWith<CoreException.State> { engine.sendGroupText(gid, "hi", now) }
+            assertFailsWith<CoreException.State> { engine.leaveGroup(gid, now) }
+            assertFailsWith<CoreException.State> { engine.inviteToGroup(gid, peerA) }
+
+            val asked = engine.createGroup("Friends").filterIsInstance<Effect.Http>().single { it.path == "/groups/create" }
+            val answer =
+                """{"group":{"id":"$gid","version":1,"admin":"$me","members":[{"id":"$me","mailbox_id":"${"d".repeat(64)}"}],"invited":[]}}"""
+            val created = engine.onHttp(asked.req, 200u, answer.encodeToByteArray(), now)
+            assertEquals(true, created.contains(Effect.GroupsChanged))
+            assertEquals(true, created.contains(Effect.ActionDone(Action.GROUP_CREATE)))
+
+            val group = engine.groups().single()
+            assertEquals(gid, group.id)
+            assertEquals("Friends", group.name)
+            assertEquals(me, group.admin)
+            assertEquals(listOf(me to true), group.members.map { it.id to it.me })
+            assertEquals(false, group.left)
+
+            val sent = engine.sendGroupText(gid, "hello", now).filterIsInstance<Effect.MessageAdded>().single().message
+            assertEquals(gid, sent.group)
+            assertEquals(me, sent.peer)
+            assertEquals("hello", sent.text)
+            assertEquals(0u, sent.recipients)
+            assertEquals(listOf(sent.msgId to gid), engine.groupHistory(gid, null, 5u).map { it.msgId to it.group })
+            engine.markGroupRead(gid)
+        }
+    }
+
+    @Test
+    fun whatIsNotOfAGroupSaysSo() {
+        val message = Message(msgId = "1", peer = peerA, outgoing = false, text = "hi", at = 1, delivery = null)
+        assertNull(message.group)
+        assertEquals(0u, message.missed)
+        assertNull(Effect.MediaReady(peerA, "1").group)
+        assertNull(Effect.MediaFailed(peerA, "1", MediaFailure.GONE).group)
+    }
 }

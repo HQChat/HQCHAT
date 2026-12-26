@@ -2,6 +2,7 @@ package hqchat.app
 
 import hqchat.core.Attachment
 import hqchat.core.ConnState
+import hqchat.core.GroupMemberView
 import hqchat.core.MediaKind
 import hqchat.core.Message
 import java.time.Instant
@@ -71,9 +72,14 @@ object Presentation {
 
     /** A message as a row's one-line preview. */
     fun preview(message: Message): String {
-        val text = message.text.replace('\n', ' ')
-        val body = attachmentLabel(message)?.let { label -> if (text.isBlank()) label else "$label · $text" } ?: text
+        val body = body(message)
         return if (message.outgoing) "you: $body" else body
+    }
+
+    /** What a message says in one line: its file's kind, then its text. */
+    private fun body(message: Message): String {
+        val text = message.text.replace('\n', ' ')
+        return attachmentLabel(message)?.let { label -> if (text.isBlank()) label else "$label · $text" } ?: text
     }
 
     /** What a message carries besides text, in a word: "photo", "video", … */
@@ -112,4 +118,82 @@ object Presentation {
             contact.blocked -> "blocked"
             else -> (if (contact.online) "live" else "offline") + (if (contact.hasKey) " · e2e" else " · awaiting key")
         }
+
+    // Groups (GroupWords.swift)
+
+    /** What a group is called; one with no name held here is still called something. */
+    fun groupTitle(name: String?): String = name?.trim().orEmpty().ifEmpty { "group" }
+
+    /** The chat list's line under a group: who wrote the last message, and it. */
+    fun groupPreview(
+        sender: String?,
+        outgoing: Boolean,
+        body: String,
+    ): String {
+        val line = body.replace('\n', ' ')
+        return when {
+            outgoing -> "you: $line"
+            sender.isNullOrEmpty() -> line
+            else -> "$sender: $line"
+        }
+    }
+
+    /** The same for a group's newest message; null while it has none here. */
+    fun groupPreview(group: GroupChat): String? =
+        group.lastMessage?.let { m -> groupPreview(group.member(m.peer)?.username, m.outgoing, body(m)) }
+
+    fun members(count: Int): String = if (count == 1) "1 member" else "$count members"
+
+    /** The line under a group's name, where a contact's says `live · e2e`. */
+    fun groupStatus(
+        members: Int,
+        left: Boolean,
+        frozen: Boolean,
+    ): String = if (left) "you left this group" else members(members) + " · e2e" + (if (frozen) " · no admin" else "")
+
+    /** One line for a message sealed for several people; null when it was sealed for nobody. */
+    fun groupDelivery(
+        delivered: UInt,
+        recipients: UInt,
+    ): String? = if (recipients == 0u) null else "delivered to ${minOf(delivered, recipients)} of $recipients"
+
+    /** Messages the broker dropped before they reached this device. */
+    fun missed(
+        count: UInt,
+        from: String,
+    ): String = "$count ${if (count == 1u) "message" else "messages"} from @$from never arrived"
+
+    /** A group's name as a path for the prompt header: `weekend-hike`. */
+    fun groupPath(name: String?): String {
+        val out = StringBuilder()
+        for (c in groupTitle(name).lowercase()) {
+            if (out.length == 24) break
+            when {
+                c in 'a'..'z' || c in '0'..'9' || c == '_' || c == '.' -> out.append(c)
+                (c == ' ' || c == '-') && out.isNotEmpty() && !out.endsWith('-') -> out.append('-')
+            }
+        }
+        return out.trimEnd('-').ifEmpty { "group" }.toString()
+    }
+
+    /** What a member is to this user: `admin · contact · verified`, `not a contact`, `blocked`. */
+    fun memberLine(
+        member: GroupMemberView,
+        admin: String?,
+    ): String {
+        val parts = mutableListOf<String>()
+        if (member.id == admin) parts += "admin"
+        when {
+            member.blocked -> parts += "blocked"
+            member.friend -> {
+                parts += "contact"
+                parts += if (member.verified) "verified" else "not verified"
+            }
+            else -> {
+                parts += "not a contact"
+                if (member.verified) parts += "verified"
+            }
+        }
+        return parts.joinToString(" · ")
+    }
 }

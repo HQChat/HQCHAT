@@ -1,5 +1,6 @@
 import { isPeerId } from "@hqchat/common/core";
 import type { PoolClient } from "pg";
+import { type GroupEffects, leaveAllGroups } from "./groups";
 import { one, q, tx } from "./pg";
 
 /** An identity record, as hex and a number: what a v3 id is the digest of. */
@@ -19,6 +20,8 @@ export interface Moved {
   from: string;
   /** Its friends, whose clients have to read /friends again. */
   friends: string[];
+  /** What leaving the groups its v2 id was in leaves to do at the broker. */
+  groups: GroupEffects;
 }
 
 const RESERVED_USERNAMES = new Set([
@@ -49,8 +52,16 @@ const RESERVED_USERNAMES = new Set([
  * and blocks other users placed on it: those are the other users' data, and
  * dropping them would let a blocked account lift every block on it by
  * deleting itself and signing back in with the same key.
+ *
+ * The account leaves its groups as a member who left would, and a group it
+ * was the admin of stays, frozen. Returns what that leaves to do at the broker.
  */
-async function deleteAccountRows(c: PoolClient, id: string): Promise<void> {
+async function deleteAccountRows(c: PoolClient, id: string): Promise<GroupEffects> {
+  // Joining a group locks this row first: no membership can appear behind the delete.
+  await c.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [id]);
+  const left = await leaveAllGroups(c, id);
+  // After leaving, which records each group left: nothing is kept of where a deleted account was.
+  await c.query(`DELETE FROM ended_group_members WHERE user_id = $1`, [id]);
   await c.query(`DELETE FROM friendships WHERE id_lo = $1 OR id_hi = $1`, [id]);
   await c.query(`DELETE FROM ended_friendships WHERE id_lo = $1 OR id_hi = $1`, [id]);
   await c.query(`DELETE FROM invites WHERE to_id = $1 OR from_id = $1`, [id]);
@@ -63,6 +74,7 @@ async function deleteAccountRows(c: PoolClient, id: string): Promise<void> {
   await c.query(`DELETE FROM blocks WHERE blocker_id = $1`, [id]);
   await c.query(`UPDATE reports SET reporter_id = NULL WHERE reporter_id = $1`, [id]);
   await c.query(`DELETE FROM users WHERE id = $1`, [id]);
+  return left;
 }
 
 /** `a` and `b` in the order the friendship tables keep them. */
@@ -79,8 +91,12 @@ const HI = (a: string, b: string) => `CASE WHEN ${a} COLLATE "C" < ${b} COLLATE 
  * A moved friendship gets new topic ids: the friend's client keeps the old
  * contact read-only beside the new one, and two contacts must never share a
  * topic. The old conversation stays reportable as an ended friendship.
+ *
+ * Group invitations follow the account as friend invites do. Memberships do
+ * not: a member is whoever the admin's sealed roster names, and none named
+ * the new id, so the old id leaves its groups as a deleted account would.
  */
-async function moveAccount(c: PoolClient, from: string, to: string): Promise<string[]> {
+async function moveAccount(c: PoolClient, from: string, to: string): Promise<Omit<Moved, "from">> {
   const old = await c.query<{ username: string | null; created_at: Date }>(
     `SELECT username::text AS username, created_at FROM users WHERE id = $1`,
     [from],
@@ -119,6 +135,8 @@ async function moveAccount(c: PoolClient, from: string, to: string): Promise<str
   );
   await c.query(`UPDATE invites SET to_id = $2 WHERE to_id = $1`, [from, to]);
   await c.query(`UPDATE invites SET from_id = $2 WHERE from_id = $1`, [from, to]);
+  await c.query(`UPDATE group_invites SET to_id = $2 WHERE to_id = $1`, [from, to]);
+  const groups = await leaveAllGroups(c, from);
   await c.query(`UPDATE blocks SET blocker_id = $2 WHERE blocker_id = $1`, [from, to]);
   await c.query(`UPDATE blocks SET blocked_id = $2 WHERE blocked_id = $1`, [from, to]);
   await c.query(`UPDATE reports SET reporter_id = $2 WHERE reporter_id = $1`, [from, to]);
@@ -135,7 +153,7 @@ async function moveAccount(c: PoolClient, from: string, to: string): Promise<str
   ]) {
     await c.query(`DELETE FROM ${table} WHERE id = $1`, [from]);
   }
-  return moved.rows.map((r) => r.friend);
+  return { friends: moved.rows.map((r) => r.friend), groups };
 }
 
 /** Accounts: identities, usernames, account deletion and bans. */
@@ -167,7 +185,7 @@ export const users = {
       );
       const from = legacy.rows[0]?.id;
       if (!from) return null;
-      return { from, friends: await moveAccount(c, from, id) };
+      return { from, ...(await moveAccount(c, from, id)) };
     });
   },
 
@@ -204,8 +222,8 @@ export const users = {
    * Bans an id: records it, so its key cannot sign in again, and deletes the
    * account as `deleteUser` does, in one transaction.
    */
-  async banUser(id: string): Promise<void> {
-    await tx(async (c) => {
+  async banUser(id: string): Promise<GroupEffects> {
+    return tx(async (c) => {
       // The username goes with the ban, for the admin dashboard's list: the
       // account row that holds it is deleted next.
       await c.query(
@@ -214,7 +232,7 @@ export const users = {
          ON CONFLICT DO NOTHING`,
         [id],
       );
-      await deleteAccountRows(c, id);
+      return deleteAccountRows(c, id);
     });
   },
 
@@ -285,9 +303,10 @@ export const users = {
 
   /**
    * Deletes an account and everything stored about it, except reports filed
-   * against it and blocks other users placed on it.
+   * against it and blocks other users placed on it. Returns what leaving
+   * its groups leaves to do at the broker.
    */
-  async deleteUser(id: string): Promise<void> {
-    await tx((c) => deleteAccountRows(c, id));
+  async deleteUser(id: string): Promise<GroupEffects> {
+    return tx((c) => deleteAccountRows(c, id));
   },
 };

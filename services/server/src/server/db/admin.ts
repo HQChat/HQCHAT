@@ -30,6 +30,8 @@ export interface AdminReport {
   hasFrame: boolean;
   /** A reported file is attached, sealed to the moderation key. */
   hasEvidence: boolean;
+  /** Filed from a group the two were in, not from a conversation between friends. */
+  inGroup: boolean;
   /** Reports against the same account, this one included. */
   againstSubject: number;
   handledAt: Date | null;
@@ -169,6 +171,7 @@ export const admin = {
       message_excerpt: string | null;
       has_frame: boolean;
       has_evidence: boolean;
+      in_group: boolean;
       against_subject: number;
       handled_at: Date | null;
       disposition: string | null;
@@ -178,7 +181,7 @@ export const admin = {
               (ru.id IS NOT NULL) AS reported_exists, (b.id IS NOT NULL) AS reported_banned,
               r.reporter_id, rr.username::text AS reporter_username,
               r.reporter_note, r.message_excerpt, (r.message_frame IS NOT NULL) AS has_frame,
-              (r.media_evidence IS NOT NULL) AS has_evidence,
+              (r.media_evidence IS NOT NULL) AS has_evidence, (r.group_id IS NOT NULL) AS in_group,
               (SELECT count(*) FROM reports a WHERE a.reported_id = r.reported_id)::int AS against_subject,
               r.handled_at, r.disposition
          FROM reports r
@@ -208,6 +211,7 @@ export const admin = {
       excerpt: x.message_excerpt,
       hasFrame: x.has_frame,
       hasEvidence: x.has_evidence,
+      inGroup: x.in_group,
       againstSubject: x.against_subject,
       handledAt: x.handled_at,
       disposition: x.disposition,

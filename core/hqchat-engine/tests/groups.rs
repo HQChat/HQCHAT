@@ -1,0 +1,634 @@
+//! Groups against the server: creating one, invitations, what its admin
+//! asks, and what the server's list can and cannot change.
+//!
+//! The roster the admin seals reaches a member on the session the two
+//! share; what is written to a group is in `group_messages.rs`.
+
+mod support;
+
+use hqchat_engine::{Action, Effect, GroupView};
+use support::groups::FakeGroup;
+use support::{Client, FakeServer, settle};
+
+type Server = std::rc::Rc<std::cell::RefCell<FakeServer>>;
+
+/// Reads the directory again, as a nudge or the minute's poll does.
+fn sync(c: &mut Client) {
+    c.start(c.now);
+}
+
+fn run(c: &mut Client, effects: Result<Vec<Effect>, hqchat_engine::CoreError>) {
+    c.pump(effects.unwrap());
+}
+
+/// `a` creates a group and returns its id.
+fn create(a: &mut Client, name: &str) -> String {
+    let e = a.engine.create_group(name.into());
+    run(a, e);
+    a.engine.groups().last().unwrap().id.clone()
+}
+
+/// `admin` invites `friend`, who accepts.
+fn join(admin: &mut Client, friend: &mut Client, gid: &str) {
+    let e = admin.engine.invite_to_group(gid.into(), friend.id());
+    run(admin, e);
+    sync(friend);
+    let e = friend.engine.accept_group(gid.into());
+    run(friend, e);
+    sync(admin);
+    settle(&mut [admin, friend]);
+}
+
+fn group(c: &Client, gid: &str) -> GroupView {
+    c.engine
+        .groups()
+        .into_iter()
+        .find(|g| g.id == gid)
+        .expect("the group is held")
+}
+
+fn member_ids(c: &Client, gid: &str) -> Vec<String> {
+    let mut ids: Vec<String> = group(c, gid).members.into_iter().map(|m| m.id).collect();
+    ids.sort();
+    ids
+}
+
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids
+}
+
+fn mailbox(server: &Server, gid: &str, who: &Client) -> String {
+    let id = server.borrow().groups[gid].mailbox_of(&who.id()).unwrap();
+    format!("gm/{id}")
+}
+
+fn failed(c: &Client, action: Action, code: &str) -> bool {
+    c.seen.iter().any(|e| {
+        matches!(e, Effect::ActionFailed { action: a, code: k, .. } if *a == action && k == code)
+    })
+}
+
+#[test]
+fn creating_a_group_makes_its_creator_the_admin_and_only_member() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let gid = create(&mut a, "Famille / Amis");
+
+    let g = group(&a, &gid);
+    assert_eq!(g.name.as_deref(), Some("Famille / Amis"));
+    assert_eq!(g.admin, Some(a.id()));
+    assert_eq!(member_ids(&a, &gid), vec![a.id()]);
+    assert!(g.members[0].me && !g.members[0].friend);
+    assert!(!g.left && !g.frozen && g.invited.is_empty());
+    assert!(a.seen.contains(&Effect::GroupsChanged));
+    assert!(a.seen.contains(&Effect::ActionDone {
+        action: Action::GroupCreate
+    }));
+    assert!(
+        server
+            .borrow()
+            .subscriptions(&a.id())
+            .contains(&mailbox(&server, &gid, &a)),
+        "the creator listens on their mailbox for the group"
+    );
+
+    let restarted =
+        hqchat_engine::Engine::new(support::config("a"), a.vault.clone(), a.store.clone()).unwrap();
+    restarted.unlock(support::NOW).unwrap();
+    assert_eq!(restarted.groups(), vec![g]);
+}
+
+#[test]
+fn a_name_unsafe_to_display_is_refused_before_the_server_is_asked() {
+    let server = FakeServer::shared();
+    let a = Client::signed_in(&server, "a");
+    for name in ["evil\u{202e}txt", "bell\u{7}", &"x".repeat(65)] {
+        assert!(a.engine.create_group(name.into()).is_err(), "{name:?}");
+    }
+    assert!(server.borrow().groups.is_empty());
+    assert!(a.engine.groups().is_empty());
+}
+
+#[test]
+fn an_invitation_reaches_a_friend_and_accepting_puts_them_in_the_next_roster() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+
+    let e = a.engine.invite_to_group(gid.clone(), b.id());
+    run(&mut a, e);
+    sync(&mut a);
+    assert_eq!(
+        group(&a, &gid)
+            .invited
+            .iter()
+            .map(|i| i.id.clone())
+            .collect::<Vec<_>>(),
+        vec![b.id()],
+        "the admin sees who has not answered"
+    );
+    assert_eq!(
+        member_ids(&a, &gid),
+        vec![a.id()],
+        "invited is not a member"
+    );
+
+    settle(&mut [&mut a, &mut b]);
+    let invites = b.engine.group_invites();
+    assert_eq!(invites.len(), 1);
+    assert_eq!(
+        (invites[0].group.as_str(), &invites[0].from),
+        (gid.as_str(), &a.id())
+    );
+    assert_eq!(invites[0].members, 1);
+    assert!(b.seen.contains(&Effect::GroupInvitesChanged));
+    assert!(
+        b.engine.groups().is_empty(),
+        "nothing is held before the answer"
+    );
+
+    let e = b.engine.accept_group(gid.clone());
+    run(&mut b, e);
+    settle(&mut [&mut a, &mut b]);
+
+    assert!(b.engine.group_invites().is_empty());
+    // Who is in it and what it is called come from the admin's roster,
+    // sealed once the server lists the newcomer.
+    sync(&mut a);
+    settle(&mut [&mut a, &mut b]);
+    let joined = group(&b, &gid);
+    assert_eq!(joined.name.as_deref(), Some("trip"));
+    assert_eq!(joined.admin, Some(a.id()));
+    assert_eq!(member_ids(&b, &gid), sorted(vec![a.id(), b.id()]));
+    assert!(
+        server
+            .borrow()
+            .subscriptions(&b.id())
+            .contains(&mailbox(&server, &gid, &b))
+    );
+
+    assert_eq!(member_ids(&a, &gid), sorted(vec![a.id(), b.id()]));
+    let g = group(&a, &gid);
+    assert!(g.invited.is_empty());
+    let bo = g.members.iter().find(|m| m.id == b.id()).unwrap();
+    assert!(bo.friend && !bo.me);
+}
+
+#[test]
+fn only_the_admin_invites_and_only_a_friend_who_is_not_in_the_group() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    let mut c = Client::signed_in(&server, "c");
+    Client::befriend(&mut a, &mut b);
+    Client::befriend(&mut b, &mut c);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+
+    assert!(
+        a.engine.invite_to_group(gid.clone(), c.id()).is_err(),
+        "no friend of the admin"
+    );
+    assert!(
+        a.engine.invite_to_group(gid.clone(), b.id()).is_err(),
+        "already a member"
+    );
+    assert!(a.engine.invite_to_group(gid.clone(), a.id()).is_err());
+    assert!(
+        b.engine.invite_to_group(gid.clone(), c.id()).is_err(),
+        "not the admin"
+    );
+    assert!(b.engine.remove_from_group(gid.clone(), a.id()).is_err());
+    assert!(
+        b.engine
+            .rename_group(gid.clone(), "mine".into(), support::NOW)
+            .is_err()
+    );
+    assert!(
+        a.engine.remove_from_group(gid.clone(), c.id()).is_err(),
+        "not a member"
+    );
+    assert!(a.engine.accept_group(gid.clone()).is_err(), "no invitation");
+    assert!(a.engine.invite_to_group("zz".into(), b.id()).is_err());
+    assert!(server.borrow().groups[&gid].invites.is_empty());
+}
+
+#[test]
+fn a_member_the_server_lists_whom_the_admin_never_invited_is_not_added() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    let mut c = Client::signed_in(&server, "c");
+    Client::befriend(&mut a, &mut b);
+    Client::befriend(&mut a, &mut c);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+
+    // The server puts Cy in, a friend of the admin even, unasked.
+    {
+        let mut s = server.borrow_mut();
+        let mailbox = s.topic_id();
+        let g = s.groups.get_mut(&gid).unwrap();
+        g.members.push((c.id(), mailbox));
+        g.version += 1;
+    }
+    sync(&mut a);
+    sync(&mut b);
+
+    assert_eq!(member_ids(&a, &gid), sorted(vec![a.id(), b.id()]));
+    assert!(group(&a, &gid).invited.is_empty());
+}
+
+#[test]
+fn an_invitation_declined_cannot_be_turned_into_a_membership() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    let e = a.engine.invite_to_group(gid.clone(), b.id());
+    run(&mut a, e);
+    sync(&mut a);
+    sync(&mut b);
+
+    let e = b.engine.decline_group(gid.clone());
+    run(&mut b, e);
+    assert!(b.engine.group_invites().is_empty());
+    assert!(b.engine.groups().is_empty());
+    settle(&mut [&mut a, &mut b]);
+    sync(&mut a);
+    assert!(group(&a, &gid).invited.is_empty());
+
+    {
+        let mut s = server.borrow_mut();
+        let mailbox = s.topic_id();
+        s.groups
+            .get_mut(&gid)
+            .unwrap()
+            .members
+            .push((b.id(), mailbox));
+    }
+    sync(&mut a);
+    assert_eq!(member_ids(&a, &gid), vec![a.id()], "Bo said no");
+}
+
+#[test]
+fn an_invitation_withdrawn_is_gone_on_both_sides() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    let e = a.engine.invite_to_group(gid.clone(), b.id());
+    run(&mut a, e);
+    sync(&mut b);
+    assert_eq!(b.engine.group_invites().len(), 1);
+
+    let e = a.engine.cancel_group_invite(gid.clone(), b.id());
+    run(&mut a, e);
+    settle(&mut [&mut a, &mut b]);
+    sync(&mut b);
+    assert!(b.engine.group_invites().is_empty());
+    assert!(group(&a, &gid).invited.is_empty());
+    assert!(b.engine.accept_group(gid.clone()).is_err());
+}
+
+#[test]
+fn an_invitation_from_someone_who_is_no_friend_is_not_shown() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    let gid = create(&mut a, "trip");
+    server
+        .borrow_mut()
+        .groups
+        .get_mut(&gid)
+        .unwrap()
+        .invites
+        .push((b.id(), a.id(), 1));
+    sync(&mut b);
+    assert!(b.engine.group_invites().is_empty());
+    assert!(b.engine.accept_group(gid).is_err());
+}
+
+#[test]
+fn removing_a_member_takes_them_out_and_moves_everyone_to_a_new_mailbox() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    let mut c = Client::signed_in(&server, "c");
+    Client::befriend(&mut a, &mut b);
+    Client::befriend(&mut a, &mut c);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+    join(&mut a, &mut c, &gid);
+    assert_eq!(member_ids(&a, &gid), sorted(vec![a.id(), b.id(), c.id()]));
+    let old = [
+        mailbox(&server, &gid, &a),
+        mailbox(&server, &gid, &b),
+        mailbox(&server, &gid, &c),
+    ];
+
+    let e = a.engine.remove_from_group(gid.clone(), c.id());
+    run(&mut a, e);
+    settle(&mut [&mut a, &mut b, &mut c]);
+    sync(&mut b);
+    sync(&mut c);
+
+    assert_eq!(member_ids(&a, &gid), sorted(vec![a.id(), b.id()]));
+    assert!(a.seen.contains(&Effect::ActionDone {
+        action: Action::GroupRemove
+    }));
+    assert!(
+        group(&c, &gid).left,
+        "the one removed keeps what was said, read-only"
+    );
+    let s = server.borrow();
+    for (who, was) in [(&a, &old[0]), (&b, &old[1])] {
+        let subs = s.subscriptions(&who.id());
+        assert!(!subs.contains(was), "the mailbox Cy knew is left");
+        assert!(subs.contains(&format!(
+            "gm/{}",
+            s.groups[&gid].mailbox_of(&who.id()).unwrap()
+        )));
+    }
+    assert!(
+        !s.subscriptions(&c.id())
+            .iter()
+            .any(|t| t.starts_with("gm/"))
+    );
+}
+
+#[test]
+fn a_member_who_leaves_is_dropped_from_the_admins_roster() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+
+    let e = b.engine.leave_group(gid.clone(), support::NOW);
+    run(&mut b, e);
+    settle(&mut [&mut a, &mut b]);
+
+    assert!(group(&b, &gid).left, "what was said stays, read-only");
+    assert!(b.seen.contains(&Effect::ActionDone {
+        action: Action::GroupLeave
+    }));
+    assert_eq!(member_ids(&a, &gid), vec![a.id()]);
+
+    // The roster itself dropped Bo: a server that lists him again does not
+    // bring him back.
+    {
+        let mut s = server.borrow_mut();
+        let mailbox = s.topic_id();
+        let g = s.groups.get_mut(&gid).unwrap();
+        g.members.push((b.id(), mailbox));
+        g.version += 1;
+    }
+    sync(&mut a);
+    assert_eq!(member_ids(&a, &gid), vec![a.id()]);
+}
+
+#[test]
+fn the_admin_hands_the_group_over_before_leaving_it() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+
+    let e = a.engine.leave_group(gid.clone(), support::NOW);
+    run(&mut a, e);
+    assert!(failed(&a, Action::GroupLeave, "ADMIN_MUST_HAND_OVER"));
+    assert!(!group(&a, &gid).left);
+
+    let e = a.engine.hand_over_group(gid.clone(), b.id());
+    run(&mut a, e);
+    assert_eq!(group(&a, &gid).admin, Some(b.id()));
+    assert_eq!(server.borrow().groups[&gid].admin, Some(b.id()));
+    assert!(
+        a.engine.invite_to_group(gid.clone(), b.id()).is_err(),
+        "no longer the admin"
+    );
+    assert!(
+        a.engine
+            .rename_group(gid.clone(), "mine".into(), support::NOW)
+            .is_err()
+    );
+
+    let e = a.engine.leave_group(gid.clone(), support::NOW);
+    run(&mut a, e);
+    let g = group(&a, &gid);
+    assert!(g.left, "what was said stays on the device, read-only");
+    assert_eq!(g.name.as_deref(), Some("trip"));
+    assert!(
+        !server
+            .borrow()
+            .subscriptions(&a.id())
+            .iter()
+            .any(|t| t.starts_with("gm/"))
+    );
+
+    assert!(
+        a.engine.leave_group(gid.clone(), support::NOW).is_err(),
+        "already left"
+    );
+    let e = a.engine.forget_group(gid.clone());
+    run(&mut a, e);
+    assert!(a.engine.groups().is_empty());
+}
+
+#[test]
+fn a_group_is_removed_from_the_device_only_once_left() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let gid = create(&mut a, "solo");
+    assert!(a.engine.forget_group(gid.clone()).is_err());
+    let e = a.engine.leave_group(gid.clone(), support::NOW);
+    run(&mut a, e);
+    assert!(
+        server.borrow().groups.is_empty(),
+        "the last member out deletes it"
+    );
+    assert!(group(&a, &gid).left);
+}
+
+#[test]
+fn the_admin_renames_the_group_without_asking_the_server() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let gid = create(&mut a, "trip");
+    let asked = server.borrow().log.len();
+    let e = a
+        .engine
+        .rename_group(gid.clone(), "Lisbon".into(), support::NOW);
+    run(&mut a, e);
+    assert_eq!(group(&a, &gid).name.as_deref(), Some("Lisbon"));
+    assert_eq!(server.borrow().log.len(), asked, "the server holds no name");
+    assert!(
+        a.engine
+            .rename_group(gid.clone(), "bad\u{202e}".into(), support::NOW)
+            .is_err()
+    );
+    assert_eq!(group(&a, &gid).name.as_deref(), Some("Lisbon"));
+}
+
+#[test]
+fn a_request_made_on_an_old_view_is_refused_and_the_next_one_goes_through() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    server.borrow_mut().groups.get_mut(&gid).unwrap().version += 3;
+
+    let e = a.engine.invite_to_group(gid.clone(), b.id());
+    run(&mut a, e);
+    assert!(failed(&a, Action::GroupInvite, "STALE_VERSION"));
+    assert!(server.borrow().groups[&gid].invites.is_empty());
+
+    let e = a.engine.invite_to_group(gid.clone(), b.id());
+    run(&mut a, e);
+    assert_eq!(server.borrow().groups[&gid].invites.len(), 1);
+}
+
+#[test]
+fn someone_reached_only_through_a_group_is_pinned_and_is_no_friend() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    let mut c = Client::signed_in(&server, "c");
+    Client::befriend(&mut a, &mut b);
+    Client::befriend(&mut a, &mut c);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+    let key_of_c = format!("/peer/{}/key", c.id());
+    let fetched = |server: &Server| {
+        server
+            .borrow()
+            .log
+            .iter()
+            .filter(|(_, path)| *path == key_of_c)
+            .count()
+    };
+    let before = fetched(&server);
+
+    join(&mut a, &mut c, &gid);
+    sync(&mut b);
+
+    assert_eq!(fetched(&server), before + 1, "Bo pins Cy's identity once");
+    sync(&mut b);
+    assert_eq!(fetched(&server), before + 1);
+    assert_eq!(
+        b.engine.friends().len(),
+        1,
+        "sharing a group makes nobody a friend"
+    );
+    assert!(b.engine.history(c.id(), None, 10).unwrap().is_empty());
+}
+
+#[test]
+fn a_group_the_list_drops_is_kept_read_only_and_returns_when_listed_again() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let gid = create(&mut a, "trip");
+    let kept: FakeGroup = server.borrow_mut().groups.remove(&gid).unwrap();
+    sync(&mut a);
+    let g = group(&a, &gid);
+    assert!(g.left);
+    assert_eq!(g.name.as_deref(), Some("trip"));
+    assert!(
+        !server
+            .borrow()
+            .subscriptions(&a.id())
+            .iter()
+            .any(|t| t.starts_with("gm/"))
+    );
+
+    server.borrow_mut().groups.insert(gid.clone(), kept);
+    sync(&mut a);
+    assert!(!group(&a, &gid).left, "the roster still names this user");
+    assert!(
+        server
+            .borrow()
+            .subscriptions(&a.id())
+            .contains(&mailbox(&server, &gid, &a))
+    );
+}
+
+#[test]
+fn a_group_whose_admin_deleted_their_account_is_frozen() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+    assert!(!group(&b, &gid).frozen);
+
+    let e = a.engine.delete_account();
+    a.pump(e);
+    sync(&mut b);
+    assert!(group(&b, &gid).frozen);
+    assert_eq!(server.borrow().groups[&gid].admin, None);
+}
+
+#[test]
+fn a_group_created_whose_answer_never_came_is_given_back() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    {
+        let mut s = server.borrow_mut();
+        let (gid, mailbox) = (s.topic_id(), s.topic_id());
+        s.groups.insert(
+            gid,
+            FakeGroup {
+                admin: Some(a.id()),
+                version: 1,
+                members: vec![(a.id(), mailbox)],
+                invites: Vec::new(),
+            },
+        );
+    }
+    sync(&mut a);
+    assert!(a.engine.groups().is_empty());
+    assert!(
+        server.borrow().groups.is_empty(),
+        "it only took one of the user's places"
+    );
+}
+
+#[test]
+fn what_is_written_at_once_is_refused_while_locked_and_nothing_is_half_done() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    let e = a.engine.invite_to_group(gid.clone(), b.id());
+    run(&mut a, e);
+    sync(&mut b);
+
+    a.engine.lock();
+    b.engine.lock();
+    assert!(
+        a.engine
+            .rename_group(gid.clone(), "Lisbon".into(), support::NOW)
+            .is_err()
+    );
+    assert!(b.engine.accept_group(gid.clone()).is_err());
+    assert_eq!(group(&a, &gid).name.as_deref(), Some("trip"));
+    assert!(b.engine.groups().is_empty());
+    assert_eq!(b.engine.group_invites().len(), 1, "still there to accept");
+
+    b.engine.unlock(b.now).unwrap();
+    let e = b.engine.accept_group(gid.clone());
+    run(&mut b, e);
+    assert_eq!(b.engine.groups().len(), 1);
+}

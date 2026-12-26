@@ -2,8 +2,9 @@
 // the local e2e stack, as apps/apple/e2e/hqn-live does for Swift: two users
 // sign up, connect over hqn/1 through noise-gw, befriend each other, exchange
 // messages and read them; a third, whose raw TCP is refused, falls back to
-// WSS; and each meets the helper bot, which runs the same core in another
-// shell (Node). Only the vault is a software one: the Keystore needs a device.
+// WSS; the three hold a group, two of them not each other's contacts; and
+// each meets the helper bot, which runs the same core in another shell
+// (Node). Only the vault is a software one: the Keystore needs a device.
 //
 // Not part of `test`: run by `:shared:liveTest` (apps/kotlin/e2e/run-live.sh),
 // which services/server/test/scenarios/run-local.sh calls with the stack's
@@ -17,6 +18,7 @@ import hqchat.app.Contact
 import hqchat.app.CoreShell
 import hqchat.app.EngineReads
 import hqchat.app.FileStore
+import hqchat.app.GroupChat
 import hqchat.app.OkHttpPerformer
 import hqchat.app.PinPolicy
 import hqchat.app.PlatformConnections
@@ -92,6 +94,8 @@ class LiveStackTest {
         }
 
         fun contact(username: String): Contact? = store.state.value.contacts.firstOrNull { it.username == username }
+
+        fun group(id: String): GroupChat? = store.state.value.groups.firstOrNull { it.id == id }
 
         override fun close() {
             shell.close()
@@ -212,6 +216,36 @@ class LiveStackTest {
         until("alice's greeting crosses from hqn/1 to WSS") { carol.contact(aliceName)?.lastMessage != null }
         carol.store.send("over websockets", assertNotNull(carol.contact(aliceName)).id)
         until("and carol's message crosses back") { alice.contact(carolName)?.lastMessage?.text == "over websockets" }
+
+        println("\na group of three, two of whom are not contacts")
+        val hikeName = "kt hike $tag"
+        val hike = alice.store.createGroup(hikeName, listOf(bobId, carolId))
+        check("the new group is listed, alice its admin", alice.group(hike)?.iAmAdmin == true)
+        until("both invitations show as pending") { alice.group(hike)?.invited?.size == 2 }
+        until("the invitation reaches bob and carol") { listOf(bob, carol).all { u -> u.store.state.value.groupInvites.any { it.group == hike } } }
+        bob.store.acceptGroup(hike)
+        carol.store.acceptGroup(hike)
+        until("all three are members and read its name") { listOf(alice, bob, carol).all { it.group(hike).let { g -> g?.members?.size == 3 && g.name == hikeName } } }
+        check("an invitation answered is no longer listed", bob.store.state.value.groupInvites.none { it.group == hike })
+        alice.store.openGroup(hike)
+        bob.store.openGroup(hike)
+        alice.store.sendToGroup("who brings the stove?", hike)
+        until("alice's message reaches bob and carol") { listOf(bob, carol).all { it.group(hike)?.lastMessage?.text == "who brings the stove?" } }
+        until("it counts as unread in the group, not under alice") { (carol.group(hike)?.unread ?: 0u) >= 1u }
+        until("alice sees that it reached both") {
+            alice.store.state.value.groupConversations[hike]?.lastOrNull { it.outgoing }.let { it != null && it.delivered == 2u && it.recipients == 2u }
+        }
+        carol.store.sendToGroup("i can", hike)
+        until("carol's message reaches bob, who is not her contact") { bob.store.state.value.groupConversations[hike]?.lastOrNull()?.text == "i can" }
+        check("bob sees carol as a member, not a contact", bob.group(hike)?.member(carolId)?.friend == false)
+        until("two members who are not contacts show the same safety number") {
+            bob.store.safetyNumber(carolId).let { it != null && it == carol.store.safetyNumber(bobId) }
+        }
+        val refused = assertFailsWith<AppError> { bob.store.removeFromGroup(hike, carolId) }
+        check("only the admin removes a member, said in the app's words", refused.message == "Only the group's admin can do that.")
+        alice.store.removeFromGroup(hike, carolId)
+        until("removed, carol keeps what she has, read-only") { carol.group(hike)?.left == true }
+        until("bob sees the two who are left") { bob.group(hike)?.members?.size == 2 }
 
         println("\nblocking")
         alice.store.block(carolId)

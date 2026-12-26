@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hqchat.app.AppError
 import hqchat.app.Chat
+import hqchat.app.ChatState
 import hqchat.app.Contact
+import hqchat.app.GroupChat
 import hqchat.app.Presentation
 import hqchat.core.Attachment
 import hqchat.core.Delivery
@@ -56,41 +58,73 @@ import hqchat.core.MediaKind
 import hqchat.core.Message
 import kotlinx.coroutines.launch
 
+/** What the chat list holds: a person or a group, each one conversation. */
+private sealed interface ChatRow {
+    val key: String
+    val at: Long
+
+    data class Person(val contact: Contact) : ChatRow {
+        override val key get() = contact.id
+        override val at get() = contact.lastMessage?.at ?: Long.MIN_VALUE
+    }
+
+    data class Group(val group: GroupChat) : ChatRow {
+        override val key get() = "g:" + group.id
+        override val at get() = group.lastMessage?.at ?: Long.MIN_VALUE
+    }
+}
+
 @Composable
 fun ChatListScreen(
     chat: Chat,
     open: (String) -> Unit,
     addContact: () -> Unit,
+    openGroup: (String) -> Unit = {},
+    newGroup: () -> Unit = {},
 ) {
     val state by chat.state.collectAsState()
-    val friends =
-        state.contacts.filter { it.kind == Contact.Kind.FRIEND }.sortedByDescending { it.lastMessage?.at ?: Long.MIN_VALUE }
-    if (friends.isEmpty()) {
+    val friends = state.contacts.filter { it.kind == Contact.Kind.FRIEND }
+    if (friends.isEmpty() && state.groups.isEmpty()) {
         EmptyState("no conversations yet", "add someone in contacts to start messaging securely", "add a contact", addContact)
         return
     }
+    // People and groups in one list, the newest first; a group the user left sinks to the end.
+    val rows =
+        (friends.map(ChatRow::Person) + state.groups.map(ChatRow::Group))
+            .sortedWith(compareBy<ChatRow> { (it as? ChatRow.Group)?.group?.left == true }.thenByDescending { it.at })
     val now = System.currentTimeMillis()
-    LazyColumn(contentPadding = PaddingValues(horizontal = HQMetric.gutter, vertical = 10.dp)) {
-        items(friends, key = { it.id }) { c ->
-            ContactRow(
-                c,
-                onClick = { open(c.id) },
-                stamp = c.lastMessage?.let { Presentation.stamp(it.at, now) },
-            ) {
-                val preview =
-                    when {
-                        c.blocked -> "blocked"
-                        c.vanished -> "identity gone"
-                        !state.unlocked -> "locked"
-                        else -> c.lastMessage?.let(Presentation::preview) ?: "no messages yet"
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = HQMetric.gutter, vertical = 10.dp)) {
+            items(rows, key = { it.key }) { row ->
+                when (row) {
+                    is ChatRow.Group -> GroupRow(row.group, state.unlocked, now) { openGroup(row.group.id) }
+                    is ChatRow.Person -> {
+                        val c = row.contact
+                        ContactRow(
+                            c,
+                            onClick = { open(c.id) },
+                            stamp = c.lastMessage?.let { Presentation.stamp(it.at, now) },
+                        ) {
+                            val preview =
+                                when {
+                                    c.blocked -> "blocked"
+                                    c.vanished -> "identity gone"
+                                    !state.unlocked -> "locked"
+                                    else -> c.lastMessage?.let(Presentation::preview) ?: "no messages yet"
+                                }
+                            Text(
+                                preview,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = ui(14.sp, color = if (c.unread > 0u) HQColor.textPrimary else HQColor.textMuted),
+                            )
+                        }
                     }
-                Text(
-                    preview,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = ui(14.sp, color = if (c.unread > 0u) HQColor.textPrimary else HQColor.textMuted),
-                )
+                }
             }
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = HQMetric.gutter).padding(top = 10.dp, bottom = 14.dp)) {
+            OutlineButton("new group", newGroup, Modifier.testTag("new-group"), icon = Icons.plus)
         }
     }
 }
@@ -108,8 +142,25 @@ fun ContactRow(
     trailing: @Composable () -> Unit = {},
     detail: @Composable () -> Unit = { ContactLine(c) },
 ) {
+    ListRow({ Avatar(c.username, 44.dp, online = c.online) }, c.username, onClick, verified = c.verified, stamp = stamp, unread = c.unread, trailing = trailing, detail = detail)
+}
+
+/** The row itself, whoever it is about: a person, a group, an invitation to one. */
+@Composable
+internal fun ListRow(
+    avatar: @Composable () -> Unit,
+    name: String,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    verified: Boolean = false,
+    stamp: String? = null,
+    unread: UInt = 0u,
+    nameColor: Color = HQColor.textPrimary,
+    trailing: @Composable () -> Unit = {},
+    detail: @Composable () -> Unit,
+) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = HQMetric.row)
             .background(HQColor.surface)
@@ -119,22 +170,22 @@ fun ContactRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Avatar(c.username, 44.dp, online = c.online)
+        avatar()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 // The name takes the row; the time ends on the row's edge, over the unread count.
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(c.username, Modifier.weight(1f, fill = false), style = ui(16.sp, FontWeight.SemiBold, HQColor.textPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (c.verified) Icon(Icons.check, contentDescription = "verified", Modifier.size(14.dp), tint = HQColor.green)
+                    Text(name, Modifier.weight(1f, fill = false), style = ui(16.sp, FontWeight.SemiBold, nameColor), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (verified) Icon(Icons.check, contentDescription = "verified", Modifier.size(14.dp), tint = HQColor.green)
                 }
                 if (stamp != null) Text(stamp, style = mono(12.sp, color = HQColor.textDim))
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.weight(1f)) { detail() }
                 // Under the time, so the names and the lines under them end on one edge.
-                if (c.unread > 0u) {
+                if (unread > 0u) {
                     Box(Modifier.sizeIn(minWidth = 22.dp, minHeight = 22.dp).background(HQColor.greenBright).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                        Text(c.unread.toString(), style = mono(12.sp, FontWeight.Bold, HQColor.onGreen))
+                        Text(unread.toString(), style = mono(12.sp, FontWeight.Bold, HQColor.onGreen))
                     }
                 }
             }
@@ -146,17 +197,18 @@ fun ContactRow(
 /** Where a contact stands, in the row's monospace status line. */
 @Composable
 fun ContactLine(c: Contact) {
-    val line = Presentation.contactLine(c)
-    val color =
-        when {
-            c.kind == Contact.Kind.INVITE_SENT || c.vanished -> HQColor.warning
-            c.kind == Contact.Kind.INVITE_RECEIVED -> HQColor.purpleLight
-            c.blocked -> HQColor.dangerLight
-            c.online -> HQColor.green
-            else -> HQColor.textMuted
-        }
-    Text(line, style = mono(12.sp, color = color), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(Presentation.contactLine(c), style = mono(12.sp, color = contactTint(c)), maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
+
+/** The colour of a contact's status line. */
+internal fun contactTint(c: Contact): Color =
+    when {
+        c.kind == Contact.Kind.INVITE_SENT || c.vanished -> HQColor.warning
+        c.kind == Contact.Kind.INVITE_RECEIVED -> HQColor.purpleLight
+        c.blocked -> HQColor.dangerLight
+        c.online -> HQColor.green
+        else -> HQColor.textMuted
+    }
 
 /**
  * A friend's line under their name in the conversation: where they are, then
@@ -231,17 +283,7 @@ fun ConversationScreen(
     Rule(color = HQColor.hairline)
 
     if (!state.unlocked) {
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(Icons.lock, contentDescription = null, Modifier.size(30.dp), tint = HQColor.textSecond)
-            Text("unlock to read your messages", style = ui(17.sp, FontWeight.SemiBold, HQColor.textPrimary))
-            if (state.unlockDeclined) Text("you declined the unlock", style = mono(13.sp, color = HQColor.textMuted))
-            state.unlockFailed?.let { Text(it, Modifier.testTag("unlock-failed"), style = mono(13.sp, color = HQColor.dangerLight)) }
-            PrimaryButton("unlock", { scope.launch { chat.unlock() } }, Modifier.padding(top = 4.dp).width(260.dp), icon = Icons.lock)
-        }
+        UnlockToRead(chat, state)
         return
     }
 
@@ -361,12 +403,34 @@ fun ConversationScreen(
     }
 }
 
+/** A conversation while the profile is locked: nothing to read, and the way to unlock. */
 @Composable
-private fun Bubble(
+internal fun UnlockToRead(
+    chat: Chat,
+    state: ChatState,
+) {
+    val scope = rememberCoroutineScope()
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.lock, contentDescription = null, Modifier.size(30.dp), tint = HQColor.textSecond)
+        Text("unlock to read your messages", style = ui(17.sp, FontWeight.SemiBold, HQColor.textPrimary))
+        if (state.unlockDeclined) Text("you declined the unlock", style = mono(13.sp, color = HQColor.textMuted))
+        state.unlockFailed?.let { Text(it, Modifier.testTag("unlock-failed"), style = mono(13.sp, color = HQColor.dangerLight)) }
+        PrimaryButton("unlock", { scope.launch { chat.unlock() } }, Modifier.padding(top = 4.dp).width(260.dp), icon = Icons.lock)
+    }
+}
+
+@Composable
+internal fun Bubble(
     m: Message,
     retry: () -> Unit,
     /** Theirs only: a long press reports it. */
     report: (() -> Unit)?,
+    /** In a group, how many of those it was sealed for have it, in place of "sent" and "delivered". */
+    reach: String? = null,
     /** What it carries besides text, above it. */
     attachment: @Composable () -> Unit = {},
 ) {
@@ -390,8 +454,8 @@ private fun Bubble(
                     null -> null to HQColor.textSecond
                     Delivery.SENDING -> "sending" to HQColor.textSecond
                     Delivery.QUEUED -> "queued" to HQColor.warning
-                    Delivery.SENT -> "sent" to HQColor.textSecond
-                    Delivery.DELIVERED -> "delivered" to HQColor.green
+                    Delivery.SENT -> (reach ?: "sent") to HQColor.textSecond
+                    Delivery.DELIVERED -> (reach ?: "delivered") to HQColor.green
                     Delivery.FAILED -> "not sent" to HQColor.dangerLight
                 }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -406,7 +470,7 @@ private fun Bubble(
 
 @Composable
 /** [send] says whether it went; if not, the text comes back to the field. [attach] opens the photo picker. */
-private fun Composer(
+internal fun Composer(
     attach: (() -> Unit)? = null,
     send: suspend (String) -> Boolean,
 ) {

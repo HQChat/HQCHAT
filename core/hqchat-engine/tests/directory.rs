@@ -95,6 +95,7 @@ fn a_report_names_the_conversation_and_can_block() {
     Client::befriend(&mut a, &mut b);
     let e = a.engine.report(ReportInput {
         peer: b.id(),
+        group: None,
         reason: "spam".into(),
         msg_id: None,
         note: Some("again and again".into()),
@@ -469,6 +470,7 @@ fn a_report_quotes_one_message_the_friend_sent_and_nothing_else() {
     let mine = history.iter().find(|m| m.outgoing).unwrap().msg_id.clone();
     let report = |msg_id: Option<String>| ReportInput {
         peer: b.id(),
+        group: None,
         reason: "abuse".into(),
         msg_id,
         note: None,

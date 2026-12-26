@@ -799,17 +799,27 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_accept(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_accept_group(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_accept_reset(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_block(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_cancel(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_cancel_group_invite(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_create_group(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_create_identity(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_decline_group(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_decline_reset(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_delete_account(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_fetch_group_media(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_fetch_media(
     ): Int
@@ -817,7 +827,19 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_forget(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_forget_group(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_friends(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_group_history(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_group_invites(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_group_media_content(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_groups(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_hand_over_group(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_history(
     ): Int
@@ -825,9 +847,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_invite(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_invite_to_group(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_invites(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_leave_group(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_lock(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_mark_group_read(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_mark_read(
     ): Int
@@ -855,6 +883,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_remove(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_remove_from_group(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_rename_group(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_report(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_reset_session(
@@ -864,6 +896,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_hqchat_ffi_checksum_method_engine_rotate_keys(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_send_file(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_send_group_file(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_send_group_text(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_send_text(
     ): Int
@@ -939,17 +975,27 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_hqchat_ffi_fn_method_engine_accept(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_accept_group(`ptr`: Long,`group`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_accept_reset(`ptr`: Long,`peer`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_block(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_cancel(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_cancel_group_invite(`ptr`: Long,`group`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_create_group(`ptr`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_create_identity(`ptr`: Long,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_decline_group(`ptr`: Long,`group`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_decline_reset(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_delete_account(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_fetch_group_media(`ptr`: Long,`group`: RustBuffer.ByValue,`msgId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_fetch_media(`ptr`: Long,`peer`: RustBuffer.ByValue,`msgId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -957,7 +1003,19 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_forget(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_forget_group(`ptr`: Long,`group`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_friends(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_group_history(`ptr`: Long,`group`: RustBuffer.ByValue,`before`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_group_invites(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_group_media_content(`ptr`: Long,`group`: RustBuffer.ByValue,`msgId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_groups(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_hand_over_group(`ptr`: Long,`group`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_history(`ptr`: Long,`peer`: RustBuffer.ByValue,`before`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -965,9 +1023,15 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_invite(`ptr`: Long,`username`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_invite_to_group(`ptr`: Long,`group`: RustBuffer.ByValue,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_invites(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_leave_group(`ptr`: Long,`group`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_lock(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_mark_group_read(`ptr`: Long,`group`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_mark_read(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -995,6 +1059,10 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_remove(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_remove_from_group(`ptr`: Long,`group`: RustBuffer.ByValue,`member`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_rename_group(`ptr`: Long,`group`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_report(`ptr`: Long,`report`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_reset_session(`ptr`: Long,`peer`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1004,6 +1072,10 @@ internal object UniffiLib {
     external fun uniffi_hqchat_ffi_fn_method_engine_rotate_keys(`ptr`: Long,`peer`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_send_file(`ptr`: Long,`peer`: RustBuffer.ByValue,`file`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_send_group_file(`ptr`: Long,`group`: RustBuffer.ByValue,`file`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_send_group_text(`ptr`: Long,`group`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_send_text(`ptr`: Long,`peer`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1275,6 +1347,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_accept() and 0xFFFF) != 6408) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_accept_group() and 0xFFFF) != 50528) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_accept_reset() and 0xFFFF) != 62909) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1284,13 +1359,25 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_cancel() and 0xFFFF) != 254) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_cancel_group_invite() and 0xFFFF) != 44881) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_create_group() and 0xFFFF) != 3336) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_create_identity() and 0xFFFF) != 8448) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_decline_group() and 0xFFFF) != 24044) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_decline_reset() and 0xFFFF) != 30271) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_delete_account() and 0xFFFF) != 46733) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_fetch_group_media() and 0xFFFF) != 2877) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_fetch_media() and 0xFFFF) != 59939) {
@@ -1302,7 +1389,25 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_forget() and 0xFFFF) != 64254) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_forget_group() and 0xFFFF) != 19742) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_friends() and 0xFFFF) != 7931) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_group_history() and 0xFFFF) != 34677) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_group_invites() and 0xFFFF) != 40888) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_group_media_content() and 0xFFFF) != 58989) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_groups() and 0xFFFF) != 2209) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_hand_over_group() and 0xFFFF) != 14229) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_history() and 0xFFFF) != 17660) {
@@ -1314,10 +1419,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_invite() and 0xFFFF) != 21862) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_invite_to_group() and 0xFFFF) != 38533) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_invites() and 0xFFFF) != 58514) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_leave_group() and 0xFFFF) != 24700) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_lock() and 0xFFFF) != 55318) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_mark_group_read() and 0xFFFF) != 15398) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_mark_read() and 0xFFFF) != 4996) {
@@ -1359,6 +1473,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_remove() and 0xFFFF) != 23633) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_remove_from_group() and 0xFFFF) != 4408) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_rename_group() and 0xFFFF) != 48741) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_report() and 0xFFFF) != 12669) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1372,6 +1492,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_send_file() and 0xFFFF) != 50832) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_send_group_file() and 0xFFFF) != 64790) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_send_group_text() and 0xFFFF) != 56493) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_send_text() and 0xFFFF) != 52652) {
@@ -1981,6 +2107,11 @@ public interface EngineInterface {
     fun `accept`(`peer`: kotlin.String): List<Effect>
     
     /**
+     * Accepts an invitation to a group.
+     */
+    fun `acceptGroup`(`group`: kotlin.String): List<Effect>
+    
+    /**
      * Accepts the reset `peer` asked for.
      */
     fun `acceptReset`(`peer`: kotlin.String, `now`: kotlin.Long): List<Effect>
@@ -1996,10 +2127,26 @@ public interface EngineInterface {
     fun `cancel`(`peer`: kotlin.String): List<Effect>
     
     /**
+     * Withdraws an invitation nobody answered; for the admin.
+     */
+    fun `cancelGroupInvite`(`group`: kotlin.String, `peer`: kotlin.String): List<Effect>
+    
+    /**
+     * Creates a group with this user as its admin and only member; the
+     * name is sealed for its members and never reaches the server.
+     */
+    fun `createGroup`(`name`: kotlin.String): List<Effect>
+    
+    /**
      * Creates the device key and a new identity, whose prekey schedule
      * starts in the week of `now` (milliseconds).
      */
     fun `createIdentity`(`now`: kotlin.Long): List<Effect>
+    
+    /**
+     * Declines an invitation to a group.
+     */
+    fun `declineGroup`(`group`: kotlin.String): List<Effect>
     
     /**
      * Declines the reset `peer` asked for; the session stands.
@@ -2010,6 +2157,12 @@ public interface EngineInterface {
      * Deletes the account, then this profile's data.
      */
     fun `deleteAccount`(): List<Effect>
+    
+    /**
+     * Brings the file of a group's message to this device, as `fetch_media`
+     * does for a friend's.
+     */
+    fun `fetchGroupMedia`(`group`: kotlin.String, `msgId`: kotlin.String): List<Effect>
     
     /**
      * Brings a message's file to this device: `MediaReady` or `MediaFailed`
@@ -2028,9 +2181,40 @@ public interface EngineInterface {
     fun `forget`(`peer`: kotlin.String): List<Effect>
     
     /**
+     * Deletes what this device keeps of a group this user is no longer in.
+     */
+    fun `forgetGroup`(`group`: kotlin.String): List<Effect>
+    
+    /**
      * The friends, sorted for display.
      */
     fun `friends`(): List<FriendView>
+    
+    /**
+     * A page of a group's messages, newest last.
+     */
+    fun `groupHistory`(`group`: kotlin.String, `before`: kotlin.Long?, `limit`: kotlin.UInt): List<Message>
+    
+    /**
+     * The invitations to groups waiting for this user's answer.
+     */
+    fun `groupInvites`(): List<GroupInviteView>
+    
+    /**
+     * The file of a group's message, opened from the sealed copy on this
+     * device. Decode it in the media sandbox, never with a platform decoder.
+     */
+    fun `groupMediaContent`(`group`: kotlin.String, `msgId`: kotlin.String): kotlin.ByteArray
+    
+    /**
+     * The groups, as the UI shows them.
+     */
+    fun `groups`(): List<GroupView>
+    
+    /**
+     * Hands the admin role to a member; for the admin.
+     */
+    fun `handOverGroup`(`group`: kotlin.String, `to`: kotlin.String): List<Effect>
     
     /**
      * A page of a conversation, newest last.
@@ -2050,14 +2234,29 @@ public interface EngineInterface {
     fun `invite`(`username`: kotlin.String): List<Effect>
     
     /**
+     * Invites a friend to a group; for its admin.
+     */
+    fun `inviteToGroup`(`group`: kotlin.String, `peer`: kotlin.String): List<Effect>
+    
+    /**
      * Friend requests waiting for an answer.
      */
     fun `invites`(): List<InviteView>
     
     /**
+     * Leaves a group. Its history stays, read-only, until `forget_group`.
+     */
+    fun `leaveGroup`(`group`: kotlin.String, `now`: kotlin.Long): List<Effect>
+    
+    /**
      * Forget the opened secrets.
      */
     fun `lock`(): List<Effect>
+    
+    /**
+     * Marks a group's messages read.
+     */
+    fun `markGroupRead`(`group`: kotlin.String): List<Effect>
     
     /**
      * Marks the conversation with `peer` read.
@@ -2128,6 +2327,16 @@ public interface EngineInterface {
     fun `remove`(`peer`: kotlin.String): List<Effect>
     
     /**
+     * Removes a member; for the admin.
+     */
+    fun `removeFromGroup`(`group`: kotlin.String, `member`: kotlin.String): List<Effect>
+    
+    /**
+     * Renames a group; for its admin.
+     */
+    fun `renameGroup`(`group`: kotlin.String, `name`: kotlin.String, `now`: kotlin.Long): List<Effect>
+    
+    /**
      * Reports a friend's messages.
      */
     fun `report`(`report`: ReportInput): List<Effect>
@@ -2152,6 +2361,17 @@ public interface EngineInterface {
      * uploaded, then its pointer sent. `retry` takes a failed upload up again.
      */
     fun `sendFile`(`peer`: kotlin.String, `file`: OutgoingFile, `now`: kotlin.Long): List<Effect>
+    
+    /**
+     * Sends a converted file to a group: uploaded once, then its pointer
+     * goes to each member. Nobody deletes it from the server.
+     */
+    fun `sendGroupFile`(`group`: kotlin.String, `file`: OutgoingFile, `now`: kotlin.Long): List<Effect>
+    
+    /**
+     * Sends a text to a group: sealed once for each member.
+     */
+    fun `sendGroupText`(`group`: kotlin.String, `text`: kotlin.String, `now`: kotlin.Long): List<Effect>
     
     /**
      * Sends `text` to a friend.
@@ -2346,6 +2566,24 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Accepts an invitation to a group.
+     */
+    @Throws(CoreException::class)override fun `acceptGroup`(`group`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_accept_group(
+        it,
+        
+        FfiConverterString.lower(`group`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Accepts the reset `peer` asked for.
      */
     @Throws(CoreException::class)override fun `acceptReset`(`peer`: kotlin.String, `now`: kotlin.Long): List<Effect> {
@@ -2399,6 +2637,44 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Withdraws an invitation nobody answered; for the admin.
+     */
+    @Throws(CoreException::class)override fun `cancelGroupInvite`(`group`: kotlin.String, `peer`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_cancel_group_invite(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterString.lower(`peer`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Creates a group with this user as its admin and only member; the
+     * name is sealed for its members and never reaches the server.
+     */
+    @Throws(CoreException::class)override fun `createGroup`(`name`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_create_group(
+        it,
+        
+        FfiConverterString.lower(`name`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Creates the device key and a new identity, whose prekey schedule
      * starts in the week of `now` (milliseconds).
      */
@@ -2410,6 +2686,24 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         it,
         
         FfiConverterLong.lower(`now`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Declines an invitation to a group.
+     */
+    @Throws(CoreException::class)override fun `declineGroup`(`group`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_decline_group(
+        it,
+        
+        FfiConverterString.lower(`group`),_status)
 }
     }
     )
@@ -2444,6 +2738,26 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     UniffiLib.uniffi_hqchat_ffi_fn_method_engine_delete_account(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Brings the file of a group's message to this device, as `fetch_media`
+     * does for a friend's.
+     */
+    @Throws(CoreException::class)override fun `fetchGroupMedia`(`group`: kotlin.String, `msgId`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_fetch_group_media(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterString.lower(`msgId`),_status)
 }
     }
     )
@@ -2507,6 +2821,24 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Deletes what this device keeps of a group this user is no longer in.
+     */
+    @Throws(CoreException::class)override fun `forgetGroup`(`group`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_forget_group(
+        it,
+        
+        FfiConverterString.lower(`group`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * The friends, sorted for display.
      */override fun `friends`(): List<FriendView> {
             return FfiConverterSequenceTypeFriendView.lift(
@@ -2515,6 +2847,97 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     UniffiLib.uniffi_hqchat_ffi_fn_method_engine_friends(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A page of a group's messages, newest last.
+     */
+    @Throws(CoreException::class)override fun `groupHistory`(`group`: kotlin.String, `before`: kotlin.Long?, `limit`: kotlin.UInt): List<Message> {
+            return FfiConverterSequenceTypeMessage.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_group_history(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterOptionalLong.lower(`before`),
+        FfiConverterUInt.lower(`limit`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The invitations to groups waiting for this user's answer.
+     */override fun `groupInvites`(): List<GroupInviteView> {
+            return FfiConverterSequenceTypeGroupInviteView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_group_invites(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The file of a group's message, opened from the sealed copy on this
+     * device. Decode it in the media sandbox, never with a platform decoder.
+     */
+    @Throws(CoreException::class)override fun `groupMediaContent`(`group`: kotlin.String, `msgId`: kotlin.String): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_group_media_content(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterString.lower(`msgId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The groups, as the UI shows them.
+     */override fun `groups`(): List<GroupView> {
+            return FfiConverterSequenceTypeGroupView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_groups(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Hands the admin role to a member; for the admin.
+     */
+    @Throws(CoreException::class)override fun `handOverGroup`(`group`: kotlin.String, `to`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_hand_over_group(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterString.lower(`to`),_status)
 }
     }
     )
@@ -2581,6 +3004,25 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Invites a friend to a group; for its admin.
+     */
+    @Throws(CoreException::class)override fun `inviteToGroup`(`group`: kotlin.String, `peer`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_invite_to_group(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterString.lower(`peer`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Friend requests waiting for an answer.
      */override fun `invites`(): List<InviteView> {
             return FfiConverterSequenceTypeInviteView.lift(
@@ -2597,6 +3039,25 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Leaves a group. Its history stays, read-only, until `forget_group`.
+     */
+    @Throws(CoreException::class)override fun `leaveGroup`(`group`: kotlin.String, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_leave_group(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterLong.lower(`now`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Forget the opened secrets.
      */override fun `lock`(): List<Effect> {
             return FfiConverterSequenceTypeEffect.lift(
@@ -2605,6 +3066,24 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     UniffiLib.uniffi_hqchat_ffi_fn_method_engine_lock(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Marks a group's messages read.
+     */
+    @Throws(CoreException::class)override fun `markGroupRead`(`group`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_mark_group_read(
+        it,
+        
+        FfiConverterString.lower(`group`),_status)
 }
     }
     )
@@ -2853,6 +3332,45 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
 
     
     /**
+     * Removes a member; for the admin.
+     */
+    @Throws(CoreException::class)override fun `removeFromGroup`(`group`: kotlin.String, `member`: kotlin.String): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_remove_from_group(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterString.lower(`member`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Renames a group; for its admin.
+     */
+    @Throws(CoreException::class)override fun `renameGroup`(`group`: kotlin.String, `name`: kotlin.String, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_rename_group(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterString.lower(`name`),
+        FfiConverterLong.lower(`now`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Reports a friend's messages.
      */override fun `report`(`report`: ReportInput): List<Effect> {
             return FfiConverterSequenceTypeEffect.lift(
@@ -2937,6 +3455,47 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         
         FfiConverterString.lower(`peer`),
         FfiConverterTypeOutgoingFile.lower(`file`),
+        FfiConverterLong.lower(`now`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Sends a converted file to a group: uploaded once, then its pointer
+     * goes to each member. Nobody deletes it from the server.
+     */
+    @Throws(CoreException::class)override fun `sendGroupFile`(`group`: kotlin.String, `file`: OutgoingFile, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_send_group_file(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterTypeOutgoingFile.lower(`file`),
+        FfiConverterLong.lower(`now`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Sends a text to a group: sealed once for each member.
+     */
+    @Throws(CoreException::class)override fun `sendGroupText`(`group`: kotlin.String, `text`: kotlin.String, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_send_group_text(
+        it,
+        
+        FfiConverterString.lower(`group`),
+        FfiConverterString.lower(`text`),
         FfiConverterLong.lower(`now`),_status)
 }
     }
@@ -4567,6 +5126,317 @@ public object FfiConverterTypeFriendView: FfiConverterRustBuffer<FriendView> {
 
 
 /**
+ * An invitation to a group waiting for this user's answer.
+ */
+data class GroupInviteView (
+    /**
+     * The group's id. Its name is not known before joining.
+     */
+    var `group`: kotlin.String
+    , 
+    /**
+     * The friend who sent it.
+     */
+    var `from`: kotlin.String
+    , 
+    /**
+     * Their username.
+     */
+    var `fromUsername`: kotlin.String?
+    , 
+    /**
+     * How many members the group has, as the server says.
+     */
+    var `members`: kotlin.UInt
+    , 
+    /**
+     * When, in Unix milliseconds.
+     */
+    var `sentAt`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupInviteView: FfiConverterRustBuffer<GroupInviteView> {
+    override fun read(buf: ByteBuffer): GroupInviteView {
+        return GroupInviteView(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupInviteView) = (
+            FfiConverterString.allocationSize(value.`group`) +
+            FfiConverterString.allocationSize(value.`from`) +
+            FfiConverterOptionalString.allocationSize(value.`fromUsername`) +
+            FfiConverterUInt.allocationSize(value.`members`) +
+            FfiConverterLong.allocationSize(value.`sentAt`)
+    )
+
+    override fun write(value: GroupInviteView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`group`, buf)
+            FfiConverterString.write(value.`from`, buf)
+            FfiConverterOptionalString.write(value.`fromUsername`, buf)
+            FfiConverterUInt.write(value.`members`, buf)
+            FfiConverterLong.write(value.`sentAt`, buf)
+    }
+}
+
+
+
+/**
+ * Someone the admin invited who has not answered.
+ */
+data class GroupInviteeView (
+    /**
+     * Their id.
+     */
+    var `id`: kotlin.String
+    , 
+    /**
+     * Their username.
+     */
+    var `username`: kotlin.String?
+    , 
+    /**
+     * When, in Unix milliseconds.
+     */
+    var `sentAt`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupInviteeView: FfiConverterRustBuffer<GroupInviteeView> {
+    override fun read(buf: ByteBuffer): GroupInviteeView {
+        return GroupInviteeView(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupInviteeView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterOptionalString.allocationSize(value.`username`) +
+            FfiConverterLong.allocationSize(value.`sentAt`)
+    )
+
+    override fun write(value: GroupInviteeView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterOptionalString.write(value.`username`, buf)
+            FfiConverterLong.write(value.`sentAt`, buf)
+    }
+}
+
+
+
+/**
+ * A member of a group.
+ */
+data class GroupMemberView (
+    /**
+     * Their id.
+     */
+    var `id`: kotlin.String
+    , 
+    /**
+     * Their username, as the server gives it.
+     */
+    var `username`: kotlin.String?
+    , 
+    /**
+     * This user.
+     */
+    var `me`: kotlin.Boolean
+    , 
+    /**
+     * A friend of this user; anyone else is reached through the group only.
+     */
+    var `friend`: kotlin.Boolean
+    , 
+    /**
+     * The user compared the safety number with them.
+     */
+    var `verified`: kotlin.Boolean
+    , 
+    /**
+     * This user blocked them: nothing is sealed for them and nothing they
+     * write is taken, here or anywhere.
+     */
+    var `blocked`: kotlin.Boolean = false 
+    , 
+    /**
+     * The media types this user accepts from them; none until allowed.
+     */
+    var `mediaAllowed`: List<MediaKind> = listOf() 
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupMemberView: FfiConverterRustBuffer<GroupMemberView> {
+    override fun read(buf: ByteBuffer): GroupMemberView {
+        return GroupMemberView(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeMediaKind.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupMemberView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterOptionalString.allocationSize(value.`username`) +
+            FfiConverterBoolean.allocationSize(value.`me`) +
+            FfiConverterBoolean.allocationSize(value.`friend`) +
+            FfiConverterBoolean.allocationSize(value.`verified`) +
+            FfiConverterBoolean.allocationSize(value.`blocked`) +
+            FfiConverterSequenceTypeMediaKind.allocationSize(value.`mediaAllowed`)
+    )
+
+    override fun write(value: GroupMemberView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterOptionalString.write(value.`username`, buf)
+            FfiConverterBoolean.write(value.`me`, buf)
+            FfiConverterBoolean.write(value.`friend`, buf)
+            FfiConverterBoolean.write(value.`verified`, buf)
+            FfiConverterBoolean.write(value.`blocked`, buf)
+            FfiConverterSequenceTypeMediaKind.write(value.`mediaAllowed`, buf)
+    }
+}
+
+
+
+/**
+ * A group as the UI shows it.
+ */
+data class GroupView (
+    /**
+     * The group's id.
+     */
+    var `id`: kotlin.String
+    , 
+    /**
+     * Its name; none until its admin's roster arrives, which is where the
+     * name is.
+     */
+    var `name`: kotlin.String?
+    , 
+    /**
+     * The admin; none until the roster arrives.
+     */
+    var `admin`: kotlin.String?
+    , 
+    /**
+     * Who is in it, this user included; empty until the roster arrives.
+     */
+    var `members`: List<GroupMemberView>
+    , 
+    /**
+     * For the admin: the invitations nobody answered yet.
+     */
+    var `invited`: List<GroupInviteeView>
+    , 
+    /**
+     * Received messages not read yet.
+     */
+    var `unread`: kotlin.UInt
+    , 
+    /**
+     * This user left it or was removed: the history is kept, read-only.
+     */
+    var `left`: kotlin.Boolean
+    , 
+    /**
+     * Its admin's account is gone: members can still write and leave, and
+     * nobody can be added or removed.
+     */
+    var `frozen`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupView: FfiConverterRustBuffer<GroupView> {
+    override fun read(buf: ByteBuffer): GroupView {
+        return GroupView(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceTypeGroupMemberView.read(buf),
+            FfiConverterSequenceTypeGroupInviteeView.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupView) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterOptionalString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`admin`) +
+            FfiConverterSequenceTypeGroupMemberView.allocationSize(value.`members`) +
+            FfiConverterSequenceTypeGroupInviteeView.allocationSize(value.`invited`) +
+            FfiConverterUInt.allocationSize(value.`unread`) +
+            FfiConverterBoolean.allocationSize(value.`left`) +
+            FfiConverterBoolean.allocationSize(value.`frozen`)
+    )
+
+    override fun write(value: GroupView, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterOptionalString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`admin`, buf)
+            FfiConverterSequenceTypeGroupMemberView.write(value.`members`, buf)
+            FfiConverterSequenceTypeGroupInviteeView.write(value.`invited`, buf)
+            FfiConverterUInt.write(value.`unread`, buf)
+            FfiConverterBoolean.write(value.`left`, buf)
+            FfiConverterBoolean.write(value.`frozen`, buf)
+    }
+}
+
+
+
+/**
  * One HTTP header, sent as given.
  */
 data class Header (
@@ -5848,7 +6718,8 @@ data class Message (
     var `msgId`: kotlin.String
     , 
     /**
-     * The friend's id.
+     * The friend's id. For a message of a group, the member who wrote it:
+     * this user for an outgoing one.
      */
     var `peer`: kotlin.String
     , 
@@ -5876,6 +6747,27 @@ data class Message (
      * A file, or content this version cannot show.
      */
     var `attachment`: Attachment? = null 
+    , 
+    /**
+     * The group the message belongs to; none for a one-to-one message.
+     */
+    var `group`: kotlin.String? = null 
+    , 
+    /**
+     * For a received message of a group: how many of its writer's messages
+     * before it never came.
+     */
+    var `missed`: kotlin.UInt = 0u 
+    , 
+    /**
+     * For an outgoing message of a group: how many members confirmed it.
+     */
+    var `delivered`: kotlin.UInt = 0u 
+    , 
+    /**
+     * For an outgoing message of a group: how many members it was sealed for.
+     */
+    var `recipients`: kotlin.UInt = 0u 
     
 ){
     
@@ -5899,6 +6791,10 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterLong.read(buf),
             FfiConverterOptionalTypeDelivery.read(buf),
             FfiConverterOptionalTypeAttachment.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -5909,7 +6805,11 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterString.allocationSize(value.`text`) +
             FfiConverterLong.allocationSize(value.`at`) +
             FfiConverterOptionalTypeDelivery.allocationSize(value.`delivery`) +
-            FfiConverterOptionalTypeAttachment.allocationSize(value.`attachment`)
+            FfiConverterOptionalTypeAttachment.allocationSize(value.`attachment`) +
+            FfiConverterOptionalString.allocationSize(value.`group`) +
+            FfiConverterUInt.allocationSize(value.`missed`) +
+            FfiConverterUInt.allocationSize(value.`delivered`) +
+            FfiConverterUInt.allocationSize(value.`recipients`)
     )
 
     override fun write(value: Message, buf: ByteBuffer) {
@@ -5920,6 +6820,10 @@ public object FfiConverterTypeMessage: FfiConverterRustBuffer<Message> {
             FfiConverterLong.write(value.`at`, buf)
             FfiConverterOptionalTypeDelivery.write(value.`delivery`, buf)
             FfiConverterOptionalTypeAttachment.write(value.`attachment`, buf)
+            FfiConverterOptionalString.write(value.`group`, buf)
+            FfiConverterUInt.write(value.`missed`, buf)
+            FfiConverterUInt.write(value.`delivered`, buf)
+            FfiConverterUInt.write(value.`recipients`, buf)
     }
 }
 
@@ -6107,11 +7011,11 @@ public object FfiConverterTypeOutgoingFile: FfiConverterRustBuffer<OutgoingFile>
 
 
 /**
- * A report about a friend's messages.
+ * A report about a friend, or about a member of a group.
  */
 data class ReportInput (
     /**
-     * The reported friend.
+     * Who is reported: a friend, or a member of `group`.
      */
     var `peer`: kotlin.String
     , 
@@ -6121,7 +7025,7 @@ data class ReportInput (
     var `reason`: kotlin.String
     , 
     /**
-     * The one message, sent by the friend, whose text is the excerpt.
+     * The one message, sent by them, that the report hands in.
      */
     var `msgId`: kotlin.String?
     , 
@@ -6134,6 +7038,12 @@ data class ReportInput (
      * Block them too, once the report is filed.
      */
     var `block`: kotlin.Boolean
+    , 
+    /**
+     * The group it happened in, which this user is in or left; unset for a
+     * conversation with a friend.
+     */
+    var `group`: kotlin.String? = null 
     
 ){
     
@@ -6155,6 +7065,7 @@ public object FfiConverterTypeReportInput: FfiConverterRustBuffer<ReportInput> {
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -6163,7 +7074,8 @@ public object FfiConverterTypeReportInput: FfiConverterRustBuffer<ReportInput> {
             FfiConverterString.allocationSize(value.`reason`) +
             FfiConverterOptionalString.allocationSize(value.`msgId`) +
             FfiConverterOptionalString.allocationSize(value.`note`) +
-            FfiConverterBoolean.allocationSize(value.`block`)
+            FfiConverterBoolean.allocationSize(value.`block`) +
+            FfiConverterOptionalString.allocationSize(value.`group`)
     )
 
     override fun write(value: ReportInput, buf: ByteBuffer) {
@@ -6172,6 +7084,7 @@ public object FfiConverterTypeReportInput: FfiConverterRustBuffer<ReportInput> {
             FfiConverterOptionalString.write(value.`msgId`, buf)
             FfiConverterOptionalString.write(value.`note`, buf)
             FfiConverterBoolean.write(value.`block`, buf)
+            FfiConverterOptionalString.write(value.`group`, buf)
     }
 }
 
@@ -6405,7 +7318,39 @@ enum class Action {
     /**
      * Publishing prekeys.
      */
-    PUBLISH_PREKEYS;
+    PUBLISH_PREKEYS,
+    /**
+     * Creating a group.
+     */
+    GROUP_CREATE,
+    /**
+     * Inviting a friend to a group.
+     */
+    GROUP_INVITE,
+    /**
+     * Withdrawing an invitation to a group.
+     */
+    GROUP_CANCEL,
+    /**
+     * Accepting an invitation to a group.
+     */
+    GROUP_ACCEPT,
+    /**
+     * Declining one.
+     */
+    GROUP_DECLINE,
+    /**
+     * Removing a member.
+     */
+    GROUP_REMOVE,
+    /**
+     * Handing the admin role over.
+     */
+    GROUP_HAND_OVER,
+    /**
+     * Leaving a group.
+     */
+    GROUP_LEAVE;
 
     
 
@@ -7418,17 +8363,22 @@ sealed class Effect {
     }
     
     /**
-     * A file is on this device and checked: read it with `media_content`.
+     * A file is on this device and checked: read it with `media_content`,
+     * or `group_media_content` when `group` is set.
      */
     data class MediaReady(
         /**
-         * The friend.
+         * The friend; for a file of a group, the member who sent it.
          */
         val `peer`: kotlin.String, 
         /**
          * The message.
          */
-        val `msgId`: kotlin.String) : Effect()
+        val `msgId`: kotlin.String, 
+        /**
+         * The group, for a file of one.
+         */
+        val `group`: kotlin.String? = null ) : Effect()
         
     {
         
@@ -7441,7 +8391,7 @@ sealed class Effect {
      */
     data class MediaFailed(
         /**
-         * The friend.
+         * The friend; for a file of a group, the member who sent it.
          */
         val `peer`: kotlin.String, 
         /**
@@ -7451,7 +8401,62 @@ sealed class Effect {
         /**
          * Why.
          */
-        val `reason`: hqchat.core.MediaFailure) : Effect()
+        val `reason`: hqchat.core.MediaFailure, 
+        /**
+         * The group, for a file of one.
+         */
+        val `group`: kotlin.String? = null ) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * A group changed, or the list of them: read `groups`.
+     */
+    object GroupsChanged : Effect()
+    
+    
+    /**
+     * The invitations to groups changed: read `group_invites`.
+     */
+    object GroupInvitesChanged : Effect()
+    
+    
+    /**
+     * One more member confirmed an outgoing message of a group, or one
+     * fewer is counted.
+     */
+    data class MessageReceipts(
+        /**
+         * The message.
+         */
+        val `msgId`: kotlin.String, 
+        /**
+         * How many members confirmed it.
+         */
+        val `delivered`: kotlin.UInt, 
+        /**
+         * How many members it was sealed for.
+         */
+        val `recipients`: kotlin.UInt) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Show a notification for a group; never content, and nobody's name.
+     */
+    data class NotifyGroup(
+        /**
+         * The group.
+         */
+        val `group`: kotlin.String) : Effect()
         
     {
         
@@ -7556,11 +8561,23 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
             24 -> Effect.MediaReady(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
+                FfiConverterOptionalString.read(buf),
                 )
             25 -> Effect.MediaFailed(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterTypeMediaFailure.read(buf),
+                FfiConverterOptionalString.read(buf),
+                )
+            26 -> Effect.GroupsChanged
+            27 -> Effect.GroupInvitesChanged
+            28 -> Effect.MessageReceipts(
+                FfiConverterString.read(buf),
+                FfiConverterUInt.read(buf),
+                FfiConverterUInt.read(buf),
+                )
+            29 -> Effect.NotifyGroup(
+                FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -7746,6 +8763,7 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 4UL
                 + FfiConverterString.allocationSize(value.`peer`)
                 + FfiConverterString.allocationSize(value.`msgId`)
+                + FfiConverterOptionalString.allocationSize(value.`group`)
             )
         }
         is Effect.MediaFailed -> {
@@ -7755,6 +8773,35 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 + FfiConverterString.allocationSize(value.`peer`)
                 + FfiConverterString.allocationSize(value.`msgId`)
                 + FfiConverterTypeMediaFailure.allocationSize(value.`reason`)
+                + FfiConverterOptionalString.allocationSize(value.`group`)
+            )
+        }
+        is Effect.GroupsChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is Effect.GroupInvitesChanged -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is Effect.MessageReceipts -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`msgId`)
+                + FfiConverterUInt.allocationSize(value.`delivered`)
+                + FfiConverterUInt.allocationSize(value.`recipients`)
+            )
+        }
+        is Effect.NotifyGroup -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`group`)
             )
         }
     }
@@ -7892,6 +8939,7 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 buf.putInt(24)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`msgId`, buf)
+                FfiConverterOptionalString.write(value.`group`, buf)
                 Unit
             }
             is Effect.MediaFailed -> {
@@ -7899,6 +8947,27 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`msgId`, buf)
                 FfiConverterTypeMediaFailure.write(value.`reason`, buf)
+                FfiConverterOptionalString.write(value.`group`, buf)
+                Unit
+            }
+            is Effect.GroupsChanged -> {
+                buf.putInt(26)
+                Unit
+            }
+            is Effect.GroupInvitesChanged -> {
+                buf.putInt(27)
+                Unit
+            }
+            is Effect.MessageReceipts -> {
+                buf.putInt(28)
+                FfiConverterString.write(value.`msgId`, buf)
+                FfiConverterUInt.write(value.`delivered`, buf)
+                FfiConverterUInt.write(value.`recipients`, buf)
+                Unit
+            }
+            is Effect.NotifyGroup -> {
+                buf.putInt(29)
+                FfiConverterString.write(value.`group`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -9548,6 +10617,118 @@ public object FfiConverterSequenceTypeFriendView: FfiConverterRustBuffer<List<Fr
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFriendView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGroupInviteView: FfiConverterRustBuffer<List<GroupInviteView>> {
+    override fun read(buf: ByteBuffer): List<GroupInviteView> {
+        val len = buf.getInt()
+        return List<GroupInviteView>(len) {
+            FfiConverterTypeGroupInviteView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GroupInviteView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGroupInviteView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GroupInviteView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGroupInviteView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGroupInviteeView: FfiConverterRustBuffer<List<GroupInviteeView>> {
+    override fun read(buf: ByteBuffer): List<GroupInviteeView> {
+        val len = buf.getInt()
+        return List<GroupInviteeView>(len) {
+            FfiConverterTypeGroupInviteeView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GroupInviteeView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGroupInviteeView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GroupInviteeView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGroupInviteeView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGroupMemberView: FfiConverterRustBuffer<List<GroupMemberView>> {
+    override fun read(buf: ByteBuffer): List<GroupMemberView> {
+        val len = buf.getInt()
+        return List<GroupMemberView>(len) {
+            FfiConverterTypeGroupMemberView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GroupMemberView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGroupMemberView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GroupMemberView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGroupMemberView.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGroupView: FfiConverterRustBuffer<List<GroupView>> {
+    override fun read(buf: ByteBuffer): List<GroupView> {
+        val len = buf.getInt()
+        return List<GroupView>(len) {
+            FfiConverterTypeGroupView.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GroupView>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGroupView.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GroupView>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGroupView.write(it, buf)
         }
     }
 }

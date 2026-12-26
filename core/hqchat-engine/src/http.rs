@@ -42,6 +42,30 @@ pub(crate) enum Pending {
     Friends {
         can_remove: bool,
     },
+    /// The groups and the invitations to groups, read after the friends:
+    /// who is a friend decides how a member is held.
+    Groups,
+    /// Creating a group that will be named `name`.
+    GroupCreate {
+        name: String,
+    },
+    /// An admin's request about `peer` in `group`.
+    GroupAdmin {
+        action: Action,
+        group: hqchat_protocol::group::GroupId,
+        peer: hqchat_protocol::PeerId,
+    },
+    /// Accepting the invitation `from` sent to `group`.
+    GroupAccept {
+        group: hqchat_protocol::group::GroupId,
+        from: hqchat_protocol::PeerId,
+    },
+    GroupDecline {
+        group: hqchat_protocol::group::GroupId,
+    },
+    GroupLeave {
+        group: hqchat_protocol::group::GroupId,
+    },
     PrekeyCount,
     /// Prekeys published, with every period below this one.
     PublishedPrekeys(u32),
@@ -51,7 +75,7 @@ pub(crate) enum Pending {
     DeleteAccount,
     /// An upload slot for the file of `msg_id`.
     MediaSlot {
-        peer: hqchat_protocol::PeerId,
+        chat: crate::persist::Chat,
         msg_id: String,
     },
     /// Deleting a fetched file's blob from the server.
@@ -230,6 +254,16 @@ impl Core {
             Pending::Blocked => self.on_blocked(answer, now),
             Pending::Invites { can_remove } => self.on_invites(answer, can_remove),
             Pending::Friends { can_remove } => self.on_friends(answer, can_remove, now),
+            Pending::Groups => self.on_groups(&answer, now),
+            Pending::GroupCreate { name } => self.on_group_created(name, &answer),
+            Pending::GroupAdmin {
+                action,
+                group,
+                peer,
+            } => self.on_group_admin(action, &group, &peer, &answer, now),
+            Pending::GroupAccept { group, from } => self.on_group_accepted(group, from, &answer),
+            Pending::GroupDecline { group } => self.on_group_declined(&group, &answer),
+            Pending::GroupLeave { group } => self.on_group_left(&group, &answer, now),
             Pending::PrekeyCount => self.on_prekey_count(answer, now),
             Pending::PublishedPrekeys(until) => {
                 let ok = answer.ok();
@@ -245,7 +279,7 @@ impl Core {
             Pending::Transport => self.on_transport(answer, now),
             Pending::PeerKey(peer) => self.on_peer_key(peer, answer),
             Pending::Claim(peer) => self.on_claim(peer, answer, now),
-            Pending::MediaSlot { peer, msg_id } => self.on_media_slot(peer, msg_id, answer),
+            Pending::MediaSlot { chat, msg_id } => self.on_media_slot(chat, msg_id, answer),
             Pending::MediaDelete { peer, msg_id } => self.on_media_deleted(peer, msg_id, answer),
         }
     }

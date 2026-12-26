@@ -147,6 +147,9 @@ core() {
   for mode in frames msg2; do
     run "differential noise $mode" bash -c "cd '$server' && $fuzz/noise-differential.ts --mode $mode --iterations 10000 --seed $seed"
   done
+  for mode in decode encode hash; do
+    run "differential body $mode" bash -c "cd '$server' && $fuzz/body-differential.ts --mode $mode --iterations 50000 --seed $seed"
+  done
   finish
 }
 

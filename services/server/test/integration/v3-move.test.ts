@@ -96,6 +96,51 @@ test("the first v3 sign-in moves a v2 account, and only once", async () => {
   }
 });
 
+test("a moved account keeps its group invitations and leaves the groups its old id was in", async () => {
+  // A group is believed through sealed messages naming ids, and nothing ever
+  // named the new id: the old id's memberships end as for a deleted account.
+  // An invitation waits for an answer, and follows the account as a friend
+  // invite does.
+  const pk = randomKey();
+  const old = await legacyUser(pk, `mvg_${tag()}`);
+  const admin = await createUser(randomKey(), `mvh_${tag()}`);
+  const { id, record } = testIdentity(pk);
+  const groups: string[] = [];
+  try {
+    await DB.createFriendship(admin, old);
+    for (let i = 0; i < 2; i++) {
+      const made = await DB.createGroup(admin, 50);
+      assert.ok(made !== "limit");
+      groups.push(made.id);
+      assert.equal((await DB.inviteToGroup(admin, made.id, old, 1, 32)).outcome, "invited");
+    }
+    const [joined, invited] = groups as [string, string];
+    assert.equal((await DB.acceptGroupInvite(old, joined, 50)).outcome, "accepted");
+    const before = (await DB.listGroups(admin)).groups.find((g) => g.id === joined)!;
+
+    const moved = await DB.ensureUser(id, record);
+    assert.ok(moved, "the account moved");
+
+    const after = (await DB.listGroups(admin)).groups.find((g) => g.id === joined)!;
+    assert.deepEqual([after.version, after.members.map((m) => m.id)], [3, [admin]]);
+    assert.deepEqual(
+      moved.groups.retired.map((r) => `${r.userId} ${r.mailboxId}`).sort(),
+      before.members.map((m) => `${m.id} ${m.mailbox_id}`).sort(),
+      "the mailboxes the old id knew are retired",
+    );
+    assert.deepEqual(moved.groups.notify, [admin]);
+    assert.equal(await count(`SELECT 1 FROM group_members WHERE user_id = ANY($1::text[])`, [[old, id]]), 0);
+    assert.equal(await count(`SELECT 1 FROM group_invites WHERE to_id = $1`, [old]), 0);
+    assert.deepEqual(
+      (await DB.listGroups(id)).invites.map((i) => [i.group, i.from]),
+      [[invited, admin]],
+    );
+  } finally {
+    await q(`DELETE FROM groups WHERE id = ANY($1::text[])`, [groups]);
+    for (const u of [id, admin]) await DB.deleteUser(u);
+  }
+});
+
 test("a key with no v2 account starts a new one", async () => {
   const { id, record } = testIdentity(randomKey());
   try {

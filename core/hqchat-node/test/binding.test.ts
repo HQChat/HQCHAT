@@ -138,6 +138,68 @@ test("the Engine keeps an identity on disk and starts by signing in", () => {
   }
 });
 
+test("the Engine creates a group, writes to it and reads it back", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-node-"));
+  try {
+    const now = 1_790_000_000_000;
+    const e = new core.Engine({ serverUrl: "https://hqchat.test", profileId: "bot", dir });
+    e.createIdentity(now);
+    const me: string = e.myId();
+    const gid = "c".repeat(64);
+    assert.deepEqual(e.groups(), []);
+    assert.deepEqual(e.groupInvites(), []);
+    assert.deepEqual(e.groupHistory(gid, null, 10), []);
+    assert.throws(() => e.sendGroupText(gid, "hi", now));
+    assert.throws(() => e.sendGroupText("nope", "hi", now));
+    assert.throws(() => e.leaveGroup(gid, now));
+    assert.throws(() => e.inviteToGroup(gid, "a".repeat(64)));
+
+    const asked = e.createGroup("Friends").find((x: { kind: string }) => x.kind === "http");
+    assert.equal(asked.path, "/groups/create");
+    const answer = {
+      group: { id: gid, version: 1, admin: me, members: [{ id: me, mailbox_id: "d".repeat(64) }], invited: [] },
+    };
+    const created = e.onHttp(asked.req, 200, Buffer.from(JSON.stringify(answer)), now);
+    assert.ok(created.some((x: { kind: string }) => x.kind === "groupsChanged"));
+    assert.ok(created.some((x: { kind: string; action: string }) => x.kind === "actionDone" && x.action === "groupCreate"));
+
+    const [group] = e.groups();
+    assert.equal(group.id, gid);
+    assert.equal(group.name, "Friends");
+    assert.equal(group.admin, me);
+    assert.deepEqual(
+      group.members.map((m: { id: string; me: boolean }) => [m.id, m.me]),
+      [[me, true]],
+    );
+    assert.equal(group.left, false);
+    assert.equal(group.members[0].blocked, false);
+
+    // A report from a group names the group; a member cannot report themselves.
+    const refused = e.report(me, "spam", null, false, null, gid);
+    assert.deepEqual(
+      refused.map((x: { kind: string; action?: string; code?: string }) => [x.kind, x.action, x.code]),
+      [["actionFailed", "report", "NOT_REPORTABLE"]],
+    );
+    const filed = e.report("ab".repeat(32), "spam", null, false, null, gid).find((x: { kind: string }) => x.kind === "http");
+    assert.equal(filed.path, "/report");
+    assert.deepEqual(JSON.parse(filed.body.toString()), { group: gid, peer: "ab".repeat(32), category: "spam" });
+
+    const sent = e.sendGroupText(gid, "hello", now).find((x: { kind: string }) => x.kind === "messageAdded");
+    assert.equal(sent.message.group, gid);
+    assert.equal(sent.message.peer, me);
+    assert.equal(sent.message.text, "hello");
+    assert.equal(sent.message.recipients, 0);
+    const history = e.groupHistory(gid, null, 10);
+    assert.deepEqual(
+      history.map((m: { msgId: string; group: string }) => [m.msgId, m.group]),
+      [[sent.message.msgId, gid]],
+    );
+    e.markGroupRead(gid);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a seed's v3 id and prekey leaves are the TS reference schedule's", () => {
   const seed = randomBytes(32);
   const epoch = 1_789_603_200;

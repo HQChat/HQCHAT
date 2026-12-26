@@ -30,6 +30,9 @@ const enforce: Enforcement = {
   revokeFriendshipTopics: async (id, friendId) => {
     calls.push(`revoke ${id} ${friendId}`);
   },
+  revokeMailboxes: async (retired) => {
+    for (const r of retired) calls.push(`mailbox ${r.userId} ${r.mailboxId}`);
+  },
   notifyGraphChanged: async (ids) => {
     calls.push(`nudge ${ids.join(",")}`);
   },
@@ -231,6 +234,28 @@ test("delete asks first, then removes the account and tells the broker", async (
   assert.match(after.body, new RegExp(`Deleted @${a.username}`));
 });
 
+test("removing a group member here retires the mailboxes they knew and tells the group", async () => {
+  const a = await account("member");
+  const admin = await account("groupadmin");
+  const made = await DB.createGroup(admin.id, 50);
+  assert.ok(made !== "limit");
+  const gid = made.id;
+  await DB.createFriendship(admin.id, a.id);
+  assert.equal((await DB.inviteToGroup(admin.id, gid, a.id, 1, 32)).outcome, "invited");
+  assert.equal((await DB.acceptGroupInvite(a.id, gid, 50)).outcome, "accepted");
+  const before = (await DB.listGroups(admin.id)).groups[0]!;
+  try {
+    await post(`/users/${a.id}/ban`, { confirm: "yes" });
+    const after = (await DB.listGroups(admin.id)).groups[0]!;
+    assert.deepEqual([after.version, after.members.map((m) => m.id)], [3, [admin.id]]);
+    for (const m of before.members)
+      assert.ok(calls.includes(`mailbox ${m.id} ${m.mailbox_id}`), "an old mailbox stays");
+    assert.ok(calls.some((c) => c.startsWith("nudge ") && c.includes(admin.id)));
+  } finally {
+    await q(`DELETE FROM groups WHERE id = $1`, [gid]);
+  }
+});
+
 test("when the broker cannot disconnect them, the page says so", async () => {
   const a = await account("offline");
   kickWorks = false;
@@ -281,6 +306,14 @@ test("an open report names both sides and marks the excerpt unverified, escaped"
   assert.match(r.body, /UNVERIFIED/);
   assert.match(r.body, /&lt;b&gt;rude&lt;\/b&gt;/);
   assert.match(r.body, /hi \\u202eevil/);
+});
+
+test("a report from a group is marked as one, and one from a conversation is not", async () => {
+  const [a, b] = [await account("grp_reporter"), await account("grp_reported")];
+  await report(a.id, b.id);
+  assert.doesNotMatch((await get("/reports")).body, /in a group/);
+  await DB.createReport({ reporterId: a.id, reportedId: b.id, groupId: "ab".repeat(32), category: "harassment" });
+  assert.match((await get("/reports")).body, /<span class="tag">in a group<\/span>/);
 });
 
 test("a reported file is only ever a download of its sealed bytes", async () => {

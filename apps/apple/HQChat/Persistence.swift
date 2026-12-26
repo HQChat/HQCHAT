@@ -1,6 +1,7 @@
 import CoreGraphics
 import CryptoKit
 import Foundation
+import HQChatCore
 import SQLite3
 import SwiftData
 
@@ -202,7 +203,50 @@ struct PersistenceController {
             friend("tom_dev", online: false, secure: false),
             Contact(peerID: id("jordan"), username: "jordan", inviteStatus: .inviteReceived),
         ]
-        let store = ChatStore(demo: contacts, conversations: [sarah: messages], myID: id("alexrivera"))
+        let me = id("alexrivera")
+        // Groups show in the demo only when asked for (`DEMO_GROUPS=1`): the
+        // store screenshots are taken without them.
+        var groups: [GroupChat] = []
+        var groupTalk: [String: [ChatMessage]] = [:]
+        var groupInvites: [GroupInviteView] = []
+        if ProcessInfo.processInfo.environment["DEMO_GROUPS"] == "1" {
+            func member(_ name: String, friend: Bool = false, verified: Bool = false) -> GroupMemberView {
+                GroupMemberView(id: id(name), username: name, me: name == "alexrivera", friend: friend, verified: verified)
+            }
+            let hike = id("group:hike"), flat = id("group:flat"), books = id("group:books")
+            func said(_ who: String, _ text: String, _ offset: TimeInterval, in group: String,
+                      missed: Int = 0, reached: Int = 0) -> ChatMessage {
+                ChatMessage(id: UUID().uuidString, peer: id(who), isOutgoing: who == "alexrivera", content: text,
+                            timestamp: now.addingTimeInterval(offset), deliveryStatus: .sent,
+                            group: group, missed: missed, delivered: reached, recipients: who == "alexrivera" ? 4 : 0)
+            }
+            let hikeTalk = [
+                said("sarah_k", "is saturday still on?", -4000, in: hike),
+                said("pavel_k", "yes. 8:30 at the car park", -3800, in: hike),
+                said("mike99", "bring the small stove", -900, in: hike, missed: 2),
+                said("alexrivera", "i can drive two people", -600, in: hike, reached: 3),
+            ]
+            let flatTalk = [said("alexrivera", "paid, thanks", -90000, in: flat, reached: 2)]
+            groupTalk = [hike: hikeTalk, flat: flatTalk, books: []]
+            groups = [
+                GroupChat(id: hike, name: "Weekend hike", admin: me,
+                          members: [member("alexrivera"), member("sarah_k", friend: true, verified: true),
+                                    member("mike99", friend: true), member("pavel_k"), member("ana_p")],
+                          invited: [GroupInviteeView(id: id("elena.m"), username: "elena.m",
+                                                     sentAt: now.addingTimeInterval(-86400).milliseconds)],
+                          unread: 3, lastMessage: hikeTalk[2]),
+                GroupChat(id: flat, name: "Flat 4b", admin: id("sarah_k"),
+                          members: [member("alexrivera"), member("sarah_k", friend: true, verified: true),
+                                    member("tom_dev", friend: true)],
+                          lastMessage: flatTalk.last),
+                GroupChat(id: books, name: "Book club", admin: id("mike99"),
+                          members: [member("mike99", friend: true)], left: true),
+            ]
+            groupInvites = [GroupInviteView(group: id("group:climb"), from: id("mike99"), fromUsername: "mike99",
+                                            members: 8, sentAt: now.addingTimeInterval(-300).milliseconds)]
+        }
+        let store = ChatStore(demo: contacts, conversations: [sarah: messages], myID: me,
+                              groups: groups, groupConversations: groupTalk, groupInvites: groupInvites)
         // A photo from sarah, made here and re-encoded in the media sandbox as
         // a sent one is: it shows behind the opt-in, then opens through the
         // sandbox and the safety engine like any received file.

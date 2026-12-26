@@ -209,19 +209,20 @@ impl Engine {
     /// `MediaFailed` when it cannot be had.
     pub fn fetch_media(&self, peer: String, msg_id: String) -> Result<Vec<Effect>, CoreError> {
         let peer = hqchat_protocol::PeerId::parse(&peer)?;
-        self.run(|c| c.fetch_media(&peer, &msg_id))
+        self.run(|c| c.fetch_media((&peer).into(), &msg_id))
     }
 
     /// The file of a message, opened from the sealed copy on this device:
     /// hand it to the sandbox to decode, never to a platform decoder.
     pub fn media_content(&self, peer: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
         let peer = hqchat_protocol::PeerId::parse(&peer)?;
-        self.read(|c| c.media_content(&peer, &msg_id).map(|b| b.to_vec()))?
+        self.read(|c| c.media_content((&peer).into(), &msg_id).map(|b| b.to_vec()))?
     }
 
-    /// Allows or revokes one type of media from a friend. Nothing of theirs
-    /// is fetched, opened or shown with a preview before; allowing fetches
-    /// what recently arrived of that type, video excepted.
+    /// Allows or revokes one type of media from a friend, or from a member
+    /// of a group this user is in. Nothing of theirs is fetched, opened or
+    /// shown with a preview before, in their chat or in a group; allowing
+    /// fetches what recently arrived of that type, video excepted.
     pub fn set_media_allowed(
         &self,
         peer: String,
@@ -419,6 +420,163 @@ impl Engine {
         .unwrap_or_default()
     }
 
+    // ── Groups ───────────────────────────────────────────────────────────
+
+    /// Creates a group named `name` with this user as its admin.
+    pub fn create_group(&self, name: String) -> Result<Vec<Effect>, CoreError> {
+        self.run(|c| c.create_group(&name))
+    }
+
+    /// Renames a group this user is the admin of.
+    pub fn rename_group(
+        &self,
+        group: String,
+        name: String,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.rename_group(&group, &name, now))
+    }
+
+    /// Invites a friend to a group this user is the admin of.
+    pub fn invite_to_group(&self, group: String, peer: String) -> Result<Vec<Effect>, CoreError> {
+        self.group_admin(Action::GroupInvite, &group, &peer)
+    }
+
+    /// Withdraws an invitation to a group.
+    pub fn cancel_group_invite(
+        &self,
+        group: String,
+        peer: String,
+    ) -> Result<Vec<Effect>, CoreError> {
+        self.group_admin(Action::GroupCancel, &group, &peer)
+    }
+
+    /// Removes a member from a group this user is the admin of.
+    pub fn remove_from_group(
+        &self,
+        group: String,
+        member: String,
+    ) -> Result<Vec<Effect>, CoreError> {
+        self.group_admin(Action::GroupRemove, &group, &member)
+    }
+
+    /// Makes another member the admin of a group.
+    pub fn hand_over_group(&self, group: String, to: String) -> Result<Vec<Effect>, CoreError> {
+        self.group_admin(Action::GroupHandOver, &group, &to)
+    }
+
+    fn group_admin(
+        &self,
+        action: Action,
+        group: &str,
+        peer: &str,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(group)?;
+        let peer = hqchat_protocol::PeerId::parse(peer)?;
+        self.run(|c| c.group_admin(action, &group, &peer))
+    }
+
+    /// Accepts an invitation to a group.
+    pub fn accept_group(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.accept_group(&group))
+    }
+
+    /// Declines an invitation to a group.
+    pub fn decline_group(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| {
+            c.decline_group(&group);
+            Ok(())
+        })
+    }
+
+    /// Leaves a group. Its history stays on this device, read-only.
+    pub fn leave_group(&self, group: String, now: i64) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.leave_group(&group, now))
+    }
+
+    /// Sends `text` to a group: it is kept once and sealed for each member
+    /// on the session this user has with them, opened first where there is
+    /// none. Its status is every member's folded into one.
+    pub fn send_group_text(
+        &self,
+        group: String,
+        text: String,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.send_group_text(&group, &text, now))
+    }
+
+    /// Sends a converted file to a group: uploaded once, then its pointer
+    /// goes to each member. Nobody deletes it from the server.
+    pub fn send_group_file(
+        &self,
+        group: String,
+        file: OutgoingFile,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.send_group_file(&group, file, now))
+    }
+
+    /// Brings the file of a group's message to this device, as
+    /// [`Engine::fetch_media`] does for a friend's.
+    pub fn fetch_group_media(
+        &self,
+        group: String,
+        msg_id: String,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.fetch_media((&group).into(), &msg_id))
+    }
+
+    /// The file of a group's message, opened from the sealed copy on this
+    /// device: hand it to the sandbox to decode.
+    pub fn group_media_content(&self, group: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
+        let group = group_id(&group)?;
+        self.read(|c| {
+            c.media_content((&group).into(), &msg_id)
+                .map(|b| b.to_vec())
+        })?
+    }
+
+    /// A page of a group's messages, newest last, opened under the unlock.
+    pub fn group_history(
+        &self,
+        group: String,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<Message>, CoreError> {
+        let group = group_id(&group)?;
+        self.read(|c| c.history(&group, before, limit))?
+    }
+
+    /// Marks a group's messages read.
+    pub fn mark_group_read(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.mark_group_read(&group))
+    }
+
+    /// Removes from this device a group this user left or was removed from.
+    pub fn forget_group(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.remove_group(&group))
+    }
+
+    /// The groups this user is in, or left and still keeps.
+    pub fn groups(&self) -> Vec<crate::GroupView> {
+        self.read(|c| c.group_views()).unwrap_or_default()
+    }
+
+    /// Invitations to groups waiting for this user's answer.
+    pub fn group_invites(&self) -> Vec<crate::GroupInviteView> {
+        self.read(|c| c.group_invites.clone()).unwrap_or_default()
+    }
+
     // ── Reads for the UI ─────────────────────────────────────────────────
 
     /// A page of a conversation, newest last, opened under the unlock.
@@ -503,6 +661,10 @@ impl Engine {
 
 fn panicked() -> CoreError {
     CoreError::State("the core hit an internal error; nothing was changed".into())
+}
+
+fn group_id(group: &str) -> Result<hqchat_protocol::group::GroupId, CoreError> {
+    crate::roster::group_id(group).ok_or_else(|| CoreError::State("not a group id".into()))
 }
 
 #[cfg(test)]

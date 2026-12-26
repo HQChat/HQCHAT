@@ -11,6 +11,9 @@ import hqchat.core.CoreException
 import hqchat.core.Delivery
 import hqchat.core.Effect
 import hqchat.core.FriendView
+import hqchat.core.GroupInviteView
+import hqchat.core.GroupMemberView
+import hqchat.core.GroupView
 import hqchat.core.InviteView
 import hqchat.core.MediaFailure
 import hqchat.core.MediaKind
@@ -64,6 +67,21 @@ class ChatStoreTest {
         var content: ByteArray? = null
 
         override fun mediaContent(peer: String, msgId: String): ByteArray? = content
+
+        var groups = listOf<GroupView>()
+        var groupInvites = listOf<GroupInviteView>()
+        var groupHistory = mutableMapOf<String, List<Message>>()
+
+        override fun groups() = groups
+
+        override fun groupInvites() = groupInvites
+
+        override fun groupHistory(group: String, limit: UInt): List<Message> {
+            if (locked) throw CoreException.Locked()
+            return groupHistory[group].orEmpty().takeLast(limit.toInt())
+        }
+
+        override fun groupMediaContent(group: String, msgId: String): ByteArray? = content
     }
 
     private class Shell : ChatStore.Commands {
@@ -92,6 +110,14 @@ class ChatStoreTest {
         override fun invite(from: String) {
             shown += "invite:$from"
         }
+
+        override fun groupMessage(group: String) {
+            shown += "group:$group"
+        }
+
+        override fun groupInvite(from: String) {
+            shown += "group-invite:$from"
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -114,6 +140,32 @@ class ChatStoreTest {
 
     private fun message(peer: String, id: String, text: String, outgoing: Boolean = false, delivery: Delivery? = null) =
         Message(msgId = id, peer = peer, outgoing = outgoing, text = text, at = 1_000, delivery = delivery)
+
+    private val trio = "9".repeat(64)
+    private val me = "m".repeat(64)
+
+    private fun member(id: String, name: String?, friend: Boolean = true) =
+        GroupMemberView(id = id, username = name, me = id == me, friend = friend && id != me, verified = false, blocked = false)
+
+    private fun group(
+        id: String = trio,
+        name: String? = "trio",
+        admin: String? = alice,
+        unread: UInt = 0u,
+        left: Boolean = false,
+    ) = GroupView(
+        id = id,
+        name = name,
+        admin = admin,
+        members = listOf(member(alice, "alice"), member(bob, null, friend = false), member(me, "me")),
+        invited = emptyList(),
+        unread = unread,
+        left = left,
+        frozen = false,
+    )
+
+    private fun groupMessage(from: String, id: String, text: String, outgoing: Boolean = false, group: String = trio) =
+        message(from, id, text, outgoing = outgoing).copy(group = group)
 
     @Test
     fun contactsAreFriendsThenRequestsEitherWay() {
@@ -152,6 +204,371 @@ class ChatStoreTest {
         assertNull(s.state.value.conversations[alice])
         assertEquals("later", s.state.value.contacts.single().lastMessage?.text)
     }
+
+    @Test
+    fun aGroupsMessageIsNotShownUnderTheFriendWhoWroteIt() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            reads.friends = listOf(friend(alice, "alice"))
+            reads.history[alice] = listOf(message(alice, "1", "hi"))
+            s.open(alice)
+            s.apply(Effect.FriendsChanged)
+            s.apply(Effect.MessageAdded(groupMessage(alice, "g1", "to the group")))
+            assertEquals(listOf("1"), s.state.value.conversations.getValue(alice).map { it.msgId })
+            assertEquals("1", s.state.value.contacts.single().lastMessage?.msgId, "nor as that chat's preview")
+            s.apply(Effect.MessageReceipts("g1", 1u, 2u))
+            assertEquals(listOf("1"), s.state.value.conversations.getValue(alice).map { it.msgId })
+        }
+
+    @Test
+    fun groupsAreListedWithTheirLastMessageAndTheirOwnUnreadCount() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            reads.friends = listOf(friend(alice, "alice", unread = 2u))
+            reads.groups = listOf(group(unread = 3u), group(id = "8".repeat(64), name = null, left = true))
+            reads.groupHistory[trio] = listOf(groupMessage(bob, "1", "first"), groupMessage(alice, "2", "last"))
+            s.apply(Effect.FriendsChanged)
+            s.apply(Effect.GroupsChanged)
+            val groups = s.state.value.groups
+            assertEquals(listOf("trio", null), groups.map { it.name })
+            assertEquals("last", groups.first().lastMessage?.text)
+            assertEquals(3u, groups.first().unread)
+            assertTrue(groups.first().canWrite)
+            assertFalse(groups.last().canWrite, "nothing is written to a group the user left")
+            assertEquals(3u, s.state.value.groupsUnread)
+            assertEquals(2u, s.state.value.unread, "the chats' count is the chats' alone until groups have a screen")
+        }
+
+    @Test
+    fun aGroupSaysWhoItsAdminIsAndNamesItsMembers() {
+        val s = store()
+        reads.groups = listOf(group(admin = me), group(id = "8".repeat(64), admin = alice))
+        s.apply(Effect.GroupsChanged)
+        val (mine, theirs) = s.state.value.groups
+        assertTrue(mine.iAmAdmin)
+        assertFalse(theirs.iAmAdmin)
+        assertEquals("alice", mine.nameOf(alice))
+        assertEquals(bob.take(8), mine.nameOf(bob), "a member with no username is named by the start of their id")
+        assertEquals(carol.take(8), mine.nameOf(carol), "and so is someone who is no longer a member")
+    }
+
+    @Test
+    fun anOpenGroupFollowsItsMessagesWhoeverWroteThem() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            reads.groups = listOf(group())
+            reads.groupHistory[trio] = listOf(groupMessage(bob, "1", "hello"))
+            s.openGroup(trio)
+            s.apply(Effect.MessageAdded(groupMessage(alice, "2", "hi bob")))
+            s.apply(Effect.MessageAdded(groupMessage(me, "3", "hi both", outgoing = true)))
+            s.apply(Effect.MessageAdded(groupMessage(alice, "2", "hi bob")))
+            val convo = s.state.value.groupConversations.getValue(trio)
+            assertEquals(listOf("1", "2", "3"), convo.map { it.msgId }, "a message seen again is not repeated")
+            assertEquals(listOf(bob, alice, me), convo.map { it.peer })
+            assertTrue(s.state.value.conversations.isEmpty(), "nothing of it under a friend")
+            assertEquals("3", s.state.value.groups.single().lastMessage?.msgId)
+        }
+
+    @Test
+    fun aMessageInAGroupNotOpenOnlyMovesItsPreview() {
+        val s = store()
+        reads.groups = listOf(group())
+        s.apply(Effect.GroupsChanged)
+        s.apply(Effect.MessageAdded(groupMessage(bob, "7", "later")))
+        assertNull(s.state.value.groupConversations[trio])
+        assertEquals("later", s.state.value.groups.single().lastMessage?.text)
+    }
+
+    @Test
+    fun membersReceiptsAndTheStatusFoldIntoTheMessage() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            reads.groups = listOf(group())
+            s.openGroup(trio)
+            s.apply(Effect.MessageAdded(groupMessage(me, "5", "to all", outgoing = true).copy(delivery = Delivery.SENDING, recipients = 2u)))
+            s.apply(Effect.MessageStatus("5", Delivery.SENT))
+            s.apply(Effect.MessageReceipts("5", 1u, 2u))
+            val shown = s.state.value.groupConversations.getValue(trio).single()
+            assertEquals(Delivery.SENT, shown.delivery)
+            assertEquals(1u to 2u, shown.delivered to shown.recipients)
+            val preview = s.state.value.groups.single().lastMessage
+            assertEquals(1u to 2u, preview?.delivered to preview?.recipients)
+            assertEquals(Delivery.SENT, preview?.delivery)
+        }
+
+    @Test
+    fun anInvitationToAGroupIsListedAndANewOneIsAnnouncedOnce() {
+        val s = store()
+        reads.groupInvites = listOf(GroupInviteView(group = trio, from = alice, fromUsername = "alice", members = 2u, sentAt = 1))
+        s.apply(Effect.GroupInvitesChanged)
+        assertEquals(listOf(trio), s.state.value.groupInvites.map { it.group })
+        assertTrue(notices.shown.isEmpty(), "those there at launch are not announced")
+        val other = "7".repeat(64)
+        reads.groupInvites += GroupInviteView(group = other, from = bob, fromUsername = null, members = 5u, sentAt = 2)
+        s.apply(Effect.GroupInvitesChanged)
+        s.apply(Effect.GroupInvitesChanged)
+        assertEquals(listOf("group-invite:${bob.take(8)}"), notices.shown)
+    }
+
+    @Test
+    fun theFirstInvitationToAGroupAfterSigningInIsAnnouncedToo() {
+        val s = store()
+        s.apply(Effect.Connection(ConnState.CONNECTED))
+        reads.groupInvites = listOf(GroupInviteView(group = trio, from = alice, fromUsername = "alice", members = 2u, sentAt = 1))
+        s.apply(Effect.GroupInvitesChanged)
+        assertEquals(listOf("group-invite:alice"), notices.shown)
+    }
+
+    @Test
+    fun aGroupsNotificationNamesTheGroupAndNeverAWriter() {
+        val s = store()
+        reads.groups = listOf(group(), group(id = "8".repeat(64), name = null))
+        s.apply(Effect.GroupsChanged)
+        s.apply(Effect.NotifyGroup(trio))
+        s.apply(Effect.NotifyGroup("8".repeat(64)))
+        s.apply(Effect.NotifyGroup("6".repeat(64)))
+        assertEquals(listOf("group:trio", "group:", "group:"), notices.shown, "a group with no name yet, or not held, is announced without one")
+    }
+
+    @Test
+    fun anActionOnAGroupWaitsForTheServerAndARefusalSaysWhy() =
+        runBlocking {
+            val s = store()
+            shell.answer = { name ->
+                if (name == "createGroup") reads.groups = listOf(group(admin = me))
+                emptyList()
+            }
+            val created = scope.async { s.createGroup("trio") }
+            while (shell.ran.none { it == "createGroup" }) delay(5)
+            assertFalse(created.isCompleted)
+            s.apply(Effect.ActionDone(Action.GROUP_CREATE))
+            created.await()
+
+            val refusals =
+                mapOf(
+                    "GROUP_FULL" to "This group is full.",
+                    "GROUP_LIMIT" to "You're in as many groups as an account can be.",
+                    "NOT_ADMIN" to "Only the group's admin can do that.",
+                    "STALE_VERSION" to "The group just changed. Try again.",
+                    "GROUP_FROZEN" to "This group has no admin any more, so it can't change.",
+                    "ALREADY_MEMBER" to "They're already in the group.",
+                    "NOT_FRIENDS" to "Only a contact of yours can be invited.",
+                    "NO_INVITATION" to "That invitation is no longer there.",
+                    "NO_SUCH_MEMBER" to "They're not in the group any more.",
+                    "NOT_FOUND" to "That group is no longer there.",
+                )
+            for ((code, words) in refusals) {
+                val before = shell.ran.count { it == "inviteToGroup" }
+                val invite = scope.async { s.inviteToGroup(trio, bob) }
+                while (shell.ran.count { it == "inviteToGroup" } == before) delay(5)
+                s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, code))
+                if (code == "STALE_VERSION") {
+                    // Sent once more by itself; refused again, it is said.
+                    while (shell.ran.count { it == "inviteToGroup" } == before + 1) delay(5)
+                    s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, code))
+                }
+                assertEquals(words, assertFailsWith<AppError> { invite.await() }.message)
+            }
+        }
+
+    @Test
+    fun aNewGroupSaysWhichItIsAndInvitesWhoWasPicked() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            reads.groups = listOf(group(id = "8".repeat(64), name = "old"))
+            s.apply(Effect.GroupsChanged)
+            // The server makes the group while the command runs; the store hears of it as an effect.
+            shell.answer = { name ->
+                if (name == "createGroup") reads.groups = reads.groups + group(admin = me)
+                emptyList()
+            }
+            val answered = scope.async { s.createGroup("trio", listOf(alice, bob)) }
+            while (shell.ran.none { it == "createGroup" }) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_CREATE))
+            while (shell.ran.count { it == "inviteToGroup" } < 1) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE))
+            while (shell.ran.count { it == "inviteToGroup" } < 2) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE))
+            assertEquals(trio, answered.await())
+            assertEquals(listOf("8".repeat(64), trio), s.state.value.groups.map { it.id })
+        }
+
+    @Test
+    fun anInvitationRefusedBecauseTheGroupJustChangedIsSentOnceMore() =
+        runBlocking {
+            val s = store()
+            reads.groups = listOf(group(admin = me))
+            s.apply(Effect.GroupsChanged)
+            val invite = scope.async { s.inviteToGroup(trio, bob) }
+            while (shell.ran.count { it == "inviteToGroup" } < 1) delay(5)
+            s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, "STALE_VERSION"))
+            while (shell.ran.count { it == "inviteToGroup" } < 2) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE))
+            invite.await()
+            assertEquals(2, shell.ran.count { it == "inviteToGroup" })
+        }
+
+    @Test
+    fun whatTheCoreRefusesOfSomeoneWhoIsNotTheAdminIsSaidInTheServersWords() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            reads.groups = listOf(group(admin = alice))
+            s.apply(Effect.GroupsChanged)
+            shell.fail = CoreException.State("only the admin changes a group")
+            val calls: List<suspend () -> Unit> =
+                listOf(
+                    { s.inviteToGroup(trio, bob) },
+                    { s.cancelGroupInvite(trio, bob) },
+                    { s.removeFromGroup(trio, bob) },
+                    { s.handOverGroup(trio, bob) },
+                    { s.renameGroup(trio, "four") },
+                )
+            for (call in calls) {
+                val refused = assertFailsWith<AppError> { call() }
+                assertEquals("Only the group's admin can do that.", refused.message)
+                assertEquals("NOT_ADMIN", refused.code)
+            }
+            // The admin's own action refused by the core (the group froze, they left): never "your data couldn't be read".
+            reads.groups = listOf(group(admin = me))
+            s.apply(Effect.GroupsChanged)
+            assertEquals("That can't be done in this group any more.", assertFailsWith<AppError> { s.removeFromGroup(trio, bob) }.message)
+        }
+
+    @Test
+    fun everyActionOnAGroupRunsItsCommandAndWaitsForItsOwnAnswer() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            val actions: List<Triple<String, Action, suspend () -> Unit>> =
+                listOf(
+                    Triple("inviteToGroup", Action.GROUP_INVITE) { s.inviteToGroup(trio, bob) },
+                    Triple("cancelGroupInvite", Action.GROUP_CANCEL) { s.cancelGroupInvite(trio, bob) },
+                    Triple("acceptGroup", Action.GROUP_ACCEPT) { s.acceptGroup(trio) },
+                    Triple("declineGroup", Action.GROUP_DECLINE) { s.declineGroup(trio) },
+                    Triple("removeFromGroup", Action.GROUP_REMOVE) { s.removeFromGroup(trio, bob) },
+                    Triple("handOverGroup", Action.GROUP_HAND_OVER) { s.handOverGroup(trio, bob) },
+                    Triple("leaveGroup", Action.GROUP_LEAVE) { s.leaveGroup(trio) },
+                )
+            for ((name, action, call) in actions) {
+                val done = scope.async { call() }
+                while (shell.ran.none { it == name }) delay(5)
+                s.apply(Effect.ActionDone(Action.INVITE))
+                delay(20)
+                assertFalse(done.isCompleted, "$name is not answered by another action's answer")
+                s.apply(Effect.ActionDone(action))
+                done.await()
+            }
+            s.renameGroup(trio, "four")
+            assertTrue("renameGroup" in shell.ran)
+        }
+
+    @Test
+    fun writingToAGroupUnlocksFirstAndIsRefusedWhileLocked() =
+        runBlocking {
+            val s = store()
+            prompt = { false }
+            assertEquals(AppError.Kind.LOCKED, assertFailsWith<AppError> { s.sendToGroup("hi", trio) }.kind)
+            assertEquals(AppError.Kind.LOCKED, assertFailsWith<AppError> { s.createGroup("trio") }.kind)
+            assertEquals(AppError.Kind.LOCKED, assertFailsWith<AppError> { s.renameGroup(trio, "four") }.kind)
+            assertTrue(shell.ran.none { it in setOf("sendGroupText", "createGroup", "renameGroup") })
+            prompt = { true }
+            reads.locked = false
+            s.sendToGroup("hi", trio)
+            assertTrue("sendGroupText" in shell.ran)
+        }
+
+    @Test
+    fun lockingDropsEveryTextOfAGroupAndUnlockingBringsItBack() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            reads.groups = listOf(group())
+            reads.groupHistory[trio] = listOf(groupMessage(bob, "1", "secret"))
+            s.openGroup(trio)
+            s.apply(Effect.GroupsChanged)
+            assertEquals("secret", s.state.value.groups.single().lastMessage?.text)
+            reads.content = byteArrayOf(1)
+            s.lock()
+            assertTrue(s.state.value.groupConversations.getValue(trio).isEmpty())
+            assertNull(s.state.value.groups.single().lastMessage)
+            s.apply(Effect.GroupsChanged)
+            assertNull(s.state.value.groups.single().lastMessage, "a change to the list brings no text back while locked")
+            assertNull(s.groupMediaContent(trio, "1"), "nor a file, while locked")
+            assertTrue(s.unlock())
+            assertEquals(listOf("1"), s.state.value.groupConversations.getValue(trio).map { it.msgId })
+            assertEquals("secret", s.state.value.groups.single().lastMessage?.text)
+        }
+
+    @Test
+    fun aGroupIsMarkedReadOnlyWhenItHasSomethingUnread() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            reads.groups = listOf(group(unread = 0u))
+            s.apply(Effect.GroupsChanged)
+            s.markGroupRead(trio)
+            assertFalse("markGroupRead" in shell.ran)
+            reads.groups = listOf(group(unread = 2u))
+            s.apply(Effect.GroupsChanged)
+            s.markGroupRead(trio)
+            assertTrue("markGroupRead" in shell.ran)
+        }
+
+    @Test
+    fun forgettingAGroupDropsItsConversation() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            reads.groups = listOf(group(left = true))
+            reads.groupHistory[trio] = listOf(groupMessage(bob, "1", "old"))
+            s.openGroup(trio)
+            s.apply(Effect.GroupsChanged)
+            reads.groups = emptyList()
+            s.forgetGroup(trio)
+            assertTrue("forgetGroup" in shell.ran)
+            assertNull(s.state.value.groupConversations[trio])
+            assertTrue(s.state.value.groups.isEmpty())
+        }
+
+    @Test
+    fun aFileOfAGroupIsFetchedSentAndReadByItsGroup() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            s.fetchGroupMedia(trio, "9")
+            assertEquals(MediaState.Fetching, s.state.value.media["9"])
+            s.apply(Effect.MediaReady(bob, "9", trio))
+            assertEquals(MediaState.Ready, s.state.value.media["9"])
+            reads.content = byteArrayOf(1, 2)
+            assertContentEquals(byteArrayOf(1, 2), s.groupMediaContent(trio, "9"))
+            assertTrue("fetchGroupMedia" in shell.ran)
+        }
+
+    @Test
+    fun aReportFromAGroupWaitsForTheServerAndForItsBlock() =
+        runBlocking {
+            val s = store()
+            val report = scope.async { s.reportInGroup(trio, bob, "harassment", null, "5", block = true) }
+            while (shell.ran.none { it == "report" }) delay(5)
+            s.apply(Effect.ActionDone(Action.REPORT))
+            delay(20)
+            assertFalse(report.isCompleted, "the block follows the report")
+            s.apply(Effect.ActionDone(Action.BLOCK))
+            report.await()
+        }
 
     @Test
     fun theConnectionAndPresenceFollowTheEngine() {

@@ -67,9 +67,23 @@ private sealed interface Route {
     /** One contact's screen: verification, what they may send, block, report, remove. */
     data class Person(val peer: String) : Route
 
-    data class Verify(val peer: String) : Route
+    /** A safety number; [group] when it is a member's, who need not be a contact. */
+    data class Verify(val peer: String, val group: String? = null) : Route
 
     data object AddContact : Route
+
+    /** A group's conversation. */
+    data class Group(val group: String) : Route
+
+    /** A group's own screen: members, invitations, leaving. */
+    data class GroupInfo(val group: String) : Route
+
+    data class GroupMember(val group: String, val member: String) : Route
+
+    /** Picking contacts to invite to a group. */
+    data class GroupInvite(val group: String) : Route
+
+    data object NewGroup : Route
 }
 
 private enum class Tab(val icon: ImageVector) {
@@ -122,9 +136,51 @@ fun ChatApp(
                     )
                 }
             is Route.Verify ->
-                Column(Modifier.fillMaxSize().safeDrawingPadding()) { VerifyScreen(chat, top.peer, back = pop) }
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) { VerifyScreen(chat, top.peer, back = pop, group = top.group) }
             Route.AddContact ->
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) { AddContactScreen(chat, back = pop) }
+            is Route.Group ->
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    GroupConversationScreen(
+                        chat,
+                        top.group,
+                        back = pop,
+                        info = { go(Route.GroupInfo(top.group)) },
+                        member = { push(Route.GroupMember(top.group, it)) },
+                        media = media,
+                    )
+                }
+            is Route.GroupInfo ->
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    GroupScreen(
+                        chat,
+                        top.group,
+                        back = pop,
+                        member = { push(Route.GroupMember(top.group, it)) },
+                        invite = { push(Route.GroupInvite(top.group)) },
+                        // Back to the tab it started from: its conversation is gone too.
+                        gone = { stack = emptyList() },
+                    )
+                }
+            is Route.GroupMember ->
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    GroupMemberScreen(
+                        chat,
+                        top.group,
+                        top.member,
+                        back = pop,
+                        contact = { push(Route.Person(top.member)) },
+                        verify = { push(Route.Verify(top.member, top.group)) },
+                        media = media,
+                    )
+                }
+            is Route.GroupInvite ->
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) { InviteToGroupScreen(chat, top.group, back = pop) }
+            Route.NewGroup ->
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    // The form gives way to the group it made.
+                    NewGroupScreen(chat, back = pop, made = { stack = stack.dropLast(1) + Route.Group(it) })
+                }
             null ->
                 Scaffold(
                     containerColor = Color.Transparent,
@@ -133,8 +189,8 @@ fun ChatApp(
                             for (t in Tab.entries) {
                                 val badge =
                                     when (t) {
-                                        Tab.chats -> state.unread.toInt()
-                                        Tab.contacts -> state.contacts.count { it.kind == Contact.Kind.INVITE_RECEIVED }
+                                        Tab.chats -> (state.unread + state.groupsUnread).toInt()
+                                        Tab.contacts -> state.contacts.count { it.kind == Contact.Kind.INVITE_RECEIVED } + state.groupInvites.size
                                         Tab.settings -> 0
                                     }
                                 NavigationBarItem(
@@ -163,7 +219,14 @@ fun ChatApp(
                     Column(Modifier.fillMaxSize().padding(padding)) {
                         PromptHeader(tab.name) { StatusChip(state.connection) }
                         when (tab) {
-                            Tab.chats -> ChatListScreen(chat, open = { push(Route.Conversation(it)) }, addContact = { tab = Tab.contacts })
+                            Tab.chats ->
+                                ChatListScreen(
+                                    chat,
+                                    open = { push(Route.Conversation(it)) },
+                                    addContact = { tab = Tab.contacts },
+                                    openGroup = { push(Route.Group(it)) },
+                                    newGroup = { push(Route.NewGroup) },
+                                )
                             Tab.contacts -> ContactsScreen(chat, open = { push(Route.Person(it)) }, add = { push(Route.AddContact) })
                             Tab.settings -> SettingsScreen(account, actions)
                         }

@@ -166,6 +166,7 @@ function reportCard(p: Page, r: AdminReport, open: boolean): Html {
   return html`<article class="card">
 <div class="row">
   <span class="tag cat-${r.category}">${r.category}</span>
+  ${r.inGroup ? html`<span class="tag">in a group</span>` : ""}
   ${repeat}
   <span class="muted right">filed ${time(r.createdAt, p.now)}</span>
 </div>

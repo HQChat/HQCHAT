@@ -48,6 +48,32 @@ not detectable.
 So: read an excerpt as *what somebody handed in*. `hqcat-ops reports` prints that
 caveat on every row rather than trusting you to remember it.
 
+### A report from a group
+
+A report can come from a group, where the reporter and the reported need not be
+friends. The dashboard tags it **in a group**, and `hqcat-ops reports` prints
+`group <id>…` where it otherwise prints `conversation <id>…`.
+
+- **Who may file one.** Someone who is in that group, or who left it or was
+  removed from it in the last 30 days, about someone of whom the same is true.
+  Removing an abusive member, or leaving in disgust, does not make what happened
+  unreportable. Once an account is deleted nothing says which groups it was in.
+- **What is handed in.** One message the reported member wrote in that group,
+  from the reporter's own copy, or one file of theirs sealed to the moderation
+  key. The app refuses to hand in what another member wrote, and the caveat
+  above holds unchanged: an excerpt is what somebody handed in.
+- **What the server knows about the group.** Who is in it, and nothing else:
+  not its name, not what is said in it.
+- **Several members, one account.** Reports from different members about the
+  same account add up in the repeat count like any others.
+
+A block works differently in a group. The two stay in it and the other members
+still read both; the blocker's app seals nothing for the blocked member and
+drops what they write, and the server lets neither claim the other's keys. Only
+the group's admin can take one member out of one group. A ban takes the account
+out of every group it is in, and a group it was the admin of stays, frozen:
+nobody can be added to it or removed from it any more.
+
 ## 1. See the queue
 
 ```bash
@@ -81,7 +107,9 @@ one gesture, and blocking already ends the friendship, revokes both members'
 access to the conversation topic, and cannot be walked around by re-inviting,
 nor by the blocked account deleting itself and signing back in. So
 the question here is not "can this person still reach the reporter" (they cannot)
-but **"should this account keep using the server at all"**.
+but **"should this account keep using the server at all"**. For a report from a
+group, ask it on behalf of the other members too: they did not block anyone and
+still read what the reported account writes there.
 
 ## 3. Act and record
 

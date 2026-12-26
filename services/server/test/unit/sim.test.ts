@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CoreEffect, CoreFriend, CoreInvite, CoreMessage } from "@hqchat/common/core";
+import type { CoreEffect, CoreFriend, CoreGroup, CoreGroupInvite, CoreInvite, CoreMessage } from "@hqchat/common/core";
 import { rows, windowStart } from "../../src/sim/report";
 import {
   ECHO_CAP_PER_MIN,
@@ -32,7 +32,7 @@ function seeded(seed: number): () => number {
   };
 }
 
-function setup(opts: { sims?: string[]; friends?: Partial<CoreFriend>[]; rng?: () => number } = {}) {
+function setup(opts: { sims?: string[]; friends?: Partial<CoreFriend>[]; rng?: () => number; handle?: string } = {}) {
   let clock = 1_000_000;
   const timers: { at: number; fn: () => void }[] = [];
   const env: Env = {
@@ -49,6 +49,10 @@ function setup(opts: { sims?: string[]; friends?: Partial<CoreFriend>[]; rng?: (
   const sent: { peer: string; text: string; id: string }[] = [];
   const calls: string[] = [];
   let invites: CoreInvite[] = [];
+  let groups: CoreGroup[] = [];
+  let groupInvites: CoreGroupInvite[] = [];
+  const groupSent: { group: string; text: string; id: string }[] = [];
+  let onGroupMessage: (m: CoreMessage) => void = () => {};
   let onMessage: (m: CoreMessage) => void = () => {};
   let onEffect: (e: CoreEffect) => void = () => {};
   const friends = (opts.friends ?? []).map((f) => ({ online: true, ...f }) as CoreFriend);
@@ -64,6 +68,15 @@ function setup(opts: { sims?: string[]; friends?: Partial<CoreFriend>[]; rng?: (
     },
     onEffect: (fn) => {
       onEffect = fn;
+    },
+    onGroupMessage: (fn) => {
+      onGroupMessage = fn;
+    },
+    sendGroup: (group, text) => {
+      const id = `g${groupSent.length + 1}`;
+      groupSent.push({ group, text, id });
+      const recipients = (groups.find((g) => g.id === group)?.members.length ?? 1) - 1;
+      return { msgId: id, recipients, bytes: 1_000 * recipients };
     },
     run: (command) => void command(),
     send: (peer, text) => {
@@ -81,9 +94,15 @@ function setup(opts: { sims?: string[]; friends?: Partial<CoreFriend>[]; rng?: (
       remove: (p) => record(`remove:${p}`),
       retry: (m) => record(`retry:${m}`),
       setUsername: (u) => record(`username:${u}`),
+      groups: () => groups,
+      groupInvites: () => groupInvites,
+      createGroup: (name) => record(`createGroup:${name}`),
+      inviteToGroup: (g, p) => record(`inviteToGroup:${g}:${p}`),
+      acceptGroup: (g) => record(`acceptGroup:${g}`),
+      declineGroup: (g) => record(`declineGroup:${g}`),
     },
   };
-  const sim = new Sim(client, "echo_01", "hqn", fleet, env);
+  const sim = new Sim(client, opts.handle ?? "echo_01", "hqn", fleet, env);
   return {
     sim,
     fleet,
@@ -99,6 +118,16 @@ function setup(opts: { sims?: string[]; friends?: Partial<CoreFriend>[]; rng?: (
     setInvites: (list: CoreInvite[]) => {
       invites = list;
     },
+    groupSent,
+    now: () => clock,
+    setGroups: (list: CoreGroup[]) => {
+      groups = list;
+    },
+    setGroupInvites: (list: CoreGroupInvite[]) => {
+      groupInvites = list;
+    },
+    groupMessage: (group: string, peer: string, text: string, missed = 0) =>
+      onGroupMessage({ msgId: `in${Math.random()}`, peer, group, outgoing: false, text, at: clock, missed }),
     counts: () => Object.fromEntries(sim.tally.take().counts),
   };
 }
@@ -328,4 +357,164 @@ test("a window spent away has no uptime, and the dials it fails on purpose are n
   assert.equal(w!.metrics.uptimePct, null);
   assert.equal(w!.metrics.counts["dials.wss"], undefined);
   assert.equal(w!.metrics.counts.drops, undefined, "going away is not a drop");
+});
+
+// ── groups ──
+
+function group(id: string, admin: string, members: string[], invited: string[] = []): CoreGroup {
+  return {
+    id,
+    name: "sims",
+    admin,
+    members: members.map((m) => ({ id: m, me: m === "s1", friend: m !== "s1", verified: false, blocked: false })),
+    invited: invited.map((i) => ({ id: i, sentAt: 0 })),
+    unread: 0,
+    left: false,
+    frozen: false,
+  };
+}
+
+const groupCalls = (calls: string[]) => calls.filter((c) => /Group/.test(c));
+
+test("the first sim founds the fleet's group, once, and the others never do", () => {
+  const first = setup({ friends: [{ id: "s2" }, { id: "s3" }] });
+  first.sim.social();
+  assert.deepEqual(groupCalls(first.calls), ["createGroup:sims"]);
+  first.setGroups([group("g", "s1", ["s1"])]);
+  first.calls.length = 0;
+  first.sim.social();
+  assert.ok(!first.calls.includes("createGroup:sims"), "it holds one already");
+  assert.equal(first.counts().groupsCreated, 1);
+
+  const other = setup({ handle: "echo_02", friends: [{ id: "s1" }, { id: "s3" }] });
+  other.sim.social();
+  assert.deepEqual(groupCalls(other.calls), []);
+});
+
+test("the group's admin invites its sim friends a few at a time, and nobody twice", () => {
+  const t = setup({ friends: [{ id: "s2" }, { id: "s3" }, { id: "s4" }, { id: "real" }, { id: "bot" }] });
+  t.setGroups([group("g", "s1", ["s1"])]);
+  t.sim.social();
+  const invited = groupCalls(t.calls).map((c) => c.split(":")[2]);
+  assert.equal(invited.length, 2, "two a round");
+  assert.ok(
+    invited.every((id) => ["s2", "s3", "s4"].includes(id!)),
+    "only sims, never a real user or the bot",
+  );
+  assert.equal(new Set(invited).size, 2);
+
+  // Who is in it or already invited is left alone.
+  t.calls.length = 0;
+  t.setGroups([group("g", "s1", ["s1", "s2"], ["s3"])]);
+  t.sim.social();
+  assert.deepEqual(groupCalls(t.calls), ["inviteToGroup:g:s4"]);
+
+  // A member that is not the admin invites nobody; nor does the admin of a frozen or left group.
+  t.calls.length = 0;
+  t.setGroups([group("g", "s2", ["s1", "s2"]), { ...group("h", "s1", ["s1"]), left: true }]);
+  t.sim.social();
+  assert.deepEqual(groupCalls(t.calls), ["createGroup:sims"], "the one it left does not count as its own");
+  assert.equal(t.counts().groupInvitesSent, 3);
+});
+
+test("an invitation to a group is accepted from a sim and declined from anyone else", () => {
+  const t = setup();
+  t.setGroupInvites([
+    { group: "g1", from: "s2", fromUsername: "echo_02", members: 3, sentAt: 0 },
+    { group: "g2", from: "real", fromUsername: "someone", members: 5, sentAt: 0 },
+  ]);
+  t.effect({ kind: "groupInvitesChanged" });
+  assert.deepEqual(groupCalls(t.calls), ["acceptGroup:g1", "declineGroup:g2"]);
+  const counts = t.counts();
+  assert.equal(counts["groupInvites.accepted"], 1);
+  assert.equal(counts["groupInvites.declined"], 1);
+});
+
+test("a group ping goes to a group with someone else in it, and its copies are counted", () => {
+  const t = setup();
+  t.sim.groupPing();
+  assert.equal(t.groupSent.length, 0);
+  t.setGroups([group("alone", "s1", ["s1"]), { ...group("gone", "s2", ["s1", "s2"]), left: true }]);
+  t.sim.groupPing();
+  assert.equal(t.groupSent.length, 0, "nobody to hear it");
+  assert.equal(t.counts().groupPingsNoGroup, 2);
+
+  t.setGroups([group("g", "s2", ["s1", "s2", "s3"])]);
+  t.sim.groupPing();
+  assert.equal(t.groupSent.length, 1);
+  assert.equal(t.groupSent[0]!.group, "g");
+  assert.match(t.groupSent[0]!.text, new RegExp(`^gping echo_01·1·${t.now()}·[0-9a-f]{8}$`));
+  const sent = t.counts();
+  assert.equal(sent.groupPingsSent, 1);
+  assert.equal(sent.groupCopies, 2);
+  assert.equal(sent.groupBytes, 2_000);
+
+  // One member confirms; the other never does.
+  t.advance(400);
+  t.effect({ kind: "messageReceipts", msgId: "g1", delivered: 1, recipients: 2 });
+  t.advance(LOST_MS + 1);
+  t.sim.sweep();
+  const closed = t.counts();
+  assert.equal(closed.groupCopiesConfirmed, 1);
+  assert.equal(closed.groupCopiesUnconfirmed, 1);
+  t.sim.sweep();
+  assert.equal(t.counts().groupCopiesUnconfirmed, undefined, "counted once");
+});
+
+test("a group ping every member confirmed is timed and closed at once", () => {
+  const t = setup();
+  t.setGroups([group("g", "s2", ["s1", "s2", "s3"])]);
+  t.sim.groupPing();
+  t.advance(300);
+  t.effect({ kind: "messageReceipts", msgId: "g1", delivered: 1, recipients: 2 });
+  t.advance(500);
+  t.effect({ kind: "messageReceipts", msgId: "g1", delivered: 2, recipients: 2 });
+  t.effect({ kind: "messageReceipts", msgId: "g1", delivered: 2, recipients: 2 });
+  t.effect({ kind: "messageReceipts", msgId: "other", delivered: 2, recipients: 2 });
+  const raw = t.sim.tally.take();
+  assert.deepEqual(raw.samples.get("group.allConfirmed"), [800]);
+  assert.equal(raw.counts.get("groupCopiesConfirmed"), 2);
+  t.advance(LOST_MS + 1);
+  t.sim.sweep();
+  assert.equal(t.counts().groupCopiesUnconfirmed, undefined);
+});
+
+test("no group ping leaves while the sim is away", () => {
+  const t = setup();
+  t.setGroups([group("g", "s2", ["s1", "s2"])]);
+  let clock = 1_000_000;
+  t.sim.start();
+  for (let i = 0; i < 1000 && !t.calls.includes("reachable:false"); i++) {
+    t.timers.sort((a, b) => a.at - b.at);
+    const next = t.timers.shift()!;
+    t.advance(next.at - clock);
+    clock = next.at;
+    next.fn();
+  }
+  assert.ok(t.calls.includes("reachable:false"), "the sim went away");
+  t.groupSent.length = 0;
+  t.counts();
+  t.sim.groupPing();
+  assert.deepEqual(t.groupSent, []);
+  assert.equal(t.counts().groupPingsWhileAway, 1);
+});
+
+test("another sim's group ping is timed, never echoed, and what the core says was missed is counted", () => {
+  const t = setup();
+  t.groupMessage("g", "s2", `gping echo_02·5·${t.now() - 1_200}·abcdef01`, 2);
+  assert.deepEqual(t.sent, [], "nothing goes back to the writer");
+  assert.deepEqual(t.groupSent, [], "nor to the group");
+  const raw = t.sim.tally.take();
+  assert.deepEqual(raw.samples.get("group.latency"), [1_200]);
+  assert.equal(raw.counts.get("groupReceived"), 1);
+  assert.equal(raw.counts.get("groupMissed"), 2);
+
+  // Anything else in a group is counted and left alone: never echoed.
+  t.groupMessage("g", "s2", "hello everyone");
+  t.groupMessage("g", "real", `gping echo_02·6·${t.now()}·abcdef01`);
+  assert.deepEqual(t.sent, []);
+  assert.deepEqual(t.groupSent, []);
+  const others = t.counts();
+  assert.equal(others.groupOther, 2);
+  assert.equal(others.groupReceived, undefined);
 });

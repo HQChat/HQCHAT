@@ -68,6 +68,22 @@ pub enum Action {
     RegisterPush,
     /// Publishing prekeys.
     PublishPrekeys,
+    /// Creating a group.
+    GroupCreate,
+    /// Inviting a friend to a group.
+    GroupInvite,
+    /// Withdrawing an invitation to a group.
+    GroupCancel,
+    /// Accepting an invitation to a group.
+    GroupAccept,
+    /// Declining one.
+    GroupDecline,
+    /// Removing a member from a group.
+    GroupRemove,
+    /// Handing a group over to another member.
+    GroupHandOver,
+    /// Leaving a group.
+    GroupLeave,
 }
 
 /// Why the engine needs the user to unlock.
@@ -149,11 +165,31 @@ pub enum Effect {
         /// Its new status.
         status: Delivery,
     },
+    /// One more member confirmed an outgoing message of a group, or one
+    /// fewer is counted.
+    MessageReceipts {
+        /// The message.
+        msg_id: String,
+        /// How many members confirmed it.
+        delivered: u32,
+        /// How many members it was sealed for.
+        of: u32,
+    },
+    /// A message for a group arrived while locked: tell the user, naming the
+    /// group and nobody.
+    NotifyGroup {
+        /// The group.
+        group: String,
+    },
     /// The friend list changed; read `Engine::friends`.
     FriendsChanged,
     /// The pending invites changed, either way; read `Engine::invites` and
     /// `Engine::sent_invites`.
     InvitesChanged,
+    /// A group changed, or the list of them; read `Engine::groups`.
+    GroupsChanged,
+    /// The invitations to groups changed; read `Engine::group_invites`.
+    GroupInvitesChanged,
     /// A user action the server accepted.
     ActionDone {
         /// Which action.
@@ -242,15 +278,19 @@ pub enum Effect {
     /// A file is on this device and checked: read it with
     /// `Engine::media_content`.
     MediaReady {
-        /// The friend.
+        /// The friend; for a file of a group, the member who sent it.
         peer: String,
+        /// The group, for a file of one.
+        group: Option<String>,
         /// The message carrying it.
         msg_id: String,
     },
     /// A file could not be fetched.
     MediaFailed {
-        /// The friend.
+        /// The friend; for a file of a group, the member who sent it.
         peer: String,
+        /// The group, for a file of one.
+        group: Option<String>,
         /// The message carrying it.
         msg_id: String,
         /// Why.

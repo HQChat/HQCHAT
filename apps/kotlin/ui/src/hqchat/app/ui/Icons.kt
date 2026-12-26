@@ -75,6 +75,12 @@ object Icons {
 
     val trash = icon("trash", "M9,3h6v2h5v2.2H4V5h5zM6,9h12l-1,12H7z")
 
+    /** Renaming: a pencil. */
+    val pencil = icon("pencil", "M4,16.5V20h3.5L18,9.5L14.5,6zM15.7,4.8l3.5,3.5l1.6,-1.6a1,1 0,0 0,0 -1.4l-2.1,-2.1a1,1 0,0 0,-1.4 0z")
+
+    /** Leaving: an arrow out of a doorway. */
+    val leave = icon("leave", "M4,3h9v2.5H6.5v13H13V21H4zM15,7.5l4.5,4.5L15,16.5l-1.8,-1.8l1.5,-1.5H9v-2.4h5.7l-1.5,-1.5z")
+
     val bell = icon("bell", "M12,3a6,6 0,0 1,6 6v5l2,3v1H4v-1l2,-3V9a6,6 0,0 1,6 -6zM10,20h4a2,2 0,0 1,-4 0z")
 
     /** A page of text. */

@@ -1,0 +1,10 @@
+RESULT not event(Recv(full,b,s,g,m)) is false.
+RESULT not event(OnAdminsWord(full,b,g,v3,a,x)) is false.
+RESULT not event(SentAmongHonest(b,g,m)) is false.
+RESULT not (event(Sent(s,g,m)) && attacker(m)) is false.
+RESULT event(Recv(full,b,s,g,m)) ==> event(Sent(s,g,m)) is true.
+RESULT event(Recv(nogid,b,s,g,m)) ==> event(Sent(s,g,m)) is false.
+RESULT event(OnAdminsWord(full,b,g,v,a,x)) ==> event(AdminNamed(a,g,v,x)) is true.
+RESULT event(OnAdminsWord(anymember,b,g,v,a,x)) ==> event(AdminNamed(a,g,v,x)) is false.
+RESULT event(OnAdminsWord(server,b,g,v,a,x)) ==> event(AdminNamed(a,g,v,x)) is false.
+RESULT not (event(SentAmongHonest(b,g,m)) && attacker(m)) is true.

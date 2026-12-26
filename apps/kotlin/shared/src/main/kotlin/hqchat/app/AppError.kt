@@ -12,7 +12,9 @@ class AppError(
     override val message: String,
     /** The server's code, when it gave one. */
     val code: String? = null,
-) : Exception(message) {
+    /** What the core threw, when it was the core that refused. */
+    cause: Throwable? = null,
+) : Exception(message, cause) {
     enum class Kind { NETWORK, SERVER, LOCKED, VALIDATION, CRYPTO, STORAGE, OTHER }
 
     /** The server will never give the username asked for (taken, reserved, malformed): another has to be picked. */
@@ -36,7 +38,7 @@ class AppError(
         ): AppError {
             if (status.toInt() == 0 && code.isEmpty()) return unreachable
             val words =
-                when (code) {
+                groupWords(action, code) ?: when (code) {
                     "USER_NOT_FOUND", "NOT_FOUND" -> "No account with that username."
                     "USERNAME_TAKEN" -> "That username is already taken. Try another."
                     "USERNAME_RESERVED" -> "That username is reserved. Try another."
@@ -56,6 +58,39 @@ class AppError(
             return AppError(kind, words, code.ifEmpty { null })
         }
 
+        private val GROUP_ACTIONS =
+            setOf(
+                Action.GROUP_CREATE,
+                Action.GROUP_INVITE,
+                Action.GROUP_CANCEL,
+                Action.GROUP_ACCEPT,
+                Action.GROUP_DECLINE,
+                Action.GROUP_REMOVE,
+                Action.GROUP_HAND_OVER,
+                Action.GROUP_LEAVE,
+            )
+
+        /** What a refusal means when the action was on a group; null to say it as for any other. */
+        private fun groupWords(
+            action: Action,
+            code: String,
+        ): String? {
+            if (action !in GROUP_ACTIONS) return null
+            return when (code) {
+                "GROUP_FULL" -> "This group is full."
+                "GROUP_LIMIT" -> "You're in as many groups as an account can be."
+                "NOT_ADMIN" -> "Only the group's admin can do that."
+                "STALE_VERSION" -> "The group just changed. Try again."
+                "GROUP_FROZEN" -> "This group has no admin any more, so it can't change."
+                "ALREADY_MEMBER" -> "They're already in the group."
+                "NOT_FRIENDS" -> "Only a contact of yours can be invited."
+                "NO_INVITATION" -> "That invitation is no longer there."
+                "NO_SUCH_MEMBER" -> "They're not in the group any more."
+                "NOT_FOUND" -> "That group is no longer there."
+                else -> null
+            }
+        }
+
         /** The core refused a command. */
         fun of(error: CoreException): AppError =
             when (error) {
@@ -66,7 +101,7 @@ class AppError(
                 is CoreException.LegacyIdentity -> AppError(Kind.CRYPTO, "This profile's keys are too old to use. Renew them to continue.")
                 is CoreException.Vault -> AppError(Kind.CRYPTO, "The device key couldn't be used: ${error.reason}")
                 is CoreException.Store -> AppError(Kind.STORAGE, "Your messages couldn't be saved: ${error.reason}")
-                is CoreException.State -> AppError(Kind.STORAGE, "Your data couldn't be read: ${error.reason}")
+                is CoreException.State -> AppError(Kind.STORAGE, "Your data couldn't be read: ${error.reason}", cause = error)
                 is CoreException.Protocol -> AppError(Kind.OTHER, "Something went wrong: ${error.reason}")
             }
     }

@@ -116,7 +116,7 @@ pub struct Engine {
 }
 
 fn effects(e: Vec<core::Effect>) -> Vec<Effect> {
-    e.into_iter().map(Into::into).collect()
+    e.into_iter().map(Effect::of).collect()
 }
 
 #[uniffi::export]
@@ -300,6 +300,127 @@ impl Engine {
             .into_iter()
             .map(Into::into)
             .collect())
+    }
+    /// Creates a group with this user as its admin and only member; the
+    /// name is sealed for its members and never reaches the server.
+    pub fn create_group(&self, name: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.create_group(name)?))
+    }
+    /// Renames a group; for its admin.
+    pub fn rename_group(
+        &self,
+        group: String,
+        name: String,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.rename_group(group, name, now)?))
+    }
+    /// Invites a friend to a group; for its admin.
+    pub fn invite_to_group(&self, group: String, peer: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.invite_to_group(group, peer)?))
+    }
+    /// Withdraws an invitation nobody answered; for the admin.
+    pub fn cancel_group_invite(
+        &self,
+        group: String,
+        peer: String,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.cancel_group_invite(group, peer)?))
+    }
+    /// Removes a member; for the admin.
+    pub fn remove_from_group(
+        &self,
+        group: String,
+        member: String,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.remove_from_group(group, member)?))
+    }
+    /// Hands the admin role to a member; for the admin.
+    pub fn hand_over_group(&self, group: String, to: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.hand_over_group(group, to)?))
+    }
+    /// Accepts an invitation to a group.
+    pub fn accept_group(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.accept_group(group)?))
+    }
+    /// Declines an invitation to a group.
+    pub fn decline_group(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.decline_group(group)?))
+    }
+    /// Leaves a group. Its history stays, read-only, until `forget_group`.
+    pub fn leave_group(&self, group: String, now: i64) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.leave_group(group, now)?))
+    }
+    /// Sends a text to a group: sealed once for each member.
+    pub fn send_group_text(
+        &self,
+        group: String,
+        text: String,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.send_group_text(group, text, now)?))
+    }
+    /// Sends a converted file to a group: uploaded once, then its pointer
+    /// goes to each member. Nobody deletes it from the server.
+    pub fn send_group_file(
+        &self,
+        group: String,
+        file: OutgoingFile,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.send_group_file(
+            group,
+            file.into(),
+            now,
+        )?))
+    }
+    /// Brings the file of a group's message to this device, as `fetch_media`
+    /// does for a friend's.
+    pub fn fetch_group_media(
+        &self,
+        group: String,
+        msg_id: String,
+    ) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.fetch_group_media(group, msg_id)?))
+    }
+    /// The file of a group's message, opened from the sealed copy on this
+    /// device. Decode it in the media sandbox, never with a platform decoder.
+    pub fn group_media_content(&self, group: String, msg_id: String) -> Result<Vec<u8>, CoreError> {
+        Ok(self.inner.group_media_content(group, msg_id)?)
+    }
+    /// A page of a group's messages, newest last.
+    pub fn group_history(
+        &self,
+        group: String,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<Message>, CoreError> {
+        Ok(self
+            .inner
+            .group_history(group, before, limit)?
+            .into_iter()
+            .map(Into::into)
+            .collect())
+    }
+    /// Marks a group's messages read.
+    pub fn mark_group_read(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.mark_group_read(group)?))
+    }
+    /// Deletes what this device keeps of a group this user is no longer in.
+    pub fn forget_group(&self, group: String) -> Result<Vec<Effect>, CoreError> {
+        Ok(effects(self.inner.forget_group(group)?))
+    }
+    /// The groups, as the UI shows them.
+    pub fn groups(&self) -> Vec<GroupView> {
+        self.inner.groups().into_iter().map(Into::into).collect()
+    }
+    /// The invitations to groups waiting for this user's answer.
+    pub fn group_invites(&self) -> Vec<GroupInviteView> {
+        self.inner
+            .group_invites()
+            .into_iter()
+            .map(Into::into)
+            .collect()
     }
     /// The friends, sorted for display.
     pub fn friends(&self) -> Vec<FriendView> {

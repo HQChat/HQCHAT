@@ -24,6 +24,22 @@ type Conn = { write: (b: Buffer) => void; close: () => void };
 
 const NO_BODY = Buffer.alloc(0);
 
+/**
+ * Which handler an added message goes to: a friend's, a group's, or none for
+ * one this client sent. A group's message carries its writer as `peer`, so it
+ * must never reach the handler for a friend's: an echo or an answer would go
+ * to that writer in private.
+ */
+export function inboxOf(m: CoreMessage): "friend" | "group" | null {
+  if (m.outgoing) return null;
+  return m.group ? "group" : "friend";
+}
+
+/** The bytes a command put on the wire: the bodies of its writes. */
+export function wireBytes(effects: readonly CoreEffect[]): number {
+  return effects.reduce((n, e) => (e.kind === "write" ? n + (e.body?.length ?? 0) : n), 0);
+}
+
 export class CoreClient {
   readonly engine: Engine;
   private readonly conns = new Map<number, Conn>();
@@ -31,6 +47,7 @@ export class CoreClient {
   private stopped = false;
   private unreachable = false;
   private readonly messageHandlers: ((m: CoreMessage) => void)[] = [];
+  private readonly groupHandlers: ((m: CoreMessage) => void)[] = [];
   private readonly effectHandlers: ((e: CoreEffect) => void)[] = [];
 
   constructor(private readonly o: CoreClientOptions) {
@@ -45,6 +62,11 @@ export class CoreClient {
   /** Called for every message from a friend, once it is opened and stored. */
   onMessage(fn: (m: CoreMessage) => void): void {
     this.messageHandlers.push(fn);
+  }
+
+  /** Called for every message a member wrote to a group this client is in. */
+  onGroupMessage(fn: (m: CoreMessage) => void): void {
+    this.groupHandlers.push(fn);
   }
 
   /** Called for every effect after it is carried out (friends, invites, statuses, …). */
@@ -65,6 +87,19 @@ export class CoreClient {
     this.handle(effects);
     if (!added) throw new Error("the core accepted the message without adding it");
     return added;
+  }
+
+  /**
+   * Sends `text` to a group. Returns the message id, how many members it was
+   * sealed for, and the bytes this call put on the wire: every copy when the
+   * link is up and the pace allows, fewer otherwise.
+   */
+  sendGroup(group: string, text: string): { msgId: string; recipients: number; bytes: number } {
+    const effects = this.engine.sendGroupText(group, text, Date.now());
+    const added = effects.find((e) => e.kind === "messageAdded")?.message;
+    this.handle(effects);
+    if (!added) throw new Error("the core accepted the message without adding it");
+    return { msgId: added.msgId, recipients: added.recipients ?? 0, bytes: wireBytes(effects) };
   }
 
   /** Runs an engine command and carries out what it returns. */
@@ -107,8 +142,10 @@ export class CoreClient {
     // before anything later on that chain opens).
     for (const e of effects) this.carryOut(e);
     for (const e of effects) {
-      if (e.kind === "messageAdded" && e.message && !e.message.outgoing) {
-        for (const fn of this.messageHandlers) fn(e.message);
+      if (e.kind === "messageAdded" && e.message) {
+        const inbox = inboxOf(e.message);
+        const handlers = inbox === "friend" ? this.messageHandlers : inbox === "group" ? this.groupHandlers : [];
+        for (const fn of handlers) fn(e.message);
       }
       for (const fn of this.effectHandlers) fn(e);
     }

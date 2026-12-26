@@ -7,6 +7,10 @@ import hqchat.core.Delivery
 import hqchat.core.Effect
 import hqchat.core.Engine
 import hqchat.core.FriendView
+import hqchat.core.GroupInviteView
+import hqchat.core.GroupInviteeView
+import hqchat.core.GroupMemberView
+import hqchat.core.GroupView
 import hqchat.core.InviteView
 import hqchat.core.MediaFailure
 import hqchat.core.MediaKind
@@ -21,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,8 +57,24 @@ data class Contact(
     /** Nothing can be sent: blocked, or the account is gone. */
     val readOnly: Boolean get() = blocked || vanished
 
-    internal companion object {
-        fun of(
+    companion object {
+        /**
+         * A group's member who is not a contact, in the shape the screens made
+         * for a contact take (the safety number, a report, a file's opt-in).
+         * They have no conversation, no presence and no session of their own.
+         */
+        fun of(m: GroupMemberView) =
+            Contact(
+                id = m.id,
+                username = m.username?.takeIf { it.isNotEmpty() } ?: m.id.take(8),
+                kind = Kind.FRIEND,
+                hasKey = true,
+                verified = m.verified,
+                blocked = m.blocked,
+                mediaAllowed = m.mediaAllowed.toSet(),
+            )
+
+        internal fun of(
             f: FriendView,
             last: Message?,
         ) = Contact(
@@ -70,9 +91,71 @@ data class Contact(
             mediaAllowed = f.mediaAllowed.toSet(),
         )
 
-        fun of(i: InviteView) = Contact(i.id, i.username, Kind.INVITE_RECEIVED)
+        internal fun of(i: InviteView) = Contact(i.id, i.username, Kind.INVITE_RECEIVED)
 
-        fun of(s: SentInviteView) = Contact(s.to, s.to, Kind.INVITE_SENT)
+        internal fun of(s: SentInviteView) = Contact(s.to, s.to, Kind.INVITE_SENT)
+    }
+}
+
+/** A group as the list and its screens read it. */
+data class GroupChat(
+    val id: String,
+    /** The name its admin sealed; none until the first roster arrives. */
+    val name: String?,
+    /** None once the admin's account is gone. */
+    val admin: String?,
+    val members: List<GroupMemberView>,
+    /** Whom the admin invited and who has not answered. */
+    val invited: List<GroupInviteeView> = emptyList(),
+    val unread: UInt = 0u,
+    val lastMessage: Message? = null,
+    /** The user left it or was removed: its history stays and nothing is written to it. */
+    val left: Boolean = false,
+    /** It has no admin any more: nobody can change who is in it. */
+    val frozen: Boolean = false,
+) {
+    val title: String get() = Presentation.groupTitle(name)
+
+    /** Nobody administers a group they left. */
+    val iAmAdmin: Boolean get() = !left && admin != null && members.any { it.me && it.id == admin }
+
+    /** This user blocked the admin: the admin's changes no longer reach them. */
+    val adminIsBlocked: Boolean get() = members.any { it.id == admin && it.blocked && !it.me }
+
+    /** Invitations, removals and the hand-over are possible at all. */
+    val canChange: Boolean get() = iAmAdmin && !frozen
+
+    val canWrite: Boolean get() = !left
+
+    fun member(id: String): GroupMemberView? = members.firstOrNull { it.id == id }
+
+    /** What a member is called: their username, else the start of their id (also for someone no longer in it). */
+    fun nameOf(member: String): String = member(member)?.username?.takeIf { it.isNotEmpty() } ?: member.take(8)
+
+    companion object {
+        /** The most members a group holds, pending invitations included. */
+        const val MEMBER_LIMIT = 32
+
+        /** A name the protocol takes: something to show, in at most 64 bytes, with no control character. */
+        fun isValidName(name: String): Boolean {
+            val trimmed = name.trim()
+            return trimmed.isNotEmpty() && trimmed.toByteArray(Charsets.UTF_8).size <= 64 && trimmed.none { it.isISOControl() }
+        }
+
+        internal fun of(
+            g: GroupView,
+            last: Message?,
+        ) = GroupChat(
+            id = g.id,
+            name = g.name,
+            admin = g.admin,
+            members = g.members,
+            invited = g.invited,
+            unread = g.unread,
+            lastMessage = last,
+            left = g.left,
+            frozen = g.frozen,
+        )
     }
 }
 
@@ -99,6 +182,21 @@ interface CoreReads {
         peer: String,
         msgId: String,
     ): ByteArray? = null
+
+    fun groups(): List<GroupView> = emptyList()
+
+    fun groupInvites(): List<GroupInviteView> = emptyList()
+
+    /** The last [limit] messages of [group], oldest first, whoever wrote them; throws while locked. */
+    fun groupHistory(
+        group: String,
+        limit: UInt,
+    ): List<Message> = emptyList()
+
+    fun groupMediaContent(
+        group: String,
+        msgId: String,
+    ): ByteArray? = null
 }
 
 class EngineReads(private val engine: Engine) : CoreReads {
@@ -123,6 +221,25 @@ class EngineReads(private val engine: Engine) : CoreReads {
     ): ByteArray? =
         try {
             engine.mediaContent(peer, msgId)
+        } catch (_: CoreException) {
+            null
+        }
+
+    override fun groups() = engine.groups()
+
+    override fun groupInvites() = engine.groupInvites()
+
+    override fun groupHistory(
+        group: String,
+        limit: UInt,
+    ) = engine.groupHistory(group, null, limit)
+
+    override fun groupMediaContent(
+        group: String,
+        msgId: String,
+    ): ByteArray? =
+        try {
+            engine.groupMediaContent(group, msgId)
         } catch (_: CoreException) {
             null
         }
@@ -162,9 +279,23 @@ data class ChatState(
     val clockSkew: Set<String> = emptySet(),
     /** Files fetched or failing in this run, by message id; a file kept from before shows as absent. */
     val media: Map<String, MediaState> = emptyMap(),
+    val groups: List<GroupChat> = emptyList(),
+    /** Invitations to groups the user has not answered. */
+    val groupInvites: List<GroupInviteView> = emptyList(),
+    /** The groups that are open, by group id; a message is whoever's `peer` says. */
+    val groupConversations: Map<String, List<Message>> = emptyMap(),
 ) {
     val unread: UInt get() = contacts.filter { it.kind == Contact.Kind.FRIEND }.fold(0u) { sum, c -> sum + c.unread }
+
+    /** Counted apart from [unread]: a badge counts only what a screen can show and clear. */
+    val groupsUnread: UInt get() = groups.fold(0u) { sum, g -> sum + g.unread }
 }
+
+/** What the admin is told when the core refuses a change to their group (it froze, they left). */
+private const val GROUP_REFUSED = "That can't be done in this group any more."
+
+/** How long an invitation waits before going once more, after the server said the group had just changed. */
+private const val STALE_RETRY_MS = 700L
 
 /**
  * The open profile's conversations as the screens read them, and every action
@@ -197,6 +328,12 @@ class ChatStore(
         fun firstContact()
 
         fun invite(from: String)
+
+        /** Something was written in [group] (its name, empty if it has none here); never who wrote it. */
+        fun groupMessage(group: String) {}
+
+        /** [from] invited the user to a group. */
+        fun groupInvite(from: String) {}
     }
 
     private val _state = MutableStateFlow(ChatState(myId = runCatching { reads.myId() }.getOrNull()))
@@ -213,11 +350,15 @@ class ChatStore(
     private val lock = Any()
 
     private val lastMessages = HashMap<String, Message>()
+    private val lastGroupMessages = HashMap<String, Message>()
     private val waiters = HashMap<Action, ArrayDeque<CompletableDeferred<Unit>>>()
     private val toGreet = HashSet<String>()
 
     /** Requests already announced; null until the server's first list. */
     private var knownInvites: Set<String>? = null
+
+    /** The same for invitations to groups, by group. */
+    private var knownGroupInvites: Set<String>? = null
 
     // Unlocking
 
@@ -246,6 +387,8 @@ class ChatStore(
         synchronized(lock) {
             reloadContacts()
             _state.value.conversations.keys.forEach(::loadConversation)
+            _state.value.groupConversations.keys.forEach(::loadGroupConversation)
+            reloadGroups()
         }
         return true
     }
@@ -277,12 +420,15 @@ class ChatStore(
         runCatching { commands.run(Command("lock") { e, _ -> e.lock() }) }
         synchronized(lock) {
             lastMessages.clear()
+            lastGroupMessages.clear()
             _state.update { s ->
                 s.copy(
                     unlocked = false,
                     conversations = s.conversations.mapValues { emptyList() },
+                    groupConversations = s.groupConversations.mapValues { emptyList() },
                     media = emptyMap(),
                     contacts = s.contacts.map { it.copy(lastMessage = null) },
+                    groups = s.groups.map { it.copy(lastMessage = null) },
                 )
             }
         }
@@ -427,6 +573,175 @@ class ChatStore(
         msgId: String,
     ): ByteArray? = if (_state.value.unlocked) reads.mediaContent(peer, msgId) else null
 
+    // Groups
+
+    /** Loads (or reloads) a group's conversation; it follows new messages from then on. */
+    override fun openGroup(group: String) = synchronized(lock) { loadGroupConversation(group) }
+
+    override suspend fun sendToGroup(
+        text: String,
+        group: String,
+    ) {
+        unlockToWrite()
+        run(Command("sendGroupText") { e, now -> e.sendGroupText(group, text, now) })
+    }
+
+    /**
+     * Makes a group and invites [inviting] to it; says which group it made.
+     * The name is sealed for the members, so it needs the keys.
+     */
+    override suspend fun createGroup(
+        name: String,
+        inviting: List<String>,
+    ): String {
+        unlockToWrite()
+        val before = reads.groups().map { it.id }.toSet()
+        perform(Action.GROUP_CREATE, Command("createGroup") { e, _ -> e.createGroup(name) })
+        val made = reads.groups().firstOrNull { it.id !in before }?.id ?: throw AppError(AppError.Kind.OTHER, "The group was not made. Try again.")
+        synchronized(lock) { reloadGroups() }
+        for (peer in inviting) inviteToGroup(made, peer)
+        synchronized(lock) { reloadGroups() }
+        return made
+    }
+
+    override suspend fun renameGroup(
+        group: String,
+        name: String,
+    ) {
+        unlockToWrite()
+        asAdmin(group) { run(Command("renameGroup") { e, now -> e.renameGroup(group, name, now) }) }
+    }
+
+    override suspend fun inviteToGroup(
+        group: String,
+        peer: String,
+    ) = asAdmin(group) {
+        val invite = Command("inviteToGroup") { e, _ -> e.inviteToGroup(group, peer) }
+        try {
+            perform(Action.GROUP_INVITE, invite)
+        } catch (e: AppError) {
+            if (e.code != "STALE_VERSION") throw e
+            // The server orders a group's changes, and the one before this
+            // (another invitation, a moment ago) had not come back yet. Once more.
+            delay(STALE_RETRY_MS)
+            perform(Action.GROUP_INVITE, invite)
+        }
+    }
+
+    override suspend fun cancelGroupInvite(
+        group: String,
+        peer: String,
+    ) = asAdmin(group) { perform(Action.GROUP_CANCEL, Command("cancelGroupInvite") { e, _ -> e.cancelGroupInvite(group, peer) }) }
+
+    override suspend fun acceptGroup(group: String) = perform(Action.GROUP_ACCEPT, Command("acceptGroup") { e, _ -> e.acceptGroup(group) })
+
+    override suspend fun declineGroup(group: String) = perform(Action.GROUP_DECLINE, Command("declineGroup") { e, _ -> e.declineGroup(group) })
+
+    /** Removing, handing over and leaving each seal something for the members. */
+    override suspend fun removeFromGroup(
+        group: String,
+        member: String,
+    ) {
+        unlockToWrite()
+        asAdmin(group) { perform(Action.GROUP_REMOVE, Command("removeFromGroup") { e, _ -> e.removeFromGroup(group, member) }) }
+    }
+
+    override suspend fun handOverGroup(
+        group: String,
+        to: String,
+    ) {
+        unlockToWrite()
+        asAdmin(group) { perform(Action.GROUP_HAND_OVER, Command("handOverGroup") { e, _ -> e.handOverGroup(group, to) }) }
+    }
+
+    /**
+     * Runs an admin's action. The core refuses one from anyone else before the
+     * server is asked, in words about stored state: when it does and this user
+     * is not the admin, the refusal is said in the server's words, so both
+     * read the same; the admin's own is said plainly.
+     */
+    private suspend fun asAdmin(
+        group: String,
+        action: suspend () -> Unit,
+    ) {
+        try {
+            action()
+        } catch (e: AppError) {
+            if (e.cause !is CoreException.State) throw e
+            val admin = _state.value.groups.firstOrNull { it.id == group }?.iAmAdmin ?: true
+            throw if (admin) AppError(AppError.Kind.VALIDATION, GROUP_REFUSED) else AppError.of(Action.GROUP_INVITE, 403u, "NOT_ADMIN")
+        }
+    }
+
+    override suspend fun leaveGroup(group: String) {
+        unlockToWrite()
+        perform(Action.GROUP_LEAVE, Command("leaveGroup") { e, now -> e.leaveGroup(group, now) })
+    }
+
+    /** Deletes what this device keeps of a group the user is no longer in. */
+    override suspend fun forgetGroup(group: String) {
+        run(Command("forgetGroup") { e, _ -> e.forgetGroup(group) })
+        synchronized(lock) {
+            lastGroupMessages.remove(group)
+            _state.update { it.copy(groupConversations = it.groupConversations - group) }
+            reloadGroups()
+        }
+    }
+
+    override suspend fun markGroupRead(group: String) {
+        val unread = _state.value.groups.any { it.id == group && it.unread > 0u }
+        if (!_state.value.unlocked || !unread) return
+        runCatching { commands.run(Command("markGroupRead") { e, _ -> e.markGroupRead(group) }) }
+    }
+
+    override suspend fun fetchGroupMedia(
+        group: String,
+        msgId: String,
+    ) {
+        if (!_state.value.unlocked && !unlock(UnlockReason.READ)) throw AppError.locked
+        _state.update { it.copy(media = it.media + (msgId to MediaState.Fetching)) }
+        try {
+            run(Command("fetchGroupMedia") { e, _ -> e.fetchGroupMedia(group, msgId) })
+        } catch (e: AppError) {
+            _state.update { it.copy(media = it.media - msgId) }
+            throw e
+        }
+    }
+
+    override suspend fun sendFileToGroup(
+        group: String,
+        file: OutgoingFile,
+    ) {
+        unlockToWrite()
+        run(Command("sendGroupFile") { e, now -> e.sendGroupFile(group, file, now) })
+    }
+
+    override fun groupMediaContent(
+        group: String,
+        msgId: String,
+    ): ByteArray? = if (_state.value.unlocked) reads.groupMediaContent(group, msgId) else null
+
+    /** Reports [member] for what they wrote in [group]; they need not be a friend. */
+    override suspend fun reportInGroup(
+        group: String,
+        member: String,
+        category: String,
+        note: String?,
+        msgId: String?,
+        block: Boolean,
+    ) {
+        val input = ReportInput(peer = member, reason = category, msgId = msgId, note = note, block = block, group = group)
+        if (!block) return perform(Action.REPORT, Command("report") { e, _ -> e.report(input) })
+        // The block follows the report, as for a friend.
+        val blocked = waiter(Action.BLOCK)
+        perform(Action.REPORT, Command("report") { e, _ -> e.report(input) })
+        await(Action.BLOCK, blocked)
+    }
+
+    private suspend fun unlockToWrite() {
+        if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
+    }
+
     // Effects
 
     /** Turns one effect into state; called on the shell's thread for every effect. */
@@ -439,6 +754,8 @@ class ChatStore(
         when (effect) {
             is Effect.MessageAdded -> {
                 val m = effect.message
+                // A group's message belongs to the group, never to the friend who wrote it.
+                m.group?.let { return groupMessageAdded(it, m) }
                 _state.update { s ->
                     val open = s.conversations[m.peer] ?: return@update s
                     // Seen again (a status, an edit of the same id): updated where it is.
@@ -461,6 +778,7 @@ class ChatStore(
                 for ((peer, m) in lastMessages.entries.toList()) {
                     if (m.msgId == effect.msgId) lastMessages[peer] = m.copy(delivery = effect.status)
                 }
+                updateGroupMessage(effect.msgId) { it.copy(delivery = effect.status) }
                 if (effect.status.gotThrough()) {
                     val peer =
                         lastMessages.entries.firstOrNull { it.value.msgId == effect.msgId }?.key
@@ -472,7 +790,14 @@ class ChatStore(
             is Effect.FriendsChanged -> {
                 reloadContacts()
                 greetNewFriends()
+                // A member's name, and whether they are a friend, come from the friends.
+                if (_state.value.groups.isNotEmpty()) reloadGroups()
             }
+            is Effect.GroupsChanged -> reloadGroups()
+            is Effect.GroupInvitesChanged -> reloadGroupInvites()
+            is Effect.MessageReceipts ->
+                updateGroupMessage(effect.msgId) { it.copy(delivered = effect.delivered, recipients = effect.recipients) }
+            is Effect.NotifyGroup -> notices.groupMessage(_state.value.groups.firstOrNull { it.id == effect.group }?.name.orEmpty())
             is Effect.InvitesChanged -> {
                 reloadContacts()
                 if (knownInvites == null) knownInvites = received()
@@ -485,6 +810,9 @@ class ChatStore(
                 _state.update { it.copy(connection = effect.state) }
                 // Signed in and synced: from here on a new request is announced.
                 if (effect.state == ConnState.CONNECTED && knownInvites == null) knownInvites = received()
+                if (effect.state == ConnState.CONNECTED && knownGroupInvites == null) {
+                    knownGroupInvites = _state.value.groupInvites.map { it.group }.toSet()
+                }
             }
             is Effect.Notify -> {
                 // No peer: a first contact that arrived while locked, whose sender is not proven yet.
@@ -535,6 +863,75 @@ class ChatStore(
             knownInvites = received.map { it.id }.toSet()
         }
         _state.update { it.copy(contacts = friends + received + sent) }
+    }
+
+    private fun groupMessageAdded(
+        group: String,
+        m: Message,
+    ) {
+        var shown: List<Message>? = null
+        _state.update { s ->
+            val open = s.groupConversations[group] ?: return@update s
+            // Seen again (a status, the same id): updated where it is.
+            val next = if (open.any { it.msgId == m.msgId }) open.map { if (it.msgId == m.msgId) m else it } else open + m
+            shown = next
+            s.copy(groupConversations = s.groupConversations + (group to next))
+        }
+        val before = lastGroupMessages[group]
+        val last = shown?.lastOrNull() ?: if (before == null || before.msgId == m.msgId || m.at >= before.at) m else before
+        lastGroupMessages[group] = last
+        reloadGroups()
+    }
+
+    /** Changes one message of a group wherever it is shown: its conversation, its group's preview. */
+    private fun updateGroupMessage(
+        msgId: String,
+        change: (Message) -> Message,
+    ) {
+        for ((group, m) in lastGroupMessages.entries.toList()) {
+            if (m.msgId == msgId) lastGroupMessages[group] = change(m)
+        }
+        _state.update { s ->
+            s.copy(
+                groupConversations = s.groupConversations.mapValues { (_, list) -> list.map { if (it.msgId == msgId) change(it) else it } },
+                groups = s.groups.map { g -> if (g.lastMessage?.msgId == msgId) g.copy(lastMessage = g.lastMessage.let(change)) else g },
+            )
+        }
+    }
+
+    private fun reloadGroups() {
+        val unlocked = _state.value.unlocked
+        val groups =
+            reads.groups().map { g ->
+                if (lastGroupMessages[g.id] == null && unlocked) {
+                    runCatching { reads.groupHistory(g.id, 1u).lastOrNull() }.getOrNull()?.let { lastGroupMessages[g.id] = it }
+                }
+                GroupChat.of(g, lastGroupMessages[g.id])
+            }
+        _state.update { it.copy(groups = groups) }
+    }
+
+    private fun reloadGroupInvites() {
+        val invites = reads.groupInvites()
+        // One that arrives while the app runs is announced; those there at launch are not.
+        knownGroupInvites?.let { before ->
+            invites.filterNot { it.group in before }.forEach { notices.groupInvite(it.fromUsername ?: it.from.take(8)) }
+        }
+        knownGroupInvites = invites.map { it.group }.toSet()
+        _state.update { it.copy(groupInvites = invites) }
+    }
+
+    private fun loadGroupConversation(group: String) {
+        if (group.isEmpty()) return
+        val page = runCatching { reads.groupHistory(group, 500u) }.getOrNull()
+        _state.update { s ->
+            if (page == null) {
+                if (s.groupConversations.containsKey(group)) s else s.copy(groupConversations = s.groupConversations + (group to emptyList()))
+            } else {
+                s.copy(groupConversations = s.groupConversations + (group to page))
+            }
+        }
+        page?.lastOrNull()?.let { lastGroupMessages[group] = it }
     }
 
     private fun loadConversation(peer: String) {

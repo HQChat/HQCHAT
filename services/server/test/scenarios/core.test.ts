@@ -1,7 +1,8 @@
 // The Rust core against the real stack: a user on the core (the Engine the
 // apps link, over hqn/1 when the server offers it) and a user on the TS
 // reference client befriend each other and talk both ways; the core user is
-// also welcomed by the helper bot, which runs on the core too.
+// also welcomed by the helper bot, which runs on the core too. Three users on
+// the core hold a group, two of them not friends of each other.
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -23,23 +24,39 @@ after(() => {
   for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
 });
 
+interface CoreUser {
+  client: CoreClient;
+  id: string;
+  username: string;
+  /** What friends wrote to it. */
+  messages: CoreMessage[];
+  /** What members wrote to its groups. */
+  groupMessages: CoreMessage[];
+  effects: CoreEffect[];
+}
+
 /** A user on the core, signed in and connected, with the effects and messages it saw. */
-async function coreUser(): Promise<{ client: CoreClient; messages: CoreMessage[]; effects: CoreEffect[] }> {
+async function coreUser(): Promise<CoreUser> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-core-scenario-"));
   dirs.push(dir);
   const client = new CoreClient({ serverUrl: BASE_URL, wssUrl: MQTT_URL, profileId: "scenario", dir });
   clients.push(client);
   const messages: CoreMessage[] = [];
+  const groupMessages: CoreMessage[] = [];
   const effects: CoreEffect[] = [];
   client.onMessage((m) => messages.push(m));
+  client.onGroupMessage((m) => groupMessages.push(m));
   client.onEffect((e) => effects.push(e));
   client.run(() => client.engine.createIdentity(Date.now()));
   client.start();
   await until(() => effects.some((e) => e.kind === "connection" && e.state === "connected"), "connected");
   // A username comes before the first invite.
-  client.run(() => client.engine.setUsername(`co_${tag()}`));
+  const username = `co_${tag()}`;
+  client.run(() => client.engine.setUsername(username));
   await until(() => effects.some((e) => e.kind === "actionDone" && e.action === "setUsername"), "a username");
-  return { client, messages, effects };
+  const id = client.engine.myId();
+  assert.ok(id, "a signed-in user has an id");
+  return { client, id, username, messages, groupMessages, effects };
 }
 
 async function until(done: () => boolean, what: string, ms = 30_000): Promise<void> {
@@ -75,6 +92,103 @@ test("a core user and a TS user befriend each other and talk both ways", async (
   assert.equal((await ts.next(coreId, 30_000)).text, text);
   await ts.send(coreId, "from typescript");
   await until(() => core.messages.some((m) => m.text === "from typescript"), "the TS reply on the core side");
+});
+
+/** `from` invites `to` and `to` accepts: friends on both sides. */
+async function befriend(from: CoreUser, to: CoreUser): Promise<void> {
+  from.client.run(() => from.client.engine.invite(to.username));
+  await until(() => to.client.engine.invites().some((i) => i.id === from.id), "the invite");
+  to.client.run(() => to.client.engine.accept(from.id));
+  await until(
+    () =>
+      from.client.engine.friends().some((f) => f.id === to.id) &&
+      to.client.engine.friends().some((f) => f.id === from.id),
+    "the friendship on both sides",
+  );
+}
+
+test("three core users hold a group, and two who are not friends read each other in it", async (t) => {
+  if (!(await stackUp(t))) return;
+  const [ana, ben, cy] = [await coreUser(), await coreUser(), await coreUser()];
+  await befriend(ana, ben);
+  await befriend(ana, cy);
+  assert.ok(!ben.client.engine.friends().some((f) => f.id === cy.id), "ben and cy are not friends");
+
+  ana.client.run(() => ana.client.engine.createGroup("trio"));
+  await until(() => ana.client.engine.groups().length === 1, "the group");
+  const gid = ana.client.engine.groups()[0]!.id;
+  for (const guest of [ben, cy]) {
+    ana.client.run(() => ana.client.engine.inviteToGroup(gid, guest.id));
+    await until(() => guest.client.engine.groupInvites().some((i) => i.group === gid), "the invitation to the group");
+    assert.equal(guest.client.engine.groupInvites()[0]!.from, ana.id);
+    guest.client.run(() => guest.client.engine.acceptGroup(gid));
+    // An acceptance moves the server's version, and an invitation that names
+    // the old one is refused: the next waits until Ana has read the new list.
+    await until(
+      () => ana.client.engine.groups()[0]!.members.some((m) => m.id === guest.id),
+      "the new member on the admin's side",
+      60_000,
+    );
+  }
+  const all = [ana, ben, cy];
+  const ids = all.map((u) => u.id).sort();
+  await until(
+    () =>
+      all.every((u) => {
+        const g = u.client.engine.groups().find((x) => x.id === gid);
+        return g?.admin === ana.id && g.members.length === 3;
+      }),
+    "the roster of three on every side",
+    60_000,
+  );
+  for (const u of all) {
+    const g = u.client.engine.groups().find((x) => x.id === gid)!;
+    assert.deepEqual(g.members.map((m) => m.id).sort(), ids);
+    assert.equal(g.name, "trio", "the name travels sealed, from the admin");
+  }
+  assert.equal(ben.client.engine.groups()[0]!.members.find((m) => m.id === cy.id)!.friend, false);
+
+  // Ben writes: Ana is his friend, Cy is reached through the group only.
+  const text = `hello trio ${tag()}`;
+  const sent = ben.client.sendGroup(gid, text);
+  assert.equal(sent.recipients, 2);
+  for (const reader of [ana, cy]) {
+    await until(() => reader.groupMessages.some((m) => m.text === text), "ben's message in the group", 60_000);
+    const got = reader.groupMessages.find((m) => m.text === text)!;
+    assert.equal(got.group, gid);
+    assert.equal(got.peer, ben.id);
+    assert.equal(got.msgId, sent.msgId, "every copy carries one message id");
+    assert.ok(!reader.messages.some((m) => m.text === text), "never shown as a message from a friend");
+  }
+  await until(
+    () => ben.effects.some((e) => e.kind === "messageReceipts" && e.msgId === sent.msgId && e.delivered === 2),
+    "both members' receipts",
+    60_000,
+  );
+
+  // And back, from the member who is not his friend.
+  const reply = `hello ben ${tag()}`;
+  cy.client.sendGroup(gid, reply);
+  for (const reader of [ana, ben]) {
+    await until(() => reader.groupMessages.some((m) => m.text === reply && m.peer === cy.id), "cy's reply", 60_000);
+  }
+  assert.ok(!ben.client.engine.friends().some((f) => f.id === cy.id), "a shared group makes no friendship");
+
+  // Ben reports what Cy wrote and blocks them: neither needs a friendship.
+  const reported = ben.groupMessages.find((m) => m.text === reply)!.msgId;
+  ben.client.run(() => ben.client.engine.report(cy.id, "harassment", reported, true, "scenario", gid));
+  await until(() => ben.effects.some((e) => e.kind === "actionDone" && e.action === "report"), "the server took it");
+  await until(
+    () => ben.client.engine.groups()[0]!.members.find((m) => m.id === cy.id)!.blocked,
+    "cy blocked on ben's side",
+  );
+  const unseen = `still here ${tag()}`;
+  cy.client.sendGroup(gid, unseen);
+  await until(() => ana.groupMessages.some((m) => m.text === unseen), "ana still reads cy", 60_000);
+  const after = `ana, after ${tag()}`;
+  ana.client.sendGroup(gid, after);
+  await until(() => ben.groupMessages.some((m) => m.text === after), "ben still reads ana", 60_000);
+  assert.ok(!ben.groupMessages.some((m) => m.text === unseen), "ben is shown nothing cy writes");
 });
 
 test("the helper bot, on the core, welcomes a new user who is on the core", async (t) => {

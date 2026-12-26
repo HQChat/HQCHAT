@@ -250,6 +250,32 @@ test("an empty or blank list publishes nothing", async () => {
   assert.equal(seen.filter((l) => l.includes("publish")).length, 0);
 });
 
+test("a retired group mailbox is dropped for its owner only", async () => {
+  // A member's mailbox is `gm/{id}`: co-members publish there and only its
+  // owner subscribes. When someone leaves a group every mailbox id they knew
+  // is retired, and each owner's live subscription to the old one goes.
+  const retired = Array.from({ length: 3 }, () => ({
+    userId: peerId(crypto.randomBytes(HQC_PUBLIC_KEY_BYTES).toString("hex")),
+    mailboxId: crypto.randomBytes(32).toString("hex"),
+  }));
+
+  seen.length = 0;
+  bodies.length = 0;
+  await EMQX.revokeMailboxes(retired);
+
+  assert.deepEqual(
+    [...seen].sort(),
+    retired.map((r) => `POST /api/v5/clients/${r.userId}/unsubscribe`).sort(),
+    "one unsubscribe per mailbox, naming its owner",
+  );
+  assert.ok(!seen.some((l) => l.startsWith("DELETE")), "nobody is disconnected");
+  assert.deepEqual(bodies.map((raw) => JSON.parse(raw).topic).sort(), retired.map((r) => `gm/${r.mailboxId}`).sort());
+
+  seen.length = 0;
+  await EMQX.revokeMailboxes([]);
+  assert.deepEqual(seen, []);
+});
+
 test("a broker that refuses does not fail the operation that called it", async () => {
   // The property that hid the 414 for as long as it did, and which is still
   // correct: you unfriended someone, and that must succeed even if the broker is

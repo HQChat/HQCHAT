@@ -20,6 +20,7 @@ use crate::core::{Core, Peer, Prekeys, secs};
 use crate::effect::{Action, Effect, Method};
 use crate::http::{Answer, Pending};
 use crate::media::HandedIn;
+use crate::persist::ChatRef;
 use crate::types::{CoreError, InviteView, ReportInput, SentInviteView};
 
 /// One-time prekeys kept published.
@@ -111,10 +112,21 @@ impl Core {
                     _ => {}
                 }
             }
-            if changed {
+            // The whole list is kept: someone blocked may be no friend, only
+            // a member of a group, now or later.
+            let strangers = self.blocked != *blocked;
+            if strangers {
+                self.blocked.clone_from(blocked);
+            }
+            if changed || strangers {
                 self.persist_state();
+            }
+            if changed {
                 self.emit(Effect::FriendsChanged);
                 self.on_topics_changed(Vec::new(), unsubscribe);
+            }
+            if strangers {
+                self.emit(Effect::GroupsChanged);
             }
         }
         self.request(
@@ -214,10 +226,19 @@ impl Core {
             }
         }
         for (id, (username, convo, handshake)) in live {
-            let peer = self
-                .peers
-                .entry(id.clone())
-                .or_insert_with(|| Peer::new(id.clone()));
+            if !self.peers.contains_key(&id) {
+                let mut friend = Peer::new(id.clone());
+                // Known until now through a group: what was pinned and
+                // verified is about their key, and comes along.
+                if let Some(member) = self.members.remove(&id) {
+                    friend.pinned = member.pinned;
+                    friend.verified = member.verified;
+                }
+                self.peers.insert(id.clone(), friend);
+            }
+            let Some(peer) = self.peers.get_mut(&id) else {
+                continue;
+            };
             // Listed again: a sync that missed them, not a vanished identity.
             if peer.vanished_at.take().is_some() {
                 peer.convo = None;
@@ -261,6 +282,8 @@ impl Core {
             self.on_topics_changed(subscribe, unsubscribe);
         }
         self.fetch_missing_keys();
+        // Who is a friend is settled: the groups are read against it.
+        self.sync_groups();
     }
 
     /// Adopts the invites waiting for an answer, then reads `/friends`.
@@ -303,11 +326,15 @@ impl Core {
         }
     }
 
-    /// Removes a friend from this device: the peer, the session and every
-    /// message with them.
+    /// Removes a friend from this device: the peer and every message with
+    /// them, and the session unless a group still reaches them. Then they
+    /// stay as a co-member, with no conversation.
     pub fn forget_peer(&mut self, id: &PeerId) {
-        self.peers.remove(id);
-        self.forget_session(id);
+        let friend = self.peers.remove(id);
+        match friend {
+            Some(friend) if self.shares_group(id) => self.keep_as_member(friend),
+            _ => self.forget_session(id),
+        }
         for slot in self.message_slots(id) {
             self.store.delete(slot);
         }
@@ -413,17 +440,30 @@ impl Core {
         self.sync_directory();
     }
 
-    /// Records that the user compared the safety number with `peer`.
+    /// Records that the user compared the safety number with `peer`: a
+    /// friend, or a member of a group of theirs who is not one.
     pub fn set_verified(&mut self, peer: &PeerId, verified: bool) -> Result<(), CoreError> {
         self.unlocked()?;
-        let p = self.peers.get_mut(peer).ok_or(CoreError::NotAFriend)?;
-        if p.pinned.is_none() {
-            return Err(CoreError::State("no pinned key to verify".into()));
+        let no_key = || CoreError::State("no pinned key to verify".into());
+        if let Some(p) = self.peers.get_mut(peer) {
+            if p.pinned.is_none() {
+                return Err(no_key());
+            }
+            if p.verified != verified {
+                p.verified = verified;
+                self.persist_state();
+                self.emit(Effect::FriendsChanged);
+            }
+            return Ok(());
         }
-        if p.verified != verified {
-            p.verified = verified;
+        let m = self.members.get_mut(peer).ok_or(CoreError::NotAFriend)?;
+        if m.pinned.is_none() {
+            return Err(no_key());
+        }
+        if m.verified != verified {
+            m.verified = verified;
             self.persist_state();
-            self.emit(Effect::FriendsChanged);
+            self.emit(Effect::GroupsChanged);
         }
         Ok(())
     }
@@ -431,12 +471,20 @@ impl Core {
     /// Fetches the key of every friend who has none pinned, so the safety
     /// number can be shown before the first message (a key never changes
     /// for an id, so this happens once per friend).
-    fn fetch_missing_keys(&mut self) {
-        let missing: Vec<PeerId> = self
+    pub(crate) fn fetch_missing_keys(&mut self) {
+        let friends = self
             .peers
             .values()
             .filter(|p| p.pinned.is_none() && !p.is_read_only())
-            .map(|p| p.id.clone())
+            .map(|p| p.id.clone());
+        // Someone reached through a group is pinned the same way.
+        let members = self
+            .members
+            .values()
+            .filter(|m| m.pinned.is_none())
+            .map(|m| m.id.clone());
+        let missing: Vec<PeerId> = friends
+            .chain(members)
             .filter(|id| !self.key_fetches.contains(id))
             .collect();
         for id in missing {
@@ -458,31 +506,52 @@ impl Core {
             // Unknown (a deleted account) or not their record: nothing is pinned.
             return;
         };
-        if let Some(p) = self.peers.get_mut(&peer)
-            && p.pinned.is_none()
+        if let Some(p) = self.peers.get_mut(&peer) {
+            if p.pinned.is_none() {
+                p.pinned = Some(record);
+                self.persist_state();
+                self.emit(Effect::FriendsChanged);
+            }
+        } else if let Some(m) = self.members.get_mut(&peer)
+            && m.pinned.is_none()
         {
-            p.pinned = Some(record);
+            m.pinned = Some(record);
             self.persist_state();
-            self.emit(Effect::FriendsChanged);
+            self.emit(Effect::GroupsChanged);
         }
     }
 
-    /// Files a report about a friend, quoting at most one message they sent
-    /// (the user's copy of it), then blocks them if asked. Nothing the user
-    /// wrote, and no other message, leaves the device with it.
+    /// Files a report about a friend, or about a member of a group this user
+    /// is in or left, quoting at most one message they sent (the user's copy
+    /// of it), then blocks them if asked. Nothing the user wrote, nothing
+    /// anyone else wrote, and no other message, leaves the device with it.
     pub fn report(&mut self, r: &ReportInput) -> Result<(), CoreError> {
         let peer_id = PeerId::parse(&r.peer)?;
-        let convo = self
-            .peers
-            .get(&peer_id)
-            .and_then(|p| p.convo.clone())
-            .ok_or(CoreError::NotAFriend)?;
-        let quoted = match &r.msg_id {
-            Some(id) => Some(self.handed_in(&peer_id, id)?),
-            None => None,
-        };
         let mut body = serde_json::Map::new();
-        body.insert("conversation".into(), json!(convo.as_str()));
+        let quoted = if let Some(group) = &r.group {
+            let gid = crate::roster::group_id(group)
+                .filter(|gid| self.groups.contains_key(gid))
+                .ok_or_else(|| CoreError::State("not a group of this user".into()))?;
+            if Some(&peer_id) == self.me.as_ref() {
+                return Err(CoreError::State("a report is about someone else".into()));
+            }
+            body.insert("group".into(), json!(gid.to_string()));
+            match &r.msg_id {
+                Some(id) => Some(self.handed_in(ChatRef::Group(&gid), &peer_id, id)?),
+                None => None,
+            }
+        } else {
+            let convo = self
+                .peers
+                .get(&peer_id)
+                .and_then(|p| p.convo.clone())
+                .ok_or(CoreError::NotAFriend)?;
+            body.insert("conversation".into(), json!(convo.as_str()));
+            match &r.msg_id {
+                Some(id) => Some(self.handed_in(ChatRef::Peer(&peer_id), &peer_id, id)?),
+                None => None,
+            }
+        };
         body.insert("peer".into(), json!(peer_id.as_str()));
         body.insert("category".into(), json!(r.reason));
         match quoted {
@@ -528,11 +597,15 @@ impl Core {
         }
     }
 
-    /// The safety number with a friend whose record is pinned.
+    /// The safety number with a friend, or with a member of a group of this
+    /// user's, whose record is pinned.
     pub fn fingerprint(&self, peer: &PeerId) -> Option<String> {
         let mine = self.me.as_ref()?;
-        let theirs = self.peers.get(peer).filter(|p| p.pinned.is_some())?;
-        Some(safety_number(&mine.to_bytes(), &theirs.id.to_bytes()))
+        let pinned = match self.peers.get(peer) {
+            Some(p) => p.pinned.is_some(),
+            None => self.members.get(peer).is_some_and(|m| m.pinned.is_some()),
+        };
+        pinned.then(|| safety_number(&mine.to_bytes(), &peer.to_bytes()))
     }
 
     // ── Prekeys ────────────────────────────────────────────────────────────

@@ -13,10 +13,16 @@
 //!           adopt peer_rk = rk, and encapsulate to it on the next step
 //! ```
 //!
-//! The step rides on every frame of the new chain, not only its first, until
-//! the peer shows it arrived (its own step, or a receipt the engine reports
+//! The step rides on more than the first frame of the new chain, until the
+//! peer shows it arrived (its own step, or a receipt the engine reports
 //! through [`confirm_step`]): a broker that loses one frame must not cost the
-//! conversation, and a receiver may enter a chain at any index.
+//! conversation, and a receiver may enter a chain at any index that carries
+//! the step. It rides the first two frames and then every eighth
+//! ([`carries_step`]), not every frame: a step is about 21.7 kB, and a peer
+//! who is away for two hundred messages would otherwise be sent it two
+//! hundred times. A frame that reaches the receiver ahead of any carrier
+//! names a chain it cannot enter yet ([`awaits_step`]); the engine keeps it
+//! until one arrives.
 //!
 //! HQC rejects implicitly: a forged step decapsulates to a pseudo-random
 //! secret without error. So [`open`] computes everything into locals and
@@ -40,6 +46,13 @@ pub const RATCHET_MAX_MESSAGES_PER_CHAIN: u32 = 32;
 /// peer, then dropped: a message that late is not worth a key that, stolen
 /// later, would open it.
 pub const MAX_SKIPPED_CHAINS: usize = 8;
+/// While a step is unconfirmed it rides the first [`STEP_CARRY_FIRST`]
+/// frames of its chain and then every frame whose index is a multiple of
+/// this: at most this many frames, less one, ever wait for a carrier.
+pub const STEP_CARRY_EVERY: u32 = 8;
+/// The frames at the start of a chain that all carry its step: two, so one
+/// lost frame costs its message and nothing else.
+pub const STEP_CARRY_FIRST: u32 = 2;
 /// Retired chains remembered for replay rejection. Older replays still
 /// decapsulate (to a secret that no longer matches the root), so the AEAD
 /// tag refuses them.
@@ -144,8 +157,9 @@ pub struct SessionState {
     /// commits, cleared when I step: the right to step passes back and forth
     /// with the steps themselves.
     pub peer_key_fresh: bool,
-    /// My last step, repeated on every frame until the peer shows it arrived
-    /// ([`confirm_step`], or a step of theirs against my new key).
+    /// My last step, repeated on the frames [`carries_step`] names until the
+    /// peer shows it arrived ([`confirm_step`], or a step of theirs against
+    /// my new key).
     pub pending_step: Option<PendingStep>,
 }
 
@@ -415,9 +429,16 @@ pub fn should_step(state: &SessionState, now: i64) -> bool {
     now.saturating_sub(state.chain_started_at) >= RATCHET_MIN_STEP_INTERVAL_MS
 }
 
+/// Whether the frame at index `n` of a chain carries the chain's step while
+/// it is unconfirmed: the first [`STEP_CARRY_FIRST`], then every
+/// [`STEP_CARRY_EVERY`]th.
+pub fn carries_step(n: u32) -> bool {
+    n < STEP_CARRY_FIRST || n.is_multiple_of(STEP_CARRY_EVERY)
+}
+
 /// Takes the next sending key, stepping first when [`should_step`] says so.
-/// The header must be bound as the payload's AAD; it carries the step until
-/// the peer confirms it.
+/// The header must be bound as the payload's AAD; while the step is
+/// unconfirmed, the frames [`carries_step`] names carry it.
 pub fn seal(kem: &dyn Kem, state: &mut SessionState, now: i64) -> Result<Sealed, Error> {
     if should_step(state, now) {
         let peer_rk = state
@@ -454,8 +475,8 @@ pub fn seal(kem: &dyn Kem, state: &mut SessionState, now: i64) -> Result<Sealed,
     send.ck = chain_next(&send.ck);
     state.sent_on_chain = state.sent_on_chain.saturating_add(1);
     let (rk, kem_ct) = match &state.pending_step {
-        Some(step) => (Some(step.rk.clone()), Some(step.kem_ct.clone())),
-        None => (None, None),
+        Some(step) if carries_step(n) => (Some(step.rk.clone()), Some(step.kem_ct.clone())),
+        _ => (None, None),
     };
     Ok(Sealed {
         key,
@@ -481,6 +502,25 @@ pub fn confirm_step(state: &mut SessionState, cid: &[u8; 16]) -> bool {
     true
 }
 
+/// Whether `header` is a frame that arrived ahead of its step: it carries
+/// none, and names a chain this session has neither entered nor left and
+/// holds no key for. Such a frame cannot be opened or refused yet: the next
+/// carrier of that chain ([`carries_step`]) lets it in, and the walk to the
+/// carrier leaves this frame's key among the skipped ones. Nothing here is
+/// authenticated, so the caller bounds what it keeps on this answer.
+pub fn awaits_step(state: &SessionState, header: &MessageHeader) -> bool {
+    if header.rk.is_some() || header.kem_ct.is_some() {
+        return false;
+    }
+    let current = state.peer_rk.as_ref().map(|rk| chain_id(rk.as_bytes()));
+    Some(header.cid) != current
+        && !state.seen_chains.contains(&header.cid)
+        && !state
+            .skipped
+            .iter()
+            .any(|s| s.chain == header.cid && s.n == header.n)
+}
+
 /// Keys left on a retiring chain: its id and the (index, key) pairs.
 type ChainTail = ([u8; 16], Vec<(u32, SymmetricKey)>);
 
@@ -500,8 +540,8 @@ fn compute_step(
     header: &MessageHeader,
 ) -> Option<ReceivingStep> {
     let (rk, kem_ct) = (header.rk.as_ref()?, header.kem_ct.as_ref()?);
-    // A step rides every frame of its chain until confirmed, so any index
-    // may enter it; `open` bounds the walk by MAX_SKIPPED. A key that does
+    // A step rides several frames of its chain until confirmed, so any
+    // index that carries it may enter; `open` bounds the walk by MAX_SKIPPED. A key that does
     // not name its chain, or a chain already entered, is refused before the
     // decapsulation it would cost.
     if chain_id(rk.as_bytes()) != header.cid || state.seen_chains.contains(&header.cid) {

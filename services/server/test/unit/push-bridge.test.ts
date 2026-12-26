@@ -19,9 +19,14 @@ const ID_B = "b".repeat(64);
 const HASH = "c".repeat(64);
 
 /** Records every wake, so a test can assert on who was NOT woken too. */
-function spy(members: Record<string, string[]> = {}, outcome: SendOutcome = "sent") {
+function spy(
+  members: Record<string, string[]> = {},
+  outcome: SendOutcome = "sent",
+  owners: Record<string, string> = {},
+) {
   const woke: string[] = [];
   const deps: PushDeps = {
+    getMailboxOwner: async (id) => owners[id] ?? null,
     getTopicMembers: async (id) => members[id] ?? [],
     send: async (id) => {
       woke.push(id);
@@ -142,6 +147,7 @@ test("an unknown conversation id wakes nobody", async () => {
 test("the payload is never inspected — a wake is content-free", async () => {
   const bodies: string[] = [];
   const b = createPushBridge({
+    getMailboxOwner: async () => null,
     getTopicMembers: async () => [ID_A],
     send: async (_id, title, body) => {
       bodies.push(`${title}|${body}`);
@@ -157,6 +163,7 @@ test("a database failure does not take the bridge down", async () => {
   // handled, or a single poisoned topic ends push for everybody.
   const woke: string[] = [];
   const b = createPushBridge({
+    getMailboxOwner: async () => null,
     getTopicMembers: async (id) => {
       if (id === HASH) throw new Error("pg is down");
       return [ID_B];
@@ -213,6 +220,7 @@ test("an unknown conversation id costs one lookup, not one per frame", async () 
   let clock = 0;
   const b = createPushBridge(
     {
+      getMailboxOwner: async () => null,
       getTopicMembers: async () => {
         lookups++;
         return [];
@@ -238,4 +246,84 @@ test("random ids cannot grow the bridge's memory past its bound", async () => {
     await b.handleMessage(`cv/${id}`, Buffer.from("x"));
   }
   assert.deepEqual(b.tracked(), { woken: 100, unknown: 100 });
+});
+
+// --- group mailboxes -----------------------------------------------------------
+
+const BOX = "e".repeat(64);
+
+test("a frame on a group mailbox wakes its owner, and nobody else", async () => {
+  // A mailbox belongs to one member of one group: a frame there is for them,
+  // not for the group. The other members each have a mailbox of their own.
+  const { deps, woke } = spy({ [BOX]: [ID_B] }, "sent", { [BOX]: ID_A });
+  const b = createPushBridge(deps);
+  await b.handleMessage(`gm/${BOX}`, Buffer.from("ciphertext"));
+  assert.deepEqual(woke, [ID_A]);
+});
+
+test("…and leaves an owner who is online alone", async () => {
+  const { deps, woke } = spy({}, "sent", { [BOX]: ID_A });
+  const b = createPushBridge(deps);
+  await b.handleMessage(`u/${ID_A}/presence`, presence("online"));
+  await b.handleMessage(`gm/${BOX}`, Buffer.from("ciphertext"));
+  assert.deepEqual(woke, []);
+});
+
+test("a mailbox nobody holds wakes nobody, and costs one lookup, not one per frame", async () => {
+  // A retired mailbox id keeps receiving for a while: members who have not
+  // read the new roster yet still publish there.
+  let lookups = 0;
+  let clock = 0;
+  const woke: string[] = [];
+  const b = createPushBridge(
+    {
+      getMailboxOwner: async () => {
+        lookups++;
+        return null;
+      },
+      getTopicMembers: async () => [ID_A],
+      send: async (id) => {
+        woke.push(id);
+        return "sent";
+      },
+    },
+    new Set(),
+    { now: () => clock, unknownTtlMs: 1000 },
+  );
+  for (let i = 0; i < 100; i++) await b.handleMessage(`gm/${BOX}`, Buffer.from("x"));
+  assert.deepEqual([lookups, woke], [1, []]);
+  clock += 1000;
+  await b.handleMessage(`gm/${BOX}`, Buffer.from("x"));
+  assert.equal(lookups, 2, "an id is looked up again once the memory lapses");
+});
+
+test("a mailbox and a conversation with the same id are told apart", async () => {
+  // The two ids are drawn apart, but nothing stops a client publishing to
+  // cv/{a mailbox id}: that must not silence the mailbox for five minutes.
+  const { deps, woke } = spy({}, "sent", { [BOX]: ID_A });
+  const b = createPushBridge(deps, new Set(), { now: () => 0 });
+  await b.handleMessage(`cv/${BOX}`, Buffer.from("x"));
+  assert.deepEqual(woke, [], "no friendship holds this id");
+  await b.handleMessage(`gm/${BOX}`, Buffer.from("x"));
+  assert.deepEqual(woke, [ID_A]);
+});
+
+test("a busy group is one wake per interval for each member, not one per frame", async () => {
+  const { deps, woke } = spy({}, "sent", { [BOX]: ID_A });
+  let clock = 0;
+  const b = createPushBridge(deps, new Set(), { now: () => clock, wakeIntervalMs: 60_000 });
+  for (let i = 0; i < 50; i++) await b.handleMessage(`gm/${BOX}`, Buffer.from("x"));
+  assert.deepEqual(woke, [ID_A]);
+  clock += 60_000;
+  await b.handleMessage(`gm/${BOX}`, Buffer.from("x"));
+  assert.deepEqual(woke, [ID_A, ID_A]);
+});
+
+test("a malformed mailbox topic is ignored rather than guessed at", async () => {
+  const { deps, woke } = spy({}, "sent", { [BOX]: ID_A });
+  const b = createPushBridge(deps);
+  for (const topic of [`gm/${BOX}/x`, `gm/${BOX.slice(1)}`, `gm/${BOX.toUpperCase()}`, "gm/", `xgm/${BOX}`]) {
+    await b.handleMessage(topic, Buffer.from("x"));
+  }
+  assert.deepEqual(woke, []);
 });

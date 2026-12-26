@@ -22,6 +22,9 @@ struct MessageBubble: View {
     var onReport: (() -> Void)?
     /// The file the message carries, drawn above its text; nil in previews.
     var attachment: AnyView?
+    /// Said after the time on an outgoing message, before the delivery glyph:
+    /// in a group, how many members it reached.
+    var status: String?
     
     /// The delivery glyph's VoiceOver label.
     private var deliveryDescription: String {
@@ -118,13 +121,18 @@ struct MessageBubble: View {
                     Text(message.timestamp, style: .time)
                         .font(HQFont.mono(12))
                         .foregroundColor(HQColor.textSecond)
+                    if message.isOutgoing, let status {
+                        Text("· \(status)")
+                            .font(HQFont.mono(12))
+                            .foregroundColor(HQColor.textSecond)
+                    }
                     if message.isOutgoing {
                         deliveryIcon
                     }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(message.isOutgoing
-                    ? "\(message.timestamp.formatted(date: .omitted, time: .shortened)), \(deliveryDescription)"
+                    ? "\(message.timestamp.formatted(date: .omitted, time: .shortened)), \(status ?? deliveryDescription)"
                     : message.timestamp.formatted(date: .omitted, time: .shortened))
 
                 if message.isOutgoing, message.deliveryStatus == .failed, let onRetry {

@@ -588,22 +588,27 @@ impl fmt::Debug for MediaPointer {
     }
 }
 
-/// Whether `name` may be shown as a file name: no control characters, no
-/// bidirectional overrides that could disguise it, no path separators.
+/// Whether `name` is safe to show as it is, whatever it names: no control
+/// characters, and no bidirectional marks, embeddings, overrides or isolates
+/// that could make it read as something else.
+pub(crate) fn safe_to_display(name: &str) -> bool {
+    !name.chars().any(|c| {
+        c.is_control()
+            || matches!(
+                c,
+                '\u{061c}'
+                    | '\u{200e}'
+                    | '\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2066}'..='\u{2069}'
+            )
+    })
+}
+
+/// Whether `name` may be shown as a file name: safe to display, and no path
+/// separators, which in a file name could point somewhere else.
 fn name_allowed(name: &str) -> bool {
-    name.len() <= MAX_NAME_BYTES
-        && !name.chars().any(|c| {
-            c.is_control()
-                || matches!(
-                    c,
-                    '/' | '\\'
-                        | '\u{061c}'
-                        | '\u{200e}'
-                        | '\u{200f}'
-                        | '\u{202a}'..='\u{202e}'
-                        | '\u{2066}'..='\u{2069}'
-                )
-        })
+    name.len() <= MAX_NAME_BYTES && safe_to_display(name) && !name.contains(['/', '\\'])
 }
 
 impl MediaPointer {

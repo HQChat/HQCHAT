@@ -19,6 +19,11 @@
 //!   as they arrive, within a daily budget per friend; video waits for a tap.
 //!   Each type has a size ceiling, tap or not. A vanished or blocked friend
 //!   gets nothing fetched, kept or uploaded.
+//! - **In a group.** One blob is uploaded and its pointer goes to each
+//!   member. The pointer carries no delete token and nobody deletes the
+//!   blob: the first member to fetch it would take it from the others. It
+//!   lapses on the server's schedule. What is allowed is said of a person,
+//!   friend or not, and holds in every chat they write in.
 //! - **At rest.** A file is kept as its sealed blob, whose secret lives only
 //!   in the message record (itself sealed with `data_key`), and opened again
 //!   on every read. Forgetting a friend deletes their files with their
@@ -29,6 +34,7 @@ use std::collections::{BTreeSet, HashMap};
 use hqchat_protocol::OsEntropy;
 use hqchat_protocol::PeerId;
 use hqchat_protocol::evidence;
+use hqchat_protocol::group::{GroupId, GroupMessage};
 use hqchat_protocol::media::{self, MediaKind, MediaPointer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,7 +43,7 @@ use zeroize::Zeroizing;
 use crate::core::Core;
 use crate::effect::{Effect, Method};
 use crate::http::{Answer, Pending};
-use crate::persist::{self, StoredAttachment, StoredMessage};
+use crate::persist::{self, Chat, ChatRef, StoredAttachment, StoredMessage};
 use crate::types::{CoreError, Delivery, MediaFailure, Message, OutgoingFile};
 
 /// Bytes fetched on their own from one friend per day; past it a file waits
@@ -93,18 +99,35 @@ const UPLOAD_HEADERS: [&str; 6] = [
     "x-amz-content-sha256",
 ];
 
-/// The types allowed from one friend, as `optin` keeps them.
+/// The types allowed from one person, as `optin` keeps them.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 struct StoredOptIn {
     peer: String,
     kinds: u8,
 }
 
-/// A file still to upload, as `uploads` keeps it.
+/// A file still to upload, as `uploads` keeps it. `peer` is the friend's
+/// id, or `g:` and the group's id for a file sent to a group.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 struct StoredUpload {
     peer: String,
     msg_id: String,
+}
+
+const GROUP_UPLOAD: &str = "g:";
+
+fn stored_chat(chat: &Chat) -> String {
+    match chat {
+        Chat::Peer(peer) => peer.to_string(),
+        Chat::Group(gid) => format!("{GROUP_UPLOAD}{gid}"),
+    }
+}
+
+fn chat_of(stored: &str) -> Option<Chat> {
+    match stored.strip_prefix(GROUP_UPLOAD) {
+        Some(gid) => crate::roster::group_id(gid).map(Chat::Group),
+        None => PeerId::parse(stored).ok().map(Chat::Peer),
+    }
 }
 
 /// What an upload in progress waits for.
@@ -124,21 +147,21 @@ enum Stage {
 #[derive(Default, Debug)]
 pub(crate) struct Media {
     /// Files still to upload, in order; read from the store on first use.
-    uploads: Vec<(PeerId, String)>,
+    uploads: Vec<(Chat, String)>,
     loaded: bool,
     /// Uploads in progress, by message id.
     active: HashMap<String, Stage>,
     /// Uploads that failed on this link: tried again on the next link, an
     /// unlock or the user's retry, not on every send.
     failed: BTreeSet<String>,
-    /// Downloads in progress: job → (friend, message).
-    downloads: HashMap<u64, (PeerId, String)>,
+    /// Downloads in progress: job → (chat, message).
+    downloads: HashMap<u64, (Chat, String)>,
     /// Upload jobs: job → message id.
     puts: HashMap<u64, String>,
     next_job: u64,
-    /// Types allowed per friend, as bits; read at the unlock.
+    /// Types allowed per person, as bits; read at the unlock.
     allowed: HashMap<PeerId, u8>,
-    /// Bytes fetched on arrival per friend today: (day, bytes).
+    /// Bytes fetched on arrival per person today: (day, bytes).
     spent: HashMap<PeerId, (i64, u64)>,
 }
 
@@ -189,22 +212,48 @@ fn upload_of(
     Some((url.to_owned(), headers))
 }
 
+/// Who wrote `m` in `chat`: the friend, or in a group the member its record
+/// names (this user for one they sent).
+fn author(chat: ChatRef<'_>, m: &StoredMessage) -> Option<PeerId> {
+    match chat {
+        ChatRef::Peer(peer) => Some(peer.clone()),
+        ChatRef::Group(_) => m
+            .group
+            .as_ref()
+            .and_then(|part| PeerId::parse(&part.sender).ok()),
+    }
+}
+
+/// How an effect names a file's chat: the friend; in a group, the member who
+/// sent it and the group.
+fn named(chat: ChatRef<'_>, m: Option<&StoredMessage>) -> (String, Option<String>) {
+    match chat {
+        ChatRef::Peer(peer) => (peer.to_string(), None),
+        ChatRef::Group(gid) => (
+            m.and_then(|m| m.group.as_ref())
+                .map(|part| part.sender.clone())
+                .unwrap_or_default(),
+            Some(gid.to_string()),
+        ),
+    }
+}
+
 impl Core {
-    fn media_slot(&self, peer: &PeerId, msg_id: &str) -> Result<String, CoreError> {
+    fn media_slot(&self, chat: ChatRef<'_>, msg_id: &str) -> Result<String, CoreError> {
         self.names
             .as_ref()
-            .map(|n| n.media(peer, msg_id))
+            .map(|n| n.media(chat, msg_id))
             .ok_or(CoreError::Vault(crate::ports::VaultError::Locked))
     }
 
-    /// The message `msg_id` with `peer` and its slot.
+    /// The message `msg_id` of `chat` and its slot.
     fn media_message(
         &self,
-        peer: &PeerId,
+        chat: ChatRef<'_>,
         msg_id: &str,
     ) -> Result<(String, StoredMessage), CoreError> {
         let missing = || CoreError::State("no such message".into());
-        let slot = self.message_slot_of(peer, msg_id).ok_or_else(missing)?;
+        let slot = self.message_slot_of(chat, msg_id).ok_or_else(missing)?;
         let m = self.get_message(&slot)?.ok_or_else(missing)?;
         Ok((slot, m))
     }
@@ -226,7 +275,7 @@ impl Core {
                 .unwrap_or_default();
         self.media.uploads = stored
             .into_iter()
-            .filter_map(|s| Some((PeerId::parse(&s.peer).ok()?, s.msg_id)))
+            .filter_map(|s| Some((chat_of(&s.peer)?, s.msg_id)))
             .collect();
         self.media.loaded = true;
         Ok(())
@@ -238,8 +287,8 @@ impl Core {
             .media
             .uploads
             .iter()
-            .map(|(p, m)| StoredUpload {
-                peer: p.to_string(),
+            .map(|(chat, m)| StoredUpload {
+                peer: stored_chat(chat),
                 msg_id: m.clone(),
             })
             .collect();
@@ -316,15 +365,24 @@ impl Core {
     }
 
     /// Whether a file in `m` may be opened and decoded: always this user's
-    /// own, a friend's only once its type is allowed from them.
-    fn may_open(&self, peer: &PeerId, m: &StoredMessage, kind: MediaKind) -> bool {
-        m.outgoing || self.allows(peer, kind)
+    /// own, someone else's only once its type is allowed from them. It is
+    /// said of a person, and holds in every chat they write in.
+    fn may_open(&self, chat: ChatRef<'_>, m: &StoredMessage, kind: MediaKind) -> bool {
+        m.outgoing || author(chat, m).is_some_and(|from| self.allows(&from, kind))
     }
 
     /// Whether it may also be fetched: not from a vanished or blocked friend,
-    /// whose pending pointers are dropped.
-    fn may_take(&self, peer: &PeerId, m: &StoredMessage, kind: MediaKind) -> bool {
-        self.may_open(peer, m, kind) && self.peers.get(peer).is_some_and(|p| !p.is_read_only())
+    /// whose pending pointers are dropped, and in a group not from a member
+    /// this user blocked.
+    fn may_take(&self, chat: ChatRef<'_>, m: &StoredMessage, kind: MediaKind) -> bool {
+        self.may_open(chat, m, kind)
+            && match chat {
+                ChatRef::Peer(peer) => self.peers.get(peer).is_some_and(|p| !p.is_read_only()),
+                ChatRef::Group(gid) => {
+                    self.groups.contains_key(gid)
+                        && (m.outgoing || author(chat, m).is_some_and(|from| !self.shut_out(&from)))
+                }
+            }
     }
 
     /// A message as the UI shows it: a friend's file whose type is not
@@ -333,15 +391,32 @@ impl Core {
         let mut view = m.view(peer);
         if let (Some(crate::types::Attachment::Media(summary)), Some(pointer)) =
             (view.attachment.as_mut(), m.pointer())
-            && !self.may_open(peer, m, pointer.kind)
+            && !self.may_open(peer.into(), m, pointer.kind)
         {
             summary.preview.clear();
         }
         view
     }
 
-    /// Allows or revokes one type of media from `peer`. Allowing fetches what
-    /// recently arrived of that type, within the budget.
+    /// A message of a group as the UI shows it, under the same rule: a
+    /// member's file shows without its preview until its type is allowed
+    /// from that member.
+    pub fn group_view_of(&self, gid: &GroupId, m: &StoredMessage) -> Option<Message> {
+        let mut view = m.group_view(gid)?;
+        if let Some(crate::types::Attachment::Media(summary)) = view.attachment.as_mut()
+            && !m
+                .pointer()
+                .is_some_and(|pointer| self.may_open(gid.into(), m, pointer.kind))
+        {
+            summary.preview.clear();
+        }
+        Some(view)
+    }
+
+    /// Allows or revokes one type of media from `peer`, a friend or a member
+    /// of a group this user is in. Allowing fetches what recently arrived of
+    /// that type from them, in their chat and in each group, within the
+    /// budget.
     pub fn set_media_allowed(
         &mut self,
         peer: &PeerId,
@@ -350,7 +425,8 @@ impl Core {
         now: i64,
     ) -> Result<(), CoreError> {
         self.unlocked()?;
-        if !self.peers.contains_key(peer) {
+        let friend = self.peers.contains_key(peer);
+        if !friend && !self.members.contains_key(peer) {
             return Err(CoreError::NotAFriend);
         }
         let kinds = self.media.allowed.entry(peer.clone()).or_insert(0);
@@ -361,14 +437,32 @@ impl Core {
         }
         self.save_opt_in()?;
         self.emit(Effect::FriendsChanged);
-        if allowed {
-            let slots = self.message_slots(peer);
+        let shared: Vec<GroupId> = self
+            .groups
+            .values()
+            .filter(|g| g.reaches(peer))
+            .map(|g| g.id)
+            .collect();
+        if !shared.is_empty() {
+            self.emit(Effect::GroupsChanged);
+        }
+        if !allowed {
+            return Ok(());
+        }
+        let mut chats: Vec<Chat> = shared.into_iter().map(Chat::Group).collect();
+        if friend {
+            chats.push(Chat::Peer(peer.clone()));
+        }
+        for chat in chats {
+            let chat = chat.as_ref();
+            let slots = self.message_slots(chat);
             for slot in slots.iter().rev().take(BACKLOG_ON_ALLOW) {
                 if let Ok(Some(m)) = self.get_message(slot)
                     && !m.outgoing
                     && m.pointer().is_some_and(|p| p.kind == kind)
+                    && author(chat, &m).as_ref() == Some(peer)
                 {
-                    self.auto_fetch(peer, &m, now);
+                    self.auto_fetch(chat, &m, now);
                 }
             }
         }
@@ -376,51 +470,53 @@ impl Core {
     }
 
     /// Fetches a file that just arrived, if its type is allowed, it is not a
-    /// video, it is under its ceiling and the friend's budget for today holds.
-    pub fn auto_fetch(&mut self, peer: &PeerId, m: &StoredMessage, now: i64) {
-        let Some(pointer) = m.pointer() else {
+    /// video, it is under its ceiling and its sender's budget for today
+    /// holds.
+    pub(crate) fn auto_fetch(&mut self, chat: ChatRef<'_>, m: &StoredMessage, now: i64) {
+        let (Some(pointer), Some(from)) = (m.pointer(), author(chat, m)) else {
             return;
         };
         let size = pointer.blob.blob_len;
         if m.outgoing
             || !fetched_on_arrival(pointer.kind)
-            || !self.may_take(peer, m, pointer.kind)
+            || !self.may_take(chat, m, pointer.kind)
             || size > ceiling(pointer.kind)
-            || self.has_media(peer, &m.msg_id)
+            || self.has_media(chat, &m.msg_id)
         {
             return;
         }
         let day = now.div_euclid(DAY_MS);
-        let spent = match self.media.spent.get(peer) {
+        let spent = match self.media.spent.get(&from) {
             Some((d, bytes)) if *d == day => *bytes,
             _ => 0,
         };
         let Some(total) = spent.checked_add(size).filter(|t| *t <= AUTO_BUDGET_BYTES) else {
             return;
         };
-        if self.fetch_media(peer, &m.msg_id).is_ok() {
-            self.media.spent.insert(peer.clone(), (day, total));
+        if self.fetch_media(chat, &m.msg_id).is_ok() {
+            self.media.spent.insert(from, (day, total));
         }
     }
 
-    fn has_media(&self, peer: &PeerId, msg_id: &str) -> bool {
-        self.media_slot(peer, msg_id)
+    fn has_media(&self, chat: ChatRef<'_>, msg_id: &str) -> bool {
+        self.media_slot(chat, msg_id)
             .is_ok_and(|slot| self.store.get(slot).is_some())
     }
 
-    /// Forgets every file with `peer`: the blobs kept here and the uploads.
-    pub fn forget_media(&mut self, peer: &PeerId) {
-        if let Some(prefix) = self.names.as_ref().map(|n| n.media_prefix(peer)) {
+    /// Forgets every file of `chat`: the blobs kept here, the downloads
+    /// under way and the uploads.
+    fn forget_files(&mut self, chat: ChatRef<'_>) {
+        if let Some(prefix) = self.names.as_ref().map(|n| n.media_prefix(chat)) {
             for slot in self.store.list(prefix) {
                 self.store.delete(slot);
             }
         }
-        self.media.downloads.retain(|_, (p, _)| p != peer);
+        self.media.downloads.retain(|_, (c, _)| c.as_ref() != chat);
         let gone: Vec<String> = self
             .media
             .uploads
             .iter()
-            .filter(|(p, _)| p == peer)
+            .filter(|(c, _)| c.as_ref() == chat)
             .map(|(_, m)| m.clone())
             .collect();
         for msg_id in gone {
@@ -429,6 +525,11 @@ impl Core {
         self.media
             .puts
             .retain(|_, m| self.media.active.contains_key(m));
+    }
+
+    /// Forgets every file with `peer`, and what was allowed from them.
+    pub fn forget_media(&mut self, peer: &PeerId) {
+        self.forget_files(peer.into());
         self.media.spent.remove(peer);
         if self.media.allowed.remove(peer).is_some()
             && let Err(e) = self.save_opt_in()
@@ -437,7 +538,73 @@ impl Core {
         }
     }
 
+    /// Forgets every file of a group.
+    pub(crate) fn forget_group_media(&mut self, gid: &GroupId) {
+        self.forget_files(gid.into());
+    }
+
     // ── Sending ────────────────────────────────────────────────────────────
+
+    /// Seals `file` and keeps the blob: the pointer, still without its blob
+    /// id, and where the blob sits.
+    fn seal_file(
+        &mut self,
+        chat: ChatRef<'_>,
+        msg_id: &str,
+        file: OutgoingFile,
+    ) -> Result<(Vec<u8>, String), CoreError> {
+        let (secret, sealed) = media::seal(&file.content, &mut OsEntropy).map_err(protocol)?;
+        let pointer = MediaPointer {
+            kind: file.kind,
+            blob_id: [0; 32],
+            secret,
+            blob: sealed.blob_ref(),
+            delete_token: Zeroizing::new([0; 32]),
+            width: file.width,
+            height: file.height,
+            duration_ms: file.duration_ms,
+            preview: file.preview,
+            name: file.name,
+        };
+        // Refuses a preview, name or size out of bounds before anything is kept.
+        let bytes = pointer.encode().map_err(protocol)?;
+        let blob_slot = self.media_slot(chat, msg_id)?;
+        self.store.put(blob_slot.clone(), sealed.blob)?;
+        Ok((bytes, blob_slot))
+    }
+
+    /// Stores the message of a sealed file and lists it for upload. A write
+    /// that fails part way undoes the ones before it: no blob without its
+    /// message, and no message left "sending" that is not on the saved
+    /// upload list, which nothing would ever upload.
+    fn keep_file(
+        &mut self,
+        chat: ChatRef<'_>,
+        record: &StoredMessage,
+        blob_slot: String,
+        upload: bool,
+    ) -> Result<(), CoreError> {
+        if let Err(e) = self.put_message(chat, record) {
+            self.store.delete(blob_slot);
+            return Err(e);
+        }
+        if !upload {
+            return Ok(());
+        }
+        self.media
+            .uploads
+            .push((chat.to_chat(), record.msg_id.clone()));
+        if let Err(e) = self.save_uploads() {
+            self.media.uploads.pop();
+            if let Some(names) = self.names.as_ref() {
+                self.store
+                    .delete(names.message(chat, record.at, &record.msg_id));
+            }
+            self.store.delete(blob_slot);
+            return Err(e);
+        }
+        Ok(())
+    }
 
     /// Seals `file`, keeps the blob, stores the message and starts the upload.
     pub fn send_file(
@@ -455,52 +622,63 @@ impl Core {
             return Err(CoreError::NotAFriend);
         }
         self.load_uploads()?;
-        let (secret, sealed) = media::seal(&file.content, &mut OsEntropy).map_err(protocol)?;
-        let pointer = MediaPointer {
-            kind: file.kind,
-            blob_id: [0; 32],
-            secret,
-            blob: sealed.blob_ref(),
-            delete_token: Zeroizing::new([0; 32]),
-            width: file.width,
-            height: file.height,
-            duration_ms: file.duration_ms,
-            preview: file.preview,
-            name: file.name,
-        };
-        // Refuses a preview, name or size out of bounds before anything is kept.
-        let bytes = pointer.encode().map_err(protocol)?;
         let msg_id = crate::convo::new_msg_id()?;
-        let at = self.stamp(now);
-        let blob_slot = self.media_slot(peer, &msg_id)?;
-        self.store.put(blob_slot.clone(), sealed.blob)?;
+        let (bytes, blob_slot) = self.seal_file(peer.into(), &msg_id, file)?;
         let record = StoredMessage {
             format: persist::MESSAGE_FORMAT,
             msg_id: msg_id.clone(),
             outgoing: true,
             text: String::new(),
-            at,
+            at: self.stamp(now),
             delivery: Some(persist::delivery_byte(Delivery::Sending)),
             attachment: Some(StoredAttachment::Unsent(bytes)),
+            group: None,
         };
-        // A write that fails part way undoes the ones before it: no blob
-        // without its message, and no message left "sending" that is not on
-        // the saved upload list, which nothing would ever upload.
-        if let Err(e) = self.put_message(peer, &record) {
-            self.store.delete(blob_slot);
-            return Err(e);
-        }
-        self.media.uploads.push((peer.clone(), msg_id.clone()));
-        if let Err(e) = self.save_uploads() {
-            self.media.uploads.pop();
-            if let Some(names) = self.names.as_ref() {
-                self.store.delete(names.message(peer, at, &msg_id));
-            }
-            self.store.delete(blob_slot);
-            return Err(e);
-        }
+        self.keep_file(peer.into(), &record, blob_slot, true)?;
         self.emit(Effect::MessageAdded(record.view(peer)));
-        self.start_upload(peer, &msg_id);
+        self.start_upload(peer.into(), &msg_id);
+        Ok(())
+    }
+
+    /// Sends `file` to a group: sealed and uploaded once, then its pointer
+    /// goes to each member as a message of the group does. With nobody else
+    /// in the group it stays on this device.
+    pub fn send_group_file(
+        &mut self,
+        gid: &GroupId,
+        file: OutgoingFile,
+        now: i64,
+    ) -> Result<(), CoreError> {
+        self.unlocked()?;
+        let me = self.me.clone().ok_or(CoreError::NoIdentity)?;
+        let to = self
+            .group_recipients(gid)
+            .ok_or_else(|| CoreError::State("not a group this user is in".into()))?;
+        self.load_uploads()?;
+        let msg_id = crate::convo::new_msg_id()?;
+        let (bytes, blob_slot) = self.seal_file(gid.into(), &msg_id, file)?;
+        let sending = persist::delivery_byte(Delivery::Sending);
+        // Its place in this user's count is given when it goes, not now:
+        // words written while it uploads go before it.
+        let mut record = StoredMessage::of_group(
+            msg_id.clone(),
+            true,
+            &me,
+            GroupMessage::Text(String::new()),
+            0,
+            self.stamp(now),
+            Some(sending),
+        )?;
+        record.attachment = Some(StoredAttachment::Unsent(bytes));
+        if let Some(part) = record.group.as_mut() {
+            part.recipients = to.iter().map(|m| (m.to_string(), sending)).collect();
+        }
+        record.fold_recipients();
+        self.keep_file(gid.into(), &record, blob_slot, !to.is_empty())?;
+        if let Some(view) = self.group_view_of(gid, &record) {
+            self.emit(Effect::MessageAdded(view));
+        }
+        self.start_upload(gid.into(), &msg_id);
         Ok(())
     }
 
@@ -514,15 +692,15 @@ impl Core {
             self.storage_failed("uploads", &e);
             return;
         }
-        let waiting: Vec<(PeerId, String)> = self
+        let waiting: Vec<(Chat, String)> = self
             .media
             .uploads
             .iter()
             .filter(|(_, m)| !self.media.active.contains_key(m) && !self.media.failed.contains(m))
             .cloned()
             .collect();
-        for (peer, msg_id) in waiting {
-            self.start_upload(&peer, &msg_id);
+        for (chat, msg_id) in waiting {
+            self.start_upload(chat.as_ref(), &msg_id);
         }
     }
 
@@ -533,28 +711,48 @@ impl Core {
     }
 
     /// Whether `msg_id` is a file still to upload; if so, starts it again.
-    pub fn retry_upload(&mut self, peer: &PeerId, msg_id: &str) -> bool {
+    pub(crate) fn retry_upload(&mut self, chat: ChatRef<'_>, msg_id: &str) -> bool {
         if self.load_uploads().is_err() || !self.media.uploads.iter().any(|(_, m)| m == msg_id) {
             return false;
         }
         self.media.failed.remove(msg_id);
-        self.set_status(peer, msg_id, Delivery::Sending);
-        self.start_upload(peer, msg_id);
+        self.set_file_status(chat, msg_id, Delivery::Sending);
+        self.start_upload(chat, msg_id);
         true
     }
 
+    /// How far a file still uploading got: the message's status with a
+    /// friend, every member's copy in a group.
+    fn set_file_status(&mut self, chat: ChatRef<'_>, msg_id: &str, status: Delivery) {
+        match chat {
+            ChatRef::Peer(peer) => self.set_status(peer, msg_id, status),
+            ChatRef::Group(gid) => self.set_group_copies(gid, msg_id, status),
+        }
+    }
+
+    /// Whether a file may still go to `chat`: not to a vanished or blocked
+    /// friend, not to a group this user left or was removed from.
+    fn takes_files(&self, chat: ChatRef<'_>) -> bool {
+        match chat {
+            ChatRef::Peer(peer) => self.peers.get(peer).is_some_and(|p| !p.is_read_only()),
+            ChatRef::Group(gid) => self.group_recipients(gid).is_some(),
+        }
+    }
+
     /// Asks the server for a slot for the blob of `msg_id`.
-    fn start_upload(&mut self, peer: &PeerId, msg_id: &str) {
+    fn start_upload(&mut self, chat: ChatRef<'_>, msg_id: &str) {
         if self.auth.token.is_none() || self.media.active.contains_key(msg_id) {
             return;
         }
-        // Nothing goes to a vanished or blocked friend.
-        if self.peers.get(peer).is_none_or(|p| p.is_read_only()) {
+        if !self.media.uploads.iter().any(|(_, m)| m == msg_id) {
+            return;
+        }
+        if !self.takes_files(chat) {
             self.drop_upload(msg_id);
-            return self.set_status(peer, msg_id, Delivery::Failed);
+            return self.set_file_status(chat, msg_id, Delivery::Failed);
         }
         let Some(blob) = self
-            .media_message(peer, msg_id)
+            .media_message(chat, msg_id)
             .ok()
             .and_then(|(_, m)| m.pointer())
             .map(|p| p.blob)
@@ -568,7 +766,7 @@ impl Core {
             Some(json!({ "size": blob.blob_len, "sha256": hex::encode(blob.hash) })),
             true,
             Pending::MediaSlot {
-                peer: peer.clone(),
+                chat: chat.to_chat(),
                 msg_id: msg_id.to_owned(),
             },
         );
@@ -576,17 +774,18 @@ impl Core {
 
     /// An upload could not go on. A refusal of the file itself ends it; any
     /// other failure leaves it on the list for the next link or a retry.
-    fn upload_failed(&mut self, peer: &PeerId, msg_id: &str, lasting: bool) {
+    fn upload_failed(&mut self, chat: ChatRef<'_>, msg_id: &str, lasting: bool) {
         self.media.active.remove(msg_id);
         if lasting {
             self.drop_upload(msg_id);
         } else {
             self.media.failed.insert(msg_id.to_owned());
         }
-        self.set_status(peer, msg_id, Delivery::Failed);
+        self.set_file_status(chat, msg_id, Delivery::Failed);
     }
 
-    pub fn on_media_slot(&mut self, peer: PeerId, msg_id: String, a: Answer) {
+    pub(crate) fn on_media_slot(&mut self, chat: Chat, msg_id: String, a: Answer) {
+        let chat = chat.as_ref();
         if !matches!(self.media.active.get(&msg_id), Some(Stage::Slot)) {
             return;
         }
@@ -594,9 +793,9 @@ impl Core {
             // 400 and 413 refuse this file for good; a quota, a lapsed
             // session or an outage pass.
             let lasting = matches!(a.status, 400 | 413);
-            return self.upload_failed(&peer, &msg_id, lasting);
+            return self.upload_failed(chat, &msg_id, lasting);
         }
-        let blob = match self.media_message(&peer, &msg_id) {
+        let blob = match self.media_message(chat, &msg_id) {
             Ok((_, m)) => m.pointer().map(|p| p.blob),
             Err(_) => None,
         };
@@ -607,11 +806,11 @@ impl Core {
             Some((blob_id, token, url, headers))
         });
         let body = self
-            .media_slot(&peer, &msg_id)
+            .media_slot(chat, &msg_id)
             .ok()
             .and_then(|slot| self.store.get(slot));
         let (Some((blob_id, delete_token, url, headers)), Some(body)) = (parsed, body) else {
-            return self.upload_failed(&peer, &msg_id, false);
+            return self.upload_failed(chat, &msg_id, false);
         };
         let job = self.next_media_job();
         self.media.puts.insert(job, msg_id.clone());
@@ -643,15 +842,16 @@ impl Core {
             self.media.failed.insert(msg_id);
             return;
         }
-        let Some(peer) = self
+        let Some(chat) = self
             .media
             .uploads
             .iter()
             .find(|(_, m)| *m == msg_id)
-            .map(|(p, _)| p.clone())
+            .map(|(c, _)| c.clone())
         else {
             return;
         };
+        let chat = chat.as_ref();
         let Some(Stage::Put {
             job: expected,
             blob_id,
@@ -663,14 +863,30 @@ impl Core {
         // 412: an earlier PUT of this slot went through and its answer was
         // lost; the slot is write-once, so the blob there is this one.
         if expected != job || !((200..300).contains(&status) || status == 412) {
-            return self.upload_failed(&peer, &msg_id, false);
+            return self.upload_failed(chat, &msg_id, false);
         }
-        if let Err(e) = self.finish_upload(&peer, &msg_id, blob_id, &delete_token) {
-            self.storage_failed("message", &e);
-            return self.upload_failed(&peer, &msg_id, false);
+        let sent = match chat {
+            ChatRef::Peer(peer) => self
+                .finish_upload(peer, &msg_id, blob_id, &delete_token)
+                .map(|()| vec![peer.clone()]),
+            ChatRef::Group(gid) => self.finish_group_upload(gid, &msg_id, blob_id),
+        };
+        match sent {
+            Ok(to) => {
+                self.drop_upload(&msg_id);
+                for peer in to {
+                    self.flush(&peer, now);
+                }
+            }
+            // The group was left while it uploaded: it goes nowhere.
+            Err(CoreError::State(_)) if !self.takes_files(chat) => {
+                self.upload_failed(chat, &msg_id, true);
+            }
+            Err(e) => {
+                self.storage_failed("message", &e);
+                self.upload_failed(chat, &msg_id, false);
+            }
         }
-        self.drop_upload(&msg_id);
-        self.flush(&peer, now);
     }
 
     /// Writes the uploaded pointer into the message and queues it.
@@ -681,7 +897,7 @@ impl Core {
         blob_id: [u8; 32],
         delete_token: &[u8; 32],
     ) -> Result<(), CoreError> {
-        let (_, mut m) = self.media_message(peer, msg_id)?;
+        let (_, mut m) = self.media_message(peer.into(), msg_id)?;
         let mut pointer = m
             .pointer()
             .ok_or_else(|| CoreError::State("a file without a pointer".into()))?;
@@ -692,21 +908,75 @@ impl Core {
         self.convo.outbox.push(crate::convo::Outgoing {
             peer: peer.clone(),
             msg_id: msg_id.to_owned(),
+            group: None,
             in_flight: false,
         });
         self.save_state()
     }
 
+    /// Writes the uploaded pointer into a group's message and queues a copy
+    /// for each member there is now. The pointer carries no delete token:
+    /// one member fetching must not take the file from the others, so the
+    /// token the server gave is dropped here and the blob lapses there.
+    fn finish_group_upload(
+        &mut self,
+        gid: &GroupId,
+        msg_id: &str,
+        blob_id: [u8; 32],
+    ) -> Result<Vec<PeerId>, CoreError> {
+        let to = self
+            .group_recipients(gid)
+            .ok_or_else(|| CoreError::State("not a group this user is in".into()))?;
+        let (_, mut m) = self.media_message(gid.into(), msg_id)?;
+        let mut pointer = m
+            .pointer()
+            .ok_or_else(|| CoreError::State("a file without a pointer".into()))?;
+        pointer.blob_id = blob_id;
+        pointer.delete_token = Zeroizing::new([0; 32]);
+        m.attachment = Some(StoredAttachment::Media(pointer.encode().map_err(protocol)?));
+        let seq = self.groups.get(gid).map_or(0, |g| g.seq).saturating_add(1);
+        let sending = persist::delivery_byte(Delivery::Sending);
+        if let Some(part) = m.group.as_mut() {
+            part.seq = seq;
+            part.recipients = to.iter().map(|p| (p.to_string(), sending)).collect();
+        }
+        let before = m.delivery;
+        m.fold_recipients();
+        self.put_message(gid, &m)?;
+        if let Some(g) = self.groups.get_mut(gid) {
+            g.seq = seq;
+        }
+        for peer in &to {
+            self.convo.outbox.push(crate::convo::Outgoing {
+                peer: peer.clone(),
+                msg_id: msg_id.to_owned(),
+                group: Some(*gid),
+                in_flight: false,
+            });
+        }
+        self.remember_sent(msg_id, gid);
+        self.save_state()?;
+        if m.delivery != before
+            && let Some(status) = m.delivery.map(persist::delivery_of)
+        {
+            self.emit(Effect::MessageStatus {
+                msg_id: msg_id.to_owned(),
+                status,
+            });
+        }
+        Ok(to)
+    }
+
     // ── Fetching ───────────────────────────────────────────────────────────
 
     /// Brings the file of `msg_id` to this device, or says it is here.
-    pub fn fetch_media(&mut self, peer: &PeerId, msg_id: &str) -> Result<(), CoreError> {
+    pub(crate) fn fetch_media(&mut self, chat: ChatRef<'_>, msg_id: &str) -> Result<(), CoreError> {
         self.unlocked()?;
-        let (_, m) = self.media_message(peer, msg_id)?;
+        let (_, m) = self.media_message(chat, msg_id)?;
         let pointer = m
             .pointer()
             .ok_or_else(|| CoreError::State("not a file".into()))?;
-        if !self.may_take(peer, &m, pointer.kind) {
+        if !self.may_take(chat, &m, pointer.kind) {
             return Err(CoreError::State(
                 "this type of media is not allowed from them".into(),
             ));
@@ -716,10 +986,12 @@ impl Core {
                 "the file is larger than this type allows".into(),
             ));
         }
-        let slot = self.media_slot(peer, msg_id)?;
+        let slot = self.media_slot(chat, msg_id)?;
         if self.store.get(slot).is_some() {
+            let (peer, group) = named(chat, Some(&m));
             self.emit(Effect::MediaReady {
-                peer: peer.to_string(),
+                peer,
+                group,
                 msg_id: msg_id.to_owned(),
             });
             return Ok(());
@@ -732,14 +1004,14 @@ impl Core {
             .media
             .downloads
             .values()
-            .any(|(p, m)| p == peer && m == msg_id)
+            .any(|(c, m)| c.as_ref() == chat && m == msg_id)
         {
             return Ok(());
         }
         let job = self.next_media_job();
         self.media
             .downloads
-            .insert(job, (peer.clone(), msg_id.to_owned()));
+            .insert(job, (chat.to_chat(), msg_id.to_owned()));
         self.emit(Effect::Download {
             job,
             url: format!("{base}/{}", hex::encode(pointer.blob_id)),
@@ -761,16 +1033,19 @@ impl Core {
     }
 
     pub fn on_downloaded(&mut self, job: u64, status: u16, body: &[u8]) {
-        let Some((peer, msg_id)) = self.media.downloads.remove(&job) else {
+        let Some((chat, msg_id)) = self.media.downloads.remove(&job) else {
             return;
         };
         let reason = match status {
             404 => MediaFailure::Gone,
-            200..=299 => return self.keep_download(peer, msg_id, body),
+            200..=299 => return self.keep_download(chat.as_ref(), msg_id, body),
             _ => MediaFailure::Network,
         };
+        let m = self.media_message(chat.as_ref(), &msg_id).ok();
+        let (peer, group) = named(chat.as_ref(), m.as_ref().map(|(_, m)| m));
         self.emit(Effect::MediaFailed {
-            peer: peer.to_string(),
+            peer,
+            group,
             msg_id,
             reason,
         });
@@ -778,22 +1053,24 @@ impl Core {
 
     /// Checks a whole downloaded blob and keeps it: `MediaReady`, or
     /// `MediaFailed` when it does not open.
-    fn keep_download(&mut self, peer: PeerId, msg_id: String, body: &[u8]) {
+    fn keep_download(&mut self, chat: ChatRef<'_>, msg_id: String, body: &[u8]) {
+        let Ok((_, m)) = self.media_message(chat, &msg_id) else {
+            return;
+        };
+        let (peer, group) = named(chat, Some(&m));
         let failed = |c: &mut Core, reason| {
             c.emit(Effect::MediaFailed {
-                peer: peer.to_string(),
+                peer: peer.clone(),
+                group: group.clone(),
                 msg_id: msg_id.clone(),
                 reason,
             });
-        };
-        let Ok((_, m)) = self.media_message(&peer, &msg_id) else {
-            return;
         };
         let Some(pointer) = m.pointer() else {
             return;
         };
         // Revoked, blocked or vanished while it downloaded: not kept.
-        if !self.may_take(&peer, &m, pointer.kind) {
+        if !self.may_take(chat, &m, pointer.kind) {
             return;
         }
         // Length, hash, commitment and every tag, before anything is kept.
@@ -801,19 +1078,25 @@ impl Core {
             return failed(self, MediaFailure::Corrupt);
         }
         let kept = self
-            .media_slot(&peer, &msg_id)
+            .media_slot(chat, &msg_id)
             .and_then(|slot| Ok(self.store.put(slot, body.to_vec())?));
         if let Err(e) = kept {
             self.storage_failed("file", &e);
             return failed(self, MediaFailure::Network);
         }
         self.emit(Effect::MediaReady {
-            peer: peer.to_string(),
+            peer: peer.clone(),
+            group: group.clone(),
             msg_id: msg_id.clone(),
         });
-        // The receiver ends the blob's life on the server. No session: the
-        // token is the capability, and an account would say who received it.
-        if !m.outgoing && *pointer.delete_token != [0; 32] {
+        // With a friend, the receiver ends the blob's life on the server. No
+        // session: the token is the capability, and an account would say who
+        // received it. In a group nobody does: the others have yet to fetch
+        // it, whatever token its pointer carries.
+        if let ChatRef::Peer(peer) = chat
+            && !m.outgoing
+            && *pointer.delete_token != [0; 32]
+        {
             self.request(
                 Method::Post,
                 "/media/delete",
@@ -822,7 +1105,10 @@ impl Core {
                     "deleteToken": hex::encode(*pointer.delete_token),
                 })),
                 false,
-                Pending::MediaDelete { peer, msg_id },
+                Pending::MediaDelete {
+                    peer: peer.clone(),
+                    msg_id,
+                },
             );
         }
     }
@@ -832,57 +1118,65 @@ impl Core {
         if !(a.ok() || a.status == 404) {
             return;
         }
-        let wiped = self.media_message(&peer, &msg_id).and_then(|(_, mut m)| {
-            let Some(mut pointer) = m.pointer() else {
-                return Ok(());
-            };
-            pointer.delete_token = Zeroizing::new([0; 32]);
-            m.attachment = Some(StoredAttachment::Media(pointer.encode().map_err(protocol)?));
-            self.put_message(&peer, &m)
-        });
+        let wiped = self
+            .media_message((&peer).into(), &msg_id)
+            .and_then(|(_, mut m)| {
+                let Some(mut pointer) = m.pointer() else {
+                    return Ok(());
+                };
+                pointer.delete_token = Zeroizing::new([0; 32]);
+                m.attachment = Some(StoredAttachment::Media(pointer.encode().map_err(protocol)?));
+                self.put_message(&peer, &m)
+            });
         if let Err(e) = wiped {
             self.storage_failed("message", &e);
         }
     }
 
     /// The file of `msg_id`, opened from the blob kept on this device.
-    pub fn media_content(
+    pub(crate) fn media_content(
         &self,
-        peer: &PeerId,
+        chat: ChatRef<'_>,
         msg_id: &str,
     ) -> Result<Zeroizing<Vec<u8>>, CoreError> {
         self.unlocked()?;
-        let (_, m) = self.media_message(peer, msg_id)?;
+        let (_, m) = self.media_message(chat, msg_id)?;
         let pointer = m
             .pointer()
             .ok_or_else(|| CoreError::State("not a file".into()))?;
-        if !self.may_open(peer, &m, pointer.kind) {
+        if !self.may_open(chat, &m, pointer.kind) {
             return Err(CoreError::State(
                 "this type of media is not allowed from them".into(),
             ));
         }
         let blob = self
             .store
-            .get(self.media_slot(peer, msg_id)?)
+            .get(self.media_slot(chat, msg_id)?)
             .ok_or_else(|| CoreError::State("the file is not on this device".into()))?;
         media::open(&blob, &pointer.secret, &pointer.blob).map_err(protocol)
     }
 
-    /// The message a report hands in, which the friend sent: its text, or
-    /// its file and pointer sealed to the operator's moderation key. A file
-    /// must be on this device and its type allowed; the server only stores
-    /// the sealed bytes.
-    pub(crate) fn handed_in(&self, peer: &PeerId, msg_id: &str) -> Result<HandedIn, CoreError> {
+    /// The message a report hands in, which `peer` sent in `chat`: its text,
+    /// or its file and pointer sealed to the operator's moderation key. A
+    /// file must be on this device and its type allowed; the server only
+    /// stores the sealed bytes. In a group, a message another member wrote
+    /// is not theirs to answer for and is refused.
+    pub(crate) fn handed_in(
+        &self,
+        chat: ChatRef<'_>,
+        peer: &PeerId,
+        msg_id: &str,
+    ) -> Result<HandedIn, CoreError> {
         // Its text and file are only readable unlocked.
         self.unlocked()?;
         let m = self
-            .message_slot_of(peer, msg_id)
+            .message_slot_of(chat, msg_id)
             .map(|s| self.get_message(&s))
             .transpose()?
             .flatten()
-            .filter(|m| !m.outgoing)
+            .filter(|m| !m.outgoing && author(chat, m).as_ref() == Some(peer))
             .ok_or_else(|| {
-                CoreError::State("a report hands in one message the friend sent".into())
+                CoreError::State("a report hands in one message the person reported sent".into())
             })?;
         if m.attachment.is_none() {
             return Ok(HandedIn::Text {
@@ -903,7 +1197,7 @@ impl Core {
             public: hqc::PublicKey::from_bytes(&key.public)
                 .map_err(|_| CoreError::State("the moderation key is malformed".into()))?,
         };
-        let file = self.media_content(peer, msg_id)?;
+        let file = self.media_content(chat, msg_id)?;
         if file.len() > evidence::MAX_FILE_BYTES {
             return Err(CoreError::State("this file is too large to report".into()));
         }

@@ -112,6 +112,7 @@ function bridgeThatAnswers(
   const sent: string[] = [];
   const bridge = push.createPushBridge(
     {
+      getMailboxOwner: async () => null,
       getTopicMembers: async () => members,
       send: async (to) => {
         sent.push(to);
@@ -189,6 +190,7 @@ test("rejected and error are different reasons for the same device", async () =>
     let clock = 0;
     const bridge = push.createPushBridge(
       {
+        getMailboxOwner: async () => null,
         getTopicMembers: async () => [only],
         send: async () => outcome,
       },
@@ -257,6 +259,7 @@ test("an unknown conversation id is reported once per id", async () => {
   await withPush(CONFIGURED, async ({ push, warns }) => {
     const bridge = push.createPushBridge(
       {
+        getMailboxOwner: async () => null,
         getTopicMembers: async () => [],
         send: async () => "sent" as SendOutcome,
       },
@@ -317,8 +320,14 @@ test("presence is unshared and conversations are shared", async () => {
     );
     assert.equal(convo.qos, 1, "a dropped conversation message is a wake that never happens");
 
-    // Presence, conversations, and inboxes (where a first message arrives).
-    assert.equal(subs.length, 3, "an extra subscription is extra fan-out per replica");
+    // A group message is a frame on each member's mailbox, and wakes like a
+    // conversation's: once, by one replica.
+    const mailbox = subs.find((s) => s.topic.endsWith("gm/+"))!;
+    assert.ok(mailbox, `no group mailbox subscription: ${JSON.stringify(subs)}`);
+    assert.deepEqual(mailbox, { topic: "$share/pushbridge/gm/+", qos: 1 });
+
+    // Presence, conversations, group mailboxes, and inboxes (where a first message arrives).
+    assert.equal(subs.length, 4, "an extra subscription is extra fan-out per replica");
   });
 });
 

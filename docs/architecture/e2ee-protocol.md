@@ -190,13 +190,23 @@ chain id:         cid = first 16 bytes of SHA-256(rkPub), as hex
   dropped once their chain is 8 steps from the peer behind: a message that
   late is lost rather than kept openable. The keys a step leaves behind on
   the old chain (up to `pn`) are walked only after it authenticates.
-- **Lost frames:** a step's `rk` and `kemCt` ride on every frame of its chain,
-  not only the first (n = 0), until the peer shows the step arrived: a step
-  of its own against the new key, or a receipt for a message sealed on the
-  new chain. A receiver may enter a chain at any index, caching the keys
-  before it. So a frame the broker loses costs that message only, never the
-  conversation: a step carried by one frame alone, once lost, would leave
-  the sender unable to step again and the receiver unable to open the chain.
+- **Lost frames:** a step's `rk` and `kemCt` ride on more than the first
+  frame of its chain: on frames 0 and 1, then on every eighth (8, 16, …),
+  until the peer shows the step arrived: a step of its own against the new
+  key, or a receipt for any message sealed on the new chain. A receiver may
+  enter a chain at any of those frames, caching the keys before it. So a
+  frame the broker loses costs that message only, never the conversation: a
+  step carried by one frame alone, once lost, would leave the sender unable
+  to step again and the receiver unable to open the chain. It does not ride
+  every frame because a step is about 21.7 kB, and a peer who is away would
+  be sent it with each message.
+- **Frames ahead of their step:** a frame without the step that names a
+  chain the receiver has not entered (the carriers before it were lost, or
+  it overtook them) can be neither opened nor refused. The receiver keeps
+  it, in memory, at most 16 frames and 256 KiB per contact (the oldest give
+  way) and 4 MiB in all, and opens it when a carrier lets the chain in: at
+  most seven frames ever sit between two carriers. It keeps the place in
+  the history it arrived at.
 - **Replays and forged steps:** a cached key is consumed only if its payload
   authenticates; a chain already left is never re-entered (the last 64 chain
   ids are remembered); everything a step would change is computed first and
@@ -248,15 +258,109 @@ the schedule (512 or more) are all refused. Version 3 frames carried only the
 sender key and no period; they are refused like any unknown version.
 
 Approximate sizes: a plain message is about 130 bytes plus its text; a
-stepping message, and each later one until the step is confirmed, adds
-about 21.7 kB; an `init` with a one-time prekey is about
-58 kB.
+stepping message, and each later carrier of the step until it is confirmed
+(frame 1, then every eighth), adds about 21.7 kB;
+an `init` with a one-time prekey is about 58 kB.
+
+## Groups
+
+A group has no key. Each message is sealed once per member, on the session the
+sender already shares with that member, so a group inherits what a pair has:
+forward secrecy, post-compromise security, and the same proofs. HQC cannot
+sign, and the designs that share one key among a group (sender keys, MLS) need
+a signature to stop one member writing as another. Sealing per pair needs none.
+
+### The group body
+
+What is sealed is a typed body. A client from before groups keeps it unread, so
+its ratchet still advances.
+
+```
+group      = 0xFF ‖ 3 ‖ gid(32) ‖ u32(version) ‖ rosterHash(32) ‖ u32(seq) ‖ u8(kind) ‖ content
+  kind 0   = message: a text or media body, as it would travel alone
+  kind 1   = roster: admin(32) ‖ u16(n) ‖ n × member(32) ‖ u32(len) ‖ name ‖ prevHash(32)
+  kind 2   = leave: empty
+rosterHash = SHA-256("hqchat/group/v1/roster" ‖ gid ‖ u32(version) ‖ roster)
+```
+
+`version` counts the group's rosters from 1. `rosterHash` names one of them: in
+a roster body the roster it carries, otherwise the roster its sender held.
+`prevHash` is the hash of the roster before, so a group's rosters form a chain;
+the first says it has none with zeros. `seq` counts what one sender sent to one
+group, so a reader can say how many messages never came. Every copy of one
+message carries the same `msgId`.
+
+Both decoders refuse a version of 0; a roster with no member, more than 32,
+members out of ascending order (so none twice), an admin who is not a member,
+a name that is not UTF-8, is longer than 64 bytes or is unsafe to display, a
+previous hash at version 1 or none after it; a message holding anything but
+text or media; a leave with content; and bytes cut short or left over. A kind
+a client does not know is kept unread rather than refused.
+
+### Who is in a group
+
+The server holds a roster of ids, for routing: which mailbox topics exist, and
+who may claim whose prekeys. It never makes anyone a member. A client believes:
+
+- **a first roster** only from the friend whose invitation its user accepted,
+  for that group, naming that friend as admin and the user as a member;
+- **a later roster** only as the next version, built on the one it holds, from
+  the admin that one names. A roster naming another admin is a handover;
+- **an addition** only from such a roster. A member the server lists and no
+  roster names is sealed nothing;
+- **a removal** from the admin's roster, from the member's own `leave`, or from
+  the server's list (an account deleted or banned). Taking a removal from the
+  server gives it nothing it lacks: it can already withhold frames.
+
+The admin seals each roster for every member and sends it again every six
+hours until that member's receipt confirms it. A message from a member no
+roster names yet waits for the roster that does, at most 64 per group. The
+server orders the admin's changes: each request carries the version it expects
+and a stale one is refused.
+
+### Sending and receiving
+
+- **Who a copy is for** is decided when each copy is sealed: the members the
+  roster names and the server lists, less whoever left since the message was
+  written and whoever the user blocked. A removal is immediate: there is no
+  key to rotate, the senders just stop sealing for that member.
+- **Sessions with members who are not friends** open on demand, as with a
+  friend: an `init` to their inbox, the challenge and proof on the mailbox the
+  recipient has in the group they share. Two people have one session, whatever
+  they share: a friendship, a group, or several.
+- **Pace.** One message is as many publishes as there are other members. A
+  client sends at most 30 copies and 600 KiB a second, under the broker's
+  50 messages and 1 MB a second per connection.
+- **Receipts** come per member and are shown as one status: delivered to 7
+  of 9.
+- **A file** is uploaded once and its pointer is sealed for each member. Its
+  delete token is left out, so no member's download deletes it for the others;
+  the blob lapses on the server's schedule, 14 days after upload. Whether a
+  member's files open by themselves is the user's choice per person, as in a
+  conversation.
+- **A block** holds in a group too. Nothing is sealed for someone the user
+  blocked and nothing they write is shown, friend or not; the other members
+  still read both. Blocking the group's admin also drops the rosters they
+  send, so the blocker's view of the group stops changing.
+
+Limits: 32 members, pending invitations included; 50 groups per account;
+invitations only to a friend, counted in the same 20 a day as friend requests.
+
+`formal/proverif/groups.pv` states what this is held to, against a server and
+broker that mint group ids, choose who is relayed, and own accounts: a message
+shown under a group was sent by that member for that group; only the admin
+adds; a removed member reads nothing sent after the sender learned of it; and
+nothing replays from one group into another.
 
 ## Routing rules on receipt
 
 A frame is accepted only if it is addressed to this client (`to`), comes from a
-known contact that has not vanished, and arrived on the topic its kind allows:
-an `init` on our inbox, a `msg` or `receipt` only on that friendship's `cv/` topic.
+known contact that has not vanished or from a member of a group the user is in,
+and arrived on the topic its kind allows: an `init` on our inbox; a `msg` or
+`receipt` on that friendship's `cv/` topic, or on the mailbox this client has
+in a group the server lists the sender in. A group body is taken only on that
+group's mailbox and from a member; a body that is not for a group is taken from
+friends only, so sharing a group opens no conversation.
 
 ## Verification
 
@@ -274,9 +378,9 @@ app sees opaque blobs under opaque names.
 
 | Slot | Sealed with | Holds |
 |---|---|---|
-| `state` | P-256 ECDH with the device key, joined with the vault's 256-bit state secret, through HKDF-SHA256, then AES-256-GCM | the identity, prekey secrets, the friend directory, the outbox, the data key |
+| `state` | P-256 ECDH with the device key, joined with the vault's 256-bit state secret, through HKDF-SHA256, then AES-256-GCM | the identity, prekey secrets, the friend directory, the groups (the roster believed, each member's mailbox id) and the people reached only through one, the outbox, the data key |
 | `session/{peer tag}` | AES-256-GCM under the data key | one ratchet session |
-| `msg/{peer tag}/{time}/{id tag}` | AES-256-GCM under the data key | one message |
+| `msg/{chat tag}/{time}/{id tag}` | AES-256-GCM under the data key | one message. A chat is a friend or a group: a group's messages sit under the group's one tag, whoever wrote them |
 | `pending/{seq}` | ECIES to the device key | a frame that arrived while locked (ratchet ciphertext already) |
 
 The device key is a P-256 key that never leaves the hardware (the Secure
@@ -286,8 +390,8 @@ sits in the Keychain beside it, so a future break of P-256 alone does not open
 in the background are stored sealed; opening anything needs the hardware
 ECDH. Every blob is bound to its slot name as AAD. A tag is an HMAC under a
 key derived from the data key, so a copy of the store does not list who the
-user talks to or the message ids the server saw; the time stays in clear to
-order the history. Deleting a profile deletes its key pair and state secret,
+user talks to, which chats are groups, or the message ids the server saw; the
+time stays in clear to order the history. Deleting a profile deletes its key pair and state secret,
 which makes its blobs permanently unreadable.
 
 ## Properties to know
@@ -326,3 +430,8 @@ Read receipts, typing indicators, disappearing messages, attachments, and
 multi-device for one identity. Padding hides a message's length within its
 256-byte size class only, and a frame's kind (message or receipt) is in its
 header.
+
+In a group: a shared transcript (a member can send different words to
+different members, and nothing detects it); history for someone who joins
+later; membership hidden from the server, which lists who is in each group
+though not its name; and more than one admin.
