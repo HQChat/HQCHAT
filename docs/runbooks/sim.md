@@ -105,15 +105,24 @@ connections a minute, the server's).
 ## Reading the report
 
 `scripts/dashboards.sh` (an operator script kept out of git, in the operator's
-checkout) opens pgweb on the app database through an SSH tunnel to the app
-host, read-only:
+checkout) opens two things through an SSH tunnel to the app host:
 
 ```bash
 scripts/dashboards.sh <app host ip>
 ```
 
-Then open `http://127.0.0.1:8081` and query `sim_reports`. The fleet over the
-last day:
+**The admin dashboard's Sims page**, `http://127.0.0.1:8082/sim`
+([moderation](moderation.md) has the dashboard itself). It shows the latest
+hour held against the objectives below, how long each kind of action took,
+every counter under its heading, the hour sim by sim, and the last 24 hours
+with the hours that have no report. Its banner says when the node has stopped
+reporting. The page reads `sim_reports` and nothing else, so it names no real
+account. The dashboard's database role may read the table, not write it
+(`016_sim_reports_read.sql`).
+
+**pgweb**, `http://127.0.0.1:8081`, read-only on the app database, for
+anything the page does not show: query `sim_reports`. The fleet over the last
+day:
 
 ```sql
 SELECT hour,

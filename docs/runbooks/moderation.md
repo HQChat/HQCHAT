@@ -27,6 +27,9 @@ does what the app's own "delete account" does: the rows go in one transaction,
 the live session is disconnected, and former friends are taken off the shared
 topics. The commands below do the same from a shell.
 
+Its Sims page is not moderation: it shows the sim node's hourly reports
+([sim](sim.md#reading-the-report)).
+
 ## What a report is, and what it is not
 
 A report carries the reporter's own **plaintext copy** of one message, uploaded
