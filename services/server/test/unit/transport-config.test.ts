@@ -149,7 +149,11 @@ const withKeys = () => ({ HQN_ENABLED: "1", NOISE_PUBLIC_KEYS: JSON.stringify({ 
 
 test("addresses set by hand are served in order, and the name is not looked up", async () => {
   const asked: string[] = [];
-  const env = { ...EP, ...withKeys(), HQN_PUBLIC_ADDRS: " 203.0.113.7, 2001:db8::7 ,, not-an-address,203.0.113.7:443 " };
+  const env = {
+    ...EP,
+    ...withKeys(),
+    HQN_PUBLIC_ADDRS: " 203.0.113.7, 2001:db8::7 ,, not-an-address,203.0.113.7:443 ",
+  };
   assert.deepEqual(transportInfo(env).hqn?.addrs, ["203.0.113.7", "2001:db8::7"]);
   const r = await resolveTransportInfo(env, { lookup: fakeLookup(() => ["198.51.100.1"], asked) });
   assert.deepEqual(r.hqn?.addrs, ["203.0.113.7", "2001:db8::7"]);
