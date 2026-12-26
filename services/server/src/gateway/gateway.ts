@@ -1,4 +1,5 @@
 import * as net from "node:net";
+import type { Duplex } from "node:stream";
 import {
   core,
   type GatewayKeyPair,
@@ -114,9 +115,9 @@ export interface GatewayStats {
   replayCacheSize: number;
 }
 
-/** One accepted socket, from accept to close. */
+/** One accepted byte stream, from accept to close: a TCP socket, or a WebSocket read as one. */
 interface Connection {
-  sock: net.Socket;
+  sock: Duplex;
   ip: string;
   started: number;
   /** Ends the handshake accounting; idempotent. */
@@ -140,7 +141,7 @@ class Gateway {
     this.msg1Window = { min: core.hqnMsg1Length(0), max: core.hqnMsg1Length(this.limits.maxConnectBytes) };
   }
 
-  private refuse(sock: net.Socket, ip: string, reason: RefusalReason): void {
+  private refuse(sock: Duplex, ip: string, reason: RefusalReason): void {
     this.admission.countRefusal(reason);
     this.opts.onEvent?.({ t: "refused", reason, ip });
     sock.destroy();
@@ -150,8 +151,8 @@ class Gateway {
     return this.admission.stats();
   }
 
-  accept(sock: net.Socket) {
-    const ip = sock.remoteAddress ?? "?";
+  /** Takes one client's byte stream; `ip` is the address its limits are counted under. */
+  accept(sock: Duplex, ip: string) {
     const refusal = this.admission.refusalFor(ip);
     if (refusal) return this.refuse(sock, ip, refusal);
 
@@ -303,10 +304,21 @@ class Gateway {
   }
 }
 
-export function createGateway(opts: GatewayOptions): { server: net.Server; stats: () => GatewayStats } {
+export interface CreatedGateway {
+  /** The raw-TCP listener. */
+  server: net.Server;
+  /** The same front door for a byte stream that arrived another way (ws-listener.ts). */
+  accept: (stream: Duplex, ip: string) => void;
+  stats: () => GatewayStats;
+}
+
+export function createGateway(opts: GatewayOptions): CreatedGateway {
   const gateway = new Gateway(opts);
   return {
-    server: net.createServer({ noDelay: true, pauseOnConnect: false }, (sock) => gateway.accept(sock)),
+    server: net.createServer({ noDelay: true, pauseOnConnect: false }, (sock) =>
+      gateway.accept(sock, sock.remoteAddress ?? "?"),
+    ),
+    accept: (stream, ip) => gateway.accept(stream, ip),
     stats: () => gateway.stats(),
   };
 }

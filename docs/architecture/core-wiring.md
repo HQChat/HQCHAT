@@ -103,7 +103,7 @@ sequenceDiagram
 
 | Step | Before | With the core |
 |---|---|---|
-| Choose the transport | `ServerConfig`, `TransportSelector`, `Reachability` | `Core::connect` → `/auth/transport` → `on_transport` (a gateway key not in `Config::hqn_pins`, when the build pins any, is refused) → `Core::open`: hqn/1 unless it failed on this network, else WSS → `Effect::Open { Tcp \| Wss }` |
+| Choose the transport | `ServerConfig`, `TransportSelector`, `Reachability` | `Core::connect` → `/auth/transport` → `on_transport` (a gateway key not in `Config::hqn_pins`, when the build pins any, is refused) → `Core::open`: hqn/1 on raw TCP, at the addresses served, unless it failed on this network; else hqn/1 inside the gateway's WebSocket when the server names one; else the broker's WebSocket → `Effect::Open { Tcp \| Wss }` |
 | Open the socket | `MQTTTransport` (NWConnection, URLSessionWebSocketTask with `TLSPinningDelegate`) | **the shell**, unchanged in substance: it opens what `Open` names and pins TLS for WSS |
 | CONNECT | `AuthService.mqttConnectPassword` (`MQTTConnectProof`), `MQTTCodec.connect`, `NoiseHQN` msg1 | `Core::on_opened`: `mqtt_proof::sign_connect`, `mqtt::encode(Connect)` with the offline will, `HqnInitiator::write_message1` → `Effect::Write` |
 | Gateway | `gateway.ts` with `protocol/noise.ts` `HqnResponder`; `decap-worker.ts` with `HqcWrapper.decapsulate` | `HqnGatewayHandshake.openMessage1`, `hqcDecapsulate` on the worker, `finishMessage1`, `writeMessage2`, `HqnTransport.open/seal` (napi) |

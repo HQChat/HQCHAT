@@ -97,6 +97,21 @@ lib.mkIf (cfg.role == "app") {
           '';
         };
 
+        # hqn/1 inside a WebSocket, for a client whose network lets no raw
+        # TCP through: sealed frames to noise-gw, where /mqtt carries MQTT
+        # that this host and the CDN before it could read.
+        "/hqn" = {
+          proxyPass = "http://${wg.mqtt}:8084";
+          proxyWebsockets = true;
+          extraConfig = ''
+            limit_req zone=mqtt burst=20 nodelay;
+            limit_conn mqtt_conn 50;
+            ${fwd}
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+          '';
+        };
+
         "/auth/" = {
           proxyPass = upstream;
           extraConfig = ''

@@ -62,7 +62,7 @@ Cloudflare records:
 | Host | Public | Private (WireGuard) |
 |---|---|---|
 | **app** | 80/443 from Cloudflare only (TLS 1.3, hybrid X25519MLKEM768); SSH, rate-limited per source and optionally limited to `adminSshSources` | nginx → hqcat-server on 8090; the bot |
-| **mqtt** (broker) | 443 (hqn/1); SSH from the app host only | EMQX WebSocket 8083, internal listener 1884, admin API 18083; gateway keys on 8081 |
+| **mqtt** (broker) | 443 (hqn/1); SSH from the app host only | EMQX WebSocket 8083, the gateway's WebSocket 8084, internal listener 1884, admin API 18083; gateway keys on 8081 |
 | **sim** (where `sizes.sim` is set) | SSH as the app host; no service port. Reaches the service at its public addresses, like a phone | none; only its own database pool in the VPC ([sim runbook](../runbooks/sim.md)) |
 
 The app and broker hosts reach each other only over WireGuard (with a preshared key)

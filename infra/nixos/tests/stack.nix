@@ -277,8 +277,16 @@ in
         app.succeed("curl -fsS http://10.200.0.2:8081/keys | grep -q keyId")
         app.succeed("nc -z -w3 ${addr.mqtt} 443")
 
+    with subtest("nginx's /hqn reaches noise-gw's WebSocket"):
+        out = app.succeed(
+            "curl -sk --http1.1 -o /dev/null -w '%{http_code}' https://127.0.0.1/hqn -H 'Host: test.invalid' "
+            "-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' "
+            "-H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Protocol: mqtt' --max-time 5 || true"
+        )
+        assert out.strip() == "101", f"expected a WebSocket upgrade through nginx to the gateway, got {out!r}"
+
     with subtest("nothing of the broker's is reachable outside wg"):
-        for port in (1883, 1884, 8083, 18083, 4370, 5369, 8081):
+        for port in (1883, 1884, 8083, 8084, 18083, 4370, 5369, 8081):
             app.fail(f"nc -z -w3 ${addr.mqtt} {port}")
         mqtt.fail("nc -z -w3 ${addr.app} 8090")
 

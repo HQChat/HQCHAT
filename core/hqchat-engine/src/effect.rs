@@ -23,9 +23,10 @@ pub enum Endpoint {
         port: u16,
     },
     /// A WebSocket the shell opens with the platform TLS and its SPKI
-    /// pinning; the engine runs MQTT inside it.
+    /// pinning; the engine runs MQTT inside it, sealed by Noise when the
+    /// WebSocket is the gateway's.
     Wss {
-        /// `wss://<domain>/mqtt`.
+        /// `wss://<domain>/mqtt`, or the gateway's path on the same domain.
         url: String,
     },
 }

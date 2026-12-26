@@ -83,14 +83,15 @@ fn a_network_that_blocks_hqn_falls_back_to_wss_at_once_and_stays_there() {
     assert!(connected(&a));
 }
 
-/// Where each connection was dialled: the gateway's host, or "wss".
+/// Where each connection was dialled: the gateway's host for raw TCP, the
+/// path for a WebSocket.
 fn dials(c: &Client) -> Vec<String> {
     c.seen
         .iter()
         .filter_map(|e| match e {
             Effect::Open { endpoint, .. } => Some(match endpoint {
                 Endpoint::Tcp { host, .. } => host.clone(),
-                Endpoint::Wss { .. } => "wss".to_owned(),
+                Endpoint::Wss { url } => support::ws_path(url).to_owned(),
             }),
             _ => None,
         })
@@ -143,7 +144,7 @@ fn when_no_address_answers_the_engine_goes_to_wss_and_leaves_the_name_alone() {
     let server = gateway_at(&["2001:db8::7".into(), "203.0.113.7".into()]);
     server.borrow_mut().broker.silent_hosts = vec!["2001:db8::7".into(), "203.0.113.7".into()];
     let a = Client::signed_in(&server, "a");
-    assert_eq!(dials(&a), ["2001:db8::7", "203.0.113.7", "wss"]);
+    assert_eq!(dials(&a), ["2001:db8::7", "203.0.113.7", "/mqtt"]);
     assert!(connected(&a));
 }
 
@@ -181,9 +182,116 @@ fn a_long_book_is_cut_to_four_addresses() {
             "203.0.113.2",
             "203.0.113.3",
             "203.0.113.4",
-            "wss"
+            "/mqtt"
         ]
     );
+}
+
+/// A gateway that also answers inside a WebSocket at `path`, on a network
+/// that lets no raw TCP through.
+fn sealed_websocket_at(path: serde_json::Value) -> std::rc::Rc<std::cell::RefCell<FakeServer>> {
+    let server = FakeServer::shared();
+    server.borrow_mut().enable_hqn();
+    server.borrow_mut().broker.block_hqn = true;
+    server.borrow_mut().broker.sealed_ws = path;
+    server
+}
+
+#[test]
+fn where_raw_tcp_is_blocked_the_gateways_own_websocket_carries_the_sealed_link() {
+    let server = sealed_websocket_at("/hqn".into());
+    let mut a = Client::signed_in(&server, "a");
+    assert_eq!(dials(&a), ["gw.hqchat.test", "/hqn"]);
+    assert!(
+        connected(&a),
+        "the gateway took the handshake inside the WebSocket"
+    );
+
+    // The link drops: the reconnect skips raw TCP on this network and is sealed again.
+    let conn = 2;
+    server.borrow_mut().mqtt_closed("a", conn);
+    let e = a
+        .engine
+        .on_closed(conn, hqchat_engine::CloseReason::Remote, NOW);
+    a.pump(e);
+    a.tick(NOW + 2_000);
+    assert_eq!(dials(&a), ["gw.hqchat.test", "/hqn", "/hqn"]);
+    assert!(connected(&a));
+}
+
+#[test]
+fn friends_reach_each_other_over_the_sealed_websocket_as_over_any_link() {
+    let server = sealed_websocket_at("/hqn".into());
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    settle(&mut [&mut a, &mut b]);
+    assert!(a.engine.friends()[0].online && b.engine.friends()[0].online);
+    assert!(dials(&a).ends_with(&["/hqn".to_owned()]) && dials(&b).ends_with(&["/hqn".to_owned()]));
+}
+
+#[test]
+fn a_sealed_websocket_that_does_not_answer_is_tried_again_and_never_swapped_for_the_open_one() {
+    let server = sealed_websocket_at("/hqn".into());
+    server.borrow_mut().broker.silent_paths = vec!["/hqn".into()];
+    let mut a = Client::signed_in(&server, "a");
+    assert!(!connected(&a));
+    a.tick(NOW + 2_000);
+    a.tick(NOW + 6_000);
+    let tried = dials(&a);
+    assert!(tried.len() >= 3, "it keeps trying: {tried:?}");
+    assert_eq!(tried[0], "gw.hqchat.test");
+    assert!(tried.iter().skip(1).all(|d| d == "/hqn"), "{tried:?}");
+}
+
+#[test]
+fn a_server_with_no_sealed_websocket_is_reached_over_the_open_one() {
+    let a = Client::signed_in(&sealed_websocket_at(serde_json::Value::Null), "a");
+    assert_eq!(dials(&a), ["gw.hqchat.test", "/mqtt"]);
+    assert!(connected(&a));
+}
+
+#[test]
+fn what_is_not_a_plain_path_is_not_taken_for_the_sealed_websocket() {
+    for served in [
+        serde_json::json!("//evil.example/hqn"),
+        serde_json::json!("https://evil.example/hqn"),
+        serde_json::json!("hqn"),
+        serde_json::json!("/hqn?to=elsewhere"),
+        serde_json::json!("/hqn/../mqtt"),
+        serde_json::json!("/mqtt"),
+        serde_json::json!("/"),
+        serde_json::json!(""),
+        serde_json::json!(7),
+        serde_json::json!(format!("/{}", "a".repeat(80))),
+    ] {
+        let a = Client::signed_in(&sealed_websocket_at(served.clone()), "a");
+        assert_eq!(dials(&a), ["gw.hqchat.test", "/mqtt"], "{served}");
+    }
+}
+
+#[test]
+fn an_engine_kept_off_hqn_does_not_use_the_sealed_websocket_either() {
+    let server = sealed_websocket_at("/hqn".into());
+    let config = hqchat_engine::Config {
+        allow_hqn: false,
+        ..support::config("a")
+    };
+    let a = Client::signed_in_with(&server, "a", config);
+    assert_eq!(dials(&a), ["/mqtt"]);
+    assert!(connected(&a));
+}
+
+#[test]
+fn a_gateway_key_this_build_does_not_pin_is_not_trusted_inside_a_websocket_either() {
+    let server = sealed_websocket_at("/hqn".into());
+    let config = hqchat_engine::Config {
+        hqn_pins: vec!["00".repeat(32)],
+        ..support::config("a")
+    };
+    let a = Client::signed_in_with(&server, "a", config);
+    assert_eq!(dials(&a), ["/mqtt"]);
+    assert!(connected(&a));
 }
 
 #[test]

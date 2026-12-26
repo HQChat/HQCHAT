@@ -3,6 +3,7 @@
 #
 #   users    ── hqn/1 ──► :443 noise-gw ─► 127.0.0.1:1883 EMQX
 #   app host ── wg0  ──► 8083 WebSocket, 1884 internal, 18083 admin API, 8081 gateway keys
+#   app host ── wg0  ──► 8084 noise-gw's WebSocket: hqn/1 for a network with no raw TCP
 #   EMQX     ── wg0  ──► app host :8090 authn hooks
 {
   config,
@@ -221,6 +222,9 @@ lib.mkIf (cfg.role == "mqtt") {
       NOISE_GW_PORT = "443";
       NOISE_GW_HEALTH_HOST = "127.0.0.1,${wg.mqtt}";
       NOISE_GW_HEALTH_PORT = "8081";
+      # hqn/1 inside a WebSocket, for nginx on the app host and no one else.
+      NOISE_GW_WS_HOST = wg.mqtt;
+      NOISE_GW_WS_PORT = "8084";
       NOISE_KEYS_FILE = "%d/noise_keys";
       EMQX_TCP_HOST = "127.0.0.1";
       EMQX_TCP_PORT = "1883";

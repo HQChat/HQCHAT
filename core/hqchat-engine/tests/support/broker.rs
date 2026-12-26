@@ -39,6 +39,14 @@ struct Session {
     will: Option<Will>,
 }
 
+/// Where a client's shell was asked to connect.
+pub enum Dial {
+    /// Raw TCP to this host.
+    Tcp(String),
+    /// A WebSocket at this path of the server.
+    Ws(String),
+}
+
 #[derive(Default)]
 pub struct Broker {
     conns: HashMap<(String, u64), BConn>,
@@ -55,6 +63,11 @@ pub struct Broker {
     pub gateway_addrs: Vec<serde_json::Value>,
     /// Gateway hosts (names or addresses) where nothing answers.
     pub silent_hosts: Vec<String>,
+    /// The path `/auth/transport` gives for the gateway's WebSocket: anything
+    /// JSON holds, so a test can serve what is not a path.
+    pub sealed_ws: serde_json::Value,
+    /// WebSocket paths where nothing answers.
+    pub silent_paths: Vec<String>,
     /// Publishes the broker routed: (topic, payload).
     pub routed: Vec<(String, Vec<u8>)>,
 }
@@ -110,13 +123,28 @@ impl FakeServer {
     }
 
     /// A client's shell opened a connection; false when the network refuses it.
-    pub fn mqtt_open(&mut self, profile: &str, conn: u64, tcp_host: Option<&str>) -> bool {
-        let tcp = tcp_host.is_some();
-        let silent = tcp_host.is_some_and(|h| self.broker.silent_hosts.iter().any(|s| s == h));
-        if tcp && (self.broker.block_hqn || self.broker.gateway.is_none() || silent) {
+    pub fn mqtt_open(&mut self, profile: &str, conn: u64, to: &Dial) -> bool {
+        let tcp = matches!(to, Dial::Tcp(_));
+        let silent = match to {
+            Dial::Tcp(h) => self.broker.silent_hosts.iter().any(|s| s == h),
+            Dial::Ws(p) => self.broker.silent_paths.iter().any(|s| s == p),
+        };
+        if silent || (tcp && (self.broker.block_hqn || self.broker.gateway.is_none())) {
             return false;
         }
-        let gateway = tcp.then(|| Gateway {
+        // The gateway answers on raw TCP and on its own WebSocket path; the
+        // broker's WebSocket takes MQTT as it is.
+        let sealed = match to {
+            Dial::Tcp(_) => true,
+            Dial::Ws(p) if p == "/mqtt" => false,
+            Dial::Ws(p) => {
+                if self.broker.gateway.is_none() || self.broker.sealed_ws.as_str() != Some(p) {
+                    return false;
+                }
+                true
+            }
+        };
+        let gateway = sealed.then(|| Gateway {
             opening: Vec::new(),
             frames: FrameReader::default(),
             transport: None,

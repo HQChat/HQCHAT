@@ -11,7 +11,8 @@ import HQChatCore
 // Enclave needs a signed device build.
 //
 // Driven by run.sh, which is driven by services/server/test/scenarios/run-local.sh.
-// Environment: TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST (optional).
+// Environment: TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST (optional),
+// TEST_HQN_WS_URL (the gateway's WebSocket, where no web server fronts it).
 
 var failures = 0
 func check(_ ok: Bool, _ label: String) {
@@ -23,6 +24,7 @@ let env = ProcessInfo.processInfo.environment
 let base = URL(string: env["TEST_BASE_URL"] ?? "http://127.0.0.1:8090")!
 let mqtt = env["TEST_MQTT_URL"] ?? "ws://127.0.0.1:8083/mqtt"
 let hqnHost = env["TEST_HQN_HOST"]
+let hqnWs = env["TEST_HQN_WS_URL"]
 
 /// A P-256 key in memory, standing in for the Enclave.
 final class SoftwareVault: KeyVault, @unchecked Sendable {
@@ -39,7 +41,8 @@ final class SoftwareVault: KeyVault, @unchecked Sendable {
 
 /// The platform's connections, with the stack's addresses: the gateway as the
 /// harness reaches it, and the broker's WebSocket port. `refuseTCP` makes
-/// every hqn/1 attempt fail, so the engine falls back to WSS.
+/// every raw-TCP attempt fail, so the engine falls back to a WebSocket: the
+/// gateway's when the server names one, else the broker's.
 /// Which transports a user's engine opened.
 final class Opened: @unchecked Sendable {
     private let lock = NSLock()
@@ -59,8 +62,10 @@ struct StackConnections: ConnectionFactory {
         case let .tcp(host, port):
             if refuseTCP { return platform.open(.tcp(host: "127.0.0.1", port: 1), events: events) }
             return platform.open(.tcp(host: hqnHost ?? host, port: port), events: events)
-        case .wss:
-            return platform.open(.wss(url: mqtt), events: events)
+        case let .wss(url):
+            // The broker's WebSocket is at /mqtt; any other path is the gateway's.
+            let brokers = URL(string: url)?.path == "/mqtt"
+            return platform.open(.wss(url: brokers ? mqtt : (hqnWs ?? url)), events: events)
         }
     }
 }

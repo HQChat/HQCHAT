@@ -1,4 +1,3 @@
 {
-  "no-mirror": "1.3 split-cv",
-  "fallback-sealed": "1.7 wss-noise"
+  "no-mirror": "1.3 split-cv"
 }

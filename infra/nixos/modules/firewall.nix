@@ -35,7 +35,7 @@ let
         ''
       else
         ''
-          iifname "wg0" ip saddr ${wg.app} tcp dport { 8083, 1884, 18083, 8081 } accept
+          iifname "wg0" ip saddr ${wg.app} tcp dport { 8083, 8084, 1884, 18083, 8081 } accept
         ''
     )
   );
