@@ -83,6 +83,109 @@ fn a_network_that_blocks_hqn_falls_back_to_wss_at_once_and_stays_there() {
     assert!(connected(&a));
 }
 
+/// Where each connection was dialled: the gateway's host, or "wss".
+fn dials(c: &Client) -> Vec<String> {
+    c.seen
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Open { endpoint, .. } => Some(match endpoint {
+                Endpoint::Tcp { host, .. } => host.clone(),
+                Endpoint::Wss { .. } => "wss".to_owned(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn gateway_at(addrs: &[serde_json::Value]) -> std::rc::Rc<std::cell::RefCell<FakeServer>> {
+    let server = FakeServer::shared();
+    server.borrow_mut().enable_hqn();
+    server.borrow_mut().broker.gateway_addrs = addrs.to_vec();
+    server
+}
+
+#[test]
+fn a_gateway_that_gives_no_address_is_dialled_by_name() {
+    let a = Client::signed_in(&gateway_at(&[]), "a");
+    assert_eq!(dials(&a), ["gw.hqchat.test"]);
+    assert!(connected(&a));
+}
+
+#[test]
+fn a_gateway_that_gives_its_address_is_dialled_there_and_its_name_is_never_asked_for() {
+    let a = Client::signed_in(&gateway_at(&["203.0.113.7".into()]), "a");
+    assert_eq!(dials(&a), ["203.0.113.7"]);
+    assert!(connected(&a));
+}
+
+#[test]
+fn an_address_where_nothing_answers_gives_way_to_the_next_one() {
+    let server = gateway_at(&["2001:db8::7".into(), "203.0.113.7".into()]);
+    server.borrow_mut().broker.silent_hosts = vec!["2001:db8::7".into()];
+    let mut a = Client::signed_in(&server, "a");
+    assert_eq!(dials(&a), ["2001:db8::7", "203.0.113.7"]);
+    assert!(connected(&a));
+
+    // A later reconnect goes straight to the address that answered.
+    let conn = 2;
+    server.borrow_mut().mqtt_closed("a", conn);
+    let e = a
+        .engine
+        .on_closed(conn, hqchat_engine::CloseReason::Remote, NOW);
+    a.pump(e);
+    a.tick(NOW + 2_000);
+    assert_eq!(dials(&a), ["2001:db8::7", "203.0.113.7", "203.0.113.7"]);
+    assert!(connected(&a));
+}
+
+#[test]
+fn when_no_address_answers_the_engine_goes_to_wss_and_leaves_the_name_alone() {
+    let server = gateway_at(&["2001:db8::7".into(), "203.0.113.7".into()]);
+    server.borrow_mut().broker.silent_hosts = vec!["2001:db8::7".into(), "203.0.113.7".into()];
+    let a = Client::signed_in(&server, "a");
+    assert_eq!(dials(&a), ["2001:db8::7", "203.0.113.7", "wss"]);
+    assert!(connected(&a));
+}
+
+#[test]
+fn what_is_not_an_address_is_left_out_of_the_book() {
+    let served = [
+        "evil.example".into(),
+        serde_json::json!(7),
+        "203.0.113.7:443".into(),
+        "fe80::1%en0".into(),
+        "203.0.113.7".into(),
+    ];
+    let a = Client::signed_in(&gateway_at(&served), "a");
+    assert_eq!(dials(&a), ["203.0.113.7"]);
+
+    let nothing_usable = ["evil.example".into(), serde_json::Value::Null];
+    let b = Client::signed_in(&gateway_at(&nothing_usable), "b");
+    assert_eq!(
+        dials(&b),
+        ["gw.hqchat.test"],
+        "no address: the name, as before"
+    );
+}
+
+#[test]
+fn a_long_book_is_cut_to_four_addresses() {
+    let served: Vec<serde_json::Value> = (1..=9).map(|n| format!("203.0.113.{n}").into()).collect();
+    let server = gateway_at(&served);
+    server.borrow_mut().broker.silent_hosts = (1..=9).map(|n| format!("203.0.113.{n}")).collect();
+    let a = Client::signed_in(&server, "a");
+    assert_eq!(
+        dials(&a),
+        [
+            "203.0.113.1",
+            "203.0.113.2",
+            "203.0.113.3",
+            "203.0.113.4",
+            "wss"
+        ]
+    );
+}
+
 #[test]
 fn friends_see_each_other_come_online_and_the_will_says_when_one_vanishes() {
     let server = FakeServer::shared();

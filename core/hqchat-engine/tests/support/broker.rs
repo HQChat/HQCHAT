@@ -50,6 +50,11 @@ pub struct Broker {
     pub gateway: Option<ServerStatic>,
     /// Every network refuses raw TCP to the gateway.
     pub block_hqn: bool,
+    /// The addresses `/auth/transport` gives for the gateway: anything JSON
+    /// holds, so a test can serve what is not an address.
+    pub gateway_addrs: Vec<serde_json::Value>,
+    /// Gateway hosts (names or addresses) where nothing answers.
+    pub silent_hosts: Vec<String>,
     /// Publishes the broker routed: (topic, payload).
     pub routed: Vec<(String, Vec<u8>)>,
 }
@@ -105,8 +110,10 @@ impl FakeServer {
     }
 
     /// A client's shell opened a connection; false when the network refuses it.
-    pub fn mqtt_open(&mut self, profile: &str, conn: u64, tcp: bool) -> bool {
-        if tcp && (self.broker.block_hqn || self.broker.gateway.is_none()) {
+    pub fn mqtt_open(&mut self, profile: &str, conn: u64, tcp_host: Option<&str>) -> bool {
+        let tcp = tcp_host.is_some();
+        let silent = tcp_host.is_some_and(|h| self.broker.silent_hosts.iter().any(|s| s == h));
+        if tcp && (self.broker.block_hqn || self.broker.gateway.is_none() || silent) {
             return false;
         }
         let gateway = tcp.then(|| Gateway {

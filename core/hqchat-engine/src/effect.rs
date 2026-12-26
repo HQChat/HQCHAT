@@ -17,7 +17,7 @@ pub enum Method {
 pub enum Endpoint {
     /// Raw TCP for hqn/1: the engine runs Noise and MQTT inside it.
     Tcp {
-        /// Host.
+        /// Host: an address when the server gave the gateway's, else a name.
         host: String,
         /// Port.
         port: u16,
