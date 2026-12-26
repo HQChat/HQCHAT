@@ -212,25 +212,131 @@ fn moving_to_another_network_reconnects() {
     assert!(connected(&a));
 }
 
+/// How many times the server was asked for the friends list.
+fn friends_reads(server: &std::rc::Rc<std::cell::RefCell<FakeServer>>) -> usize {
+    server
+        .borrow()
+        .log
+        .iter()
+        .filter(|(_, p)| p == "/friends")
+        .count()
+}
+
+/// A tick a minute from `from` to `to` minutes after the start, as the
+/// shell's timer gives a live link.
+fn minutes(c: &mut Client, from: i64, to: i64) {
+    for m in from..=to {
+        c.tick(NOW + m * 60_000);
+    }
+}
+
+/// The broker closes `c`'s link and the shell says so.
+fn lose_link(server: &std::rc::Rc<std::cell::RefCell<FakeServer>>, c: &mut Client) {
+    let conn = c
+        .seen
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Effect::Open { conn, .. } => Some(*conn),
+            _ => None,
+        })
+        .unwrap();
+    let profile = c.profile.clone();
+    server.borrow_mut().mqtt_closed(&profile, conn);
+    let e = c
+        .engine
+        .on_closed(conn, hqchat_engine::CloseReason::Remote, NOW);
+    c.pump(e);
+}
+
 #[test]
-fn a_live_link_pings_and_polls_the_directory_every_minute() {
+fn a_live_link_pings_and_leaves_the_directory_alone() {
     let server = FakeServer::shared();
     let mut a = Client::signed_in(&server, "a");
-    let friends_before = server
-        .borrow()
-        .log
-        .iter()
-        .filter(|(_, p)| p == "/friends")
-        .count();
-    a.tick(NOW + 60_000);
-    assert!(connected(&a), "the ping was answered");
-    let friends_after = server
-        .borrow()
-        .log
-        .iter()
-        .filter(|(_, p)| p == "/friends")
-        .count();
-    assert_eq!(friends_after, friends_before + 1);
+    let before = friends_reads(&server);
+    minutes(&mut a, 1, 14);
+    assert!(connected(&a), "the pings were answered");
+    assert_eq!(
+        friends_reads(&server),
+        before,
+        "nothing is read on a clock: a viewer sees no second beat beside the keep-alive"
+    );
+}
+
+#[test]
+fn a_live_link_reads_the_directory_again_at_some_point_between_15_and_30_minutes() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    minutes(&mut a, 1, 14);
+    let before = friends_reads(&server);
+    minutes(&mut a, 15, 30);
+    assert!(connected(&a));
+    assert_eq!(
+        friends_reads(&server),
+        before + 1,
+        "one read in the window: the net under a nudge that was lost"
+    );
+    // And the next one is drawn afresh, 15 to 30 minutes after that one.
+    minutes(&mut a, 31, 60);
+    let more = friends_reads(&server) - before - 1;
+    assert!(
+        (1..=2).contains(&more),
+        "between one and two more by the hour, saw {more}"
+    );
+}
+
+#[test]
+fn a_new_broker_session_reads_the_directory_once_it_is_subscribed() {
+    // The read at sign-in comes before the subscription to the nudge topic:
+    // what changes in between would go unseen. The broker saying "no session
+    // kept" is the sign that nothing was queued for this client either.
+    let server = FakeServer::shared();
+    let _a = Client::signed_in(&server, "a");
+    assert_eq!(
+        friends_reads(&server),
+        2,
+        "one at sign-in, one once the broker confirmed the subscriptions"
+    );
+}
+
+#[test]
+fn a_reconnect_into_a_kept_session_reads_nothing_and_hears_what_waited() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    lose_link(&server, &mut a);
+    // b invites a meanwhile: the nudge waits in a's session at the broker.
+    let e = b.engine.invite(a.id());
+    b.pump(e);
+    let before = friends_reads(&server);
+    a.tick(NOW + 2_000);
+    assert!(connected(&a));
+    assert_eq!(a.engine.invites().len(), 1, "the queued nudge was heard");
+    assert_eq!(
+        friends_reads(&server),
+        before + 1,
+        "the nudge's read, and none for the reconnect itself"
+    );
+}
+
+#[test]
+fn a_reconnect_into_a_new_session_reads_the_directory() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    lose_link(&server, &mut a);
+    // The broker lets a's session go, as it does after two hours away or a
+    // restart: the nudge for b's invite has nowhere to wait.
+    server.borrow_mut().expire_session(&a.id());
+    let e = b.engine.invite(a.id());
+    b.pump(e);
+    a.tick(NOW + 2_000);
+    assert!(connected(&a));
+    assert_eq!(
+        a.engine.invites().len(),
+        1,
+        "read once subscribed, with no nudge and no clock to say so"
+    );
 }
 
 #[test]
