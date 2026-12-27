@@ -50,7 +50,7 @@ lint() {
   for w in common server bot; do
     run "typescript $w" bash -c "cd '$services/$w' && npx tsc --noEmit"
   done
-  run "biome" biome check "$services/common" "$server" "$services/bot" "$site/src" "$site/test"
+  run "biome" biome check "$services/common" "$server" "$services/bot" "$site/src" "$site/test" "$root/infra/workers"
   run "shellcheck" bash -c "cd '$root' && shellcheck -S warning -x ${shell_files[*]}"
   run "shfmt" bash -c "cd '$root' && shfmt -d -i 2 -ci ${shell_files[*]}"
   run "actionlint" bash -c "cd '$root' && actionlint"

@@ -1,7 +1,7 @@
 // Media: the server hands out upload slots and deletes blobs on the
 // receiver's word. It never sees a file: blobs are sealed by the sender under
-// a secret that travels only inside a ratchet message, uploaded straight to
-// R2 with a presigned URL, and read from the public media domain by id.
+// a secret that travels only inside a ratchet message, uploaded to the media
+// domain with a signed URL (upload-host.ts), and read from that domain by id.
 //
 //   POST /media/upload   (session)  { size, sha256 } → { blobId, deleteToken, upload, download }
 //   POST /media/delete   (no session) { blobId, deleteToken } → { ok }
@@ -13,12 +13,16 @@ import * as crypto from "node:crypto";
 import type * as http from "node:http";
 import { DB } from "./db/api";
 import { HttpError, readJson, requireHex, send } from "./http";
-import { deleteObject, type R2Config, uploadRequest } from "./r2";
+import { deleteObject, type R2Config } from "./r2";
+import { uploadRequest } from "./upload-host";
 
 export interface MediaConfig {
+  /** The bucket's S3 endpoint: the server's own deletes, and nothing a client is sent to. */
   r2: R2Config;
-  /** Where blobs are read, `https://media.example`: a host that serves nothing but blobs. */
+  /** Where blobs are written and read, `https://media.example`: a host that serves nothing but blobs. */
   publicBase: string;
+  /** The key upload slots are signed with; the Worker on the media domain holds it too. */
+  uploadKey: Buffer;
   maxBytes: number;
   uploadsPerDay: number;
   bytesPerDay: number;
@@ -37,6 +41,7 @@ const SETTINGS = [
   "MEDIA_R2_ACCESS_KEY_ID",
   "MEDIA_R2_SECRET_ACCESS_KEY",
   "MEDIA_PUBLIC_BASE",
+  "MEDIA_UPLOAD_KEY",
 ] as const;
 
 function positive(env: Record<string, string | undefined>, name: string, fallback: number): number {
@@ -62,8 +67,9 @@ function httpsBase(name: string, value: string): string {
 
 /**
  * Media settings from the environment: none set is media off; some set is a
- * boot error, never a half-working feature. The secret comes from
- * `MEDIA_R2_SECRET_ACCESS_KEY_FILE` (the `*_FILE` convention).
+ * boot error, never a half-working feature. The secrets come from
+ * `MEDIA_R2_SECRET_ACCESS_KEY_FILE` and `MEDIA_UPLOAD_KEY_FILE` (the `*_FILE`
+ * convention).
  */
 export function parseMediaConfig(env: Record<string, string | undefined>): MediaConfig | null {
   const present = SETTINGS.filter((k) => env[k]?.trim());
@@ -74,6 +80,8 @@ export function parseMediaConfig(env: Record<string, string | undefined>): Media
   }
   const bucket = env.MEDIA_R2_BUCKET!.trim();
   if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) throw new Error("MEDIA_R2_BUCKET is not a bucket name");
+  const uploadKey = env.MEDIA_UPLOAD_KEY!.trim();
+  if (!/^[0-9a-f]{64}$/.test(uploadKey)) throw new Error("MEDIA_UPLOAD_KEY must be 64 hex characters");
   return {
     r2: {
       endpoint: httpsBase("MEDIA_R2_ENDPOINT", env.MEDIA_R2_ENDPOINT!.trim()),
@@ -82,7 +90,9 @@ export function parseMediaConfig(env: Record<string, string | undefined>): Media
       secretAccessKey: env.MEDIA_R2_SECRET_ACCESS_KEY!.trim(),
     },
     publicBase: httpsBase("MEDIA_PUBLIC_BASE", env.MEDIA_PUBLIC_BASE!.trim()),
-    // One PutObject per blob: R2 takes up to 5 GB, the default keeps to images and short clips.
+    uploadKey: Buffer.from(uploadKey, "hex"),
+    // One request per blob, and the media domain takes a body of 100 MB at most: the default keeps
+    // to images and short clips.
     maxBytes: positive(env, "MEDIA_MAX_BYTES", 64 * 1024 * 1024),
     uploadsPerDay: positive(env, "MEDIA_UPLOADS_PER_DAY", 300),
     bytesPerDay: positive(env, "MEDIA_BYTES_PER_DAY", 2 * 1024 * 1024 * 1024),
@@ -130,7 +140,10 @@ export async function mediaUpload(req: http.IncomingMessage, res: http.ServerRes
   send(res, 200, {
     blobId,
     deleteToken: deleteToken.toString("hex"),
-    upload: uploadRequest(config.r2, { key: blobId, size, sha256: hash, expiresSeconds: config.uploadUrlSeconds, now }),
+    upload: uploadRequest(
+      { base: config.publicBase, key: config.uploadKey },
+      { blobId, size, sha256: hash, expiresSeconds: config.uploadUrlSeconds, now },
+    ),
     download: `${config.publicBase}/${blobId}`,
     expiresAt: new Date(now.getTime() + config.uploadUrlSeconds * 1000).toISOString(),
   });
