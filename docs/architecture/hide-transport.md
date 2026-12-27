@@ -4,7 +4,10 @@
 opening's bodies, chunks, the replay window, records) is in
 `core/hqchat-protocol/src/hide.rs`, the stream that rides it in
 `hide_stream.rs`, and the two ends of a session (the opening, a request, an
-answer) in `hide_ends.rs`; no gateway or app uses them yet.** The last section lists
+answer) in `hide_ends.rs`. The gateway's side of the exchange (the session
+table, the broker's stream, held answers, the bounds below) is in
+`services/server/src/gateway/hide.ts`; no process starts it and no app uses
+the carrier yet.** The last section lists
 the choices it makes that are still open to change.
 
 Hide mode is one of the two modes a person can choose (the other is speed,
@@ -68,7 +71,9 @@ carrier does not open on the other.
 - **msg2 payload:** `session id (16 random bytes)`.
 
 After msg2 both sides hold the two keys of the Noise split, one for each
-direction. The answer's chunks may already carry the broker's CONNACK.
+direction. The answer's chunks may already carry the broker's CONNACK: the
+gateway waits up to a second for the broker's first bytes before it answers,
+and answers without them after that.
 
 An opening whose answer never arrives is not retried as it is: the client
 opens another session. The gateway forgets a session that receives no request
@@ -214,7 +219,13 @@ a burst forward for a message the person just wrote.
   stream and forgets the session; the client stops using it. When the broker
   closes the stream, the gateway says `close` in its next answer. A `close`
   takes two bytes: a body with no room for them leaves at its size without
-  it, and the next one with room says it.
+  it, and the next one with room says it. The gateway's reason is 1, the
+  broker closed the stream; the client's is 0.
+- **A broker that stops reading.** Bodies cannot be made to wait as a socket
+  can. When 1 MiB of the client's stream waits for the broker to read it, the
+  gateway forgets the session.
+- **Requests held when a session ends** are answered as any request for it
+  is from then on.
 - **After that,** a request with the session's id is answered as an unknown
   path. The client opens a new session.
 
@@ -236,8 +247,14 @@ others: it rides a burst that happens anyway and never causes one.
 
 Everything the gateway cannot authenticate gets the answer the API gives an
 unknown path, with nothing added: an opening that does not open, an unknown
-session id, a session request none of whose chunks open. The last leaves the
-session untouched.
+session id, a session request none of whose chunks open, a seventeenth
+request in flight. The last two leave the session untouched. The answer
+compared is the API's to a `POST`: the web server sends the gateway the
+path's `POST` requests and every other method to the API, whose answer to a
+browser is a page.
+
+A copy of an opening that does not open still uses up its ephemeral, as on
+hqn/1: the opening it was copied from is refused as a replay.
 
 Admission is hqn/1's, counted on the client address nginx reports: handshakes
 in progress per address, per network and in total, handshakes started per
@@ -247,6 +264,7 @@ replayed msg1. In addition:
 | Bound | To begin with |
 |---|---|
 | Sessions per address | 8 |
+| Sessions in a gateway process | 20,000 |
 | Request body | `body` (the profile's largest burst; nginx refuses more) |
 | `want` | 36 bytes to `body` (102 to `body` for the opening) |
 | Requests in flight per session | 16 |
@@ -256,6 +274,8 @@ replayed msg1. In addition:
 | Chunk numbers remembered against replay | 4096 |
 | A session with no request after its opening | 30 s |
 | `idle` | 300 s |
+| The client's stream not yet read by the broker | 1 MiB |
+| The opening's answer waiting for the broker's first bytes | 1 s |
 
 ## What the carrier guarantees, and what it leaves to others
 
