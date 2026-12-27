@@ -326,8 +326,16 @@ test("presence is unshared and conversations are shared", async () => {
     assert.ok(mailbox, `no group mailbox subscription: ${JSON.stringify(subs)}`);
     assert.deepEqual(mailbox, { topic: "$share/pushbridge/gm/+", qos: 1 });
 
-    // Presence, conversations, group mailboxes, and inboxes (where a first message arrives).
-    assert.equal(subs.length, 4, "an extra subscription is extra fan-out per replica");
+    // A lane carries a conversation's frames in one direction, and wakes
+    // the same way: once, by one replica.
+    assert.deepEqual(
+      subs.find((s) => s.topic.endsWith("cv/+/+")),
+      { topic: "$share/pushbridge/cv/+/+", qos: 1 },
+    );
+
+    // Presence, conversations and their lanes, group mailboxes, and inboxes
+    // (where a first message arrives).
+    assert.equal(subs.length, 5, "an extra subscription is extra fan-out per replica");
   });
 });
 

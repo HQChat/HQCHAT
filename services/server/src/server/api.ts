@@ -25,6 +25,7 @@ import {
   requireString,
   send,
 } from "./http";
+import { setLanes } from "./lanes";
 import { mediaDelete, mediaUpload } from "./media";
 import { StripeService, type SupporterEvent, supporterFromEvent } from "./stripe";
 
@@ -247,6 +248,11 @@ const authenticated: Record<string, Route> = {
   },
 
   "GET /friends": async ({ res, id }) => send(res, 200, { friends: await DB.getFriendsList(id) }),
+
+  // The client's word on whether it follows the lanes: yes once the broker
+  // confirmed its subscriptions, no when the broker refused it one.
+  "POST /lanes": async ({ req, res, id }) =>
+    send(res, 200, { lanes: await setLanes(id, (await readJson(req)).follows === true) }),
 
   "POST /media/upload": ({ req, res, id }) => mediaUpload(req, res, id),
 

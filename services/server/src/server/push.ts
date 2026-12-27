@@ -109,15 +109,19 @@ export function createPushBridge(deps: PushDeps, presence: Set<string> = new Set
       }
       const inbox = topic.match(/^u\/([0-9a-f]{64})\/inbox$/);
       if (inbox?.[1]) return await wake(inbox[1]);
-      const held = topic.match(/^(cv|gm)\/([0-9a-f]{64})$/);
-      const [kind, id] = [held?.[1], held?.[2]];
+      const held = topic.match(/^(?:(cv|gm)\/([0-9a-f]{64})|(cv)\/([0-9a-f]{64})\/([01]))$/);
+      const [kind, id, lane] = [held?.[1] ?? held?.[3], held?.[2] ?? held?.[4], held?.[5]];
       if (!kind || !id) return;
       if (unknownTopics.has(topic, now())) return;
       // A conversation wakes both friends (the sender is online, so only the
       // other one is). A group mailbox is one member's: a group message is a
       // frame on each member's own mailbox, and each wakes its owner.
       const owner = kind === "gm" ? await deps.getMailboxOwner(id) : null;
-      const members = kind === "gm" ? (owner ? [owner] : []) : await deps.getTopicMembers(id);
+      // A lane is read by one of the two: lane 0 is written by the member
+      // whose id sorts first, lane 1 by the other (core/hqchat-protocol,
+      // topics.rs), so the reader is the other one.
+      const members =
+        kind === "gm" ? (owner ? [owner] : []) : readers(await deps.getTopicMembers(id), lane as "0" | "1" | undefined);
       if (members.length === 0) {
         unknownTopics.add(topic, now() + unknownTtlMs, now());
         // A mailbox that stopped existing is routine (ids change whenever
@@ -134,11 +138,19 @@ export function createPushBridge(deps: PushDeps, presence: Set<string> = new Set
   return { handleMessage, presence, tracked: () => ({ woken: recentlyWoken.size, unknown: unknownTopics.size }) };
 }
 
-/** Presence unshared (every replica needs all of it); conversations, group mailboxes and inboxes shared. */
+/** Who a frame on a conversation is for: both members on the shared topic, the lane's reader on a lane. */
+function readers(members: string[], lane?: "0" | "1"): string[] {
+  if (!lane || members.length !== 2) return members;
+  const [first, last] = [...members].sort() as [string, string];
+  return [lane === "0" ? last : first];
+}
+
+/** Presence unshared (every replica needs all of it); conversations, their lanes, group mailboxes and inboxes shared. */
 export function pushSubscriptions(shareGroup: string = SHARE_GROUP): Array<{ topic: string; qos: 0 | 1 }> {
   return [
     { topic: "u/+/presence", qos: 0 },
     { topic: `$share/${shareGroup}/cv/+`, qos: 1 },
+    { topic: `$share/${shareGroup}/cv/+/+`, qos: 1 },
     { topic: `$share/${shareGroup}/gm/+`, qos: 1 },
     { topic: `$share/${shareGroup}/u/+/inbox`, qos: 1 },
   ];

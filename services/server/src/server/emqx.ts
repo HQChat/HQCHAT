@@ -127,16 +127,18 @@ export const EMQX = {
     await Promise.all([EMQX.unsubscribe(pkA, topic), EMQX.unsubscribe(pkB, topic)]);
   },
 
-  /** Both members off an ended friendship's conversation and handshake topics. */
+  /**
+   * Both members off an ended friendship's conversation and handshake topics:
+   * the shared one and both lanes of each (a client reads the shared topic
+   * and its friend's lane; which of the two lanes is not looked up here).
+   */
   async revokeFriendshipTopics(
     idA: string,
     idB: string,
     topics: { convoId: string; handshakeId: string },
   ): Promise<void> {
-    await Promise.all([
-      EMQX.revokeTopic(idA, idB, core.conversationTopic(topics.convoId)),
-      EMQX.revokeTopic(idA, idB, core.handshakeTopic(topics.handshakeId)),
-    ]);
+    const shared = [core.conversationTopic(topics.convoId), core.handshakeTopic(topics.handshakeId)];
+    await Promise.all(shared.flatMap((t) => [t, `${t}/0`, `${t}/1`]).map((topic) => EMQX.revokeTopic(idA, idB, topic)));
   },
 
   /**

@@ -242,6 +242,27 @@ export const users = {
     return (res.rowCount ?? 0) > 0;
   },
 
+  /** Whether this account's client follows the lanes (migration 019). */
+  async followsLanes(id: string): Promise<boolean> {
+    const row = await one<{ follows_lanes: boolean }>(`SELECT follows_lanes FROM users WHERE id = $1`, [id]);
+    return row?.follows_lanes === true;
+  },
+
+  /**
+   * Sets whether this account's client follows the lanes. Returns its
+   * friends when that changed (their rows may say something else now), null
+   * when it already stood so.
+   */
+  async setFollowsLanes(id: string, follows: boolean): Promise<string[] | null> {
+    const changed = await q(`UPDATE users SET follows_lanes = $2 WHERE id = $1 AND follows_lanes <> $2`, [id, follows]);
+    if (!changed.rowCount) return null;
+    const friends = await q<{ id: string }>(
+      `SELECT CASE WHEN id_lo = $1 THEN id_hi ELSE id_lo END AS id FROM friendships WHERE id_lo = $1 OR id_hi = $1`,
+      [id],
+    );
+    return friends.rows.map((r) => r.id);
+  },
+
   async getUsername(id: string): Promise<string | null> {
     const row = await one<{ username: string | null }>(`SELECT username FROM users WHERE id = $1`, [id]);
     return row?.username ?? null;
