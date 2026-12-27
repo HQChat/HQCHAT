@@ -197,6 +197,24 @@ export class CipherState {
     return out;
   }
 
+  /**
+   * Seals under a number the caller names, leaving the counter alone: the hide
+   * carrier's chunks arrive in any order and carry their number. The caller
+   * never uses a number twice.
+   */
+  sealAt(n: bigint, ad: Buffer, pt: Buffer): Buffer {
+    if (!this.k) throw new NoiseError("no key");
+    if (n < 0n || n >= MAX_NONCE) throw new NoiseError("nonce exhausted");
+    return aeadEncrypt(this.k, n, ad, pt);
+  }
+
+  /** Opens what `sealAt` sealed under `n`. */
+  openAt(n: bigint, ad: Buffer, ct: Buffer): Buffer {
+    if (!this.k) throw new NoiseError("no key");
+    if (n < 0n || n >= MAX_NONCE) throw new NoiseError("nonce exhausted");
+    return aeadDecrypt(this.k, n, ad, ct);
+  }
+
   /** Test hook: jump the counter to check the exhaustion guard. */
   __setNonceForTesting(n: bigint): void {
     this.n = n;
@@ -276,15 +294,15 @@ export interface ServerStaticPublic {
   hqc: Buffer;
 }
 
-export function prologue(version: number, keyId: number): Buffer {
-  return Buffer.concat([Buffer.from(HQN_PROLOGUE_LABEL, "utf8"), Buffer.from([version, keyId])]);
+export function prologue(version: number, keyId: number, label = HQN_PROLOGUE_LABEL): Buffer {
+  return Buffer.concat([Buffer.from(label, "utf8"), Buffer.from([version, keyId])]);
 }
 
-function initialState(version: number, server: ServerStaticPublic): SymmetricState {
+function initialState(version: number, server: ServerStaticPublic, label?: string): SymmetricState {
   if (server.x25519.length !== DH_LEN) throw new NoiseError("server X25519 key must be 32 bytes");
   if (server.hqc.length !== HQC_PUBLIC_KEY_BYTES) throw new NoiseError("server HQC key has the wrong size");
   const ss = new SymmetricState(HQN_PROTOCOL_NAME);
-  ss.mixHash(prologue(version, server.keyId));
+  ss.mixHash(prologue(version, server.keyId, label));
   // Pre-message `<- s, s_pq`: both statics bound into the transcript.
   ss.mixHash(server.x25519);
   ss.mixHash(server.hqc);
@@ -300,7 +318,8 @@ export interface Transport {
   handshakeHash: Buffer;
 }
 
-/** The client's side. `ephemeral` and `kem` are injectable for vectors only. */
+/** The client's side. `ephemeral` and `kem` are injectable for vectors only;
+ *  `label` is the carrier's prologue label, hqn/1's unless given. */
 export class HqnInitiator {
   private ss: SymmetricState;
   private e: KeyPair;
@@ -309,9 +328,9 @@ export class HqnInitiator {
 
   constructor(
     private server: ServerStaticPublic,
-    opts: { ephemeral?: KeyPair; kem?: Kem; version?: number } = {},
+    opts: { ephemeral?: KeyPair; kem?: Kem; version?: number; label?: string } = {},
   ) {
-    this.ss = initialState(opts.version ?? HQN_VERSION, server);
+    this.ss = initialState(opts.version ?? HQN_VERSION, server, opts.label);
     this.e = opts.ephemeral ?? x25519KeyPair();
     this.kem = opts.kem;
   }
@@ -355,13 +374,13 @@ export class HqnResponder {
 
   constructor(
     private server: ServerStatic,
-    opts: { kem?: Kem; version?: number } = {},
+    opts: { kem?: Kem; version?: number; label?: string } = {},
   ) {
-    this.ss = initialState(opts.version ?? HQN_VERSION, {
-      keyId: server.keyId,
-      x25519: server.x25519.pub,
-      hqc: server.hqc.pk,
-    });
+    this.ss = initialState(
+      opts.version ?? HQN_VERSION,
+      { keyId: server.keyId, x25519: server.x25519.pub, hqc: server.hqc.pk },
+      opts.label,
+    );
     this.kem = opts.kem;
   }
 
