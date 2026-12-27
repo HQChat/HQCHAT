@@ -2,8 +2,9 @@
 
 **Status: a specification, written before the code. The framing (the
 opening's bodies, chunks, the replay window, records) is in
-`core/hqchat-protocol/src/hide.rs`; nothing else implements it yet.** The
-last section lists the choices it makes that are still open to change.
+`core/hqchat-protocol/src/hide.rs` and the stream that rides it in
+`hide_stream.rs`; nothing else implements it yet.** The last section lists
+the choices it makes that are still open to change.
 
 Hide mode is one of the two modes a person can choose (the other is speed,
 [hqn/1](transport.md)). In hide mode the app's traffic is ordinary HTTPS
@@ -157,14 +158,34 @@ loss from time. A loss is something the client knows:
   that request carried, and that no `ack` covers, back at the front of its
   queue, and says `lost` with the request's name in its next request.
 - **On `lost`,** the gateway puts the stream bytes it had sent in the answer
-  to that request, and that no `ack` covers, back at the front of its queue. A
-  `lost` for a request it does not remember is ignored.
+  to that request, and that no `ack` covers, back at the front of its queue.
+- **A `lost` can get there before the request it names, or before that
+  request's answer has left.** An answer to a request the client has given up
+  on is an answer nobody would report lost, so it must carry no stream bytes.
+  From a `lost` on, the gateway never opens the chunk of the request it
+  names: if that request turns up late it is a body in which nothing opens.
+  If the request is already there and its answer is still owed, the answer
+  carries its `ack` and filler, and nothing from the stream.
+
+A `lost` rides a request, and that request can fail too. The client repeats
+a `lost` in every request it makes until one that carried it is answered. A
+`lost` names a request older than the one that carries it; any other is a
+protocol error.
 
 Bytes that reach the other side twice are dropped by their offset, so a
 request that arrived although the client counted it as failed does no harm.
 
-A session holds at most 16 requests in flight. The client sends none past
-that; the gateway answers a further one as it answers an unknown path.
+A session holds at most 16 requests in flight. For the client a request is
+in flight from the moment it is made until its answer arrives or it is
+counted as failed; the client makes none past that. The gateway counts the
+answers it owes, and answers a further request as it answers an unknown
+path, without opening it.
+
+Neither side remembers without bound. A receiver holds at most 64 pieces out
+of order; an honest sender leaves one a body, so more is a protocol error.
+The gateway remembers which stream bytes left in which of its last 64
+unacknowledged answers; when one more leaves, it sends the oldest's bytes
+again, as it would on a `lost`.
 
 ## Holding an answer
 
@@ -224,6 +245,8 @@ replayed msg1. In addition:
 | `want` | `body` |
 | Requests in flight per session | 16 |
 | Stream bytes held out of order | `window`, 256 KiB |
+| Stream pieces held out of order | 64 |
+| Answers whose stream bytes are remembered | 64 |
 | Chunk numbers remembered against replay | 4096 |
 | A session with no request after its opening | 30 s |
 | `idle` | 300 s |
@@ -259,7 +282,10 @@ TypeScript sides, as hqn/1's are.
    the whole shape, and the gateway needs no profile of its own. The other
    way is for the gateway to draw answer sizes from the same profile.
 2. **A loss is reported, never inferred.** The client knows when a request
-   failed and says so. No timer on either side resends on suspicion.
+   failed and says so. No timer on either side resends on suspicion. The
+   price is the rule for a `lost` that outruns its request: without it,
+   stream bytes could leave in an answer nobody waits for and never be
+   asked for again.
 3. **Answers can be held** (`hold`). The mechanism is here; the profile may
    leave it unused, which makes every incoming message wait for the next
    request the client was going to make anyway.
