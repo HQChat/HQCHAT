@@ -71,6 +71,9 @@ pub struct User {
     pub blocked: Vec<String>,
     /// The id this account had before it moved to protocol v3.
     pub was: Option<String>,
+    /// Whether this account's client follows the lanes: it said so, after
+    /// the broker confirmed its subscriptions.
+    pub lanes: bool,
 }
 
 /// A user's identity record as the server holds it, in hex.
@@ -116,6 +119,13 @@ pub struct FakeServer {
     pub now_sec: i64,
     /// Every request, for assertions: (method, path).
     pub log: Vec<(Method, String)>,
+    /// A server from before the lanes: no route, no word of them anywhere.
+    pub lanes_unknown: bool,
+    /// Accounts whose word about the lanes this server does not take: to
+    /// their friends they are clients that know none.
+    pub deaf_to_lanes: std::collections::HashSet<String>,
+    /// How many of the next `/lanes` requests fail.
+    pub fail_lanes: u32,
     /// How many keep-alives the broker was sent.
     pub pings: usize,
     /// Refuse `/auth/refresh` as if the session lapsed.
@@ -219,6 +229,20 @@ impl FakeServer {
             pk_hex: u.pk_hex.clone(),
             root_hex: u.root_hex.clone(),
             epoch: u.epoch,
+        }
+    }
+
+    /// Records whether `id` follows the lanes and tells them and their
+    /// friends to read their lists, as the server does when that changes:
+    /// every row between them may say something else now.
+    pub fn set_lanes(&mut self, id: &str, lanes: bool) {
+        self.users.get_mut(id).unwrap().lanes = lanes;
+        let friends = self.friends_of(id);
+        if !friends.is_empty() {
+            self.nudge_one(id);
+        }
+        for (friend, _) in friends {
+            self.nudge_one(&friend);
         }
     }
 
@@ -327,17 +351,40 @@ impl FakeServer {
                     epoch: record.epoch(),
                     ..Default::default()
                 });
+                // A client that does not name the lanes at sign-in is one
+                // that knows none: whatever an earlier one said is void.
+                let declares = body["lanes"] == json!(true) && !self.deaf_to_lanes.contains(&id);
+                if !declares && self.users[&id].lanes {
+                    self.set_lanes(&id, false);
+                }
                 let token = self.mint();
                 self.tokens.insert(token.clone(), id.clone());
                 let mut grant = self.grant(&id, &body);
                 grant["id"] = json!(id);
                 grant["sessionToken"] = json!(token);
+                if !self.lanes_unknown {
+                    grant["lanes"] = json!(self.users[&id].lanes);
+                }
                 (200, grant)
             }
             (Method::Post, "/auth/refresh") => match self.session(authorization) {
                 Some(id) if !self.expire_sessions => (200, self.grant(&id, &body)),
                 _ => err(401, "session expired"),
             },
+            (Method::Post, "/lanes") if !self.lanes_unknown => {
+                let Some(id) = self.session(authorization) else {
+                    return err(401, "");
+                };
+                if self.fail_lanes > 0 {
+                    self.fail_lanes -= 1;
+                    return err(500, "");
+                }
+                let follows = body["follows"] == json!(true) && !self.deaf_to_lanes.contains(&id);
+                if self.users[&id].lanes != follows {
+                    self.set_lanes(&id, follows);
+                }
+                (200, json!({ "lanes": self.users[&id].lanes }))
+            }
             (Method::Post, "/username") => {
                 let Some(id) = self.session(authorization) else {
                     return err(401, "");
@@ -393,7 +440,12 @@ impl FakeServer {
                         let user = self.users.get(&peer);
                         let username = user.and_then(|u| u.username.clone()).unwrap_or_default();
                         let was = user.and_then(|u| u.was.clone());
-                        json!({ "id": peer, "username": username, "convo_id": f.convo, "handshake_id": f.handshake, "was": was })
+                        let mut row = json!({ "id": peer, "username": username, "convo_id": f.convo, "handshake_id": f.handshake, "was": was });
+                        if !self.lanes_unknown {
+                            let split = self.users[&id].lanes && user.is_some_and(|u| u.lanes);
+                            row["split"] = json!(split);
+                        }
+                        row
                     })
                     .collect();
                 (200, json!({ "friends": friends }))

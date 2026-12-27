@@ -9,7 +9,7 @@ use hqchat_protocol::group::GroupId;
 use hqchat_protocol::identity::IdentityRecord;
 use hqchat_protocol::prekey_schedule::{ChainState, Hash, PrekeyTree, epoch_for};
 use hqchat_protocol::ratchet::{PrekeySecrets, SessionState};
-use hqchat_protocol::topics::TopicId;
+use hqchat_protocol::topics::{self, Lane, TopicId};
 use hqchat_protocol::{HqcKem, PeerId};
 use zeroize::Zeroizing;
 
@@ -48,6 +48,10 @@ pub(crate) struct Peer {
     pub vanished_at: Option<i64>,
     /// The user compared the safety number with them.
     pub verified: bool,
+    /// Whether the two write each on their own lane: the server's word,
+    /// read with the list of friends. Not kept: until the list is read on a
+    /// run the shared topic is written, which every client reads.
+    pub split: bool,
 }
 
 impl Peer {
@@ -65,7 +69,60 @@ impl Peer {
             blocked_at: None,
             vanished_at: None,
             verified: false,
+            split: false,
         }
+    }
+
+    /// The conversation topics this user reads for them: the shared one,
+    /// and the lane they write on.
+    pub fn convo_in(&self, me: &PeerId) -> Vec<String> {
+        let theirs = Lane::of(&self.id, me);
+        self.convo
+            .iter()
+            .flat_map(|c| {
+                [
+                    topics::conversation_topic(c),
+                    topics::conversation_lane(c, theirs),
+                ]
+            })
+            .collect()
+    }
+
+    /// The handshake topics this user reads for them, as for the conversation.
+    pub fn handshake_in(&self, me: &PeerId) -> Vec<String> {
+        let theirs = Lane::of(&self.id, me);
+        self.handshake
+            .iter()
+            .flat_map(|h| {
+                [
+                    topics::handshake_topic(h),
+                    topics::handshake_lane(h, theirs),
+                ]
+            })
+            .collect()
+    }
+
+    /// Where this user writes to them: their own lane once both follow the
+    /// lanes, the shared topic until then.
+    pub fn convo_out(&self, me: &PeerId) -> Option<String> {
+        self.convo.as_ref().map(|c| {
+            if self.split {
+                topics::conversation_lane(c, Lane::of(me, &self.id))
+            } else {
+                topics::conversation_topic(c)
+            }
+        })
+    }
+
+    /// Where this user writes their side of the handshake with them.
+    pub fn handshake_out(&self, me: &PeerId) -> Option<String> {
+        self.handshake.as_ref().map(|h| {
+            if self.split {
+                topics::handshake_lane(h, Lane::of(me, &self.id))
+            } else {
+                topics::handshake_topic(h)
+            }
+        })
     }
 
     /// Nothing can be sent to or received from them any more.
@@ -432,6 +489,7 @@ impl Core {
                     blocked_at: p.blocked_at,
                     vanished_at: p.vanished_at,
                     verified: p.verified,
+                    split: false,
                 },
             );
         }
@@ -555,6 +613,7 @@ impl Core {
                     blocked_at: p.blocked_at,
                     vanished_at: p.vanished_at,
                     verified: false,
+                    split: false,
                 },
             );
         }
@@ -632,6 +691,7 @@ impl Core {
                     blocked_at: p.blocked_at,
                     vanished_at: Some(p.vanished_at.unwrap_or(now)),
                     verified: false,
+                    split: false,
                 },
             );
         }

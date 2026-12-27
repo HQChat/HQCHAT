@@ -76,6 +76,8 @@ pub(crate) enum Pending {
     /// Prekeys published, with every period below this one.
     PublishedPrekeys(u32),
     Transport,
+    /// Telling the server whether this client follows the lanes.
+    Lanes,
     PeerKey(hqchat_protocol::PeerId),
     Claim(hqchat_protocol::PeerId),
     DeleteAccount,
@@ -256,6 +258,7 @@ impl Core {
             Pending::PinKey(peer) => self.on_pin_key(peer, answer),
             Pending::Report { block } => self.on_reported(block, answer),
             Pending::DeleteAccount => self.on_account_deleted(answer),
+            Pending::Lanes => self.on_lanes(&answer),
             Pending::ThenSync(action) => self.on_then_sync(action, answer),
             // A read overtaken by a later one, or by a friendship action
             // (which is followed by a read of its own), stops here.

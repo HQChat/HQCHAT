@@ -183,8 +183,8 @@ impl Core {
             None => self
                 .peers
                 .get(peer)
-                .and_then(|p| p.convo.as_ref())
-                .map(topics::conversation_topic)
+                .zip(self.me.as_ref())
+                .and_then(|(p, me)| p.convo_out(me))
                 .or_else(|| self.reach_topic(peer)),
         }
     }
