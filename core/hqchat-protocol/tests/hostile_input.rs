@@ -5,7 +5,7 @@
 //! needs nightly; deterministic, so a failure reproduces.
 
 use hqchat_protocol::body::Body;
-use hqchat_protocol::{envelope, handshake, mqtt, mqtt_proof, noise};
+use hqchat_protocol::{envelope, handshake, hide, mqtt, mqtt_proof, noise};
 use serde_json::Value;
 
 /// A small deterministic generator (xorshift64*), so failures reproduce.
@@ -205,4 +205,117 @@ fn the_body_decoder_survives_mutations_of_every_group_vector() {
         accepted > 500,
         "some mutations are still bodies: {accepted}"
     );
+}
+
+#[test]
+fn the_hide_decoders_survive_mutations_of_every_vector_body() {
+    // Records: whatever reads back encodes to a prefix of what was read,
+    // since filler and unknown types end a chunk.
+    let plaintexts = vector_bytes("hide-vectors.json", |v| {
+        v["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["plaintextHex"].as_str().unwrap().to_owned())
+            .collect()
+    });
+    let mut rng = Rng(0x5eed_0007);
+    for seed in &plaintexts {
+        for m in mutations(seed, &mut rng, 400) {
+            if let Ok(records) = hide::read_records(&m) {
+                let encoded = hide::encode_records(&records).unwrap();
+                assert!(m.starts_with(&encoded));
+            }
+        }
+    }
+
+    // Bodies: an opening answer and sealed areas, read as each kind of body.
+    // None of the readers holds a key here, so none may accept a chunk.
+    let bodies = vector_bytes("hide-vectors.json", |v| {
+        let mut out = vec![];
+        for c in v["opening"].as_array().unwrap() {
+            out.push(c["answerHex"].as_str().unwrap().to_owned());
+            for name in ["up", "down"] {
+                for chunk in c[name].as_array().unwrap() {
+                    out.push(chunk["areaHex"].as_str().unwrap().to_owned());
+                }
+            }
+        }
+        out
+    });
+    for seed in &bodies {
+        for m in mutations(seed, &mut rng, 200) {
+            if let Ok((key_id, msg1)) = hide::read_opening_request(&m) {
+                assert_eq!(key_id, m[1]);
+                assert!(msg1.len() >= noise::msg1_length(4));
+            }
+            if let Ok((msg2, area)) = hide::read_opening_answer(&m) {
+                assert_eq!(2 + msg2.len() + area.len(), m.len());
+            }
+            if let Some((id, area)) = hide::read_session_request(&m) {
+                assert_eq!(id.len() + area.len(), m.len());
+            }
+            let _ = hide::read_opening_payload(&m);
+            let _ = hide::read_session_id(&m);
+        }
+    }
+}
+
+#[test]
+fn a_hide_session_opens_nothing_from_mutated_areas() {
+    // The first opening's client chunks, as the gateway of another session
+    // sees them, and as mutations: nothing opens, nothing panics, and the
+    // session still opens its own chunk afterwards.
+    let areas = vector_bytes("hide-vectors.json", |v| {
+        v["reading"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|c| c["steps"].as_array().unwrap())
+            .map(|s| s["areaHex"].as_str().unwrap().to_owned())
+            .collect()
+    });
+    let state = noise::SymmetricState::new("hostile areas");
+    let session = || {
+        let (send, recv) = state.split();
+        hide::Session::new(
+            noise::Transport {
+                send,
+                recv,
+                handshake_hash: state.h,
+            },
+            [3; hide::SESSION_ID_LEN],
+        )
+    };
+    let peer = || {
+        let (recv, send) = state.split();
+        hide::Session::new(
+            noise::Transport {
+                send,
+                recv,
+                handshake_hash: state.h,
+            },
+            [3; hide::SESSION_ID_LEN],
+        )
+    };
+    let mut receiver = session();
+    let mut rng = Rng(0x5eed_0008);
+    for seed in &areas {
+        for m in mutations(seed, &mut rng, 100) {
+            assert!(receiver.open(&m).is_empty());
+        }
+    }
+    let own = peer()
+        .seal(
+            &[hide::Record::Ack { received: 1 }],
+            64,
+            &mut hqchat_protocol::OsEntropy,
+        )
+        .unwrap();
+    for m in mutations(&own.bytes, &mut rng, 400) {
+        if m != own.bytes && !m.starts_with(&own.bytes) {
+            assert!(receiver.open(&m).is_empty(), "a changed chunk opened");
+        }
+    }
+    assert_eq!(receiver.open(&own.bytes).len(), 1);
 }

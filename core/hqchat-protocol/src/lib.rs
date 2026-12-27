@@ -14,6 +14,7 @@ pub mod envelope;
 pub mod evidence;
 pub mod group;
 pub mod handshake;
+pub mod hide;
 pub mod identity;
 pub mod kdf;
 pub mod kem;
