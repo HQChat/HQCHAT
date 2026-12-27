@@ -11,7 +11,7 @@ the flow of one message through it in
 |---|---|
 | `hqc-sys` | the HQC-256 C build and its raw FFI; the only crate allowed `unsafe` |
 | `hqc` | the safe HQC-256 KEM |
-| `hqchat-protocol` | the wire protocol: ids, topics, payload encryption, frames, ratchet, handshake, proofs, hqn/1, hqh/1 framing and stream, MQTT |
+| `hqchat-protocol` | the wire protocol: ids, topics, payload encryption, frames, ratchet, handshake, proofs, hqn/1, hqh/1, MQTT |
 | `hqchat-engine` | the client as a sans-IO `Engine`: commands in, `Effect`s out, `KeyVault` and `Store` callbacks; sign-in, friends, prekeys, the broker session over hqn/1 or WSS, conversations, state sealed at rest |
 | `hqchat-node` | the server's binding (napi): the protocol functions, the hqn/1 gateway, the `Engine` for the bot |
 | `hqchat-ffi` | the apps' binding (uniffi, Swift and Kotlin); what it generates is the Swift package `core/swift/HQChatCore` and the Gradle build `core/kotlin` |
