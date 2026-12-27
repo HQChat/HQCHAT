@@ -1,8 +1,9 @@
 # The hide carrier: hqh/1
 
-**Status: a specification, written before the code. Nothing implements it
-yet.** The last section lists the choices it makes that are still open to
-change.
+**Status: a specification, written before the code. The framing (the
+opening's bodies, chunks, the replay window, records) is in
+`core/hqchat-protocol/src/hide.rs`; nothing else implements it yet.** The
+last section lists the choices it makes that are still open to change.
 
 Hide mode is one of the two modes a person can choose (the other is speed,
 [hqn/1](transport.md)). In hide mode the app's traffic is ordinary HTTPS
@@ -96,9 +97,10 @@ It is never used twice: bytes that are sent again are sealed again, under a
 new `n`. Chunks are sent with explicit numbers because requests arrive in any
 order, which Noise's implicit counter does not allow.
 
-The receiver keeps the highest `n` it has opened and a window of the 4096
-numbers below it. A chunk below the window, or one it has opened before, is
-dropped, and counts as a chunk that does not open. That is the whole defence
+The receiver keeps the highest `n` it has opened and remembers, for the
+4096 numbers that end there, which ones it has opened. A chunk below those,
+or one it has opened before, is dropped, and counts as a chunk that does not
+open. That is the whole defence
 against a replayed chunk or a replayed request.
 
 A body is read chunk by chunk. Reading stops where fewer than 27 bytes
@@ -119,7 +121,13 @@ The plaintext of a chunk is a sequence of records.
 | `0x05` close | `reason (u8)` | the session ends |
 
 A record of an unknown type ends the chunk: the rest is ignored. So a later
-version can add records.
+version can add records. A known record cut short by the end of its chunk is
+a protocol error: the chunk opened, so the peer made it, and the receiver
+ends the session.
+
+A sender puts everything it has to say in one chunk and fills the rest of
+the room with a filler record; a body larger than the largest chunk
+(16 MiB) ends in tail. A receiver reads as many chunks as a body holds.
 
 Every request carries one `answer` record. The request is named by the `n`
 of the chunk that carries it. The answer to a request is exactly `want` bytes
