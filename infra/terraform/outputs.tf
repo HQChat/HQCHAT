@@ -48,10 +48,12 @@ output "bundle" {
           presharedKey  = random_bytes.wireguard_psk.base64
         })
         },
-        # The media bucket's S3 key pair (media.tf), once the environment has media.
+        # The media bucket's S3 key pair and the key upload slots are signed
+        # with (media.tf), once the environment has media.
         local.media == null ? {} : {
           media_r2_access_key_id     = cloudflare_account_token.media[0].id
           media_r2_secret_access_key = sha256(cloudflare_account_token.media[0].value)
+          media_upload_key           = random_bytes.media_upload_key[0].hex
       })
       mqtt = {
         emqx_api_secret = random_password.emqx_api_secret.result

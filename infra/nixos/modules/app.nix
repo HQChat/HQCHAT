@@ -58,11 +58,13 @@ let
 
   # Media blobs (infra/terraform/media.tf): null, or { bucket, domain, zone }.
   # Without it the server answers its media routes with 404. With it, the
-  # bucket's S3 key pair arrives in the bundle from Terraform.
+  # bucket's S3 key pair and the key upload slots are signed with arrive in
+  # the bundle from Terraform.
   media = env.media or null;
   mediaCreds = lib.optionals (media != null) [
     "media_r2_access_key_id"
     "media_r2_secret_access_key"
+    "media_upload_key"
   ];
   mediaEnv = lib.optionalAttrs (media != null) {
     MEDIA_R2_ENDPOINT = "https://${env.cloudflare.accountId}.r2.cloudflarestorage.com";
@@ -70,6 +72,7 @@ let
     MEDIA_R2_ACCESS_KEY_ID_FILE = "%d/media_r2_access_key_id";
     MEDIA_R2_SECRET_ACCESS_KEY_FILE = "%d/media_r2_secret_access_key";
     MEDIA_PUBLIC_BASE = "https://${media.domain}";
+    MEDIA_UPLOAD_KEY_FILE = "%d/media_upload_key";
   };
 
   bundleEntries = [
