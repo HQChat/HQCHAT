@@ -48,7 +48,7 @@ server sees the graph, topic names, sizes and timing, never plaintext.
 
 - [Architecture overview](docs/architecture/overview.md)
 - [Authentication](docs/architecture/auth-flow.md) · [A message end to end](docs/architecture/message-flow.md)
-- [The encryption protocol](docs/architecture/e2ee-protocol.md) · [Transports and the broker](docs/architecture/transport.md) · [Topic policy](docs/architecture/emqx-acl.md)
+- [The encryption protocol](docs/architecture/e2ee-protocol.md) · [Transports and the broker](docs/architecture/transport.md) · [The hide carrier (specification)](docs/architecture/hide-transport.md) · [Topic policy](docs/architecture/emqx-acl.md)
 
 ## The repository
 
