@@ -44,7 +44,7 @@ const PREKEY_CLAIMS_PER_HOUR = Number(process.env.PREKEY_CLAIMS_PER_HOUR || 120)
 const ONETIME_CLAIMS_PER_PAIR = 1;
 const ONETIME_CLAIM_WINDOW_SECONDS = 10 * 60;
 const MAX_PEER_IDENTIFIER = 128;
-const FRIEND_CAP = Number(process.env.FRIEND_CAP || 150);
+export const FRIEND_CAP = Number(process.env.FRIEND_CAP || 150);
 const INVITES_PER_DAY = Number(process.env.INVITES_PER_DAY || 20);
 /** Members of a group, pending invitations included. */
 const GROUP_MEMBER_CAP = 32;
@@ -52,7 +52,7 @@ const GROUP_MEMBER_CAP = 32;
  * Groups per user. A client holds one subscription per group beside about
  * three per friend, and the broker allows 512: 150 friends leave room for 50.
  */
-const GROUP_CAP = 50;
+export const GROUP_CAP = 50;
 const REPORTS_PER_DAY = Number(process.env.REPORTS_PER_DAY || 20);
 const MAX_REPORT_NOTE = 2000;
 const MAX_REPORT_EXCERPT = 4000;
