@@ -12,14 +12,48 @@ in [e2ee-protocol.md](e2ee-protocol.md); topics and their permissions in
 | `u/{id}/inbox` | its owner | any signed-in client | `init` frames (first contact) |
 | `u/{id}/graph` | its owner | the server, through the admin API | a nudge: "your friend graph changed" |
 | `u/{id}/presence` | anyone | its owner (retained, and as the Last-Will) | `{"s":"online"}` or `{"s":"offline"}` |
-| `cv/{convo_id}` | the two members | the two members | conversation frames |
-| `hs/{handshake_id}` | the two members | the two members | handshake challenges and proofs |
+| `cv/{convo_id}` | the two members | the two members, until both follow the lanes | conversation frames |
+| `cv/{convo_id}/0`, `/1` | the member who does not write on it | one member each | conversation frames, one direction per lane |
+| `hs/{handshake_id}` | the two members | the two members, until both follow the lanes | handshake challenges and proofs |
+| `hs/{handshake_id}/0`, `/1` | the member who does not write on it | one member each | handshake challenges and proofs, one direction per lane |
 | `gm/{mailbox_id}` | its owner | the members of that group | what they seal for its owner in that group |
 
 `convo_id` and `handshake_id` are random 256-bit ids minted with the
 friendship and handed only to its members. A `mailbox_id` is minted when a
 member joins a group, one per member and group, and handed to that group's
 members; every remaining member gets a new one when anyone leaves.
+
+### The lanes of a friendship
+
+On a topic two members both write and both read, the broker hands each back
+what they just published: every message goes down the sender's own connection
+again, the same size, a moment later. To whoever watches the network that
+echo marks who sent and who received.
+
+So under each of the two topics a friendship has two lanes. Lane `0` is
+written by the member whose id sorts first, lane `1` by the other; each
+subscribes to the lane they do not write on. Nothing that leaves a client
+comes back to it.
+
+A client from before the lanes reads the shared topic alone, so a member
+writes on their lane only when their friend reads it:
+
+- A client says at sign-in that it knows the lanes (`lanes: true` in
+  `/auth/verify`), and the answer says what the server holds for the account.
+- It subscribes to the shared topics and to its friends' lanes. Once the
+  broker confirmed its subscriptions it tells the server it follows the lanes
+  (`POST /lanes { follows: true }`); if the broker ever refuses it a lane, it
+  takes that back (`follows: false`).
+- A sign-in that does not name the lanes voids the account's word: an older
+  app was installed over a newer one.
+- Each `/friends` row carries `split`: both members follow the lanes. The
+  server nudges both whenever that may have changed. With `split` a member
+  writes on their own lane, without it on the shared topic.
+
+Both topics stay subscribed either way, and a frame is accepted on the shared
+topic or on the friend's lane. A member whose list is stale for a moment
+writes where the other still listens, so nothing is lost while a pair
+changes over, in either direction.
 
 ## 1. Becoming friends
 
@@ -47,7 +81,7 @@ are confirmed on a connection the broker kept no session for (nothing was
 queued for it while away); and once more at a random moment 15 to 30 minutes
 into a live connection, the net under a nudge that was lost. The server
 nudges for every change those lists show, a changed username included. Both
-clients subscribe to each friendship's `cv/` and `hs/` topics and to each friend's presence, and
+clients subscribe to each friendship's `cv/` and `hs/` topics (the shared one and the friend's lane) and to each friend's presence, and
 fetch any identity record they lack (once per contact, verified against its
 id, and never replaced once pinned). `was` names the v2 id a friend's account
 had before it moved to protocol v3 (see auth-flow.md); the contact under that
@@ -99,7 +133,7 @@ while the peer is online. States only move forward, so a receipt that beats
 the publish callback is not overwritten. There are no read receipts. Payloads
 are padded to 256-byte size classes before sealing.
 
-The receipt is a sealed `receipt` frame on the same topic whose `msgId` names
+The receipt is a sealed `receipt` frame on the receiver's side of that topic (their lane, or the shared topic) whose `msgId` names
 the message ([e2ee-protocol.md](e2ee-protocol.md#the-frame)): the server sees
 one more small frame and learns nothing it could not already infer from timing.
 
@@ -135,9 +169,10 @@ until the frame is written, since a suspended socket would keep it "online"
 until the broker gives up on the keepalive (60 s, so about 90 s).
 
 The push bridge, inside `hqcat-server`, subscribes to every presence topic and
-(through a shared subscription) to every `cv/` topic and every inbox. For each
-conversation frame it looks up the friendship's two members and wakes each
-member it believes offline; a frame on an offline user's inbox (a first
+(through a shared subscription) to every `cv/` topic, its lanes and every
+inbox. For each conversation frame it looks up the friendship's two members
+and wakes each member it believes offline (on a lane, only the member who
+reads that lane); a frame on an offline user's inbox (a first
 contact, before the conversation topic is in use) wakes its owner. Anyone can
 publish into an inbox, so the bridge bounds what a flood costs: one wake per
 recipient per interval (60 s) whatever arrives meanwhile, a remembered "no

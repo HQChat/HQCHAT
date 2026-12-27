@@ -25,6 +25,7 @@ import {
   requireString,
   send,
 } from "./http";
+import { setLanes } from "./lanes";
 import { mediaDelete, mediaUpload } from "./media";
 import { StripeService, type SupporterEvent, supporterFromEvent } from "./stripe";
 
@@ -43,7 +44,7 @@ const PREKEY_CLAIMS_PER_HOUR = Number(process.env.PREKEY_CLAIMS_PER_HOUR || 120)
 const ONETIME_CLAIMS_PER_PAIR = 1;
 const ONETIME_CLAIM_WINDOW_SECONDS = 10 * 60;
 const MAX_PEER_IDENTIFIER = 128;
-const FRIEND_CAP = Number(process.env.FRIEND_CAP || 150);
+export const FRIEND_CAP = Number(process.env.FRIEND_CAP || 150);
 const INVITES_PER_DAY = Number(process.env.INVITES_PER_DAY || 20);
 /** Members of a group, pending invitations included. */
 const GROUP_MEMBER_CAP = 32;
@@ -51,7 +52,7 @@ const GROUP_MEMBER_CAP = 32;
  * Groups per user. A client holds one subscription per group beside about
  * three per friend, and the broker allows 512: 150 friends leave room for 50.
  */
-const GROUP_CAP = 50;
+export const GROUP_CAP = 50;
 const REPORTS_PER_DAY = Number(process.env.REPORTS_PER_DAY || 20);
 const MAX_REPORT_NOTE = 2000;
 const MAX_REPORT_EXCERPT = 4000;
@@ -247,6 +248,11 @@ const authenticated: Record<string, Route> = {
   },
 
   "GET /friends": async ({ res, id }) => send(res, 200, { friends: await DB.getFriendsList(id) }),
+
+  // The client's word on whether it follows the lanes: yes once the broker
+  // confirmed its subscriptions, no when the broker refused it one.
+  "POST /lanes": async ({ req, res, id }) =>
+    send(res, 200, { lanes: await setLanes(id, (await readJson(req)).follows === true) }),
 
   "POST /media/upload": ({ req, res, id }) => mediaUpload(req, res, id),
 

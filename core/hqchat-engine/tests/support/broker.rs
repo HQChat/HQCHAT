@@ -67,6 +67,8 @@ pub struct Broker {
     /// JSON holds, so a test can serve what is not a path.
     pub sealed_ws: serde_json::Value,
     /// WebSocket paths where nothing answers.
+    /// The broker's rules are from before the lanes: it refuses them.
+    pub refuse_lanes: bool,
     /// The broker refuses every subscription (an access rule gone wrong).
     pub refuse_subscriptions: bool,
     pub silent_paths: Vec<String>,
@@ -85,6 +87,18 @@ impl FakeServer {
             .any(|(_, f)| f.convo == topic_id || f.handshake == topic_id)
     }
 
+    /// The lane `me` writes on in the friendship that holds `topic_id`.
+    fn writes_on(&self, me: &str, topic_id: &str) -> Option<topics::Lane> {
+        let (friend, _) = self
+            .friends_of(me)
+            .into_iter()
+            .find(|(_, f)| f.convo == topic_id || f.handshake == topic_id)?;
+        Some(topics::Lane::of(
+            &PeerId::parse(me).ok()?,
+            &PeerId::parse(&friend).ok()?,
+        ))
+    }
+
     fn may_subscribe(&self, me: &str, topic: &str) -> bool {
         if self.broker.refuse_subscriptions {
             return false;
@@ -93,6 +107,12 @@ impl FakeServer {
             Some(Route::Inbox(id) | Route::Graph(id)) => id.as_str() == me,
             Some(Route::Presence(id)) => self.friends(me, id.as_str()),
             Some(Route::Conversation(t) | Route::Handshake(t)) => self.member_of(me, t.as_str()),
+            // Stricter than the broker's rule (the id is the permission):
+            // a member who read their own lane would get back what they
+            // wrote, which is what the lanes are there to end.
+            Some(Route::ConversationLane(t, lane) | Route::HandshakeLane(t, lane)) => {
+                !self.broker.refuse_lanes && self.writes_on(me, t.as_str()) == Some(lane.other())
+            }
             // Knowing a mailbox id is the permission, as for `cv/` and `hs/`.
             Some(Route::Mailbox(t)) => self.mailbox_in_use(t.as_str()),
             None => false,
@@ -122,6 +142,10 @@ impl FakeServer {
                 self.friends(me, id.as_str()) || self.share_group(me, id.as_str())
             }
             Some(Route::Conversation(t) | Route::Handshake(t)) => self.member_of(me, t.as_str()),
+            // Stricter than the broker's rule: each member on their own lane.
+            Some(Route::ConversationLane(t, lane) | Route::HandshakeLane(t, lane)) => {
+                !self.broker.refuse_lanes && self.writes_on(me, t.as_str()) == Some(lane)
+            }
             Some(Route::Mailbox(t)) => self.mailbox_in_use(t.as_str()),
             _ => false,
         }

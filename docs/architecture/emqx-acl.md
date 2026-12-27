@@ -14,12 +14,20 @@ client id, which the CONNECT proof forces to equal the username.
 | publish | `u/${clientid}/presence` | the owner (retained, at most 1 KB, and as the Last-Will) |
 | subscribe | `u/+/presence` | any client |
 | subscribe | `u/${clientid}/inbox`, `u/${clientid}/graph` | the owner |
-| publish, never retained | `u/+/inbox`, `cv/+`, `hs/+`, `gm/+` | any client |
-| subscribe | `cv/+`, `hs/+`, `gm/+` | any client |
+| publish, never retained | `u/+/inbox`, `cv/+`, `hs/+`, `cv/+/+`, `hs/+/+`, `gm/+` | any client |
+| subscribe | `cv/+`, `hs/+`, `cv/+/+`, `hs/+/+`, `gm/+` | any client |
 | anything else | | denied |
 
 `no_match = deny`, and `deny_action = ignore`: a refused packet is dropped and
 the connection stays up.
+
+`cv/+/+` and `hs/+/+` are the two lanes of a friendship (`cv/{id}/0` and
+`/1`, see [message flow](message-flow.md#the-lanes-of-a-friendship)): each
+member writes on one and reads the other. The broker does not check which
+member holds which lane, since that takes the friendship and the broker knows
+none. Whoever holds the id could already write on the shared topic, and a
+frame is sealed to its reader and authenticated by the ratchet, so a member
+writing on the other's lane gains nothing over writing on the shared one.
 
 ## Why `cv/+` open to everyone is safe
 

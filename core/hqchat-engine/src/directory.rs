@@ -89,6 +89,7 @@ impl Core {
                     .filter_map(|v| PeerId::parse(&v.as_str()?.to_lowercase()).ok())
                     .collect()
             });
+        let Some(me) = self.me.clone() else { return };
         if let Some(blocked) = &blocked {
             let mut unsubscribe = Vec::new();
             let mut changed = false;
@@ -100,7 +101,7 @@ impl Core {
                 match (blocked.contains(&id), peer.blocked_at.is_some()) {
                     (true, false) => {
                         if !peer.is_read_only() {
-                            unsubscribe.extend(peer_topics(peer));
+                            unsubscribe.extend(peer_topics(peer, &me));
                         }
                         peer.blocked_at = Some(now);
                         self.forget_session(&id);
@@ -159,7 +160,7 @@ impl Core {
         else {
             return;
         };
-        let me = self.me.clone();
+        let Some(me) = self.me.clone() else { return };
         let mut live = BTreeMap::new();
         let mut moved_from = BTreeSet::new();
         for row in rows {
@@ -176,7 +177,7 @@ impl Core {
             ) else {
                 continue;
             };
-            if Some(&id) == me.as_ref() {
+            if id == me {
                 continue;
             }
             if let Ok(was) = PeerId::parse(&text("was")) {
@@ -187,7 +188,10 @@ impl Core {
                 .and_then(Value::as_str)
                 .filter(|u| !u.is_empty())
                 .map(str::to_owned);
-            live.insert(id, (username, convo, handshake));
+            // Both follow the lanes, by the server's word. A server from
+            // before the lanes says nothing, which reads as "shared".
+            let split = row.get("split").and_then(Value::as_bool) == Some(true);
+            live.insert(id, (username, convo, handshake, split));
         }
 
         let mut subscribe: Vec<(String, QoS)> = Vec::new();
@@ -195,7 +199,7 @@ impl Core {
         let mut changed = false;
         let live_names: BTreeSet<String> = live
             .values()
-            .filter_map(|(username, _, _)| username.clone())
+            .filter_map(|(username, _, _, _)| username.clone())
             .chain(self.invites.iter().map(|i| i.username.clone()))
             .filter(|u| !u.is_empty())
             .collect();
@@ -219,17 +223,17 @@ impl Core {
                     .as_deref()
                     .is_some_and(|u| live_names.contains(u))
             {
-                unsubscribe.extend(peer_topics(peer));
+                unsubscribe.extend(peer_topics(peer, &me));
                 peer.vanished_at = Some(now);
                 self.forget_session(&id);
                 changed = true;
             } else if can_remove {
-                unsubscribe.extend(peer_topics(peer));
+                unsubscribe.extend(peer_topics(peer, &me));
                 self.forget_peer(&id);
                 changed = true;
             }
         }
-        for (id, (username, convo, handshake)) in live {
+        for (id, (username, convo, handshake, split)) in live {
             if !self.peers.contains_key(&id) {
                 let mut friend = Peer::new(id.clone());
                 // Known until now through a group: what was pinned and
@@ -253,12 +257,15 @@ impl Core {
                 changed = true;
             }
             if peer.convo.as_ref() != Some(&convo) || peer.handshake.as_ref() != Some(&handshake) {
-                unsubscribe.extend(peer_topics(peer));
+                unsubscribe.extend(peer_topics(peer, &me));
                 peer.convo = Some(convo);
                 peer.handshake = Some(handshake);
-                subscribe.extend(peer_filters(peer));
+                subscribe.extend(peer_filters(peer, &me));
                 changed = true;
             }
+            // Only where this user writes changes: both topics are read
+            // either way.
+            peer.split = split;
         }
         // A request that was answered is no longer pending.
         let before = self.sent.len();
@@ -774,24 +781,26 @@ pub(crate) fn record_of(a: &Answer) -> Option<IdentityRecord> {
     IdentityRecord::new(pk, root, epoch).ok()
 }
 
-/// A friend's topics as MQTTService.swift follows them: conversation and
-/// handshake at QoS 1, presence at QoS 0. None for a read-only peer.
-pub(crate) fn peer_filters(p: &Peer) -> Vec<(String, QoS)> {
+/// A friend's topics: conversation and handshake at QoS 1, presence at
+/// QoS 0. None for a read-only peer.
+pub(crate) fn peer_filters(p: &Peer, me: &PeerId) -> Vec<(String, QoS)> {
     use hqchat_protocol::topics;
     let mut t = Vec::new();
     if p.is_read_only() {
         return t;
     }
-    if let (Some(c), Some(h)) = (&p.convo, &p.handshake) {
-        t.push((topics::conversation_topic(c), QoS::AtLeastOnce));
-        t.push((topics::handshake_topic(h), QoS::AtLeastOnce));
+    // The shared topic and the friend's lane, for each of the two: a friend
+    // whose client knows no lanes, or whose list is stale, writes on the
+    // shared one.
+    for topic in p.convo_in(me).into_iter().chain(p.handshake_in(me)) {
+        t.push((topic, QoS::AtLeastOnce));
     }
     t.push((topics::presence_topic(&p.id), QoS::AtMostOnce));
     t
 }
 
-fn peer_topics(p: &Peer) -> Vec<String> {
-    peer_filters(p).into_iter().map(|(t, _)| t).collect()
+fn peer_topics(p: &Peer, me: &PeerId) -> Vec<String> {
+    peer_filters(p, me).into_iter().map(|(t, _)| t).collect()
 }
 
 #[cfg(test)]

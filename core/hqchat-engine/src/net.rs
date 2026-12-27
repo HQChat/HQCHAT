@@ -28,7 +28,7 @@ use hqchat_protocol::mqtt::{self, Decoder, Packet, QoS, Will};
 use hqchat_protocol::noise::{self, FrameReader, HqnInitiator, ServerStaticPublic, Transport};
 use hqchat_protocol::topics::{self, Route};
 use hqchat_protocol::{OsEntropy, PeerId};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::core::Core;
@@ -153,6 +153,13 @@ pub(crate) struct Net {
     /// The SUBSCRIBE whose confirmation is followed by a read of the
     /// directory: the one sent on a link the broker kept no session for.
     reread_on_suback: Option<u16>,
+    /// The SUBSCRIBEs under way that ask for a lane, and at which places.
+    lane_subscribes: Vec<(u16, Vec<bool>)>,
+    /// The broker refused a lane on this run: its rules are from before
+    /// the lanes, and a friend who wrote on theirs would not be heard.
+    lanes_refused: bool,
+    /// A word about the lanes is on its way to the server.
+    telling_lanes: bool,
     scheduled: Option<i64>,
     /// The app went to the background: presence says offline, so the push
     /// bridge wakes this device for what arrives.
@@ -486,6 +493,22 @@ impl Core {
                         reason: "the broker refused a subscription".into(),
                     });
                 }
+                if let Some(at) = self
+                    .net
+                    .lane_subscribes
+                    .iter()
+                    .position(|(id, _)| *id == packet_id)
+                {
+                    let (_, lanes) = self.net.lane_subscribes.swap_remove(at);
+                    if lanes
+                        .iter()
+                        .zip(&codes)
+                        .any(|(lane, code)| *lane && *code == 0x80)
+                    {
+                        self.net.lanes_refused = true;
+                    }
+                }
+                self.tell_lanes();
                 if self.net.reread_on_suback == Some(packet_id) {
                     self.net.reread_on_suback = None;
                     self.sync_directory();
@@ -507,7 +530,7 @@ impl Core {
             (topics::graph_topic(&me), QoS::AtLeastOnce),
         ];
         for p in self.peers.values() {
-            filters.extend(crate::directory::peer_filters(p));
+            filters.extend(crate::directory::peer_filters(p, &me));
         }
         filters.extend(self.group_filters());
         let subscribed = self.subscribe(filters, now);
@@ -547,7 +570,12 @@ impl Core {
             }
             Some(Route::Graph(_)) => self.sync_directory(),
             Some(
-                Route::Inbox(_) | Route::Conversation(_) | Route::Handshake(_) | Route::Mailbox(_),
+                Route::Inbox(_)
+                | Route::Conversation(_)
+                | Route::Handshake(_)
+                | Route::ConversationLane(..)
+                | Route::HandshakeLane(..)
+                | Route::Mailbox(_),
             ) => {
                 self.on_frame(topic, payload, now);
             }
@@ -658,8 +686,52 @@ impl Core {
             return None;
         }
         let packet_id = self.packet_id()?;
+        let lanes: Vec<bool> = filters
+            .iter()
+            .map(|(f, _)| {
+                matches!(
+                    topics::route(f),
+                    Some(Route::ConversationLane(..) | Route::HandshakeLane(..))
+                )
+            })
+            .collect();
+        if lanes.contains(&true) {
+            self.net.lane_subscribes.push((packet_id, lanes));
+        }
         self.send_packet(&Packet::Subscribe { packet_id, filters }, now);
         Some(packet_id)
+    }
+
+    /// Tells the server whether this client follows the lanes, when the
+    /// server holds otherwise: it does once the broker confirmed its
+    /// subscriptions, unless the broker refused it a lane. Two friends write
+    /// on their lanes only when both said so; a word the server did not take
+    /// is said again after the next confirmation.
+    fn tell_lanes(&mut self) {
+        let follows = !self.net.lanes_refused;
+        if self.net.telling_lanes || self.auth.lanes.is_none_or(|held| held == follows) {
+            return;
+        }
+        self.net.telling_lanes = true;
+        self.request(
+            Method::Post,
+            "/lanes",
+            Some(json!({ "follows": follows })),
+            true,
+            Pending::Lanes,
+        );
+    }
+
+    pub(crate) fn on_lanes(&mut self, a: &Answer) {
+        self.net.telling_lanes = false;
+        if let Some(held) = a
+            .body
+            .get("lanes")
+            .and_then(Value::as_bool)
+            .filter(|_| a.ok())
+        {
+            self.auth.lanes = Some(held);
+        }
     }
 
     /// Friend topics changed: follow them on a live link (a reconnect
@@ -728,6 +800,7 @@ impl Core {
         }
         self.net.next_reread = None;
         self.net.reread_on_suback = None;
+        self.net.lane_subscribes.clear();
         self.emit(Effect::Connection(ConnState::Offline));
         let online: Vec<PeerId> = self
             .peers
