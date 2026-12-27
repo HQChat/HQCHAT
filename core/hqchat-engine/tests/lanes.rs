@@ -265,8 +265,10 @@ fn a_client_the_broker_refuses_a_lane_takes_its_word_back() {
 
 #[test]
 fn a_server_from_before_the_lanes_is_never_asked_about_them() {
+    // Its broker's rules are as old as it is: a lane asked for is refused.
     let server = FakeServer::shared();
     server.borrow_mut().lanes_unknown = true;
+    server.borrow_mut().broker.refuse_lanes = true;
     let mut a = Client::signed_in(&server, "a");
     let mut b = Client::signed_in(&server, "b");
     Client::befriend(&mut a, &mut b);
