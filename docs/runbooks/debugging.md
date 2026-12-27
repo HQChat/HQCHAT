@@ -128,31 +128,42 @@ yet, a reconnect that will succeed, a retried poll are `warn` or `debug`.
 ## 8. A photo or file is not sent
 
 Text travels over the broker; a file goes to the media bucket first. The app
-asks `POST /media/upload` for a slot, PUTs the sealed blob straight to R2 with
-the slot's signed URL, and only then sends the message that points at it. The
-receiver reads the blob from the media domain and deletes it.
+asks `POST /media/upload` for a slot, PUTs the sealed blob to the media domain
+with the slot's signed URL, and only then sends the message that points at it.
+On that domain `/up/*` is a Worker (`infra/workers/media-upload.mjs`) that
+checks the server's signature and writes the bucket; every other path is the
+bucket's own. The receiver reads the blob from the same domain and deletes it.
 
 ```bash
 hqcat-ops check-media
 ```
 
 It does the same with one small blob of random bytes, against the real
-bucket, and deletes it: a slot from the server's own signing code, the PUT,
-the read back (whole and by range), then that the slot takes no second write
-and no other bytes. Each line says R2's own answer. Run it after any
-deployment that touches media: the tests know R2 only as it was last seen.
+domain and bucket, and deletes it: a slot from the server's own signing code,
+the PUT, the read back (whole and by range), then that the slot takes no
+second write and no other bytes. Each line says the answer it got: the
+Worker's one word, or R2's error code. Run it after any deployment that
+touches media: the tests run the Worker against a stand-in bucket, never the
+deployed route.
 
-- **The upload is refused with `403 SignatureDoesNotMatch`** → the signed URL
-  is not one R2 accepts. That was production on 2026-12-22: the URL signed the
-  body's hash where R2 expects `UNSIGNED-PAYLOAD`, and no file was ever sent.
-- **`403 AccessDenied`** → the bucket's token: its permission or its resource
-  (`infra/terraform/media.tf`).
+- **The upload is refused with `403 signature`** → the server and the Worker
+  do not hold the same key. Both come from one Terraform resource
+  (`random_bytes.media_upload_key`): the Worker's binding and the app host's
+  bundle are from different applies; deploy again.
+- **`403 expired`** → the app host's clock.
+- **`400 refused`** → the bucket refused the write behind the Worker: its
+  binding (`infra/terraform/media.tf`), or R2 itself.
+- **`404`, `405` or an R2 error on the upload** → the request never reached
+  the Worker: its route `<media domain>/up/*`.
+- **The delete fails with `403 AccessDenied`** → the bucket's token, which the
+  server's own deletes use: its permission or its resource.
 - **The check passes and files still fail** → the slot request itself. Look
   for `POST /media/upload` in the Cloudflare logs: `401` is a session the app
   did not renew, `429` the daily quota, `503` media off on this deployment.
 
-R2 does not count a request it refuses for its signature: an empty bucket with
-no `PutObject` in R2's own analytics means refused uploads, not no uploads.
+A refused upload never reaches R2: an empty bucket with no write in R2's own
+analytics means refused uploads, not no uploads. The Worker's requests and
+their statuses are in its own metrics in the Cloudflare dashboard.
 
 ## Quick table
 
