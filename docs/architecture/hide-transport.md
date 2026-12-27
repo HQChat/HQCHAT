@@ -1,0 +1,260 @@
+# The hide carrier: hqh/1
+
+**Status: a specification, written before the code. Nothing implements it
+yet.** The last section lists the choices it makes that are still open to
+change.
+
+Hide mode is one of the two modes a person can choose (the other is speed,
+[hqn/1](transport.md)). In hide mode the app's traffic is ordinary HTTPS
+requests to a zone behind the CDN, made by the platform's own networking
+(`URLSession`, OkHttp). How many requests go out, how large each body is and
+when it leaves are decided by a sending rule and a profile, never by what the
+person does.
+
+This document specifies only the carrier: how one MQTT byte stream crosses
+request and response bodies, in any order, with filler. It does not say how
+large a body is or when it is sent. It gives the sending rule the two things
+it needs: any body can be made any size, and the two sides never guess what
+is real.
+
+## Who sees what
+
+| Party | Sees |
+|---|---|
+| A viewer of the network | TLS to the CDN's addresses, with ECH; the size and time of records |
+| The CDN and nginx | `POST` requests to one path with bodies of random-looking bytes, a session id, the client address, timing. No topic, no login, no user id |
+| The gateway (`hqcat-noise-gw`) | The MQTT stream, as on hqn/1 |
+
+The stream inside is the one hqn/1 carries: MQTT 3.1.1 to EMQX's `gw`
+listener, with the same CONNECT proof.
+
+## The exchange
+
+One URL, `POST https://<api host><path>`. `GET /auth/transport` names the
+path and the session's bounds (`hide: { path, idle, window, hold, body }`);
+the gateway's keys are the ones it serves for hqn/1, and a build's key pins
+apply to them the same way. `{"hide": null}` switches the carrier off for a
+server without a release.
+
+A request carries `content-type: application/octet-stream` and whatever the
+platform's stack adds; no cookie and no authorization header. An answer is
+`200` with `content-type: application/octet-stream` and
+`cache-control: no-store`.
+
+Any number of requests may be in flight at once. They may arrive, and be
+answered, in any order.
+
+All integers are big-endian. `tail` is any bytes after the last thing that
+parses: it is ignored, it must be random, and it exists so that a body can be
+made exactly the size the sending rule drew.
+
+## Opening a session
+
+```
+request   version (1) | key id (1) | u16 length | msg1 | tail
+answer    u16 length | msg2 | chunks | tail
+```
+
+The handshake is hqn/1's: `Noise_pqNK_25519+HQC256_ChaChaPoly_SHA256`, the
+client anonymous at this layer. `version` is 1. Version and key id are bound
+into the prologue, which is `hqchat-hide/1`: a first message made for one
+carrier does not open on the other.
+
+- **msg1 payload:** `want (u32) | CONNECT`. `want` is the size in bytes of the
+  answer's body. The CONNECT is the MQTT CONNECT, 4 KiB at most.
+- **msg2 payload:** `session id (16 random bytes)`.
+
+After msg2 both sides hold the two keys of the Noise split, one for each
+direction. The answer's chunks may already carry the broker's CONNACK.
+
+An opening whose answer never arrives is not retried as it is: the client
+opens another session. The gateway forgets a session that receives no request
+within 30 seconds of its opening.
+
+## Session requests
+
+```
+request   session id (16) | chunks | tail
+answer    chunks | tail
+```
+
+A body whose first 16 bytes are a live session id is a session request; any
+other body is read as an opening.
+
+### Chunks
+
+```
+n (u64) | length (u24) | ciphertext (length bytes, tag included)
+```
+
+A chunk is sealed with ChaCha20-Poly1305 under the key of its direction. The
+nonce is `n`, built as Noise builds a nonce from a counter. The associated
+data is the session id and the chunk's 11 header bytes.
+
+`n` starts at 0 in each direction and grows by one with every chunk sealed.
+It is never used twice: bytes that are sent again are sealed again, under a
+new `n`. Chunks are sent with explicit numbers because requests arrive in any
+order, which Noise's implicit counter does not allow.
+
+The receiver keeps the highest `n` it has opened and a window of the 4096
+numbers below it. A chunk below the window, or one it has opened before, is
+dropped, and counts as a chunk that does not open. That is the whole defence
+against a replayed chunk or a replayed request.
+
+A body is read chunk by chunk. Reading stops where fewer than 27 bytes
+remain, where a length runs past the end of the body, or at a chunk that does
+not open. What remains is tail.
+
+### Records
+
+The plaintext of a chunk is a sequence of records.
+
+| Type | Fields | Meaning |
+|---|---|---|
+| `0x00` filler | the rest of the chunk | nothing; any bytes |
+| `0x01` ack | `received (u64)` | the peer's stream bytes received in order so far |
+| `0x02` data | `offset (u64)`, `length (u16)`, bytes | stream bytes at `offset` |
+| `0x03` answer | `want (u32)`, `hold (u8)` | client only: the answer's body is `want` bytes, and the gateway may wait up to `hold` seconds before sending it |
+| `0x04` lost | `request (u64)` | client only: the answer to that request never arrived |
+| `0x05` close | `reason (u8)` | the session ends |
+
+A record of an unknown type ends the chunk: the rest is ignored. So a later
+version can add records.
+
+Every request carries one `answer` record. The request is named by the `n`
+of the chunk that carries it. The answer to a request is exactly `want` bytes
+long, whatever the gateway has to say: stream bytes first, then filler, then
+tail.
+
+Every body carries an `ack`.
+
+## The stream
+
+Each direction carries one byte stream, numbered from 0. It is the MQTT
+connection.
+
+**Receiving.** Bytes are delivered in order. Bytes that arrive ahead of the
+ones before them are held, up to `window` bytes past what has been delivered;
+anything further is dropped and will come again. Bytes already delivered are
+dropped.
+
+**Sending.** A sender keeps every byte until an `ack` covers it, and sends no
+byte further than `window` past the last `ack` it received: the gateway stops
+reading the broker's stream until the client catches up. It never infers a
+loss from time. A loss is something the client knows:
+
+- **A request that failed** (the platform reported an error, the answer was
+  not `200`, none of the answer's chunks opened, or no answer came by its
+  deadline, which is `hold` plus 30 seconds). The client puts the stream bytes
+  that request carried, and that no `ack` covers, back at the front of its
+  queue, and says `lost` with the request's name in its next request.
+- **On `lost`,** the gateway puts the stream bytes it had sent in the answer
+  to that request, and that no `ack` covers, back at the front of its queue. A
+  `lost` for a request it does not remember is ignored.
+
+Bytes that reach the other side twice are dropped by their offset, so a
+request that arrived although the client counted it as failed does no harm.
+
+A session holds at most 16 requests in flight. The client sends none past
+that; the gateway answers a further one as it answers an unknown path.
+
+## Holding an answer
+
+With `hold` at 0 the gateway answers at once, with what it has.
+
+With `hold` above 0 the gateway may keep the request until it has stream
+bytes to send, and no longer than `hold` seconds. `hold` is at most the bound
+the transport description gives (60 seconds to begin with, under the CDN's
+own limit on a silent request).
+
+The carrier only makes this possible. Whether any request is held, and which,
+belongs to the profile: an answer that leaves when a message arrives ties one
+moment on the wire to one event, as the client's own rule does when it pulls
+a burst forward for a message the person just wrote.
+
+## Ending a session
+
+- **Idle.** The gateway forgets a session `idle` seconds after its last
+  request ended, and closes the broker stream. A held request counts as
+  activity until it is answered.
+- **Close.** Either side may say `close`. The gateway then closes the broker
+  stream and forgets the session; the client stops using it. When the broker
+  closes the stream, the gateway says `close` in its next answer.
+- **After that,** a request with the session's id is answered as an unknown
+  path. The client opens a new session.
+
+There is no way to resume a session. A new one costs one handshake: about
+14.7 kB up and one decapsulation, sent in a burst that has that much room.
+The MQTT session is persistent, so nothing queued is lost. In exchange the
+keys die with the session and there is no ticket to steal.
+
+## Who notices a dead phone
+
+On hqn/1 the broker does, by the MQTT keep-alive. Here the gateway does: when
+a session lapses it closes the broker stream, the broker sees the client go
+offline, and the push that wakes the phone follows. The MQTT keep-alive
+declared inside a hide session is no shorter than `idle`, so the broker never
+closes a stream the carrier still holds. A PINGREQ is stream bytes like any
+others: it rides a burst that happens anyway and never causes one.
+
+## Refusals and bounds
+
+Everything the gateway cannot authenticate gets the answer the API gives an
+unknown path, with nothing added: an opening that does not open, an unknown
+session id, a session request none of whose chunks open. The last leaves the
+session untouched.
+
+Admission is hqn/1's, counted on the client address nginx reports: handshakes
+in progress per address, per network and in total, handshakes started per
+minute, the decapsulation queue, and the memory of client ephemerals against a
+replayed msg1. In addition:
+
+| Bound | To begin with |
+|---|---|
+| Sessions per address | 8 |
+| Request body | `body` (the profile's largest burst; nginx refuses more) |
+| `want` | `body` |
+| Requests in flight per session | 16 |
+| Stream bytes held out of order | `window`, 256 KiB |
+| Chunk numbers remembered against replay | 4096 |
+| A session with no request after its opening | 30 s |
+| `idle` | 300 s |
+
+## What the carrier guarantees, and what it leaves to others
+
+- **No size depends on the data.** A body's size is chosen first; stream
+  bytes, then filler, then tail fill it.
+- **Nothing real is guessed.** Stream bytes are in sealed `data` records with
+  their offset. Filler is a sealed record or the tail. Tail carries nothing,
+  so that it is not authenticated costs nothing.
+- **A nonce is never used twice,** including across a resend.
+- **The session id** lets the CDN tie a session's requests together, which
+  the client address already does. It is random for each session and names
+  nothing else.
+
+Left to others: the sizes and times of bodies (the profile and the sending
+rule), whether ECH is in use on this platform, the switch between modes, and
+the rule that hide never falls back to hqn/1.
+
+## Shared with hqn/1
+
+The handshake and its Rust responder, the gateway's admission, the CONNECT
+proof, the broker listener. New here: the prologue, chunks with explicit
+numbers, the stream with its acknowledgements, and the session table.
+
+Test vectors for chunks and for the opening are shared by the Rust and the
+TypeScript sides, as hqn/1's are.
+
+## Open to change
+
+1. **The client states the size of every answer** (`want`). One side draws
+   the whole shape, and the gateway needs no profile of its own. The other
+   way is for the gateway to draw answer sizes from the same profile.
+2. **A loss is reported, never inferred.** The client knows when a request
+   failed and says so. No timer on either side resends on suspicion.
+3. **Answers can be held** (`hold`). The mechanism is here; the profile may
+   leave it unused, which makes every incoming message wait for the next
+   request the client was going to make anyway.
+4. **No resume.** A handshake for every session.
+5. **The gateway, not the broker, notices a dead phone**, after `idle`
+   seconds rather than the keep-alive's 90.
