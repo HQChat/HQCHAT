@@ -563,3 +563,40 @@ fn a_report_quotes_one_message_the_friend_sent_and_nothing_else() {
     assert_eq!(filed["excerpt"], "the abuse");
     assert_eq!(filed["messageId"], theirs);
 }
+
+#[test]
+fn a_friends_list_overtaken_by_a_block_is_not_read_as_a_friend_who_left() {
+    // As above, one step later: the block reaches the server after the
+    // invites came back, so it is the friends list itself that is stale.
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let e = a.engine.send_text(b.id(), "before".into(), a.now).unwrap();
+    a.pump(e);
+    support::settle(&mut [&mut a, &mut b]);
+
+    let mut reading = a.engine.start(
+        a.now,
+        hqchat_engine::NetworkInfo {
+            key: "test".into(),
+            expensive: false,
+        },
+    );
+    a.pump_one_http(&mut reading);
+    a.pump_one_http(&mut reading);
+    let mut blocking = a.engine.block(b.id());
+    a.pump_one_http(&mut blocking);
+    a.pump_one_http(&mut reading);
+    a.pump(reading);
+    a.pump(blocking);
+
+    let friends = a.engine.friends();
+    assert_eq!(friends.len(), 1, "the blocked friend is still listed");
+    assert!(friends[0].blocked_at.is_some(), "as blocked");
+    assert_eq!(
+        a.engine.history(b.id(), None, 10).unwrap().len(),
+        1,
+        "and the history stays"
+    );
+}

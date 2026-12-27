@@ -184,6 +184,35 @@ test("when the client goes, the gateway lets go of its place and of the broker",
   await until(() => gw.stats().halfOpen === 0, "a half-open link is released");
 });
 
+test("a client that resets its connection takes nothing down with it", async () => {
+  const gw = await gateway();
+  const raw = net.connect(gw.port, "127.0.0.1");
+  await new Promise<void>((r) => raw.once("connect", () => r()));
+  raw.write(
+    [
+      "GET /hqn HTTP/1.1",
+      "Host: 127.0.0.1",
+      "Upgrade: websocket",
+      "Connection: Upgrade",
+      `Sec-WebSocket-Key: ${crypto.randomBytes(16).toString("base64")}`,
+      "Sec-WebSocket-Version: 13",
+      "Sec-WebSocket-Protocol: mqtt",
+      "",
+      "",
+    ].join("\r\n"),
+  );
+  await new Promise<void>((r) => raw.once("data", () => r()));
+  await until(() => gw.stats().halfOpen === 1, "the gateway holds the link");
+  raw.resetAndDestroy();
+  await until(() => gw.stats().halfOpen === 0, "the gateway let go of the reset link");
+
+  // The listener is still there for the next client.
+  const ws = await open(gw.port);
+  const c = await handshake(ws);
+  assert.ok((await c.nextFrame()).equals(CONNACK));
+  ws.terminate();
+});
+
 test("MQTT sent as it is to the sealed path is closed without an answer and costs no decapsulation", async () => {
   const gw = await gateway();
   const ws = await open(gw.port);

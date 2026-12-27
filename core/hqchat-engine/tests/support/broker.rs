@@ -67,6 +67,8 @@ pub struct Broker {
     /// JSON holds, so a test can serve what is not a path.
     pub sealed_ws: serde_json::Value,
     /// WebSocket paths where nothing answers.
+    /// The broker refuses every subscription (an access rule gone wrong).
+    pub refuse_subscriptions: bool,
     pub silent_paths: Vec<String>,
     /// Publishes the broker routed: (topic, payload).
     pub routed: Vec<(String, Vec<u8>)>,
@@ -84,6 +86,9 @@ impl FakeServer {
     }
 
     fn may_subscribe(&self, me: &str, topic: &str) -> bool {
+        if self.broker.refuse_subscriptions {
+            return false;
+        }
         match topics::route(topic) {
             Some(Route::Inbox(id) | Route::Graph(id)) => id.as_str() == me,
             Some(Route::Presence(id)) => self.friends(me, id.as_str()),
