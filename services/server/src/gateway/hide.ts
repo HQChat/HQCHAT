@@ -1,0 +1,473 @@
+import * as http from "node:http";
+import * as net from "node:net";
+import { core, type GatewayKeyPair, type HideGatewayEnd, type HideRequest, type HqnSecret } from "@hqchat/common/core";
+import { requestId, unknownPath } from "../server/http";
+import { Admission } from "./admission";
+import { DEFAULT_LIMITS, type GatewayLimits, type RefusalReason } from "./gateway";
+import { connectClientId } from "./mqtt-connect";
+import { clientAddress } from "./ws-listener";
+
+/**
+ * noise-gw's second carrier, hqh/1 (docs/architecture/hide-transport.md): one
+ * MQTT stream to EMQX crosses the bodies of ordinary POST requests, each body
+ * exactly the size the client's sending rule chose and every answer exactly
+ * the size the request asked for.
+ *
+ * Nothing of the carrier is decided here. The core reads and writes every
+ * body (`HideGatewayEnd`); this file keeps what a process keeps: the table of
+ * sessions, the broker's socket for each, the answers being held, the clocks.
+ *
+ *   - Everything this listener cannot authenticate gets the answer the API
+ *     gives an unknown path (`unknownPath`), with nothing added: another
+ *     method or path, a body too large, an opening that does not open, a
+ *     session request in which nothing opens. A prober learns nothing from
+ *     which check it failed, and a request in which nothing opens leaves its
+ *     session untouched.
+ *   - An opening costs what an hqn/1 handshake costs and is admitted by the
+ *     same counts, on the client address the web server reports.
+ *   - A client that breaks the protocol inside a session it authenticated
+ *     ends that session; so does a broker that closes its stream.
+ *
+ * This listener is bound to a private address: only the web server reaches
+ * it. That is why the client address it reports (`X-Real-IP`) is believed.
+ * The web server sends it the path's POSTs and nothing else: any other method
+ * goes to the API, whose answer to a browser is a page this file does not have.
+ */
+
+export interface HideOptions {
+  /** The one path that is served. */
+  path: string;
+  /** Loaded server key pairs, by key id: the ones hqn/1 uses. */
+  keys: Map<number, GatewayKeyPair>;
+  /** HQC-256 decapsulation, off the event loop. Rejects when overloaded. */
+  decapsulate: (keyId: number, ct: Buffer) => Promise<HqnSecret>;
+  /** Where the stream goes: EMQX's internal plain-TCP listener. */
+  upstream: { host: string; port: number };
+  limits?: Partial<HideLimits>;
+  /** Clock, for the rate windows. */
+  now?: () => number;
+  /** Observability hook; never passed secrets. */
+  onEvent?: (e: HideEvent) => void;
+}
+
+/** hqn/1's admission limits, and the session's bounds the transport description names. */
+export interface HideLimits extends GatewayLimits {
+  /** Largest request body, and largest answer a request may ask for. */
+  bodyBytes: number;
+  /** The stream window: how far either side sends past the last acknowledgement. */
+  windowBytes: number;
+  /** A session is forgotten this long after its last request ended. */
+  idleMs: number;
+  /** A session with no request this long after its opening is forgotten. */
+  firstRequestMs: number;
+  /** Longest an answer waits for stream bytes, whatever the request asks. */
+  maxHoldSeconds: number;
+  /** Sessions from one address. */
+  sessionsPerIp: number;
+  /** Sessions across the whole process. */
+  maxSessions: number;
+  /** Bytes the broker has not read yet, past which the session ends. */
+  upstreamBufferBytes: number;
+  /** How long the opening's answer waits for the broker's CONNACK to ride in it. */
+  connackWaitMs: number;
+  /** The length of a second of `hold`; tests shorten it. */
+  secondMs: number;
+}
+
+export const DEFAULT_HIDE_LIMITS: HideLimits = {
+  ...DEFAULT_LIMITS,
+  bodyBytes: 256 * 1024,
+  windowBytes: 256 * 1024,
+  idleMs: 300_000,
+  firstRequestMs: 30_000,
+  maxHoldSeconds: 60,
+  sessionsPerIp: 8,
+  maxSessions: 20_000,
+  upstreamBufferBytes: 1024 * 1024,
+  connackWaitMs: 1000,
+  secondMs: 1000,
+};
+
+/** `close` reasons the gateway gives. */
+export const CLOSE_BROKER = 1;
+
+export type HideRefusal =
+  | RefusalReason
+  /** Not a POST to the path. */
+  | "route"
+  /** A body larger than `bodyBytes`. */
+  | "body"
+  /** A body that is neither a live session's request nor an opening. */
+  | "opening"
+  /** Too many sessions in the process. */
+  | "sessions"
+  /** A session request in which nothing opens, or a seventeenth in flight. */
+  | "request"
+  /** A client that broke the protocol inside its session. */
+  | "protocol";
+
+export type HideEvent =
+  | { t: "refused"; reason: HideRefusal; ip: string }
+  | { t: "established"; ip: string; clientId: string | null; handshakeMs: number }
+  | { t: "closed"; ip: string; clientId: string | null; why: SessionEnd; bytesUp: number; bytesDown: number };
+
+/** Why a session ended. */
+export type SessionEnd = "idle" | "client" | "broker" | "stalled" | "protocol" | "shutdown";
+
+export interface HideStats {
+  sessions: number;
+  halfOpen: number;
+  held: number;
+  refused: Partial<Record<HideRefusal, number>>;
+}
+
+/** An answer waiting for stream bytes. */
+interface Held {
+  request: HideRequest;
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  timer: NodeJS.Timeout;
+}
+
+interface Session {
+  key: string;
+  end: HideGatewayEnd;
+  ip: string;
+  clientId: string | null;
+  up: net.Socket;
+  held: Held[];
+  /** Runs while no request is in hand: the session's idle clock. */
+  idle: NodeJS.Timeout | null;
+  /** The broker closed its stream: the next answer says so and is the last. */
+  brokerGone: boolean;
+  bytesUp: number;
+  bytesDown: number;
+}
+
+class HideGateway {
+  private readonly limits: HideLimits;
+  private readonly now: () => number;
+  private readonly admission: Admission;
+  private readonly sessions = new Map<string, Session>();
+  private readonly refused: Partial<Record<HideRefusal, number>> = {};
+
+  constructor(private readonly opts: HideOptions) {
+    this.limits = { ...DEFAULT_HIDE_LIMITS, ...(opts.limits ?? {}) };
+    this.now = opts.now ?? Date.now;
+    // A session is to this carrier what an established stream is to hqn/1.
+    this.admission = new Admission({ ...this.limits, perIpConnections: this.limits.sessionsPerIp }, this.now);
+  }
+
+  stats(): HideStats {
+    let held = 0;
+    for (const s of this.sessions.values()) held += s.held.length;
+    return {
+      sessions: this.sessions.size,
+      halfOpen: this.admission.stats().halfOpen,
+      held,
+      refused: { ...this.refused },
+    };
+  }
+
+  /** Ends every session: the process is stopping. */
+  close(): void {
+    for (const s of [...this.sessions.values()]) this.end(s, "shutdown");
+  }
+
+  private refuse(req: http.IncomingMessage, res: http.ServerResponse, reason: HideRefusal): void {
+    this.refused[reason] = (this.refused[reason] ?? 0) + 1;
+    this.opts.onEvent?.({ t: "refused", reason, ip: clientAddress(req) });
+    if (!res.headersSent && !res.destroyed) unknownPath(req, res);
+  }
+
+  private answer(req: http.IncomingMessage, res: http.ServerResponse, body: Buffer): void {
+    if (res.destroyed) return;
+    // Echoed on every response of this host, as the API does.
+    res.setHeader("x-request-id", requestId(req));
+    res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+    res.end(body);
+  }
+
+  /** Every request: reads the body, a bounded one, then routes it. */
+  handle(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (req.method !== "POST" || req.url !== this.opts.path) {
+      this.refuse(req, res, "route");
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let refused = false;
+    req.on("data", (chunk: Buffer) => {
+      if (refused) return;
+      size += chunk.length;
+      if (size > this.limits.bodyBytes) {
+        refused = true;
+        // The rest is discarded, so the answer still reaches the client.
+        this.refuse(req, res, "body");
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("error", () => {
+      /* a reset client is not an event worth logging */
+    });
+    req.on("end", () => {
+      if (!refused) this.route(req, res, Buffer.concat(chunks));
+    });
+  }
+
+  private route(req: http.IncomingMessage, res: http.ServerResponse, body: Buffer): void {
+    const id = core.hideSessionIdOf(body);
+    const session = id ? this.sessions.get(id.toString("hex")) : undefined;
+    if (session) this.request(session, req, res, body);
+    else void this.opening(req, res, body);
+  }
+
+  // ── A session's requests ──────────────────────────────────────────────────
+
+  /** A call into the core for `session`. One that throws is a client that broke the protocol: the session ends. */
+  private guarded<T>(
+    session: Session,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    call: () => T,
+  ): T | undefined {
+    try {
+      return call();
+    } catch {
+      this.end(session, "protocol");
+      this.refuse(req, res, "protocol");
+      return undefined;
+    }
+  }
+
+  private request(session: Session, req: http.IncomingMessage, res: http.ServerResponse, body: Buffer): void {
+    const request = this.guarded(session, req, res, () => session.end.request(body));
+    if (request === undefined) return;
+    if (!request) {
+      this.refuse(req, res, "request");
+      return;
+    }
+    if (session.idle) clearTimeout(session.idle);
+    session.idle = null;
+
+    const up = session.end.take();
+    if (up.length) {
+      session.bytesUp += up.length;
+      session.up.write(up);
+      // Bodies cannot be made to wait as a socket can: a broker that stopped
+      // reading ends the session, before what it has not read fills memory.
+      if (session.up.writableLength > this.limits.upstreamBufferBytes) {
+        this.end(session, "stalled");
+        this.refuse(req, res, "request");
+        return;
+      }
+    }
+    // The request's acknowledgement may have made room for the broker's stream.
+    if (session.end.backlog < this.limits.windowBytes) session.up.resume();
+
+    const holdMs = Math.min(request.hold, this.limits.maxHoldSeconds) * this.limits.secondMs;
+    const now = holdMs === 0 || session.end.unsent > 0 || session.brokerGone || session.end.closed !== null;
+    if (now) {
+      this.respond(session, request, req, res);
+      return;
+    }
+
+    const held: Held = { request, req, res, timer: setTimeout(() => this.release(session, held), holdMs) };
+    session.held.push(held);
+    // A client that went away is owed nothing.
+    res.once("close", () => {
+      if (res.writableEnded || !session.held.includes(held)) return;
+      clearTimeout(held.timer);
+      session.held = session.held.filter((h) => h !== held);
+      session.end.dropped(held.request.name);
+      this.rest(session);
+    });
+  }
+
+  /** Answers a held request now. */
+  private release(session: Session, held: Held): void {
+    clearTimeout(held.timer);
+    session.held = session.held.filter((h) => h !== held);
+    this.respond(session, held.request, held.req, held.res);
+  }
+
+  /** Writes the answer to `request`; ends the session if it was its last. */
+  private respond(session: Session, request: HideRequest, req: http.IncomingMessage, res: http.ServerResponse): void {
+    const body = this.guarded(session, req, res, () => session.end.answer(request));
+    if (body === undefined) return;
+    this.answer(req, res, body);
+    if (session.end.closed !== null) this.end(session, "client");
+    else if (session.brokerGone) this.end(session, "broker");
+    else this.rest(session);
+  }
+
+  /** Starts the idle clock once no request is in hand. */
+  private rest(session: Session, ms = this.limits.idleMs): void {
+    if (session.held.length || !this.sessions.has(session.key)) return;
+    if (session.idle) clearTimeout(session.idle);
+    session.idle = setTimeout(() => this.end(session, "idle"), ms);
+  }
+
+  private end(session: Session, why: SessionEnd): void {
+    if (!this.sessions.delete(session.key)) return;
+    if (session.idle) clearTimeout(session.idle);
+    session.up.destroy();
+    // The session is gone: what it held is answered as any request for it now is.
+    for (const held of session.held) {
+      clearTimeout(held.timer);
+      this.refuse(held.req, held.res, "request");
+    }
+    session.held = [];
+    this.admission.connectionClosed(session.ip);
+    this.opts.onEvent?.({
+      t: "closed",
+      ip: session.ip,
+      clientId: session.clientId,
+      why,
+      bytesUp: session.bytesUp,
+      bytesDown: session.bytesDown,
+    });
+  }
+
+  // ── The opening ───────────────────────────────────────────────────────────
+
+  private async opening(req: http.IncomingMessage, res: http.ServerResponse, body: Buffer): Promise<void> {
+    let msg1: Buffer;
+    let keyId: number;
+    try {
+      ({ keyId, msg1 } = core.hideReadOpeningRequest(body));
+    } catch {
+      return this.refuse(req, res, "opening");
+    }
+    const key = this.opts.keys.get(keyId);
+    if (!key) return this.refuse(req, res, "header");
+    if (this.sessions.size >= this.limits.maxSessions) return this.refuse(req, res, "sessions");
+    const ip = clientAddress(req);
+    const refusal = this.admission.refusalFor(ip);
+    if (refusal) return this.refuse(req, res, refusal);
+
+    const started = this.now();
+    const leave = this.admission.startHandshake(ip);
+    try {
+      if (!this.admission.freshEphemeral(core.HqnGatewayHandshake.ephemeralOf(msg1))) {
+        return this.refuse(req, res, "replay");
+      }
+      let accepting: InstanceType<typeof core.HideAccepting>;
+      try {
+        accepting = new core.HideAccepting(key, msg1);
+      } catch {
+        return this.refuse(req, res, "noise");
+      }
+      let secret: HqnSecret;
+      try {
+        secret = await this.opts.decapsulate(keyId, accepting.ciphertext());
+      } catch {
+        return this.refuse(req, res, "overloaded");
+      }
+      let want: number;
+      let connect: Buffer;
+      let end: HideGatewayEnd;
+      try {
+        const accepted = accepting.finish(secret, { window: this.limits.windowBytes, maxWant: this.limits.bodyBytes });
+        want = accepted.want;
+        connect = accepted.takeConnect();
+        end = accepted.takeEnd();
+      } catch {
+        // The core refuses with a thrown error; every refusal is the same answer.
+        return this.refuse(req, res, "noise");
+      }
+      const up = await this.connect();
+      if (!up) return this.refuse(req, res, "upstream");
+      // The client left while its opening was being worked on.
+      if (res.destroyed) return void up.destroy();
+      const session = this.establish(end, ip, connect, up);
+      this.opts.onEvent?.({ t: "established", ip, clientId: session.clientId, handshakeMs: this.now() - started });
+      await this.firstBytes(session);
+      this.answer(req, res, end.openingAnswer(want));
+      if (session.brokerGone) return this.end(session, "broker");
+      this.rest(session, this.limits.firstRequestMs);
+    } finally {
+      leave();
+    }
+  }
+
+  /** A connection to the broker, or null. */
+  private connect(): Promise<net.Socket | null> {
+    return new Promise((resolve) => {
+      const up = net.connect({ host: this.opts.upstream.host, port: this.opts.upstream.port, noDelay: true });
+      up.once("connect", () => resolve(up));
+      up.once("error", () => resolve(null));
+    });
+  }
+
+  /** Enters the session in the table and joins it to its broker stream. */
+  private establish(end: HideGatewayEnd, ip: string, connect: Buffer, up: net.Socket): Session {
+    const session: Session = {
+      key: end.id.toString("hex"),
+      end,
+      ip,
+      clientId: connectClientId(connect),
+      up,
+      held: [],
+      idle: null,
+      brokerGone: false,
+      bytesUp: connect.length,
+      bytesDown: 0,
+    };
+    this.sessions.set(session.key, session);
+    this.admission.connectionOpened(ip);
+    up.write(connect);
+    up.on("error", () => {
+      /* the close that follows is what ends the stream */
+    });
+    up.on("data", (chunk: Buffer) => {
+      session.bytesDown += chunk.length;
+      end.send(chunk);
+      // The client has a window's worth it has not acknowledged: the broker waits.
+      if (end.backlog >= this.limits.windowBytes) up.pause();
+      while (session.held.length && end.unsent > 0) this.release(session, session.held[0]!);
+    });
+    up.once("close", () => {
+      if (!this.sessions.has(session.key)) return;
+      session.brokerGone = true;
+      end.close(CLOSE_BROKER);
+      // Whoever is waiting learns it now; otherwise the next request does.
+      const first = session.held[0];
+      if (first) this.release(session, first);
+    });
+    return session;
+  }
+
+  /** Waits, a bounded time, for the broker's first bytes or its close, so the CONNACK rides the opening's answer. */
+  private firstBytes(session: Session): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        session.up.off("data", done);
+        session.up.off("close", done);
+        resolve();
+      };
+      const timer = setTimeout(done, this.limits.connackWaitMs);
+      session.up.once("data", done);
+      session.up.once("close", done);
+    });
+  }
+}
+
+export interface CreatedHideListener {
+  /** The listener, for a private address: the web server is its one client. */
+  server: http.Server;
+  stats: () => HideStats;
+  /** Ends every session. */
+  close: () => void;
+}
+
+export function createHideListener(opts: HideOptions): CreatedHideListener {
+  const gateway = new HideGateway(opts);
+  return {
+    server: http.createServer((req, res) => gateway.handle(req, res)),
+    stats: () => gateway.stats(),
+    close: () => gateway.close(),
+  };
+}

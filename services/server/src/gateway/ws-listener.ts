@@ -31,7 +31,7 @@ export interface WebSocketListenerOptions {
 const DEFAULT_MAX_MESSAGE_BYTES = 512 * 1024;
 
 /** The address the limits are counted under: the one reported, when it is an address. */
-function clientAddress(req: http.IncomingMessage): string {
+export function clientAddress(req: http.IncomingMessage): string {
   const reported = req.headers["x-real-ip"];
   if (typeof reported === "string" && net.isIP(reported.trim()) !== 0) return reported.trim();
   return req.socket.remoteAddress ?? "?";
