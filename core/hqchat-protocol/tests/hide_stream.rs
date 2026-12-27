@@ -290,9 +290,12 @@ fn the_gateway_sends_an_answers_bytes_again_when_told_the_answer_was_lost() {
     assert_eq!(e.up.take(), b"");
 
     // A report for an answer that carried no bytes changes nothing.
-    e.up.lost(r2.n);
     let r3 = e.request(100);
     e.arrive(&r3.bytes);
+    e.answer(r3.n, 100);
+    e.up.lost(r3.n);
+    let r4 = e.request(100);
+    e.arrive(&r4.bytes);
     assert_eq!(e.down.unsent(), 0);
 }
 
@@ -338,8 +341,10 @@ fn a_loss_report_is_repeated_until_a_request_that_carries_it_arrives() {
 #[test]
 fn reports_that_do_not_fit_a_small_request_wait_for_the_next() {
     let mut e = ends();
-    for request in [10, 11, 12] {
-        e.up.lost(request);
+    // Chunks 0, 1 and 2 are requests that fail.
+    for _ in 0..3 {
+        let failed = e.request(100);
+        e.up.lost(failed.n);
     }
     let room = hide::MIN_CHUNK_LEN + 15 + 9 + 8;
     let small = e.request(room);
@@ -353,10 +358,10 @@ fn reports_that_do_not_fit_a_small_request_wait_for_the_next() {
             })
             .collect()
     };
-    assert_eq!(lost(&chunks[0].records().unwrap()), [10]);
+    assert_eq!(lost(&chunks[0].records().unwrap()), [0]);
     let next = e.request(200);
     let chunks = e.gateway.open(&next.bytes);
-    assert_eq!(lost(&chunks[0].records().unwrap()), [11, 12]);
+    assert_eq!(lost(&chunks[0].records().unwrap()), [1, 2]);
 }
 
 #[test]
@@ -395,9 +400,9 @@ fn an_acknowledgement_forgets_what_it_covers() {
     e.arrive(&r2.bytes);
     assert_eq!(e.down.backlog(), 0);
     // A late report for the first request finds nothing to send again.
-    e.up.lost(r1.n);
-    let r3 = e.request(100);
-    e.arrive(&r3.bytes);
+    e.down
+        .read(&mut e.gateway, NOW, &[Record::Lost { request: r1.n }])
+        .unwrap();
     assert_eq!(e.down.unsent(), 0);
 
     // An older ack, arriving late, changes nothing.
@@ -634,7 +639,8 @@ impl Entropy for NoEntropy {
 fn a_seal_that_fails_takes_nothing_from_the_stream() {
     let mut e = ends_with(1 << 20);
     e.up.send(b"kept");
-    e.up.lost(3);
+    let failed = e.request(42);
+    e.up.lost(failed.n);
     // Room past the largest chunk needs a random tail, which this entropy refuses.
     let room = hide::MAX_CHUNK_LEN + 1;
     assert_eq!(
@@ -644,10 +650,10 @@ fn a_seal_that_fails_takes_nothing_from_the_stream() {
     );
     assert_eq!(e.up.unsent(), 4);
     let request = e.request(100);
-    assert_eq!(request.n, 0, "the failed seal used no number");
+    assert_eq!(request.n, 1, "the failed seal used no number");
     let chunks = e.gateway.open(&request.bytes);
     let records = chunks[0].records().unwrap();
-    assert!(records.contains(&Record::Lost { request: 3 }));
+    assert!(records.contains(&Record::Lost { request: 0 }));
     assert!(records.contains(&Record::Data {
         offset: 0,
         bytes: b"kept"
@@ -1038,4 +1044,29 @@ fn a_client_keeps_sixteen_requests_in_flight_and_no_more() {
     assert_eq!(e.down.in_flight(), 1);
     e.answer(requests[3].n, 100);
     assert_eq!(e.down.in_flight(), 0);
+}
+
+#[test]
+fn only_a_request_in_flight_is_ever_reported() {
+    let mut e = ends();
+    let answered = e.request(100);
+    e.up.arrived(answered.n);
+    let failed = e.request(100);
+    e.up.lost(failed.n);
+    // Never made, already answered, already counted as failed.
+    for request in [77, answered.n, failed.n] {
+        e.up.lost(request);
+    }
+    let next = e.request(200);
+    let chunks = e.gateway.open(&next.bytes);
+    let reported: Vec<u64> = chunks[0]
+        .records()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match r {
+            Record::Lost { request } => Some(*request),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reported, [failed.n]);
 }

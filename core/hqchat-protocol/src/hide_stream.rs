@@ -531,8 +531,13 @@ impl Stream {
     /// was not a 200, none of its chunks opened, or it did not come by its
     /// deadline. The bytes and reports the request carried go back to the
     /// front, and the request is reported, so the gateway sends again what
-    /// its answer carried.
+    /// its answer carried. A request that is not in flight, because it
+    /// was never made or its end is already known, changes nothing: only a
+    /// request this stream made is ever reported.
     pub fn lost(&mut self, request: u64) {
+        if !self.owed.iter().any(|(n, _)| *n == request) {
+            return;
+        }
         self.dropped(request);
         if let Some(carried) = self.forget(request) {
             self.put_back(carried);
