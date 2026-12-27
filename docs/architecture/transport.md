@@ -140,5 +140,5 @@ listens on loopback only.
 
 `hqcat-server` connects to the internal listener with a secret generated at
 start, subscribes to every presence topic and, through a shared subscription,
-to every `cv/` topic and every inbox, and wakes offline members through APNs (see
+to every `cv/` topic, its lanes and every inbox, and wakes offline members through APNs (see
 [message-flow.md](message-flow.md#5-presence-and-push)).
