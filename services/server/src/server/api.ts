@@ -18,6 +18,7 @@ import {
   HttpError,
   type JsonBody,
   MAX_BODY_BYTES,
+  notFound,
   optionalBase64,
   optionalString,
   readJson,
@@ -657,7 +658,7 @@ export function createApiHandler(): http.RequestListener {
       const route = authenticated[`${method} ${url}`];
       if (!route) {
         if (notFoundPage(req, res)) return;
-        return send(res, 404, { error: "not found" });
+        return notFound(res);
       }
       const session = await DB.resolveSessionToken(bearer(req));
       if (!session) return send(res, 401, { error: "unauthenticated" });
