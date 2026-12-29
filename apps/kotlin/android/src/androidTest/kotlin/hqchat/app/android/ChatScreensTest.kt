@@ -30,6 +30,7 @@ import hqchat.app.ui.Onboarding
 import hqchat.core.Action
 import hqchat.core.MediaKind
 import hqchat.core.SafetyTier
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -112,9 +113,12 @@ class ChatScreensTest {
     fun aPickTheServerRefusesSaysWhyAndIsAskedAgain() {
         actions.refusal = AppError.of(Action.SET_USERNAME, 409u, "USERNAME_TAKEN")
         launch(account = nameless)
+        // With the keyboard up, as a person types it: the reason shows above it.
+        rule.raiseKeyboard(rule.onNodeWithTag("username"), mover = rule.onNodeWithText("claim username"))
         rule.onNodeWithTag("username").performTextInput("sarah_k")
         rule.onNodeWithText("claim username").performClick()
         rule.onNodeWithText("That username is already taken. Try another.").assertIsDisplayed()
+        rule.onNodeWithText("choose a username").assertIsDisplayed()
         rule.onNodeWithTag("choose-username").assertIsDisplayed()
         assertTrue(actions.chosen.isEmpty())
     }
@@ -145,6 +149,19 @@ class ChatScreensTest {
         rule.onNodeWithContentDescription("send").performClick()
         rule.onNodeWithText("on it").assertIsDisplayed()
         assertEquals(listOf(DemoChat.SARAH to "on it"), chat.sent)
+    }
+
+    @Test
+    fun theKeyboardTakesItsRoomFromTheListAndTheLastMessageStaysAboveTheComposer() {
+        val chat = launch()
+        // More than a screen of messages, so the end is not also the beginning.
+        runBlocking { repeat(30) { chat.send("line $it", DemoChat.SARAH) } }
+        rule.onNodeWithText("sarah_k").performClick()
+        rule.onNodeWithText("line 29").assertIsDisplayed()
+        rule.raiseKeyboard(rule.onNodeWithTag("composer"))
+        rule.onNodeWithText("line 29").assertIsDisplayed()
+        // The window is not moved up for the keyboard as well: the bar is where it was.
+        rule.onNodeWithContentDescription("back").assertIsDisplayed()
     }
 
     @Test
