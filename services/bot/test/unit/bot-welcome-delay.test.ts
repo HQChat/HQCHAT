@@ -37,7 +37,7 @@ function fakeClient(friends: string[] = ["friend"]) {
       retry: () => [],
     },
   };
-  const welcomes = () => sent.filter((s) => /welcome to hqchat/.test(s.text));
+  const welcomes = () => sent.filter((s) => /welcome to frncaa/.test(s.text));
   return {
     client: client as unknown as CoreClient,
     emit: (e: CoreEffect) => emit(e),
@@ -146,7 +146,7 @@ test("a friend who writes first is welcomed at once, before the answer", () => {
       at(5_000);
       hear("friend", "/help");
       assert.equal(welcomes().length, 1, "the person started: there is nothing left to hide by waiting");
-      assert.match(sent[0]!.text, /welcome to hqchat/, "the welcome comes first");
+      assert.match(sent[0]!.text, /welcome to frncaa/, "the welcome comes first");
       assert.ok(sent.length >= 2, "and the question is answered");
     },
   );
