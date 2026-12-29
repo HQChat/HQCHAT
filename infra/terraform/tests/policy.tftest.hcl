@@ -192,6 +192,13 @@ run "production" {
     error_message = "Site redirects are permanent, drop the query string, and use no regular expression (not on the free plan) and no glob."
   }
   assert {
+    condition = alltrue([
+      for r in cloudflare_ruleset.site_redirects[0].rules :
+      strcontains(coalesce(r.action_parameters.from_value.target_url.expression, r.action_parameters.from_value.target_url.value), "https://frncaa.com")
+    ])
+    error_message = "A tidied address on the former host lands on the site's own domain in one step, not on the former host again."
+  }
+  assert {
     condition     = alltrue([for k, _ in cloudflare_workers_route.site : !strcontains(k, "*")])
     error_message = "Worker routes are exact paths; a glob would route the API to the site."
   }

@@ -258,10 +258,10 @@ resource "cloudflare_workers_route" "site" {
 # discard prefix: a proxied record needs an address, and this one says there is
 # no origin, so a request the Worker did not answer cannot reach the server.
 #
-# Which of its hosts the site calls its own is the Worker's decision
-# (CANONICAL_HOST in apps/site/src/index.js): it serves that one and sends
-# every other host to it. A zone listed here before the Worker knows it is
-# therefore a forward to the site, never a second copy of it.
+# The first zone is the site's address; the others forward to it. The Worker
+# holds the same fact (CANONICAL_HOST in apps/site/src/index.js, and a site
+# test that the two agree): it serves that host and sends every other one to
+# it, the server's host included, so no zone is ever a second copy of the site.
 locals {
   site_zones      = local.env.cloudflare.site ? try(local.env.cloudflare.siteZones, []) : []
   site_zone_hosts = { for pair in setproduct(local.site_zones, ["", "www."]) : "${pair[1]}${pair[0]}" => pair[0] }
@@ -353,7 +353,9 @@ locals {
   site_page_set    = "{${join(" ", [for p in local.site_pages : "\"${p}\""])}}"
   site_slashed_set = "{${join(" ", [for p in local.site_pages : "\"${p}/\"" if p != "/"])}}"
   site_file_set    = "{${join(" ", [for p in local.worker_paths : "\"${p}\"" if strcontains(p, ".")])}}"
-  site_origin      = "https://${local.env.domain}"
+  # Where a tidied address lands: the site's own domain when it has one (the
+  # first of cloudflare.siteZones), so the former host forwards in one step.
+  site_origin = "https://${try(local.site_zones[0], local.env.domain)}"
 }
 
 resource "cloudflare_ruleset" "site_redirects" {
