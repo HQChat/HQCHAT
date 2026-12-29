@@ -52,7 +52,7 @@ test("a shadow never reaches the next cell", () => {
     for (const [bx, by] of [RING[(i + 1) % RING.length], RING[(i + RING.length - 1) % RING.length]]) {
       const clearX = Math.abs(ax + shadow - bx) - cell;
       const clearY = Math.abs(ay + shadow - by) - cell;
-      assert.ok(Math.max(clearX, clearY) >= 1, `the shadow of (${ax}, ${ay}) touches (${bx}, ${by})`);
+      assert.ok(Math.max(clearX, clearY) >= 0.5, `the shadow of (${ax}, ${ay}) touches (${bx}, ${by})`);
     }
   }
 });

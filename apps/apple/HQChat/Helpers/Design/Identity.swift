@@ -15,7 +15,7 @@ struct HQLogoMark: View {
     static let grid: CGFloat = 60
     static let cell: CGFloat = 5
     static let core: CGFloat = 12
-    static let shadow: CGFloat = 1
+    static let shadow: CGFloat = 1.5
     /// Cell centres from the tile's centre, clockwise from the top.
     static let ring: [(Int, Int)] = [
         (0, -17), (8, -15), (15, -8), (17, 0), (15, 8), (8, 15),

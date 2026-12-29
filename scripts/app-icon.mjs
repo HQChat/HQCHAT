@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Sizes in grid units. `shadow` is how far each shadow sits down and to the right of its face. */
-export const GEOMETRY = Object.freeze({ grid: 60, radius: 17, cell: 5, core: 12, shadow: 1 });
+export const GEOMETRY = Object.freeze({ grid: 60, radius: 17, cell: 5, core: 12, shadow: 1.5 });
 
 /** Cell centres from the tile's centre, clockwise from the top. */
 export const RING = Object.freeze([

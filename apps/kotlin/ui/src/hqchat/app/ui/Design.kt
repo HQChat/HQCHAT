@@ -220,7 +220,7 @@ fun Backdrop(
 const val LOGO_GRID = 60f
 const val LOGO_CELL = 5f
 const val LOGO_CORE = 12f
-const val LOGO_SHADOW = 1f
+const val LOGO_SHADOW = 1.5f
 
 /** Cell centres from the tile's centre, clockwise from the top: whole points of a circle of radius 17. */
 val LOGO_RING = listOf(

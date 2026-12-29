@@ -2,19 +2,19 @@
 <!-- The ring of cells around a green core, each with its flat shadow. Written by scripts/app-icon.mjs. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FF0F7D49" android:pathData="M52.2,31.8h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M61.8,34.2h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M70.2,42.6h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M72.6,52.2h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M70.2,61.8h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M61.8,70.2h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M52.2,72.6h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M42.6,70.2h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M34.2,61.8h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M31.8,52.2h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M34.2,42.6h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M42.6,34.2h6v6h-6z" />
-    <path android:fillColor="#FF0F7D49" android:pathData="M48,48h14.4v14.4h-14.4z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M52.8,32.4h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M62.4,34.8h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M70.8,43.2h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M73.2,52.8h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M70.8,62.4h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M62.4,70.8h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M52.8,73.2h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M43.2,70.8h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M34.8,62.4h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M32.4,52.8h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M34.8,43.2h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M43.2,34.8h6v6h-6z" />
+    <path android:fillColor="#FF0F7D49" android:pathData="M48.6,48.6h14.4v14.4h-14.4z" />
     <path android:fillColor="#FFEEF0F3" android:pathData="M51,30.6h6v6h-6z" />
     <path android:fillColor="#FFEEF0F3" android:pathData="M60.6,33h6v6h-6z" />
     <path android:fillColor="#FFEEF0F3" android:pathData="M69,41.4h6v6h-6z" />
