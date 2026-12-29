@@ -28,7 +28,7 @@ class AppError(
 
         val unreachable = AppError(Kind.NETWORK, "Can't reach the server. Check your connection and try again.")
         val noAnswer = AppError(Kind.NETWORK, "The server didn't answer. Try again.")
-        val locked = AppError(Kind.LOCKED, "Unlock HQChat to do that.")
+        val locked = AppError(Kind.LOCKED, "Unlock Frncaa to do that.")
 
         /** The server refused [action] with [status] and [code]; 0 and no code: it was not reached. */
         fun of(
@@ -49,7 +49,7 @@ class AppError(
                     "FRIEND_LIMIT" -> "The contact limit has been reached."
                     "NOT_FRIENDS", "NOT_A_MEMBER", "NO_CONVERSATION" -> "You're not connected with that person."
                     "RATE_LIMITED" -> "Too many requests. Wait a moment and try again."
-                    "LOCKED" -> "Unlock HQChat to do that."
+                    "LOCKED" -> "Unlock Frncaa to do that."
                     "NOT_REPORTABLE" -> "Only a message they sent can be reported."
                     "" -> "The server refused that ($status)."
                     else -> code

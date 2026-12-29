@@ -1,14 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The grid alone, for themed icons. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+<!-- The ring and its core alone, for themed icons. Written by scripts/app-icon.mjs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#59FFFFFF" android:pathData="M35.25,33.00h8.00a2.25,2.25 0,0 1,2.25,2.25v8.00a2.25,2.25 0,0 1,-2.25,2.25h-8.00a2.25,2.25 0,0 1,-2.25,-2.25v-8.00a2.25,2.25 0,0 1,2.25,-2.25z" />
-    <path android:fillColor="#59FFFFFF" android:pathData="M50.00,33.00h8.00a2.25,2.25 0,0 1,2.25,2.25v8.00a2.25,2.25 0,0 1,-2.25,2.25h-8.00a2.25,2.25 0,0 1,-2.25,-2.25v-8.00a2.25,2.25 0,0 1,2.25,-2.25z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M64.75,33.00h8.00a2.25,2.25 0,0 1,2.25,2.25v8.00a2.25,2.25 0,0 1,-2.25,2.25h-8.00a2.25,2.25 0,0 1,-2.25,-2.25v-8.00a2.25,2.25 0,0 1,2.25,-2.25z" />
-    <path android:fillColor="#59FFFFFF" android:pathData="M35.25,47.75h8.00a2.25,2.25 0,0 1,2.25,2.25v8.00a2.25,2.25 0,0 1,-2.25,2.25h-8.00a2.25,2.25 0,0 1,-2.25,-2.25v-8.00a2.25,2.25 0,0 1,2.25,-2.25z" />
-    <path android:fillColor="#59FFFFFF" android:pathData="M50.00,47.75h8.00a2.25,2.25 0,0 1,2.25,2.25v8.00a2.25,2.25 0,0 1,-2.25,2.25h-8.00a2.25,2.25 0,0 1,-2.25,-2.25v-8.00a2.25,2.25 0,0 1,2.25,-2.25z" />
-    <path android:fillColor="#59FFFFFF" android:pathData="M64.75,47.75h8.00a2.25,2.25 0,0 1,2.25,2.25v8.00a2.25,2.25 0,0 1,-2.25,2.25h-8.00a2.25,2.25 0,0 1,-2.25,-2.25v-8.00a2.25,2.25 0,0 1,2.25,-2.25z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M35.25,62.50h8.00a2.25,2.25 0,0 1,2.25,2.25v8.00a2.25,2.25 0,0 1,-2.25,2.25h-8.00a2.25,2.25 0,0 1,-2.25,-2.25v-8.00a2.25,2.25 0,0 1,2.25,-2.25z" />
-    <path android:fillColor="#59FFFFFF" android:pathData="M50.00,62.50h8.00a2.25,2.25 0,0 1,2.25,2.25v8.00a2.25,2.25 0,0 1,-2.25,2.25h-8.00a2.25,2.25 0,0 1,-2.25,-2.25v-8.00a2.25,2.25 0,0 1,2.25,-2.25z" />
-    <path android:fillColor="#59FFFFFF" android:pathData="M64.75,62.50h8.00a2.25,2.25 0,0 1,2.25,2.25v8.00a2.25,2.25 0,0 1,-2.25,2.25h-8.00a2.25,2.25 0,0 1,-2.25,-2.25v-8.00a2.25,2.25 0,0 1,2.25,-2.25z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M51,30.6h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M60.6,33h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M69,41.4h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M71.4,51h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M69,60.6h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M60.6,69h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M51,71.4h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M41.4,69h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M33,60.6h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M30.6,51h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M33,41.4h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M41.4,33h6v6h-6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M46.8,46.8h14.4v14.4h-14.4z" />
 </vector>

@@ -53,7 +53,7 @@ check(TransportMode.label(.down) == "Hide mode, disconnected", "down, in words")
 
 // ── What the switch says each mode costs ───────────────────────────────────
 
-check(TransportMode.cost(hide: false).contains("a network can tell this is HQChat"), "speed says what a network can tell")
+check(TransportMode.cost(hide: false).contains("a network can tell which app this is"), "speed says what a network can tell")
 check(TransportMode.cost(hide: true).contains("megabytes of data a minute"), "hide says what it costs")
 check(TransportMode.noPrivateLink.hasPrefix("No private connection on this network."), "the notice says what is missing")
 check(TransportMode.noPrivateLinkAfter == 20, "after twenty seconds without a link, not at the first failed attempt")

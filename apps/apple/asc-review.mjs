@@ -3,10 +3,12 @@
 //
 //   ASC_KEY_ID=… ASC_ISSUER_ID=… ASC_KEY_P8=… node asc-review.mjs <command> <bundle id> …
 //
-//   submit  <bundle id> [version] [what's new]
+//   submit  <bundle id> [version] [what's new] [name]
 //           Submits the newest processed build of `version` (default: the
 //           newest build uploaded) for review, with a MANUAL release: once
 //           approved it waits in "Pending Developer Release" until `release`.
+//           With a name, the listing is given that name in every language
+//           first, so the store and the icon say the same thing in review.
 //           Waits up to 45 minutes for a fresh upload to finish processing.
 //           Prints the version submitted.
 //   state   <bundle id> <version>
@@ -46,6 +48,31 @@ export function buildProblem(build) {
     );
   }
   return null;
+}
+
+/** The states in which a listing record (name, subtitle, category) still takes changes. */
+const EDITABLE_INFO = new Set(["PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"]);
+/** A record a newer one has replaced: what it says is not read. */
+const REPLACED_INFO = "REPLACED_WITH_NEW_INFO";
+
+/**
+ * The localizations to rename for the listing to be called `name`, given every
+ * listing record with its localizations. Only the record that is open for the
+ * next version takes a change; if the name is wrong and none is open, the
+ * submission stops rather than send a build to review under another name.
+ */
+export function nameChanges(infos, name) {
+  if (typeof name !== "string" || name.trim() !== name || name.length < 2 || name.length > 30) {
+    throw new Error("an App Store name is 2 to 30 characters, with no space at either end");
+  }
+  const stateOf = (i) => i?.attributes?.state ?? i?.attributes?.appStoreState ?? null;
+  const stale = (i) => (i.localizations ?? []).filter((l) => l.attributes?.name !== name);
+  const open = infos.filter((i) => EDITABLE_INFO.has(stateOf(i)));
+  if (open.length) return open.flatMap(stale).map((l) => l.id);
+  if (infos.some((i) => stateOf(i) !== REPLACED_INFO && stale(i).length)) {
+    throw new Error(`the listing is not called "${name}" and no listing record is open to change it`);
+  }
+  return [];
 }
 
 let jwt;
@@ -97,7 +124,17 @@ async function newestBuild(app, version) {
   return { build, version: train?.attributes?.version ?? version };
 }
 
-async function submit(bundleId, requested, whatsNew) {
+/** Names the listing `name` wherever it is not, on the record open for the next version. */
+async function nameListing(app, name) {
+  const infos = await getAll(auth(), `/v1/apps/${app}/appInfos`);
+  for (const i of infos) i.localizations = await getAll(auth(), `/v1/appInfos/${i.id}/appInfoLocalizations`);
+  for (const id of nameChanges(infos, name)) {
+    await call("PATCH", `/v1/appInfoLocalizations/${id}`, { type: "appInfoLocalizations", id, attributes: { name } });
+    console.error(`the listing is now called ${name} (${id})`);
+  }
+}
+
+async function submit(bundleId, requested, whatsNew, name) {
   if (requested && !parseVersion(requested)) throw new Error(`"${requested}" is not a version`);
   const app = await appId(bundleId);
 
@@ -151,6 +188,8 @@ async function submit(bundleId, requested, whatsNew) {
       });
     }
   }
+
+  if (name) await nameListing(app, name);
 
   // An open (unsubmitted) review submission is reused: there can be only one.
   const open = await getAll(
@@ -208,7 +247,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, bundleId, ...rest] = process.argv.slice(2);
   const run = COMMANDS[command];
   if (!run || !bundleId) {
-    console.error("usage: node asc-review.mjs <submit|state|release> <bundle id> [version] [what's new]");
+    console.error("usage: node asc-review.mjs <submit|state|release> <bundle id> [version] [what's new] [name]");
     process.exit(2);
   }
   run(bundleId, ...rest).catch((err) => {

@@ -22,7 +22,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HQChat/HQCHAT.git",
+    "url": "git+https://github.com/LigneLibre/Frncaa.git",
     "directory": "services/server"
   },
   "license": "AGPL-3.0-only",

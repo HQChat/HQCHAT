@@ -379,7 +379,7 @@ The mode is one choice per profile, kept on the device and never sent to
 the server: a field of the profile's record on Android, a key per profile
 in the app's defaults on Apple. The engine starts in it, and the switch
 calls `set_mode`. It sits in Settings, in a group of its own, and says what
-the mode in force costs: speed, that a network can tell this is HQChat and
+the mode in force costs: speed, that a network can tell which app this is and
 when messages pass; hide, the data it uses and the delay it adds.
 
 The choice is first made before the profile exists. Making a profile

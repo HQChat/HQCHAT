@@ -693,9 +693,9 @@
 				DEVELOPMENT_TEAM = 2K837KD8A7;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				"INFOPLIST_KEY_CFBundleDisplayName[sdk=*]" = hqChad;
+				"INFOPLIST_KEY_CFBundleDisplayName[sdk=*]" = Frncaa;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "HQChat uses Face ID to unlock your private encryption keys so only you can access your messages.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Frncaa uses Face ID to unlock your private encryption keys so only you can access your messages.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -729,9 +729,9 @@
 				DEVELOPMENT_TEAM = 2K837KD8A7;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				"INFOPLIST_KEY_CFBundleDisplayName[sdk=*]" = hqChat;
+				"INFOPLIST_KEY_CFBundleDisplayName[sdk=*]" = Frncaa;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "HQChat uses Face ID to unlock your private encryption keys so only you can access your messages.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Frncaa uses Face ID to unlock your private encryption keys so only you can access your messages.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -803,7 +803,7 @@
 				DEVELOPMENT_TEAM = 2K837KD8A7;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "HQChat Share/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = hqChat;
+				INFOPLIST_KEY_CFBundleDisplayName = Frncaa;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -833,7 +833,7 @@
 				DEVELOPMENT_TEAM = 2K837KD8A7;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "HQChat Share/Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = hqChat;
+				INFOPLIST_KEY_CFBundleDisplayName = Frncaa;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.5;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

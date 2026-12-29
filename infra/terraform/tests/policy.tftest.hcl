@@ -208,6 +208,39 @@ run "production" {
     error_message = "No Worker route on the API host: the apps' requests must reach the server."
   }
   assert {
+    condition = (
+      toset(keys(cloudflare_workers_route.site_zone)) == toset(["frncaa.com", "www.frncaa.com", "frnca.com", "www.frnca.com"]) &&
+      alltrue([for host, r in cloudflare_workers_route.site_zone : r.pattern == "${host}/*"])
+    )
+    error_message = "In a zone that holds only the site, the Worker answers every address of the apex and of www."
+  }
+  assert {
+    condition     = alltrue([for host, _ in cloudflare_workers_route.site_zone : host != "hqchat.app" && !endswith(host, ".hqchat.app")])
+    error_message = "A whole-host route never sits in the API's zone: it would route the API to the site."
+  }
+  assert {
+    condition = (
+      toset(keys(cloudflare_dns_record.site_zone)) == toset(keys(cloudflare_workers_route.site_zone)) &&
+      alltrue([for r in cloudflare_dns_record.site_zone : r.type == "AAAA" && r.content == "100::" && r.proxied])
+    )
+    error_message = "A site-only name resolves to Cloudflare and to no server: the origin's address is never published under it."
+  }
+  assert {
+    condition = alltrue([
+      for zone in ["frncaa.com", "frnca.com"] :
+      cloudflare_zone_setting.site_zone["${zone}/ssl"].value == "strict" &&
+      cloudflare_zone_setting.site_zone["${zone}/min_tls_version"].value == "1.3" &&
+      cloudflare_zone_setting.site_zone["${zone}/0rtt"].value == "off" &&
+      cloudflare_zone_setting.site_zone_security_header[zone].value.strict_transport_security.enabled &&
+      cloudflare_zone_dnssec.site_zone[zone].status == "active"
+    ])
+    error_message = "A site-only zone gets the same TLS floor, HSTS and DNSSEC as the API's zone."
+  }
+  assert {
+    condition     = length(cloudflare_dns_record.site_zone_caa) == 2 * length(cloudflare_dns_record.caa)
+    error_message = "A site-only zone limits certificate issuance to the same CAs."
+  }
+  assert {
     condition     = alltrue([for role, d in digitalocean_droplet.host : jsondecode(d.user_data).role == role && length(d.ssh_keys) > 0])
     error_message = "Each droplet names its role in user data and carries the admin keys."
   }
@@ -231,6 +264,10 @@ run "rescue_leaves_the_zone_alone" {
   assert {
     condition     = length(cloudflare_zone_setting.this) + length(cloudflare_zone_setting.security_header) == 0 && length(cloudflare_workers_script.site) == 0
     error_message = "Only the environment that owns the zone sets its zone-wide settings and deploys the site."
+  }
+  assert {
+    condition     = length(cloudflare_workers_route.site_zone) + length(cloudflare_dns_record.site_zone) + length(cloudflare_zone_setting.site_zone) == 0
+    error_message = "An environment that does not deploy the site leaves the site's own zones alone."
   }
   assert {
     condition     = keys(cloudflare_dns_record.origin) == ["rescue.hqchat.app"]

@@ -26,7 +26,7 @@
 # are not installed.
 set -euo pipefail
 
-REPO="${HQCHAT_REPO:-HQChat/HQCHAT}"
+REPO="${HQCHAT_REPO:-LigneLibre/Frncaa}"
 ENVIRONMENT=production
 PACKAGE=martin.rougeron.dissqus
 KEYCHAIN_SERVICE="HQChat upload keystore"

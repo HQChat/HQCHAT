@@ -116,7 +116,7 @@ test("a new account is befriended to the helper bot, which greets it and answers
   await client.connect();
   const welcome = await client.next(botId, 30_000);
   assert.equal(welcome.from, botId);
-  assert.match(welcome.text, /welcome to hqchat/);
+  assert.match(welcome.text, /welcome to frncaa/);
   await client.send(botId, "hello");
   for (let i = 0; i < 3; i++) {
     const m = await client.next(botId, 15_000);

@@ -125,9 +125,9 @@ struct ReportSheet: View {
         if let file = draft.file, draft.messageId != nil {
             HQFieldLabel(text: "the \(file)", tint: HQColor.textSecond).padding(.bottom, 9)
             quote(draft.canHandInFile
-                  ? "this \(file) is sent to hqchat's moderators with your report, sealed so only "
+                  ? "this \(file) is sent to frncaa's moderators with your report, sealed so only "
                     + "they can open it, and can't be taken back. your other messages stay encrypted."
-                  : "this version can't hand in the \(file) itself: the report goes to hqchat's "
+                  : "this version can't hand in the \(file) itself: the report goes to frncaa's "
                     + "moderators with @\(friend.username)'s username. your messages stay encrypted.")
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier(draft.canHandInFile ? "report-uploads-file" : "report-file-withheld")

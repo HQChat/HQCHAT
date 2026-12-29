@@ -71,7 +71,7 @@ fun SettingsScreen(
                         if (account.hide) {
                             "Hide mode: to a network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and a text can take 3 seconds longer."
                         } else {
-                            "Speed mode: the lightest path, for weak networks. A network can tell this is HQChat and when messages pass, never what they say."
+                            "Speed mode: the lightest path, for weak networks. A network can tell which app this is and when messages pass, never what they say."
                         },
                 )
             }
@@ -83,7 +83,7 @@ fun SettingsScreen(
                 account.keepConnected,
                 actions::setKeepConnected,
                 Modifier.testTag("keep-connected"),
-                subtitle = "A quiet notification keeps HQChat running, so messages arrive even when push is late.",
+                subtitle = "A quiet notification keeps Frncaa running, so messages arrive even when push is late.",
             )
         }
 

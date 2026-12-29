@@ -478,7 +478,7 @@ class ChatScreensTest {
         launch(account = account.copy(offersHide = true))
         tab("settings")
         rule.onNodeWithTag("hide-mode").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("A network can tell this is HQChat", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("A network can tell which app this is", substring = true).assertIsDisplayed()
         rule.onNodeWithTag("hide-mode").performClick()
         assertEquals(true, actions.hide)
     }
@@ -558,6 +558,8 @@ class ChatScreensTest {
         rule.onNodeWithTag("network-question").assertDoesNotExist()
         rule.onNodeWithTag("network-answer").assertDoesNotExist()
         rule.onNodeWithText("new profile").assertIsNotEnabled()
+        // Where the reason sits is said with the keyboard up and at rest, not while it rises.
+        rule.raiseKeyboard(rule.onNodeWithTag("username"), mover = rule.onNodeWithText("new profile"))
         rule.onNodeWithTag("username").performTextInput("admin")
         rule.onNodeWithText("that username is reserved").assertIsDisplayed()
         rule.onNodeWithTag("username").performTextInput("_7")
