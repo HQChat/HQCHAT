@@ -10,12 +10,14 @@ import hqchat.core.Method
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import okio.Buffer
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.net.ServerSocket
@@ -82,6 +84,111 @@ class TransportsTest {
             assertEquals("Bearer t0ken", seen.headers["Authorization"])
             assertEquals("application/json", seen.headers["Content-Type"]?.substringBefore(';'))
             assertEquals("{\"kem\":1}", seen.body?.utf8())
+        }
+
+    // ── Hide bodies ─────────────────────────────────────────────────────────
+
+    private val sync get() = server.url("/sync").toString()
+
+    @Test
+    fun aHideBodyIsPostedAsBytesWithNothingThatNamesTheClient() =
+        runBlocking {
+            tlsServer()
+            val answer = ByteArray(3_000) { 4 }
+            server.enqueue(MockResponse.Builder().code(200).body(Buffer().write(answer)).build())
+            val body = ByteArray(16_384) { it.toByte() }
+            val got = OkHttpCarrier(client(PinPolicy.SystemTrust)).carry(sync, body, 5_000u)
+            assertEquals(200.toUShort(), got.status)
+            assertContentEquals(answer, got.body)
+            val seen = server.takeRequest()
+            assertEquals("POST", seen.method)
+            assertEquals("/sync", seen.url.encodedPath)
+            assertEquals("application/octet-stream", seen.headers["Content-Type"])
+            assertEquals(null, seen.headers["Authorization"])
+            assertEquals(null, seen.headers["Cookie"])
+            assertContentEquals(body, seen.body?.toByteArray())
+        }
+
+    @Test
+    fun aRefusalComesBackWithItsStatusAndBody() =
+        runBlocking {
+            tlsServer()
+            server.enqueue(MockResponse.Builder().code(404).body("{\"error\":\"Not found\"}").build())
+            val got = OkHttpCarrier(client(PinPolicy.SystemTrust)).carry(sync, byteArrayOf(1), 5_000u)
+            assertEquals(404.toUShort(), got.status)
+            assertEquals("{\"error\":\"Not found\"}", got.body.decodeToString())
+        }
+
+    @Test
+    fun anAnswerPastTheLargestBodyIsNoAnswer() =
+        runBlocking {
+            tlsServer()
+            val most = 1 shl 20
+            server.enqueue(MockResponse.Builder().code(200).body(Buffer().write(ByteArray(most + 1))).build())
+            server.enqueue(MockResponse.Builder().code(200).body(Buffer().write(ByteArray(most))).build())
+            val carrier = OkHttpCarrier(client(PinPolicy.SystemTrust))
+            val past = carrier.carry(sync, byteArrayOf(1), 5_000u)
+            assertEquals(0.toUShort(), past.status)
+            assertEquals(0, past.body.size)
+            val fits = carrier.carry(sync, byteArrayOf(1), 5_000u)
+            assertEquals(200.toUShort(), fits.status)
+            assertEquals(most, fits.body.size)
+        }
+
+    @Test
+    fun aHideBodyIsNeverRedirected() =
+        runBlocking {
+            tlsServer()
+            server.enqueue(MockResponse.Builder().code(302).addHeader("Location", server.url("/elsewhere").toString()).build())
+            server.enqueue(MockResponse.Builder().code(200).body("followed").build())
+            val got = OkHttpCarrier(client(PinPolicy.SystemTrust)).carry(sync, byteArrayOf(1), 5_000u)
+            assertEquals(302.toUShort(), got.status)
+            assertEquals(1, server.requestCount)
+        }
+
+    @Test
+    fun noAnswerWithinTheTimeTheEngineGaveOrNoServerAtAllIsStatusZero() =
+        runBlocking {
+            tlsServer()
+            // The server takes the request and says nothing.
+            server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.Stall).build())
+            val started = System.nanoTime()
+            val silent = OkHttpCarrier(client(PinPolicy.SystemTrust)).carry(sync, byteArrayOf(1), 300u)
+            assertEquals(0.toUShort(), silent.status)
+            assertTrue(System.nanoTime() - started < 5_000_000_000L, "bounded by the engine's time, not the client's 15 seconds")
+            val port = ServerSocket(0).use { it.localPort }
+            val gone = OkHttpCarrier(client(PinPolicy.SystemTrust)).carry("https://localhost:$port/sync", byteArrayOf(1), 2_000u)
+            assertEquals(0.toUShort(), gone.status)
+            val notAUrl = OkHttpCarrier(client(PinPolicy.SystemTrust)).carry("not a url", byteArrayOf(1), 2_000u)
+            assertEquals(0.toUShort(), notAUrl.status)
+        }
+
+    @Test
+    fun aHideBodyGoesThroughThePinnedClientAndNoOther() =
+        runBlocking {
+            tlsServer()
+            server.enqueue(MockResponse.Builder().code(200).build())
+            val wrong = OkHttpCarrier(client(PinPolicy.Pinned(setOf(pin(otherCert))))).carry(sync, byteArrayOf(1), 5_000u)
+            assertEquals(0.toUShort(), wrong.status)
+            assertEquals(0, server.requestCount)
+            val right = OkHttpCarrier(client(PinPolicy.Pinned(setOf(pin(serverCert))))).carry(sync, byteArrayOf(1), 5_000u)
+            assertEquals(200.toUShort(), right.status)
+        }
+
+    @Test
+    fun aStackWithNoWebServerNamesWhereBodiesGoAndThePathStaysTheEngines() =
+        runBlocking {
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).body("here").build())
+            val origin = server.url("/").toString()
+            val direct = OkHttpCarrier(OkHttpClient(), origin)
+            val got = direct.carry("https://hqchat.test/sync", byteArrayOf(1), 5_000u)
+            assertEquals("here", got.body.decodeToString())
+            assertEquals("/sync", server.takeRequest().url.encodedPath)
+            // An origin that is no URL sends nothing anywhere.
+            val nowhere = OkHttpCarrier(OkHttpClient(), "not a url").carry("https://hqchat.test/sync", byteArrayOf(1), 1_000u)
+            assertEquals(0.toUShort(), nowhere.status)
+            assertEquals(1, server.requestCount)
         }
 
     @Test

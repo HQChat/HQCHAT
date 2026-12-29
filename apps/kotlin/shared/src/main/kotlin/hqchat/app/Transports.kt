@@ -6,6 +6,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.CertificatePinner
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -82,6 +86,66 @@ fun httpClient(
             builder.addInterceptor { throw IOException("a configured TLS pin is not a base64 SHA-256 digest: every connection is refused") }
     }
     return builder.build()
+}
+
+/**
+ * Hide bodies through the client the API's requests ride (its trust and its
+ * pins): on the network they are requests of the same app to the same host.
+ * No cookie, no authorization, no redirect; an answer is read up to the
+ * largest body a session allows, and one that has not come whole within the
+ * time the engine gave is no answer.
+ *
+ * [origin] is where bodies go instead of the home server, on the path the
+ * engine names: a stack with no web server in front of the gateway (the live
+ * check).
+ */
+class OkHttpCarrier(client: OkHttpClient, private val origin: String? = null) : BodyCarrier {
+    private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false).build()
+
+    override suspend fun carry(url: String, body: ByteArray, waitMs: UInt): HttpAnswer {
+        val target = target(url) ?: return NO_ANSWER
+        val request = Request.Builder().url(target).post(body.toRequestBody(OCTETS)).build()
+        // The gateway holds a request open on purpose: the time allowed is the
+        // engine's, for the whole exchange, not the client's own.
+        val wait = waitMs.toLong()
+        val call =
+            client.newBuilder()
+                .callTimeout(wait, TimeUnit.MILLISECONDS)
+                .readTimeout(wait, TimeUnit.MILLISECONDS)
+                .build()
+                .newCall(request)
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) = cont.resume(NO_ANSWER)
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val answer =
+                            try {
+                                response.use { r -> r.bodyUpTo(MOST)?.let { HttpAnswer(r.code.coerceIn(0, 0xFFFF).toUShort(), it) } }
+                            } catch (_: IOException) {
+                                null
+                            }
+                        cont.resume(answer ?: NO_ANSWER)
+                    }
+                },
+            )
+        }
+    }
+
+    private fun target(url: String): HttpUrl? {
+        val asked = url.toHttpUrlOrNull() ?: return null
+        if (origin == null) return asked
+        return origin.toHttpUrlOrNull()?.newBuilder()?.encodedPath(asked.encodedPath)?.build()
+    }
+
+    private companion object {
+        /** The largest answer read: a session's bodies are 1 MiB at most. */
+        const val MOST = 1L shl 20
+        val OCTETS = "application/octet-stream".toMediaType()
+        val NO_ANSWER = HttpAnswer(0u, ByteArray(0))
+    }
 }
 
 /** HTTP through OkHttp. Unreachable, refused by the pinning, or timed out: status 0. */

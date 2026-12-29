@@ -94,6 +94,19 @@ class FakeHttp(private val status: UShort = 0u) : HttpPerformer {
     }
 }
 
+/** Records every body it is asked to carry and answers each with [answer]. */
+class FakeCarrier(private val answer: HttpAnswer = HttpAnswer(200u, byteArrayOf(1, 2, 3))) : BodyCarrier {
+    class Seen(val url: String, val body: ByteArray, val waitMs: UInt)
+
+    private val seen = mutableListOf<Seen>()
+    val carried: List<Seen> @Synchronized get() = seen.toList()
+
+    override suspend fun carry(url: String, body: ByteArray, waitMs: UInt): HttpAnswer {
+        synchronized(this) { seen.add(Seen(url, body, waitMs)) }
+        return answer
+    }
+}
+
 object NoConnections : ConnectionFactory {
     override fun open(endpoint: Endpoint, events: ConnectionEvents): ByteConnection =
         object : ByteConnection {
