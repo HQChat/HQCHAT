@@ -1,6 +1,6 @@
 [package]
 name = "hqchat-protocol"
-description = "What two HQChat clients and the server say to each other: frames, ratchet, handshake, proofs, hqn/1, MQTT"
+description = "What two HQChat clients and the server say to each other: frames, ratchet, handshake, proofs, hqn/1, hqh/1 framing, MQTT"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

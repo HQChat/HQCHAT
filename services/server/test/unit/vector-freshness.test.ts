@@ -22,6 +22,7 @@ const VECTORS: Array<{ generator: string; file: string }> = [
   { generator: "test/reference/vectors/gen-mqtt-proof-vectors.ts", file: "test/helpers/mqtt-proof-vectors.json" },
   { generator: "test/reference/vectors/gen-noise-hqn-vectors.ts", file: "test/helpers/noise-hqn-vectors.json" },
   { generator: "test/reference/vectors/gen-group-body-vectors.ts", file: "test/helpers/group-body-vectors.json" },
+  { generator: "test/reference/vectors/gen-hide-vectors.ts", file: "test/helpers/hide-vectors.json" },
   {
     generator: "test/reference/vectors/gen-prekey-schedule-vectors.ts",
     file: "test/helpers/prekey-schedule-vectors.json",
