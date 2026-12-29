@@ -2,8 +2,9 @@
 
 **Status: a specification, written before the code. The framing (the
 opening's bodies, chunks, the replay window, records) is in
-`core/hqchat-protocol/src/hide.rs` and the stream that rides it in
-`hide_stream.rs`; nothing else implements it yet.** The last section lists
+`core/hqchat-protocol/src/hide.rs`, the stream that rides it in
+`hide_stream.rs`, and the two ends of a session (the opening, a request, an
+answer) in `hide_ends.rs`; no gateway or app uses them yet.** The last section lists
 the choices it makes that are still open to change.
 
 Hide mode is one of the two modes a person can choose (the other is speed,
@@ -133,7 +134,10 @@ the room with a filler record; a body larger than the largest chunk
 Every request carries one `answer` record. The request is named by the `n`
 of the chunk that carries it. The answer to a request is exactly `want` bytes
 long, whatever the gateway has to say: stream bytes first, then filler, then
-tail.
+tail. A request that opens and carries no `answer` record, or two, is a
+protocol error, and so is a `want` no answer can have: smaller than a chunk
+with an `ack` (36 bytes; 102 for the opening, which msg2 precedes) or larger
+than `body`.
 
 Every body carries an `ack`.
 
@@ -208,7 +212,9 @@ a burst forward for a message the person just wrote.
   activity until it is answered.
 - **Close.** Either side may say `close`. The gateway then closes the broker
   stream and forgets the session; the client stops using it. When the broker
-  closes the stream, the gateway says `close` in its next answer.
+  closes the stream, the gateway says `close` in its next answer. A `close`
+  takes two bytes: a body with no room for them leaves at its size without
+  it, and the next one with room says it.
 - **After that,** a request with the session's id is answered as an unknown
   path. The client opens a new session.
 
@@ -242,7 +248,7 @@ replayed msg1. In addition:
 |---|---|
 | Sessions per address | 8 |
 | Request body | `body` (the profile's largest burst; nginx refuses more) |
-| `want` | `body` |
+| `want` | 36 bytes to `body` (102 to `body` for the opening) |
 | Requests in flight per session | 16 |
 | Stream bytes held out of order | `window`, 256 KiB |
 | Stream pieces held out of order | 64 |
