@@ -873,6 +873,37 @@ test("the former address still leads released apps to what they ask it for", asy
 });
 
 /**
+ * The server's pages (the supporters list, the pages Stripe returns to) are
+ * drawn with this site's typefaces and icon, asked for on the server's own
+ * host, under a policy that allows fonts and images from that host only. A
+ * redirect to frncaa.com would be refused by that policy, and the page would
+ * lose its type and its mark. So those files, and only those, are still served
+ * on the former address.
+ */
+test("the files the server's pages are drawn with are still served on the server's host", async () => {
+  const src = readFileSync(join(REPO, "services/server/src/server/donate.ts"), "utf8");
+  const loaded = new Set([...src.matchAll(/(?:src="|url\(|rel="icon" href=")(\/[^")]+)/g)].map((m) => m[1]));
+  assert.ok(
+    loaded.has("/fonts/inter.woff2") && loaded.has("/apple-touch-icon.png"),
+    "could not read what the server's pages load",
+  );
+  for (const path of loaded) {
+    const res = await worker.fetch(new Request(`${SERVER_ORIGIN}${path}`));
+    assert.equal(
+      res.status,
+      200,
+      `${path}: the server's pages ask ${SERVER_ORIGIN} for it and may not follow a redirect`,
+    );
+    const elsewhere = await worker.fetch(new Request(`${OTHER_ORIGIN}${path}`));
+    assert.equal(elsewhere.status, 301, `${path}: served on a host that is neither the site nor the server`);
+  }
+  // A document is never one of them: the former address must not be a second copy of a page.
+  for (const path of ROUTES) {
+    assert.equal((await worker.fetch(new Request(`${SERVER_ORIGIN}${path}`))).status, 301, path);
+  }
+});
+
+/**
  * On its own domain the Worker is handed every address, not only the exact
  * ones the edge used to pick. So what the edge tidied on hqchat.app (a trailing
  * slash, capitals, the front page under a file name) the Worker tidies here.

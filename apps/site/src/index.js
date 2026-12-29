@@ -107,6 +107,16 @@ const SERVER_ORIGIN = "https://hqchat.app";
 const SUPPORTERS_URL = `${SERVER_ORIGIN}/supporters`;
 const CHECKOUT_URL = `${SERVER_ORIGIN}/donate/checkout`;
 const SERVER_PAGES = ["/supporters", "/donate/thanks", "/donate/cancelled"];
+/**
+ * What the server's pages are drawn with: this site's typefaces and icon,
+ * asked for on the server's host under a policy that takes fonts and images
+ * from that host alone (services/server/src/server/donate.ts). A redirect to
+ * this site would be refused by that policy, so these few files are served on
+ * the server's host as well. None is a document, so none is a second copy of
+ * a page. test/site.test.mjs reads donate.ts and holds this list to it.
+ */
+const SERVER_HOST = new URL(SERVER_ORIGIN).hostname;
+const SERVER_PAGE_FILES = new Set(["/fonts/inter.woff2", "/fonts/mono.woff2", "/favicon.ico", "/apple-touch-icon.png"]);
 const MAIL_HOST = "hqchat.app";
 
 /**
@@ -5532,7 +5542,8 @@ export default {
     // so. Safe to do blindly because on the server's host the edge only ever
     // hands this Worker a marketing path — see the note on CANONICAL_HOST.
     if (url.hostname !== CANONICAL_HOST && !isDevHost(url.hostname)) {
-      return redirectToCanonical(url);
+      const drawsServerPage = url.hostname === SERVER_HOST && SERVER_PAGE_FILES.has(url.pathname);
+      if (!drawsServerPage) return redirectToCanonical(url);
     }
 
     const tidy = tidied(url.pathname);
