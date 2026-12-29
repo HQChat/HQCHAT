@@ -149,6 +149,107 @@ test("without HQN_ENABLED=1 the gateway is not even asked", async () => {
   assert.equal(calls.n, 0);
 });
 
+// --- the hide carrier -------------------------------------------------------------
+
+const HIDE = { path: "/sync", idle: 300, window: 262_144, hold: 60, body: 262_144 };
+const hideEnv = {
+  ...EP,
+  HQN_ENABLED: "1",
+  HIDE_ENABLED: "1",
+  HQN_GATEWAY_KEYS_URL: "http://noise-gw:8081/keys",
+};
+
+test("the hide carrier is described as the gateway describes it, and only when switched on", async () => {
+  const k = key();
+  const calls = { n: 0 };
+  const f = fakeFetch(() => ({ keys: [k], hide: HIDE }), calls);
+  const a = await resolveTransportInfo(hideEnv, { now: 1_000, fetchImpl: f, lookup: nowhere });
+  assert.deepEqual(a.hide, HIDE);
+  assert.deepEqual(a.hqn?.keys, [k], "beside the keys it is opened with");
+  await resolveTransportInfo(hideEnv, { now: 30_000, fetchImpl: f, lookup: nowhere });
+  assert.equal(calls.n, 1, "one question to the gateway answers both");
+  for (const off of [undefined, "", "0", "true", " 1"]) {
+    const r = await resolveTransportInfo(
+      { ...hideEnv, HIDE_ENABLED: off },
+      { now: 2_000, fetchImpl: f, lookup: nowhere },
+    );
+    assert.equal("hide" in r, false, `HIDE_ENABLED=${JSON.stringify(off)}`);
+    assert.deepEqual(r.hqn?.keys, [k], "hqn/1 is advertised all the same");
+  }
+});
+
+test("a gateway that runs no carrier describes none, and the answer is the one it always was", async () => {
+  const k = key();
+  const f = fakeFetch(() => ({ keys: [k] }), { n: 0 });
+  const r = await resolveTransportInfo(hideEnv, { now: 0, fetchImpl: f, lookup: nowhere });
+  assert.deepEqual(r, { hqn: { enabled: true, host: "mqtt.example.org", addrs: [], port: 443, keys: [k] } });
+});
+
+test("what is not a description of the carrier is not passed on", async () => {
+  const k = key();
+  const bad: unknown[] = [
+    null,
+    "on",
+    [],
+    { ...HIDE, path: undefined },
+    { ...HIDE, path: 7 },
+    { ...HIDE, path: "sync" },
+    { ...HIDE, path: "/sync?x=1" },
+    { ...HIDE, path: "//other.example/sync" },
+    { ...HIDE, path: "/a/../b" },
+    { ...HIDE, path: "/mqtt" },
+    { ...HIDE, path: "/hqn" },
+    { ...HIDE, path: `/${"a".repeat(80)}` },
+    { ...HIDE, idle: 0 },
+    { ...HIDE, idle: 3601 },
+    { ...HIDE, idle: "300" },
+    { ...HIDE, hold: -1 },
+    { ...HIDE, hold: 61 },
+    { ...HIDE, hold: 1.5 },
+    { ...HIDE, window: 0 },
+    { ...HIDE, window: 1024 * 1024 + 1 },
+    { ...HIDE, body: 16 * 1024 - 1 },
+    { ...HIDE, body: 1024 * 1024 + 1 },
+    { ...HIDE, body: undefined },
+  ];
+  for (const hide of bad) {
+    __resetGatewayKeyCache();
+    const f = fakeFetch(() => ({ keys: [k], hide }), { n: 0 });
+    const r = await resolveTransportInfo(
+      { ...hideEnv, HQN_WS_PATH: "/hqn" },
+      { now: 0, fetchImpl: f, lookup: nowhere },
+    );
+    assert.equal("hide" in r, false, JSON.stringify(hide));
+    assert.deepEqual(r.hqn?.keys, [k], "hqn/1 does not suffer from it");
+  }
+  // The bounds themselves are in: the smallest and the largest description.
+  for (const hide of [
+    { path: "/a", idle: 1, window: 1, hold: 0, body: 16 * 1024 },
+    { path: "/v1/feed_items", idle: 3600, window: 1024 * 1024, hold: 60, body: 1024 * 1024 },
+  ]) {
+    __resetGatewayKeyCache();
+    const f = fakeFetch(() => ({ keys: [k], hide: { ...hide, more: "ignored" } }), { n: 0 });
+    const r = await resolveTransportInfo(hideEnv, { now: 0, fetchImpl: f, lookup: nowhere });
+    assert.deepEqual(r.hide, hide, "and nothing the gateway added is passed on");
+  }
+});
+
+test("no carrier without the gateway to describe it: static keys describe none", async () => {
+  const env = { ...EP, HQN_ENABLED: "1", HIDE_ENABLED: "1", NOISE_PUBLIC_KEYS: JSON.stringify({ keys: [key()] }) };
+  assert.equal("hide" in transportInfo(env), false);
+  assert.equal("hide" in (await resolveTransportInfo(env, { lookup: nowhere })), false);
+});
+
+test("a gateway that cannot be reached describes no carrier either, and hqn/1's switch rules both", async () => {
+  const calls = { n: 0 };
+  const down = fakeFetch(() => new Error("ECONNREFUSED"), calls);
+  assert.deepEqual(await resolveTransportInfo(hideEnv, { now: 0, fetchImpl: down, lookup: nowhere }), { hqn: null });
+  __resetGatewayKeyCache();
+  const up = fakeFetch(() => ({ keys: [key()], hide: HIDE }), calls);
+  const off = await resolveTransportInfo({ ...hideEnv, HQN_ENABLED: "0" }, { now: 0, fetchImpl: up, lookup: nowhere });
+  assert.deepEqual(off, { hqn: null }, "the carrier is opened with hqn/1's keys");
+});
+
 // --- the gateway's addresses ----------------------------------------------------
 
 const withKeys = () => ({ HQN_ENABLED: "1", NOISE_PUBLIC_KEYS: JSON.stringify({ keys: [key()] }) });
