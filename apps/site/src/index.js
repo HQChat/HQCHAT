@@ -1,5 +1,5 @@
 /**
- * hqchat — the marketing site, served at the root of hqchat.app.
+ * frncaa — the marketing site, served at the root of hqchat.app.
  *
  * The site and the API are the same host, which is what keeps the donate form
  * a same-origin POST: the Worker takes the exact paths below and everything
@@ -32,10 +32,10 @@
  * place; see CLIENT_REPO / SERVER_REPO.
  *
  * Routes (each an EXACT Terraform route — see infra/terraform/cloudflare.tf):
- *   /             the site: what hqChat is, what the app does, the promises
+ *   /             the site: what Frncaa is, what the app does, the promises
  *   /security     how a message is protected, what the server sees, the limits
  *   /open-source  the repository, the licences, building and self-hosting
- *   /compare      hqChat beside the messengers people already use
+ *   /compare      Frncaa beside the messengers people already use
  *   /faq          questions and answers, with FAQPage structured data
  *   /crypto       forwards to /security#protocol, where the protocol write-up lives
  *   /donate       what it costs, and the ask
@@ -101,10 +101,12 @@ const isDevHost = (host) =>
   host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".workers.dev");
 
 /* ── The app, as the App Store has it ──────────────────────────────────────
- * Shipped 2026-09-16. The listing is called "hqChat" — capital C, because that
- * is the name on the store record and a store record is not ours to lowercase.
- * Everywhere the product speaks for itself it is still "hqchat"; the two are
- * the same app and the legal pages say so in as many words.
+ * Shipped 2026-09-16 as "hqChat". The product was renamed Frncaa (said
+ * "Franca") on 2026-12-29, and a store record changes only with a new version
+ * in App Store Connect, so APP_STORE_NAME is still the old name: the legal
+ * pages bridge the two in as many words. Set it to "Frncaa" the day the listing
+ * changes. Where the product speaks for itself, in the prompt and the footer,
+ * it is lowercase "frncaa".
  *
  * ⚠️ The App Store listing is the iPhone and iPad app. The macOS build has its
  * own bundle id (`martin.rougeron.DissQus`) and no store record of its own, so
@@ -117,6 +119,8 @@ const isDevHost = (host) =>
  */
 const APP_STORE_ID = "6786412967";
 const APP_STORE_NAME = "hqChat";
+// What the product was called until 2026-12-29. People still search for it, and the address still says it.
+const FORMER_NAME = "hqChat";
 const APP_MIN_IOS = "18.5";
 const APP_RELEASED = "2026-09-16";
 
@@ -201,7 +205,7 @@ const LEGAL_UPDATED = "December 26, 2026";
  * OG_PNG, at the end of this file.
  */
 const OG_IMAGE_URL = `${SITE_ORIGIN}/og.png`;
-const OG_IMAGE_ALT = "hqChat: the open-source messenger with post-quantum encryption and no phone number";
+const OG_IMAGE_ALT = "Frncaa: the open-source messenger with post-quantum encryption and no phone number";
 
 /* ── What it costs to run ──────────────────────────────────────────────────
  * Published because the whole argument of this site is that it takes the
@@ -474,7 +478,7 @@ hr{border:0; border-top:1px solid var(--hairline); margin:56px 0}
 .stamp{font-family:var(--mono); color:var(--text-faint); font-size:13px; margin:64px 0 0}
 .more{font-family:var(--mono); font-size:14.5px; font-weight:600; margin:22px 0 0}
 
-/* hqchat:~/path$ █, the prompt every screen in the app wears. */
+/* frncaa:~/path$ █, the prompt every screen in the app wears. */
 .kicker{font-family:var(--mono); font-size:16px; font-weight:700; margin:0 0 22px; white-space:nowrap;
   font-variant-ligatures:none}
 .kicker b{color:var(--green-bright); font-weight:700}
@@ -994,12 +998,12 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
  * (empty alt): the wordmark beside it carries the name.
  */
 const LOGO =
-  `<a class="logo" href="/" aria-label="hqChat home"><img src="/apple-touch-icon.png" width="38" height="38" alt="">` +
-  `<span class="word">hq<b>chat</b></span></a>`;
+  `<a class="logo" href="/" aria-label="Frncaa home"><img src="/apple-touch-icon.png" width="38" height="38" alt="">` +
+  `<span class="word"><b>frncaa</b></span></a>`;
 
-/** hqchat:~/<path>$ █, the prompt every screen in the app wears, over a page's heading. */
+/** frncaa:~/<path>$ █, the prompt every screen in the app wears, over a page's heading. */
 const kicker = (path) =>
-  `<p class="kicker" aria-hidden="true"><b>hqchat</b><span class="p">:~/</span>` +
+  `<p class="kicker" aria-hidden="true"><b>frncaa</b><span class="p">:~/</span>` +
   `<span class="seg">${path}</span><span class="p">$</span><span class="cursor"></span></p>`;
 
 /**
@@ -1418,7 +1422,7 @@ ${typed(124, "builds, suites, UI tests: passed", 7, "g")}
 ${typed(158, "then run the app you built", 9.5, "")}`,
 );
 
-/** A two-column list drawn as a figure: a name, and what is true of it. The first row is hqChat's. */
+/** A two-column list drawn as a figure: a name, and what is true of it. The first row is Frncaa's. */
 const listFig = (label, rows) =>
   fig(
     label,
@@ -1431,8 +1435,8 @@ const listFig = (label, rows) =>
       .join("")}`,
   );
 
-const FIG_SIGNUP = listFig("What each messenger asks for at sign-up; hqChat asks for a username", [
-  ["hqChat", "a username", "g"],
+const FIG_SIGNUP = listFig("What each messenger asks for at sign-up; Frncaa asks for a username", [
+  ["Frncaa", "a username", "g"],
   ["SimpleX", "nothing"],
   ["iMessage", "an Apple Account"],
   ["Signal", "a phone number"],
@@ -1440,8 +1444,8 @@ const FIG_SIGNUP = listFig("What each messenger asks for at sign-up; hqChat asks
   ["Telegram", "a phone number"],
 ]);
 
-const FIG_PQ = listFig("Post-quantum key agreement in each messenger; hqChat uses HQC-256 alone", [
-  ["hqChat", "HQC-256 alone", "g"],
+const FIG_PQ = listFig("Post-quantum key agreement in each messenger; Frncaa uses HQC-256 alone", [
+  ["Frncaa", "HQC-256 alone", "g"],
   ["Signal", "hybrid"],
   ["iMessage", "hybrid"],
   ["SimpleX", "hybrid"],
@@ -1452,7 +1456,7 @@ const FIG_PQ = listFig("Post-quantum key agreement in each messenger; hqChat use
 const mark = (x, y, has, label) =>
   `<rect class="${has ? "hot" : "no"}" x="${x}" y="${y - 9}" width="10" height="10"/><text class="${has ? "w" : ""}" x="${x + 18}" y="${y}">${label}</text>`;
 const FIG_HAS = fig(
-  "What hqChat has and what it does not: one-to-one chats, photos and your own server; no groups, calls or audit",
+  "What Frncaa has and what it does not: one-to-one chats, photos and your own server; no groups, calls or audit",
   `<text x="20" y="26">it has</text><text x="172" y="26">it does not</text>
 <path class="rule" d="M20 36H300"/>
 ${mark(20, 66, true, "one-to-one chats")}${mark(172, 66, false, "group chats")}
@@ -1598,7 +1602,7 @@ const FRAME_SHEET = `<div class="trace sheet"><ol class="frames">${["msg", "msg 
 
 const keyChips = `<span class="keys"><i class="kc id">id</i><i class="kc root">root</i><i class="kc ck">chain</i><i class="kc mk">msg</i></span>`;
 const WIRE_VIEW = `<div class="trace" id="trace">
-      <p class="trace-bar"><span><b>hqchat</b>:<i>~/wire</i>$ tail -f</span><span>a replay, nobody's traffic</span></p>
+      <p class="trace-bar"><span><b>frncaa</b>:<i>~/wire</i>$ tail -f</span><span>a replay, nobody's traffic</span></p>
       <div class="lane">
         <div class="node"><i class="dev ph"></i><b>your phone</b>${keyChips}</div>
         <div class="node"><i class="dev sv"></i><b>server</b><small>no key</small></div>
@@ -1626,7 +1630,7 @@ const OS_SLOT = "<!--os-->";
  * read the code. /download picks the store, and the button carries the mark of
  * the system it picked for: Apple's, Android's, or none when it is neither.
  */
-const FIRST_CAPS = `<a class="cap go" href="/download" rel="nofollow" aria-label="download ${APP_STORE_NAME} for this device">${OS_SLOT}download</a>
+const FIRST_CAPS = `<a class="cap go" href="/download" rel="nofollow" aria-label="download Frncaa for this device">${OS_SLOT}download</a>
       <a class="cap" href="${ORG_URL}">${brand("github")}source code</a>`;
 
 /** The facts a visitor wants before reading anything, as a strip. */
@@ -1640,7 +1644,7 @@ const HUD = `<dl class="hud">
 /** The download panel, for the foot of a page a visitor reads. */
 const getBand = () => `
 <section class="final" id="get">
-  <h2>Get hqChat</h2>
+  <h2>Get Frncaa</h2>
   <p class="lede">On the App Store today. Android is next.</p>
   ${downloadBlock()}
 </section>`;
@@ -1651,7 +1655,7 @@ const HOME_LD = ld({
       "@type": "WebPage",
       "@id": `${SITE_ORIGIN}/#page`,
       url: `${SITE_ORIGIN}/`,
-      name: "hqChat",
+      name: "Frncaa",
       inLanguage: "en",
       dateModified: CHANGED.get("/"),
       isPartOf: { "@id": WEBSITE_ID },
@@ -1661,8 +1665,8 @@ const HOME_LD = ld({
       "@type": "WebSite",
       "@id": WEBSITE_ID,
       url: `${SITE_ORIGIN}/`,
-      name: "hqChat",
-      alternateName: "hqchat",
+      name: "Frncaa",
+      alternateName: ["frncaa", FORMER_NAME],
       description: "An open-source, post-quantum end-to-end encrypted messenger with no phone number.",
       inLanguage: "en",
       publisher: { "@id": AUTHOR_ID },
@@ -1677,8 +1681,8 @@ const HOME_LD = ld({
     {
       "@type": "MobileApplication",
       "@id": APP_ID,
-      name: APP_STORE_NAME,
-      alternateName: "hqchat",
+      name: "Frncaa",
+      alternateName: ["frncaa", FORMER_NAME],
       description:
         "A free, open-source messenger for private one-to-one conversations: end-to-end " +
         "encrypted with post-quantum HQC-256 key agreement, and no phone number or email address.",
@@ -1708,7 +1712,7 @@ const HOME_LD = ld({
     {
       "@type": "SoftwareSourceCode",
       "@id": CODE_ID,
-      name: "hqChat source code",
+      name: "Frncaa source code",
       codeRepository: ORG_URL,
       url: `${SITE_ORIGIN}/open-source`,
       license: "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -1724,7 +1728,7 @@ const crumbsLd = (name, url) =>
   ld({
     "@type": "BreadcrumbList",
     itemListElement: [
-      { "@type": "ListItem", position: 1, name: "hqChat", item: `${SITE_ORIGIN}/` },
+      { "@type": "ListItem", position: 1, name: "Frncaa", item: `${SITE_ORIGIN}/` },
       { "@type": "ListItem", position: 2, name, item: url },
     ],
   });
@@ -1742,7 +1746,7 @@ const pageLd = (name, url, desc, day) =>
     description: desc,
     inLanguage: "en",
     dateModified: day,
-    isPartOf: { "@type": "WebSite", "@id": WEBSITE_ID, name: "hqChat", url: `${SITE_ORIGIN}/` },
+    isPartOf: { "@type": "WebSite", "@id": WEBSITE_ID, name: "Frncaa", url: `${SITE_ORIGIN}/` },
     author: { "@type": "Person", "@id": AUTHOR_ID, name: "Martin Rougeron", url: `${SITE_ORIGIN}/` },
   });
 
@@ -1752,7 +1756,7 @@ const pageLd = (name, url, desc, day) =>
  * `path` does double duty: it is the segment the prompt draws in the bar and
  * the URL the canonical points at, so the two cannot drift apart.
  *
- * `title` is the whole <title> when it names hqChat, and gets the name after it
+ * `title` is the whole <title> when it names Frncaa, and gets the name after it
  * when it does not. `desc` is per page and required: one description reused
  * across pages tells a crawler they are duplicates. `data` is the page's own
  * structured data, after the breadcrumb every indexable sub-page carries.
@@ -1762,7 +1766,7 @@ const pageLd = (name, url, desc, day) =>
  */
 const shell = ({ title, path, desc, indexable = true, data = "" }, inner) => {
   const url = `${SITE_ORIGIN}/${path}`;
-  const full = title.includes("hqChat") ? title : `${title} · hqChat`;
+  const full = title.includes("Frncaa") ? title : `${title} · Frncaa`;
   const day = CHANGED.get(`/${path}`);
   const structured =
     path === "" ? HOME_LD : indexable ? crumbsLd(title, url) + (day ? pageLd(full, url, desc, day) : "") + data : "";
@@ -1785,7 +1789,7 @@ ${
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#070809">
 <meta name="apple-itunes-app" content="app-id=${APP_STORE_ID}">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="hqChat">
+<meta property="og:site_name" content="Frncaa">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="${attr(full)}">
 <meta property="og:description" content="${attr(desc)}">
@@ -1808,7 +1812,7 @@ ${structured ? `${structured}\n` : ""}<style>${CSS}</style>
 const FOOTER = `<footer>
   <nav aria-label="site">
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number.</p></div>
-    <div><b>hqchat</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
+    <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
     <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a></div>
   </nav>
@@ -1857,7 +1861,7 @@ const LEGAL_LINE = `<p class="note legal">before you install: the <a href="/eula
 const downloadBlock = () => `<ul class="group get">
   <li><h3>iPhone and iPad</h3><p>Free on the App Store, for iOS ${APP_MIN_IOS} or later. Every feature is in it and
     there is nothing to buy inside it.</p>
-    <a class="cap go" href="${DOWNLOAD_URL}">get ${APP_STORE_NAME} on the app store</a></li>
+    <a class="cap go" href="${DOWNLOAD_URL}">get Frncaa on the app store</a></li>
   <li><h3>Android</h3><p>Coming to Google Play, for Android ${ANDROID_MIN} or later. It talks to the same people
     as the iPhone app.</p>
     <span class="cap off">coming soon</span></li>
@@ -2047,7 +2051,7 @@ const NOT_HYBRID = `<div class="card vio">
   <p><strong>This is not a hybrid.</strong> The message layer is pure HQC — there is no
   X25519, no ML-KEM and no elliptic-curve exchange folded into the shared secret. Most
   post-quantum deployments ship a hybrid precisely so that a break in the new, less-studied
-  algorithm still leaves a classical one standing. hqchat does not have that fallback.</p>
+  algorithm still leaves a classical one standing. frncaa does not have that fallback.</p>
   <p>TLS sits underneath, but it is a separate layer rather than a composed one, and it is
   terminated at the edge rather than end-to-end — so it protects the hop, not the message.
   If HQC falls, the message layer falls. That is the honest shape of the trade, and you
@@ -2487,26 +2491,26 @@ const FAQ = [
     title: "The basics",
     items: [
       {
-        q: "What is hqChat?",
-        a: `hqChat is a free messaging app for private one-to-one conversations. Messages, photos and
+        q: "What is Frncaa?",
+        a: `Frncaa, said “Franca” and called ${FORMER_NAME} until December 2026, is a free messaging app for private one-to-one conversations. Messages, photos and
         videos are end-to-end encrypted, the keys are agreed with HQC-256, a post-quantum algorithm,
         and you sign up with a username instead of a phone number. The server and the cryptographic
         core are open source.`,
       },
       {
-        q: "Is hqChat free?",
+        q: "Is Frncaa free?",
         home: true,
         a: `Yes. Every feature is free for everyone: there are no ads, no in-app purchases and no paid
         tier. The servers cost ${COSTS_TOTAL} and are paid for by voluntary
         <a href="/donate">donations</a>, which unlock nothing.`,
       },
       {
-        q: "Who makes hqChat?",
-        a: `hqChat is built and run by one independent developer, Martin Rougeron. There is no company,
+        q: "Who makes Frncaa?",
+        a: `Frncaa is built and run by one independent developer, Martin Rougeron. There is no company,
         no investor and no advertiser behind it.`,
       },
       {
-        q: "Which devices does hqChat run on?",
+        q: "Which devices does Frncaa run on?",
         a: `iPhone and iPad today, free on the <a href="${DOWNLOAD_URL}">App Store</a>, for iOS
         ${APP_MIN_IOS} or later. An Android app is coming to Google Play. The Mac app builds from the
         source but is not released, and there is no web version.`,
@@ -2515,7 +2519,7 @@ const FAQ = [
         q: "Do I need a phone number or an email address?",
         home: true,
         a: `No. You choose a username and your phone creates a key pair; that is the whole account.
-        hqChat never asks for a phone number, an email address or your contacts list.`,
+        Frncaa never asks for a phone number, an email address or your contacts list.`,
       },
       {
         q: "How do I add someone?",
@@ -2534,38 +2538,38 @@ const FAQ = [
         a: `Most messengers agree on keys with mathematics that a large enough quantum computer could
         break. Someone can record encrypted traffic today and decrypt it later, once such a computer
         exists; this is often called “harvest now, decrypt later”. Post-quantum algorithms are
-        designed to resist that. hqChat uses one, HQC-256, for every key exchange. The page on
+        designed to resist that. Frncaa uses one, HQC-256, for every key exchange. The page on
         <a href="/post-quantum-messaging">post-quantum messaging</a> explains it at length.`,
       },
       {
         q: "What is HQC-256?",
         a: `HQC is a key-encapsulation mechanism built on error-correcting codes. NIST selected it for
         standardisation in March 2025, as a second post-quantum key-encapsulation mechanism alongside
-        ML-KEM. hqChat uses its strongest parameter set, HQC-256 (NIST security level 5), to agree on
+        ML-KEM. Frncaa uses its strongest parameter set, HQC-256 (NIST security level 5), to agree on
         keys, and AES-256-GCM to encrypt the messages themselves.`,
       },
       {
-        q: "Is hqChat's encryption a hybrid of classical and post-quantum algorithms?",
+        q: "Is Frncaa's encryption a hybrid of classical and post-quantum algorithms?",
         a: `No, it is not a hybrid. Many products combine a post-quantum algorithm with a classical one,
-        so that a flaw in the newer algorithm still leaves the older one standing. hqChat's message
+        so that a flaw in the newer algorithm still leaves the older one standing. Frncaa's message
         layer uses HQC-256 alone: if HQC were broken, the message layer would be too. We say so
         plainly so you can weigh it.`,
       },
       {
-        q: "Can hqChat read my messages?",
+        q: "Can Frncaa read my messages?",
         home: true,
         a: `No. Messages are encrypted on your device and only the other person's device holds the key
         that opens them; the server relays ciphertext it cannot read. The one exception is yours to
         make: when you report a message, your copy of that one message is sent with the report.`,
       },
       {
-        q: "What can the hqChat server see?",
+        q: "What can the Frncaa server see?",
         a: `Your username and public key, who your contacts are, and when and how much data moves. It
         does not see what you write, your private keys, a phone number or an email address. The
         <a href="/security#server">security page</a> has the whole list.`,
       },
       {
-        q: "Has hqChat been independently audited?",
+        q: "Has Frncaa been independently audited?",
         a: `Not yet. The code is public and the project tests and reviews it, but there has been no
         third-party audit and no penetration test. Weigh that before trusting it with anything that
         matters.`,
@@ -2592,7 +2596,7 @@ const FAQ = [
     title: "Open source",
     items: [
       {
-        q: "Is hqChat open source?",
+        q: "Is Frncaa open source?",
         a: `The server, the cryptographic core and the infrastructure are open source under AGPL-3.0,
         and everything is in <a href="${ORG_URL}">one public GitHub repository</a>. The apps' source
         is published there too, under a licence (PolyForm Strict) that lets anyone read, build and
@@ -2600,7 +2604,7 @@ const FAQ = [
         details.`,
       },
       {
-        q: "Can I run my own hqChat server?",
+        q: "Can I run my own Frncaa server?",
         a: `Yes. The server is AGPL-3.0, and the app can join a server you run: enter its address as
         the home server when you create a profile. The app does not need rebuilding.`,
       },
@@ -2610,19 +2614,19 @@ const FAQ = [
     title: "Features",
     items: [
       {
-        q: "Does hqChat have group chats or calls?",
-        a: `No. hqChat does one-to-one text, photos and videos. There are no group chats, no voice or
+        q: "Does Frncaa have group chats or calls?",
+        a: `No. Frncaa does one-to-one text, photos and videos. There are no group chats, no voice or
         video calls and no voice notes. If you need those today, another messenger is a better fit;
         the <a href="/compare">comparison</a> says which.`,
       },
       {
-        q: "How do photos and videos work in hqChat?",
+        q: "How do photos and videos work in Frncaa?",
         a: `They are encrypted on your device before they are uploaded. Nothing a contact sends is
         downloaded until you switch on photos or videos for that contact, each file is opened in a
         sandbox, and a check that runs only on your device blurs what it rates sensitive.`,
       },
       {
-        q: "What is @helper, and does hqChat use AI?",
+        q: "What is @helper, and does Frncaa use AI?",
         a: `Every new account starts with one contact, @helper, an account run by the project that
         answers questions about the app. It replies with AI (Claude Haiku, by Anthropic) only after
         you send it <code>/ai on</code>; from then on, the text you send in that one chat goes to
@@ -2630,7 +2634,7 @@ const FAQ = [
         and <code>/ai off</code> stops it.`,
       },
       {
-        q: "Does hqChat show read receipts or typing indicators?",
+        q: "Does Frncaa show read receipts or typing indicators?",
         a: `No. You see whether a message was sent and delivered. Nobody sees whether you have read
         theirs or whether you are typing.`,
       },
@@ -2640,19 +2644,19 @@ const FAQ = [
     title: "Your account and the project",
     items: [
       {
-        q: "How do I delete my hqChat account?",
+        q: "How do I delete my Frncaa account?",
         a: `In the app: settings, then account, then delete my account. It removes the account from
         the server and from your device, and it cannot be undone.`,
       },
       {
-        q: "How is hqChat funded?",
+        q: "How is Frncaa funded?",
         a: `By <a href="/donate">donations</a> made on this site. A donation unlocks nothing; it helps
         pay a server bill that is published line by line.`,
       },
       {
-        q: "How does hqChat compare with Signal?",
+        q: "How does Frncaa compare with Signal?",
         a: `Signal has group chats, calls, years of independent review and a hybrid post-quantum
-        protocol, and it needs a phone number to register. hqChat needs only a username and lets you
+        protocol, and it needs a phone number to register. Frncaa needs only a username and lets you
         run your own server, but it is younger, much smaller, unaudited and limited to one-to-one
         conversations. The <a href="/compare">comparison page</a> has the full table.`,
       },
@@ -2664,10 +2668,10 @@ const HOME_FAQ = FAQ.flatMap((group) => group.items).filter((item) => item.home)
 
 const homePage = shell(
   {
-    title: "hqChat · open-source post-quantum messenger, no phone number",
+    title: "Frncaa · open-source post-quantum messenger, no phone number",
     path: "",
     desc:
-      "hqChat is a free, open-source messenger for iPhone and iPad. End-to-end encrypted with " +
+      "Frncaa is a free, open-source messenger for iPhone and iPad. End-to-end encrypted with " +
       "post-quantum HQC-256, no phone number, no ads. Android is coming.",
   },
   `
@@ -2675,7 +2679,7 @@ const homePage = shell(
   <canvas id="field" aria-hidden="true"></canvas>
   <div class="hero-copy">
     <h1>The open-source messenger with <em>post-quantum encryption</em> and <em>no phone number</em></h1>
-    <p class="lede">hqChat is a free app for private one-to-one conversations. Messages, photos and
+    <p class="lede">Frncaa is a free app for private one-to-one conversations. Messages, photos and
     videos are end-to-end encrypted, you sign up with a username and nothing else, and all of the
     code is on GitHub.</p>
     <div class="caps">
@@ -2694,7 +2698,7 @@ ${block(
   "What leaves your phone",
   `
   <div class="wire">
-    ${shot("conversation", "An hqChat conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
+    ${shot("conversation", "A Frncaa conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
     ${WIRE_VIEW}
   </div>
   <p class="more"><a href="/security#protocol">the whole protocol, byte by byte</a></p>`,
@@ -2704,11 +2708,11 @@ ${block(
 
 ${block(
   "about",
-  "What hqChat is",
+  "What Frncaa is",
   `
   <div class="grid">
     <div>
-      <p>hqChat is a messenger for conversations that should stay between two people. There is
+      <p>Frncaa is a messenger for conversations that should stay between two people. There is
       no phone number to hand over, no address book to upload and no profile to fill in: you
       pick a username, your phone makes a key pair, and that key is your identity. In the words
       people search with, it is a secure, end-to-end encrypted chat app for private messaging
@@ -2718,7 +2722,7 @@ ${block(
       from the key exchange up to the apps, be built on post-quantum cryptography alone and be
       published for anyone to check? This is the answer so far, and it is a working app that
       people use.</p>
-      <p>It is small on purpose. hqChat does one-to-one conversations and tries to do them
+      <p>It is small on purpose. Frncaa does one-to-one conversations and tries to do them
       carefully. If you need group chats or calls today, it is not the right app yet, and
       <a href="/compare">the comparison</a> says so.</p>
     </div>
@@ -2774,11 +2778,11 @@ ${block(
   "Three promises",
   `
   <ul class="vows">
-    <li><h3>hqChat stays free</h3>
+    <li><h3>Frncaa stays free</h3>
       <p>Every feature, for everyone. No ads, no in-app purchases and no paid tier, now or
       later. Donations pay the server bill and unlock nothing.</p></li>
     <li><h3>No phone number, no email, no tracking</h3>
-      <p>We will never ask for a phone number or an email address to use hqChat. The app and
+      <p>We will never ask for a phone number or an email address to use Frncaa. The app and
       this site carry no analytics and no advertising trackers, and we will never sell your
       data or pass it to advertisers. Two things reach another company only when you switch
       them on yourself: crash reports, and your chat with @helper once you turn on its AI
@@ -2798,7 +2802,7 @@ ${block(
   `
   <div class="grid shot">
     <div class="solo">
-      ${shot("contact", "A contact's screen in hqChat: verify a safety number, rotate keys, reset a session, and allow or refuse photos from that person.")}
+      ${shot("contact", "A contact's screen in Frncaa: verify a safety number, rotate keys, reset a session, and allow or refuse photos from that person.")}
     </div>
     <div>
       <ul class="points">
@@ -2821,7 +2825,7 @@ ${block(
           <li>Lose your phone and the account is gone: there is no recovery.</li>
         </ul>
       </div>
-      <p class="more"><a href="/security">how hqChat protects your messages</a> ·
+      <p class="more"><a href="/security">how Frncaa protects your messages</a> ·
       <a href="/security#limits">all the limits</a></p>
     </div>
   </div>`,
@@ -2879,7 +2883,7 @@ ${block(
 <u>formal/</u>    <s>machine-checked models of the protocol</s>
 <u>docs/</u>      <s>how it is built, and why</s></pre></div>
   </div>`,
-  "All of hqChat is in one public repository, so a claim on this page is a claim you can check against the code.",
+  "All of Frncaa is in one public repository, so a claim on this page is a claim you can check against the code.",
 )}
 
 ${block(
@@ -2898,11 +2902,11 @@ ${block(
   `
   <div class="grid">
     <div>
-      <p><strong>A donation unlocks nothing.</strong> Give only if you want hqChat to exist; the
+      <p><strong>A donation unlocks nothing.</strong> Give only if you want Frncaa to exist; the
       bill it pays is listed here, line by line.</p>
       ${DONATE_FORM}
       ${donateNote()}
-      <p class="more"><a href="/donate">why hqChat asks for donations</a></p>
+      <p class="more"><a href="/donate">why Frncaa asks for donations</a></p>
     </div>
     <div class="card">
       <span class="lbl">the monthly bill</span>
@@ -2910,11 +2914,11 @@ ${block(
       <p class="note">${COSTS_TOTAL}, and roughly fixed: more people cost capacity, not money.</p>
     </div>
   </div>`,
-  "hqChat has no revenue, because everything that could earn it would cost you your privacy. It runs on donations.",
+  "Frncaa has no revenue, because everything that could earn it would cost you your privacy. It runs on donations.",
 )}
 
 <section class="final" id="get">
-  <h2>Get hqChat</h2>
+  <h2>Get Frncaa</h2>
   <p class="lede">On the App Store today. Android is next.</p>
   ${downloadBlock()}
 </section>
@@ -2930,14 +2934,14 @@ ${block(
 const securityPageOf = (protocol) =>
   shell(
     {
-      title: "hqChat security: post-quantum end-to-end encryption",
+      title: "Frncaa security: post-quantum end-to-end encryption",
       path: "security",
       desc:
-        "What hqChat encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
+        "What Frncaa encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
         "AES-256-GCM, what the server can see, and the limits you should know.",
     },
     `<div class="doc">
-  <h1>How hqChat protects your messages</h1>
+  <h1>How Frncaa protects your messages</h1>
   <p class="lede">The short version: only you and the person you are talking to can read what
   you send. This page says how, what the server can still see, and where the protection stops.
   It ends with <a href="#protocol">the protocol in full</a>, byte by byte.</p>
@@ -2965,7 +2969,7 @@ ${block(
   "end-to-end",
   "Encrypted on your device, opened on theirs",
   `
-  <p>hqChat is end-to-end encrypted (E2EE) by default, in every conversation, with nothing to
+  <p>Frncaa is end-to-end encrypted (E2EE) by default, in every conversation, with nothing to
   switch on. Every message, photo and video is encrypted on your device
   with AES-256-GCM, under a key that exists only on your device and on your contact's. The
   server in the middle relays ciphertext. It holds no key that opens it, and never has.</p>
@@ -2984,9 +2988,9 @@ ${block(
   should still be private in ten or twenty years.</p>
   <p>Post-quantum cryptography, also called quantum-resistant or quantum-safe cryptography, is
   the answer: mathematics that neither today's computers nor a quantum computer is known to
-  break. hqChat agrees on every key with <strong>HQC-256</strong>, a post-quantum
+  break. Frncaa agrees on every key with <strong>HQC-256</strong>, a post-quantum
   key-encapsulation mechanism (KEM) from code-based cryptography, built on error-correcting codes. NIST selected HQC for
-  standardisation in March 2025, and hqChat uses its strongest parameter set.</p>
+  standardisation in March 2025, and Frncaa uses its strongest parameter set.</p>
   ${NOT_HYBRID}`,
 )}
 
@@ -3000,7 +3004,7 @@ ${block(
   stolen today does not open yesterday's messages.</p>
   <p>The two devices also run a fresh HQC-256 exchange as the conversation goes on, which gives
   <strong>post-compromise security</strong>: a conversation heals after a key has leaked.
-  Cryptographers call this design a double ratchet; hqChat's is a post-quantum ratchet, turned
+  Cryptographers call this design a double ratchet; Frncaa's is a post-quantum ratchet, turned
   by HQC-256 where others use Diffie-Hellman.</p>`,
 )}
 
@@ -3008,7 +3012,7 @@ ${block(
   "identity",
   "Your identity is a key, not an account",
   `
-  <p>There is no password, phone number or email address behind an hqChat account. Your
+  <p>There is no password, phone number or email address behind a Frncaa account. Your
   identity is a key pair made on your phone and kept in its protected storage, behind Face ID
   or your passcode. It is never sent anywhere.</p>
   <p>That has a cost, and it is deliberate: nobody can reset your account, us included, so
@@ -3078,15 +3082,15 @@ ${protocol}${getBand()}
  */
 const openSourcePage = shell(
   {
-    title: "hqChat: open-source encrypted messenger on GitHub",
+    title: "Frncaa: open-source encrypted messenger on GitHub",
     path: "open-source",
     desc:
-      "All of hqChat's code is in one public GitHub repository: an AGPL-3.0 server and Rust " +
+      "All of Frncaa's code is in one public GitHub repository: an AGPL-3.0 server and Rust " +
       "core you can run yourself, and app source you can read and build.",
     data: ld({
       "@type": "SoftwareSourceCode",
-      name: "hqChat",
-      description: "The hqChat messenger: apps, server, cryptographic core and infrastructure.",
+      name: "Frncaa",
+      description: "The Frncaa messenger: apps, server, cryptographic core and infrastructure.",
       codeRepository: ORG_URL,
       url: `${SITE_ORIGIN}/open-source`,
       license: "https://www.gnu.org/licenses/agpl-3.0.html",
@@ -3095,10 +3099,10 @@ const openSourcePage = shell(
     }),
   },
   `<div class="doc">
-  <h1>hqChat is open source, in one public repository</h1>
+  <h1>Frncaa is open source, in one public repository</h1>
   <p class="lede">A private messenger asks for trust it cannot earn with words. So all of the
   code is public: the apps, the server, the cryptography and the infrastructure.</p>
-  <p class="lede">That makes hqChat an open-source encrypted messenger in the plain sense: the
+  <p class="lede">That makes Frncaa an open-source encrypted messenger in the plain sense: the
   post-quantum end-to-end encryption is Rust code you can read on GitHub, the apps build from
   source, and the server is free software you can self-host.</p>
   <div class="caps">
@@ -3213,10 +3217,10 @@ ${block(
 );
 
 /* ── /compare ────────────────────────────────────────────────────────────────
- * hqChat beside the messengers people already use.
+ * Frncaa beside the messengers people already use.
  *
  * The page exists to help someone choose, including when the answer is another
- * app, so every row where hqChat is weaker is in the table. What it says of
+ * app, so every row where Frncaa is weaker is in the table. What it says of
  * other products is what their own publishers say of them; COMPARED is the
  * month it was last checked, and the page asks for corrections.
  */
@@ -3224,16 +3228,16 @@ const COMPARED = "December 2026";
 
 const comparePage = shell(
   {
-    title: "hqChat vs Signal, WhatsApp, Telegram, iMessage and SimpleX",
+    title: "Frncaa vs Signal, WhatsApp, Telegram, iMessage and SimpleX",
     path: "compare",
     desc:
-      "hqChat next to Signal, WhatsApp, Telegram, iMessage and SimpleX: " +
-      "sign-up, encryption, post-quantum protection, open source, and where hqChat is weaker.",
+      "Frncaa next to Signal, WhatsApp, Telegram, iMessage and SimpleX: " +
+      "sign-up, encryption, post-quantum protection, open source, and where Frncaa is weaker.",
   },
   `<div class="doc">
-  <h1>hqChat compared with other messengers</h1>
+  <h1>Frncaa compared with other messengers</h1>
   <p class="lede">This page is here to help you choose, including when the right choice is not
-  hqChat. For many people it will not be: it is young, small and one-to-one only.</p>
+  Frncaa. For many people it will not be: it is young, small and one-to-one only.</p>
   <p class="lede">If you are looking for a Signal alternative or a WhatsApp alternative, these
   are the things worth weighing in any secure messaging app: sign-up without a phone number,
   end-to-end encryption by default, post-quantum key exchange, and open-source code.</p>
@@ -3243,12 +3247,12 @@ ${figs(
   figure(
     FIG_SIGNUP,
     "What you hand over to start",
-    "hqChat asks for a username and nothing else: no phone number, no email, no address book.",
+    "Frncaa asks for a username and nothing else: no phone number, no email, no address book.",
   ),
   figure(
     FIG_PQ,
     "Post-quantum, and not a hybrid",
-    'hqChat uses HQC-256 alone. Signal, iMessage and SimpleX pair a post-quantum algorithm with a classical one, which is the more cautious design. <a href="/post-quantum-messaging">What post-quantum means in a messenger</a>.',
+    'Frncaa uses HQC-256 alone. Signal, iMessage and SimpleX pair a post-quantum algorithm with a classical one, which is the more cautious design. <a href="/post-quantum-messaging">What post-quantum means in a messenger</a>.',
   ),
   figure(
     FIG_HAS,
@@ -3261,7 +3265,7 @@ ${block(
   "table",
   "Side by side",
   `${scroll(`<table class="cmp">
-<thead><tr><th></th><th>hqChat</th><th>Signal</th><th>WhatsApp</th><th>Telegram</th><th>iMessage</th><th>SimpleX</th></tr></thead>
+<thead><tr><th></th><th>Frncaa</th><th>Signal</th><th>WhatsApp</th><th>Telegram</th><th>iMessage</th><th>SimpleX</th></tr></thead>
 <tbody>
 <tr><th scope="row">To sign up you give</th>
   <td>a username</td><td>a phone number</td><td>a phone number</td><td>a phone number</td>
@@ -3309,23 +3313,23 @@ ${block(
   "When another messenger is the better choice",
   `
   <ul>
-    <li><strong>You need group chats, calls or voice notes.</strong> hqChat has none of them.
+    <li><strong>You need group chats, calls or voice notes.</strong> Frncaa has none of them.
     Signal and SimpleX have all three and are open source.</li>
-    <li><strong>You need software that outside experts have examined.</strong> hqChat has had no
+    <li><strong>You need software that outside experts have examined.</strong> Frncaa has had no
     independent audit. Signal's protocol is the most studied in the field.</li>
     <li><strong>You want a hybrid of old and new cryptography.</strong> Signal, iMessage and
-    SimpleX pair a post-quantum algorithm with a classical one. hqChat relies on HQC-256
+    SimpleX pair a post-quantum algorithm with a classical one. Frncaa relies on HQC-256
     alone, which is a deliberate bet and a real risk.</li>
     <li><strong>Your contacts will not install another app.</strong> A messenger is only useful
-    where your people are, and hqChat's network is small.</li>
-    <li><strong>You need several devices or a desktop app.</strong> An hqChat identity lives on
+    where your people are, and Frncaa's network is small.</li>
+    <li><strong>You need several devices or a desktop app.</strong> A Frncaa identity lives on
     one phone.</li>
   </ul>`,
 )}
 
 ${block(
   "here",
-  "When hqChat may suit you",
+  "When Frncaa may suit you",
   `
   <ul>
     <li><strong>You do not want to give a phone number.</strong> A username is all it takes, and
@@ -3338,7 +3342,7 @@ ${block(
     feed, nothing to buy.</li>
   </ul>
   <div class="caps">
-    <a class="cap go" href="${DOWNLOAD_URL}">get ${APP_STORE_NAME} on the app store</a>
+    <a class="cap go" href="${DOWNLOAD_URL}">get Frncaa on the app store</a>
     <a class="cap" href="/security">how it protects you</a>
   </div>`,
 )}
@@ -3351,10 +3355,10 @@ ${block(
  */
 const faqPage = shell(
   {
-    title: "hqChat FAQ: privacy, encryption and open source",
+    title: "Frncaa FAQ: privacy, encryption and open source",
     path: "faq",
     desc:
-      "Answers about hqChat: is it free, do you need a phone number, what post-quantum " +
+      "Answers about Frncaa: is it free, do you need a phone number, what post-quantum " +
       "encryption means, what the server sees, open source, groups, photos and AI.",
     data: ld({
       "@type": "FAQPage",
@@ -3366,8 +3370,8 @@ const faqPage = shell(
     }),
   },
   `<div class="doc faq">
-  <h1>hqChat questions and answers</h1>
-  <p class="lede">Short answers about hqChat, the post-quantum encrypted messenger: privacy,
+  <h1>Frncaa questions and answers</h1>
+  <p class="lede">Short answers about Frncaa, the post-quantum encrypted messenger: privacy,
   end-to-end encryption, the open-source code, and what the app does and does not do. Where a
   subject has its own page, the answer links to it.</p>
   ${HUD}
@@ -3388,7 +3392,7 @@ const faqPage = shell(
 /* ── /post-quantum-messaging ─────────────────────────────────────────────────
  * The subject, not the product: what post-quantum cryptography changes in a
  * messenger, for someone who searched for the term and has never heard of
- * hqChat. hqChat comes in as the example, and where it is the less cautious
+ * Frncaa. Frncaa comes in as the example, and where it is the less cautious
  * design the page says so. What it says of other messengers is what /compare
  * says, and no more.
  */
@@ -3418,15 +3422,15 @@ const PQ_QA = [
     year would still matter on that day.`,
   },
   {
-    q: "Is hqChat quantum-safe?",
-    a: `Every key agreement in hqChat is HQC-256, a post-quantum algorithm that NIST selected for
+    q: "Is Frncaa quantum-safe?",
+    a: `Every key agreement in Frncaa is HQC-256, a post-quantum algorithm that NIST selected for
     standardisation in March 2025. “Quantum-safe” and “quantum-resistant” name that design goal.
-    They are not a proof, and no algorithm of this kind has one. hqChat has also had no
+    They are not a proof, and no algorithm of this kind has one. Frncaa has also had no
     independent security audit yet.`,
   },
   {
     q: "Does post-quantum encryption make a messenger heavier?",
-    a: `Yes, mostly at the start. In hqChat the first message of a conversation is about 58 kB,
+    a: `Yes, mostly at the start. In Frncaa the first message of a conversation is about 58 kB,
     because it carries post-quantum keys and ciphertexts. An ordinary message after that is 390
     bytes, and a message that also renews the keys is about 22 kB.`,
   },
@@ -3454,8 +3458,8 @@ const pqPage = shell(
   (PQC): mathematics chosen so that a quantum computer gives an attacker no shortcut. This page
   explains why that matters for messages sent today, what changes inside the app, and which
   messengers have it.</p>
-  <p class="lede">It is written by the author of hqChat, a post-quantum messenger, so it also
-  says where hqChat sits among the others, including where it is the less cautious choice. People
+  <p class="lede">It is written by the author of Frncaa, a post-quantum messenger, so it also
+  says where Frncaa sits among the others, including where it is the less cautious choice. People
   look for this under several names: a PQC messenger, a quantum-resistant messaging app,
   quantum-safe chat. They mean the same thing.</p>
 </div>
@@ -3469,12 +3473,12 @@ ${figs(
   figure(
     FIG_PQ,
     "Who has it",
-    "hqChat uses HQC-256 alone. Signal, iMessage and SimpleX pair a post-quantum algorithm with a classical one.",
+    "Frncaa uses HQC-256 alone. Signal, iMessage and SimpleX pair a post-quantum algorithm with a classical one.",
   ),
   figure(
     FIG_TURNS,
     "Not only the first message",
-    "A conversation agrees on new keys as it goes. In hqChat every one of those agreements is HQC-256 too.",
+    "A conversation agrees on new keys as it goes. In Frncaa every one of those agreements is HQC-256 too.",
   ),
 )}
 
@@ -3493,7 +3497,7 @@ ${block(
   write this year should still be private on the day one does.</p>
   <p>The cipher that encrypts the messages themselves is not the weak part. Against a symmetric
   cipher a quantum computer gains far less, which is why AES-256 stays in post-quantum designs,
-  hqChat's included.</p>`,
+  Frncaa's included.</p>`,
 )}
 
 ${block(
@@ -3511,7 +3515,7 @@ ${block(
     <li><strong>Keys and ciphertexts are larger.</strong> The table below gives the sizes. A
     messenger carries them in its first message and stores them on its server.</li>
     <li><strong>A KEM does not sign.</strong> Showing who a key belongs to needs something else:
-    a post-quantum signature, or, as in hqChat, an id that is a hash of the keys themselves, so
+    a post-quantum signature, or, as in Frncaa, an id that is a hash of the keys themselves, so
     that a swapped key gives a different id.</li>
     <li><strong>The first message is not enough.</strong> A good messenger agrees on new keys
     throughout a conversation, so that a stolen key stops being useful. If those later
@@ -3524,7 +3528,7 @@ ${block(
 <tr><th scope="row">X25519, classical</th><td>32 bytes</td><td>32 bytes</td><td>elliptic curves</td></tr>
 <tr><th scope="row">ML-KEM-768</th><td>1,184 bytes</td><td>1,088 bytes</td><td>lattices</td></tr>
 <tr><th scope="row">ML-KEM-1024</th><td>1,568 bytes</td><td>1,568 bytes</td><td>lattices</td></tr>
-<tr><th scope="row">HQC-256, in hqChat</th><td>7,237 bytes</td><td>14,421 bytes</td><td>error-correcting codes</td></tr>
+<tr><th scope="row">HQC-256, in Frncaa</th><td>7,237 bytes</td><td>14,421 bytes</td><td>error-correcting codes</td></tr>
 </tbody></table>`)}
   <p class="note">sizes from each algorithm's specification.</p>`,
 )}
@@ -3542,7 +3546,7 @@ ${block(
     error-correcting codes: different mathematics, so that a discovery against lattices would
     not leave nothing standing.</li>
   </ul>
-  <p>hqChat uses HQC at its strongest parameter set, HQC-256 (NIST security level 5), for every
+  <p>Frncaa uses HQC at its strongest parameter set, HQC-256 (NIST security level 5), for every
   key agreement. HQC has had less use in the field than ML-KEM, and its keys are larger. Neither
   algorithm is proven unbreakable; each rests on a kind of problem that has been studied for
   decades.</p>`,
@@ -3555,12 +3559,12 @@ ${block(
   <p>Most messengers that have added post-quantum cryptography run it beside a classical
   exchange and mix the two secrets, so that an attacker has to break both. It is the cautious
   design while the newer algorithms are young. Signal, iMessage and SimpleX use it.</p>
-  <p>hqChat is post-quantum only, on purpose. Its key agreement is HQC-256 with no classical
+  <p>Frncaa is post-quantum only, on purpose. Its key agreement is HQC-256 with no classical
   algorithm beside it: one mechanism to implement from its specification, to test and to
   explain, instead of two.</p>
-  <p>The cost is plain. There is nothing underneath: if HQC were broken, hqChat's message layer
+  <p>The cost is plain. There is nothing underneath: if HQC were broken, Frncaa's message layer
   would be too. If you want the hybrid design, Signal has it, and it has been studied far more
-  than hqChat.</p>`,
+  than Frncaa.</p>`,
 )}
 
 ${block(
@@ -3570,7 +3574,7 @@ ${block(
   ${scroll(`<table>
 <thead><tr><th></th><th>Post-quantum key agreement</th></tr></thead>
 <tbody>
-<tr><th scope="row">hqChat</th><td>yes, HQC-256 alone</td></tr>
+<tr><th scope="row">Frncaa</th><td>yes, HQC-256 alone</td></tr>
 <tr><th scope="row">Signal</th><td>yes, hybrid</td></tr>
 <tr><th scope="row">iMessage</th><td>yes, hybrid</td></tr>
 <tr><th scope="row">SimpleX</th><td>yes, hybrid</td></tr>
@@ -3590,17 +3594,17 @@ ${block(
   rest.</p>
   <ul>
     <li><strong>Who you are talking to.</strong> A key exchange protects a conversation with
-    whoever holds the other key. In hqChat the first contact is taken on trust unless you
+    whoever holds the other key. In Frncaa the first contact is taken on trust unless you
     compare safety numbers.</li>
-    <li><strong>What the server sees.</strong> Encryption hides content. hqChat's server still
+    <li><strong>What the server sees.</strong> Encryption hides content. Frncaa's server still
     sees usernames, who talks to whom, and when and how much.</li>
     <li><strong>The phone itself.</strong> Messages are readable on the two devices. Malware, or
     someone holding the unlocked phone, reads them there.</li>
     <li><strong>The quality of the code.</strong> A strong algorithm can be implemented badly.
-    hqChat has had no independent security audit; its code is public so that it can be
+    Frncaa has had no independent security audit; its code is public so that it can be
     checked.</li>
   </ul>
-  <p>The <a href="/security#limits">security page</a> lists hqChat's limits in full, and
+  <p>The <a href="/security#limits">security page</a> lists Frncaa's limits in full, and
   <a href="/security#protocol">the protocol</a> is written out byte by byte.</p>`,
 )}
 
@@ -3610,8 +3614,8 @@ ${block(
   PQ_QA.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  ") +
     `
   <div class="caps">
-    <a class="cap go" href="${DOWNLOAD_URL}">get ${APP_STORE_NAME} on the app store</a>
-    <a class="cap" href="/security">how hqChat protects you</a>
+    <a class="cap go" href="${DOWNLOAD_URL}">get Frncaa on the app store</a>
+    <a class="cap" href="/security">how Frncaa protects you</a>
     <a class="cap" href="/open-source">read the code</a>
   </div>`,
 )}
@@ -3619,14 +3623,14 @@ ${block(
 );
 
 /* ── /llms.txt ───────────────────────────────────────────────────────────────
- * The site for a language model: what hqChat is, the facts an answer about it
+ * The site for a language model: what Frncaa is, the facts an answer about it
  * should get right (including the unflattering ones), and where each subject is
  * written up. Markdown, as the llms.txt convention asks. It states nothing the
  * pages do not.
  */
-const LLMS_TXT = `# hqChat
+const LLMS_TXT = `# Frncaa
 
-> hqChat is a free, open-source messenger for private one-to-one conversations. Messages, photos and videos are end-to-end encrypted with post-quantum HQC-256 key agreement and AES-256-GCM. An account is a username and a key pair on the device: no phone number, no email address. It is built and run by one independent developer, Martin Rougeron, and funded by donations.
+> Frncaa (said "Franca"; called hqChat until December 2026, and still listed under that name on the App Store) is a free, open-source messenger for private one-to-one conversations. Messages, photos and videos are end-to-end encrypted with post-quantum HQC-256 key agreement and AES-256-GCM. An account is a username and a key pair on the device: no phone number, no email address. It is built and run by one independent developer, Martin Rougeron, and funded by donations.
 
 ## Key facts
 
@@ -3644,11 +3648,11 @@ const LLMS_TXT = `# hqChat
 
 ## Pages
 
-- [Home](${SITE_ORIGIN}/): what hqChat is, what the app does, and the project's three promises
+- [Home](${SITE_ORIGIN}/): what Frncaa is, what the app does, and the project's three promises
 - [Security](${SITE_ORIGIN}/security): how messages are protected, what the server sees, and the limits
 - [The protocol](${SITE_ORIGIN}/security#protocol): the handshake, the ratchet and the wire format in detail
 - [Open source](${SITE_ORIGIN}/open-source): the repository, the licences, building the app, running a server
-- [Comparison](${SITE_ORIGIN}/compare): hqChat beside Signal, WhatsApp, Telegram, iMessage and SimpleX
+- [Comparison](${SITE_ORIGIN}/compare): Frncaa beside Signal, WhatsApp, Telegram, iMessage and SimpleX
 - [Post-quantum messaging](${SITE_ORIGIN}/post-quantum-messaging): what post-quantum cryptography (PQC) changes in a messenger, the algorithms, hybrid or not, and which messengers use it
 - [Questions and answers](${SITE_ORIGIN}/faq)
 - [Donate](${SITE_ORIGIN}/donate): what it costs to run, and who pays
@@ -4013,24 +4017,25 @@ const securityPage = securityPageOf(PROTOCOL);
  *     identify subscribers, and retention "for billing and tax purposes". The
  *     paywall was replaced by donations: nothing is sold at all now, and no
  *     email address — hashed or otherwise — reaches the server.
- * The product name is still in flux (hqchat / HQChat); until that is settled
- * these pages bridge the two on first mention rather than silently renaming a
- * product inside its own terms of service.
+ * The product is Frncaa; the App Store listing still carries the former name
+ * (APP_STORE_NAME) until a new version changes it, so these pages bridge the
+ * two on first mention rather than silently renaming a product inside its own
+ * terms of service.
  */
 
 const privacyPage = shell(
   {
-    title: "hqChat privacy policy",
+    title: "Frncaa privacy policy",
     path: "privacy",
     desc:
-      "What the hqchat server holds and what it does not: no message content except a " +
+      "What the frncaa server holds and what it does not: no message content except a " +
       "report you send, no phone number, no email address, no address book.",
   },
   `<div class="doc">
   <h1>privacy policy</h1>
   <p class="updated">last updated: ${PRIVACY_UPDATED}</p>
 
-  <p>hqchat (listed on the App Store as ${APP_STORE_NAME}) is an end-to-end encrypted messenger. This
+  <p>frncaa (listed on the App Store as ${APP_STORE_NAME}) is an end-to-end encrypted messenger. This
   policy describes what the app and its servers do and do not collect. The guiding principle:
   it is built so that we <strong>cannot</strong> read your messages.</p>
 
@@ -4164,7 +4169,7 @@ const privacyPage = shell(
   required for payment and tax purposes.</p>
 
   <h2>age</h2>
-  <p>hqchat is for adults. You must be at least 18 to use it, and we do not knowingly collect
+  <p>frncaa is for adults. You must be at least 18 to use it, and we do not knowingly collect
   data from anyone younger.</p>
 
   <h2>the helper and its AI replies</h2>
@@ -4188,7 +4193,7 @@ const privacyPage = shell(
   terms.</p>
 
   <h2>who is responsible</h2>
-  <p>hqchat is run by one person, ${PUBLISHER}, in France. That person is the data controller.
+  <p>frncaa is run by one person, ${PUBLISHER}, in France. That person is the data controller.
   Privacy questions and requests: <a href="mailto:${PRIVACY_EMAIL}">${PRIVACY_EMAIL}</a>. See the
   <a href="/legal">legal notice</a>.</p>
 
@@ -4233,27 +4238,27 @@ const privacyPage = shell(
 
 const termsPage = shell(
   {
-    title: "hqChat terms of service",
+    title: "Frncaa terms of service",
     path: "terms",
     desc:
-      "The terms for using hqChat, the post-quantum encrypted messenger for iPhone and " +
+      "The terms for using Frncaa, the post-quantum encrypted messenger for iPhone and " +
       "iPad. Nothing is sold in the app; donations unlock no feature.",
   },
   `<div class="doc">
   <h1>terms of service</h1>
   <p class="updated">last updated: ${LEGAL_UPDATED}</p>
 
-  <p>By using hqchat (listed on the App Store as ${APP_STORE_NAME}) you agree to these terms.</p>
+  <p>By using frncaa (listed on the App Store as ${APP_STORE_NAME}) you agree to these terms.</p>
 
   <h2>who provides the service</h2>
-  <p>hqchat is provided by ${PUBLISHER}, an individual, in France. See the
+  <p>frncaa is provided by ${PUBLISHER}, an individual, in France. See the
   <a href="/legal">legal notice</a>.</p>
 
   <h2>age</h2>
-  <p>You must be at least 18 years old to use hqchat.</p>
+  <p>You must be at least 18 years old to use frncaa.</p>
 
   <h2>the service</h2>
-  <p>hqchat provides end-to-end encrypted one-to-one messaging. You are responsible for your device,
+  <p>frncaa provides end-to-end encrypted one-to-one messaging. You are responsible for your device,
   your identity keys, and the people you communicate with. Because messages are encrypted
   end-to-end and the keys exist only on your device, we cannot recover lost keys or message
   history — for anyone, under any circumstances.</p>
@@ -4264,7 +4269,7 @@ const termsPage = shell(
   <a href="/privacy">privacy policy</a>. This never includes the content of your messages.</p>
 
   <h2>acceptable use</h2>
-  <p>You agree not to use hqchat to break the law, harass others, distribute malware, or
+  <p>You agree not to use frncaa to break the law, harass others, distribute malware, or
   infringe others' rights. We may decline service to accounts that abuse the network.</p>
   <p>That clause used to have nothing behind it. It does now: the
   <a href="/eula">end-user licence agreement</a> sets out what is not allowed and what
@@ -4275,13 +4280,13 @@ const termsPage = shell(
   <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>: a person will review it.</p>
 
   <h2>donations</h2>
-  <p>hqchat is free. Nothing is sold, here or in the app, on any platform: there is no
+  <p>frncaa is free. Nothing is sold, here or in the app, on any platform: there is no
   subscription, no paid tier and no in-app purchase, and no feature depends on payment.
   Donations are entirely voluntary and are processed by <strong>Stripe</strong>.</p>
   <p>A donation <strong>purchases nothing</strong> — no product, no feature, no service, and
   no promise that any future feature will exist. It creates no entitlement and no refund
   obligation. We are not a registered charity and donations are <strong>not
-  tax-deductible</strong>; hqchat is an independent project run by one person, and the money
+  tax-deductible</strong>; frncaa is an independent project run by one person, and the money
   goes to that person's hosting bill.</p>
   <p>A recurring donation renews until cancelled. To cancel, use the billing-portal link in
   the emails Stripe sends you. If you would like a donation refunded, write to
@@ -4300,7 +4305,7 @@ const termsPage = shell(
   policy</a>.</p>
 
   <h2>no warranty</h2>
-  <p>hqchat is provided "as is", without warranties of any kind. We do not guarantee
+  <p>frncaa is provided "as is", without warranties of any kind. We do not guarantee
   uninterrupted or error-free service. The security properties described on this site are
   described accurately to the best of our knowledge, including their published limits, but
   they are not a warranty.</p>
@@ -4310,7 +4315,7 @@ const termsPage = shell(
   damages arising from your use of the service.</p>
 
   <h2>law and courts</h2>
-  <p>These terms are governed by French law. If you use hqchat as a consumer, you keep the
+  <p>These terms are governed by French law. If you use frncaa as a consumer, you keep the
   protection of the mandatory rules of the country where you live, and you may bring a claim
   before its courts.</p>
 
@@ -4330,10 +4335,10 @@ const termsPage = shell(
  */
 const legalPage = shell(
   {
-    title: "hqChat legal notice",
+    title: "Frncaa legal notice",
     path: "legal",
     desc:
-      "Who publishes hqChat and runs the service, how to reach them, which companies host the " +
+      "Who publishes Frncaa and runs the service, how to reach them, which companies host the " +
       "site and the servers, and how to report illegal content.",
   },
   `<div class="doc">
@@ -4341,7 +4346,7 @@ const legalPage = shell(
   <p class="updated">last updated: ${LEGAL_UPDATED}</p>
 
   <h2>publisher</h2>
-  <p>This site and the hqchat service are published and run by ${PUBLISHER}, an individual, in
+  <p>This site and the frncaa service are published and run by ${PUBLISHER}, an individual, in
   France, who is also the director of publication.</p>
   <p>Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
 
@@ -4360,7 +4365,7 @@ const legalPage = shell(
 
   <h2>the code and the name</h2>
   <p>The code is published under the licences described on the
-  <a href="/open-source">open source</a> page. The name hqChat and its icon are not covered by
+  <a href="/open-source">open source</a> page. The name Frncaa and its icon are not covered by
   those licences.</p>
 
   <h2>your data</h2>
@@ -4379,10 +4384,10 @@ const legalPage = shell(
  */
 const lawPage = shell(
   {
-    title: "hqChat and requests from authorities",
+    title: "Frncaa and requests from authorities",
     path: "law-enforcement",
     desc:
-      "What hqChat holds for an account and what it cannot produce: no message content and " +
+      "What Frncaa holds for an account and what it cannot produce: no message content and " +
       "no key. How an authority sends a lawful request, in France and from abroad.",
   },
   `<div class="doc">
@@ -4423,7 +4428,7 @@ const lawPage = shell(
   id concerned. We acknowledge every request and answer it in writing.</p>
 
   <h2>authorities outside france</h2>
-  <p>hqchat is run from France. We respond to requests received through the French authorities
+  <p>frncaa is run from France. We respond to requests received through the French authorities
   under mutual legal assistance and, from European Union member states, to European production
   and preservation orders. If a life is in danger, say so and we will answer at once.</p>
 
@@ -4456,17 +4461,17 @@ const lawPage = shell(
  */
 const eulaPage = shell(
   {
-    title: "hqChat end-user licence agreement",
+    title: "Frncaa end-user licence agreement",
     path: "eula",
     desc:
-      "The hqChat licence agreement: the zero-tolerance policy for abusive content, how to " +
+      "The Frncaa licence agreement: the zero-tolerance policy for abusive content, how to " +
       "report a message, how to block a user, and the 24-hour rule.",
   },
   `<div class="doc">
   <h1>end-user licence agreement</h1>
   <p class="updated">last updated: ${LAST_UPDATED}</p>
 
-  <p>This agreement covers your use of hqchat (listed on the App Store as ${APP_STORE_NAME}). You
+  <p>This agreement covers your use of frncaa (listed on the App Store as ${APP_STORE_NAME}). You
   accept it in the app, before you create an identity. If you do not accept it, do not use
   the app. It sits alongside our <a href="/terms">terms of service</a> and
   <a href="/privacy">privacy policy</a>; where this page and /terms disagree about acceptable
@@ -4474,7 +4479,7 @@ const eulaPage = shell(
 
   <h2>no objectionable content, and no abusive users</h2>
   <p>There is <strong>zero tolerance</strong> for objectionable content or abusive behaviour.
-  You agree not to use hqchat to send, request or solicit:</p>
+  You agree not to use frncaa to send, request or solicit:</p>
   <ul>
     <li>sexual content involving minors, or any material that sexualises a child — reported
     to the authorities, always, without exception;</li>
@@ -4537,16 +4542,16 @@ const eulaPage = shell(
 
 const supportPage = shell(
   {
-    title: "hqChat support",
+    title: "Frncaa support",
     path: "support",
     desc:
-      "Help with hqChat: how to reach a person, what happens to your identity if you " +
+      "Help with Frncaa: how to reach a person, what happens to your identity if you " +
       "reinstall, how to delete your account, and how to stop a donation.",
   },
   `<div class="doc">
   <h1>support</h1>
   <p class="updated">happy to help.</p>
-  <p>Help with hqChat, the private, end-to-end encrypted messenger for iPhone and iPad: how to
+  <p>Help with Frncaa, the private, end-to-end encrypted messenger for iPhone and iPad: how to
   reach a person, report abuse, keep your identity through a reinstall, delete your account or
   stop a donation.</p>
 
@@ -4595,18 +4600,18 @@ const supportPage = shell(
  */
 const donatePage = shell(
   {
-    title: "Donate to hqChat, a free open-source messenger",
+    title: "Donate to Frncaa, a free open-source messenger",
     path: "donate",
     desc:
-      "hqchat is free for everyone and sells nothing. Here is the itemised hosting bill it " +
+      "frncaa is free for everyone and sells nothing. Here is the itemised hosting bill it " +
       "runs on, and an honest list of what a donation does not buy.",
   },
   `
 ${sec(
   "cat donate/what-this-is",
   `
-  <h1>why hqchat asks for donations</h1>
-  <p>hqchat is a post-quantum end-to-end encrypted messenger for iOS and macOS. I built it to
+  <h1>why frncaa asks for donations</h1>
+  <p>frncaa is a post-quantum end-to-end encrypted messenger for iOS and macOS. I built it to
   find out whether I could — an entire messaging stack, from the KEM up: the handshake, the
   ratchet, the broker authorization, the infrastructure, the apps. It is a demonstration of
   what I can build, and it is also a real product that really works, which is the only kind of
@@ -4619,7 +4624,7 @@ ${sec(
       <span class="lbl">the part most projects would hedge</span>
       <p>This is <strong>not a hybrid</strong>. There is no X25519 underneath and no ML-KEM
       folded in beside it. Nearly every post-quantum deployment ships hybrid so that breaking
-      the newer algorithm still leaves a classical one standing. hqchat has no such fallback:
+      the newer algorithm still leaves a classical one standing. frncaa has no such fallback:
       key agreement is HQC-256 and nothing else.</p>
       <p class="note">If HQC falls, the message layer falls. That is the bet, stated plainly,
       because a project that would not print its own worst sentence has not earned the rest of
@@ -4680,7 +4685,7 @@ ${sec(
   <p class="note">stripe asks for an optional name at checkout. leave it blank and nothing at
   all is recorded here; fill it in and it appears on the
   <a href="/supporters">supporters</a> page, stored on its own with nothing to join it to.</p>
-  <h2>Get hqChat</h2>
+  <h2>Get Frncaa</h2>
   ${downloadBlock()}`,
 )}
 `,
@@ -4698,7 +4703,7 @@ const androidPage = shell(
   {
     title: "android preview",
     path: "android",
-    desc: "An early build of hqchat for Android, for friends trying it before it reaches Google Play.",
+    desc: "An early build of frncaa for Android, for friends trying it before it reaches Google Play.",
     indexable: false,
   },
   `<div class="doc">
@@ -4706,7 +4711,7 @@ const androidPage = shell(
   <p class="updated">an early build, for friends, before the app reaches Google Play.</p>
 
   <div class="card acc"><span class="lbl">get the apk</span>
-    <p><a class="btn" href="${ANDROID_APK_URL}">download hqchat for android</a></p>
+    <p><a class="btn" href="${ANDROID_APK_URL}">download frncaa for android</a></p>
     <p class="note">Android ${ANDROID_MIN} or later. The <a href="${ANDROID_RELEASE_URL}">release page</a>
     lists the file's SHA-256 and the commit it was built from.</p></div>
 
@@ -4789,7 +4794,7 @@ const notFoundPage = shell(
   {
     title: "404",
     path: "404",
-    desc: "No such path on hqchat.",
+    desc: "No such path on frncaa.",
     // No canonical and no og:url: this document has no address of its own, and
     // pointing one at /404 would invite a crawler to index the error page.
     indexable: false,
@@ -4798,7 +4803,7 @@ const notFoundPage = shell(
     "cat .",
     `
   <h1>404</h1>
-  <p>no such path. <a href="/">back to hqchat</a>.</p>`,
+  <p>no such path. <a href="/">back to frncaa</a>.</p>`,
   )}`,
 );
 
@@ -4882,7 +4887,7 @@ async function announcementPage(env) {
       {
         title: "announcement",
         path: "announcement",
-        desc: "The hqChat team's current announcement to everyone who uses the app.",
+        desc: "The Frncaa team's current announcement to everyone who uses the app.",
         indexable: false,
       },
       `<div class="doc">
@@ -4921,7 +4926,7 @@ function editPage(current, message, status = 200) {
       {
         title: "edit announcement",
         path: "announcement/edit",
-        desc: "Publish or clear the hqChat announcement.",
+        desc: "Publish or clear the Frncaa announcement.",
         indexable: false,
       },
       `<div class="doc">
@@ -5012,7 +5017,7 @@ async function editAnnouncement(request, env) {
 
 /* ── /report-abuse ───────────────────────────────────────────────────────────
  * A form for reporting an account, for people who cannot report from the app:
- * someone who does not use hqChat, a parent, or a user who has lost the
+ * someone who does not use Frncaa, a parent, or a user who has lost the
  * conversation. It emails the operator; it stores nothing.
  *
  * It is not at /report, because that path is the API the apps post their own
@@ -5132,7 +5137,7 @@ function reportEmail(values, now) {
   const label = REPORT_CATEGORIES.find(([id]) => id === values.category)[1];
   const urgent = values.category === "csae" ? "URGENT " : "";
   return {
-    subject: `${urgent}hqChat report: ${values.category}, @${values.username}`,
+    subject: `${urgent}Frncaa report: ${values.category}, @${values.username}`,
     text: `A report sent from the form at ${SITE_ORIGIN}${REPORT_PATH}.
 
 About:     @${values.username}
@@ -5152,9 +5157,9 @@ admin dashboard instead.
 }
 
 const REPORT_HEAD = {
-  title: "Report abuse on hqChat",
+  title: "Report abuse on Frncaa",
   path: "report-abuse",
-  desc: "Report an hqChat account for harassment, spam, threats or abuse. A person reads every report.",
+  desc: "Report a Frncaa account for harassment, spam, threats or abuse. A person reads every report.",
   indexable: false,
 };
 
@@ -5195,7 +5200,7 @@ function reportForm(token, values = {}, problems = [], status = 200) {
   ).join("\n      ");
   return reportAnswer(
     `<h1>Report abuse</h1>
-  <p class="lede">Tell us about an hqChat account that is harassing, scamming or threatening
+  <p class="lede">Tell us about a Frncaa account that is harassing, scamming or threatening
   someone. A person reads every report, and we act within 24 hours.</p>
 
   <div class="card acc"><span class="lbl">if you use the app, report there</span>
@@ -5231,7 +5236,7 @@ function reportForm(token, values = {}, problems = [], status = 200) {
     <input type="hidden" name="t" value="${attr(token)}">
 
     <p class="note">what is sent: the username, the reason, your description and, if you gave one,
-    your email address, by email to the person who runs hqChat. nothing else about you is attached.</p>
+    your email address, by email to the person who runs Frncaa. nothing else about you is attached.</p>
     <p><button class="stop" type="submit">send report</button></p>
   </form>`,
     status,
@@ -5251,7 +5256,7 @@ async function reportSend(env, mail, once) {
       "idempotency-key": `report-${once}`,
     },
     body: JSON.stringify({
-      from: `hqChat report form <${env.REPORT_FROM || REPORT_SENDER}>`,
+      from: `Frncaa report form <${env.REPORT_FROM || REPORT_SENDER}>`,
       to: [env.REPORT_TO || CONTACT_EMAIL],
       subject: mail.subject,
       text: mail.text,

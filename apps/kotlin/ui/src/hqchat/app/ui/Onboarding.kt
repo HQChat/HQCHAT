@@ -124,7 +124,7 @@ fun ChooseUsername(
                     style = ui(22.sp, FontWeight.Bold, HQColor.textPrimary),
                 )
                 Text(
-                    "Everyone on hqchat has a username: it's how people find and add you. Pick one to continue.",
+                    "Everyone on frncaa has a username: it's how people find and add you. Pick one to continue.",
                     style = ui(15.sp, color = HQColor.textSecond),
                 )
                 Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {

@@ -15,7 +15,7 @@ object UsernameRule {
             "admin", "administrator", "root", "system", "support", "help", "contact",
             "info", "security", "test", "tester", "bot", "moderator", "mod",
             "staff", "team", "owner", "founder",
-            "helper", "hqchat",
+            "helper", "hqchat", "frnca", "frncaa",
         )
 
     /** Trimmed; case is kept, it is what others see. */

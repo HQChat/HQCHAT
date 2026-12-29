@@ -9,6 +9,7 @@ import {
   nextVersionCode,
   publish,
   releaseBody,
+  retitle,
   serviceAccount,
   versionCodeAfter,
 } from "./play-upload.mjs";
@@ -186,4 +187,66 @@ test("an app with no bundle yet starts at version code 1", async () => {
     [`DELETE ${edits}/e3`]: { status: 204 },
   });
   assert.equal(await versionCodeAfter({ fetch: play.fetch, token: "t", packageName: pkg }), 1);
+});
+
+const listings = (...pairs) => ({ json: { listings: pairs.map(([language, title]) => ({ language, title, fullDescription: "kept" })) } });
+const paths = (play) => play.calls.map((c) => `${c.method} ${c.url.replace(API, "")}`);
+
+test("the listing's title changes in every language that has another, in one committed edit", async () => {
+  const play = fakePlay({
+    [`POST ${edits}`]: { json: { id: "e1" } },
+    [`GET ${edits}/e1/listings`]: listings(["en-US", "HQChat"], ["fr-FR", "Frncaa"], ["de-DE", "HQChat"]),
+    [`PATCH ${edits}/e1/listings/en-US`]: { json: {} },
+    [`PATCH ${edits}/e1/listings/de-DE`]: { json: {} },
+    [`POST ${edits}/e1:commit`]: { json: { id: "e1" } },
+  });
+  assert.deepEqual(await retitle({ fetch: play.fetch, token: "t0k", packageName: pkg, title: "Frncaa" }), ["en-US", "de-DE"]);
+  assert.deepEqual(paths(play), [
+    `POST /applications/${pkg}/edits`,
+    `GET /applications/${pkg}/edits/e1/listings`,
+    `PATCH /applications/${pkg}/edits/e1/listings/en-US`,
+    `PATCH /applications/${pkg}/edits/e1/listings/de-DE`,
+    `POST /applications/${pkg}/edits/e1:commit`,
+  ]);
+  // A patch carries the title alone: the descriptions are not this script's to rewrite.
+  assert.deepEqual(JSON.parse(play.calls[2].body), { language: "en-US", title: "Frncaa" });
+});
+
+test("a listing already under the title is left as it is, and the edit abandoned", async () => {
+  const play = fakePlay({
+    [`POST ${edits}`]: { json: { id: "e1" } },
+    [`GET ${edits}/e1/listings`]: listings(["en-US", "Frncaa"]),
+    [`DELETE ${edits}/e1`]: { status: 204 },
+  });
+  assert.deepEqual(await retitle({ fetch: play.fetch, token: "t0k", packageName: pkg, title: "Frncaa" }), []);
+  assert.deepEqual(paths(play).slice(2), [`DELETE /applications/${pkg}/edits/e1`]);
+});
+
+test("an app with no listing yet is not given one by a rename", async () => {
+  const play = fakePlay({
+    [`POST ${edits}`]: { json: { id: "e1" } },
+    [`GET ${edits}/e1/listings`]: { json: {} },
+    [`DELETE ${edits}/e1`]: { status: 204 },
+  });
+  await assert.rejects(retitle({ fetch: play.fetch, token: "t0k", packageName: pkg, title: "Frncaa" }), /no store listing/);
+  assert.equal(paths(play).at(-1), `DELETE /applications/${pkg}/edits/e1`);
+});
+
+test("a refused title change commits nothing", async () => {
+  const play = fakePlay({
+    [`POST ${edits}`]: { json: { id: "e1" } },
+    [`GET ${edits}/e1/listings`]: listings(["en-US", "HQChat"]),
+    [`PATCH ${edits}/e1/listings/en-US`]: { status: 403, json: { error: "forbidden" } },
+    [`DELETE ${edits}/e1`]: { status: 204 },
+  });
+  await assert.rejects(retitle({ fetch: play.fetch, token: "t0k", packageName: pkg, title: "Frncaa" }), /Play 403/);
+  assert.ok(!paths(play).some((p) => p.endsWith(":commit")));
+});
+
+test("a title Play would refuse is refused before any request", async () => {
+  const play = fakePlay({});
+  for (const title of ["", "   ", "a".repeat(31)]) {
+    await assert.rejects(async () => retitle({ fetch: play.fetch, token: "t0k", packageName: pkg, title }), /1 to 30/);
+  }
+  assert.equal(play.calls.length, 0);
 });

@@ -39,6 +39,10 @@ permissions:
 
 env:
   BUNDLE_ID: martin.rougeron.DissQus-iOS
+  # What the listing is called. A store record takes a new name only with a new
+  # version, so each submission sets it: the first one under a new name renames
+  # the listing, and the ones after find nothing to change.
+  APP_NAME: Frncaa
   ENVIRONMENT: production
 
 jobs:
@@ -68,7 +72,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           WHATS_NEW: ${{ inputs.whats_new }}
         run: |
-          version="$(node apps/apple/asc-review.mjs submit "$BUNDLE_ID" "$VERSION" "$WHATS_NEW")"
+          version="$(node apps/apple/asc-review.mjs submit "$BUNDLE_ID" "$VERSION" "$WHATS_NEW" "$APP_NAME")"
           echo "version=$version" >>"$GITHUB_OUTPUT"
       # A resubmission after a rejection may come from a later commit: the tag follows it.
       # Through the API, so no token sits in .git/config while asc-review.mjs runs.

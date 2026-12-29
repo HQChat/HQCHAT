@@ -49,7 +49,7 @@ const meta = (body, name) => body.match(new RegExp(`<meta (?:name|property)="${n
 const ldBlocks = (body) =>
   [...body.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
 
-test("the home page says what hqChat is, in the title, the heading and the description", async () => {
+test("the home page says what Frncaa is, in the title, the heading and the description", async () => {
   const body = await text("/");
   const title = body.match(/<title>([^<]+)<\/title>/)[1];
   const h1 = headings(body).find((h) => h.level === 1).text;
@@ -64,8 +64,8 @@ test("the home page says what hqChat is, in the title, the heading and the descr
     assert.match(value, /messenger/i, `the ${where} must say messenger`);
     assert.match(value, /no phone number/i, `the ${where} must say no phone number`);
   }
-  assert.match(title, /^hqChat\b/, "the title leads with the name");
-  assert.match(desc, /hqChat/);
+  assert.match(title, /^Frncaa\b/, "the title leads with the name");
+  assert.match(desc, /Frncaa/);
   assert.match(desc, /end-to-end encrypted/i);
   assert.match(desc, /free/i);
 });
@@ -98,13 +98,13 @@ test("the home page explains the project, the app, the promises and the code", a
     .filter((h) => h.level === 2)
     .map((h) => h.text);
   for (const section of [
-    "What hqChat is",
+    "What Frncaa is",
     "What the app does",
     "Three promises",
     "How it protects you",
     "Open source, on GitHub",
     "Common questions",
-    "Get hqChat",
+    "Get Frncaa",
   ]) {
     assert.ok(found.includes(section), `the home page lost its "${section}" section`);
   }
@@ -116,7 +116,7 @@ test("the three promises are the three that were made", async () => {
   const vows = headings(section)
     .filter((h) => h.level === 3)
     .map((h) => h.text);
-  assert.deepEqual(vows, ["hqChat stays free", "No phone number, no email, no tracking", "The code stays public"]);
+  assert.deepEqual(vows, ["Frncaa stays free", "No phone number, no email, no tracking", "The code stays public"]);
   assert.match(section, /no ads, no in-app purchases and no paid tier/i);
   assert.match(section, /never ask for a phone number or an email address/i);
   assert.match(section, /never sell your\s+data/i);
@@ -227,7 +227,7 @@ test("the logo is in every header: the app's icon and the wordmark, linking home
     const bar = body.slice(body.indexOf('<header class="bar">'), body.indexOf("</header>"));
     assert.match(
       bar,
-      /<a class="logo" href="\/" aria-label="hqChat home"><img src="\/apple-touch-icon\.png" width="38" height="38" alt=""><span class="word">hq<b>chat<\/b><\/span><\/a>/,
+      /<a class="logo" href="\/" aria-label="Frncaa home"><img src="\/apple-touch-icon\.png" width="38" height="38" alt=""><span class="word"><b>frncaa<\/b><\/span><\/a>/,
       `${path}: the header lost the logo`,
     );
   }
@@ -280,7 +280,7 @@ test("llms.txt summarises the site for a language model, and links what it summa
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type"), /^text\/plain/);
   const body = await res.text();
-  assert.match(body, /^# hqChat\n\n> /, "the convention: a title, then a one-paragraph summary");
+  assert.match(body, /^# Frncaa\n\n> /, "the convention: a title, then a one-paragraph summary");
   for (const path of ["/", "/security", "/open-source", "/compare", "/faq", "/privacy"]) {
     assert.ok(body.includes(`(${ORIGIN}${path})`), `llms.txt must link ${path}`);
   }
@@ -323,7 +323,7 @@ test("pages link each other: nothing indexable is reachable only from the sitema
   assert.ok(!linked.has("/android"), "the Android preview stays unlisted");
 });
 
-test("the comparison names where hqChat is weaker", async () => {
+test("the comparison names where Frncaa is weaker", async () => {
   const body = await text("/compare");
   for (const product of ["Signal", "WhatsApp", "Telegram", "iMessage", "SimpleX"]) {
     assert.match(body, new RegExp(`<th>${product}</th>`), `${product} is missing from the table`);
@@ -445,12 +445,12 @@ test("the IndexNow key is served from the site it speaks for", async () => {
   assert.equal(await res.text(), key);
 });
 
-test("the post-quantum page teaches the subject and keeps hqChat's limits in it", async () => {
+test("the post-quantum page teaches the subject and keeps Frncaa's limits in it", async () => {
   const body = (await text("/post-quantum-messaging")).replace(/\s+/g, " ");
   const main = strip(body.slice(body.indexOf("<main")));
-  // What it says of hqChat is what the rest of the site says, unflattering parts included.
+  // What it says of Frncaa is what the rest of the site says, unflattering parts included.
   assert.match(main, /HQC-256 with no classical algorithm beside it/);
-  assert.match(main, /if HQC were broken, hqChat's message layer would be too/);
+  assert.match(main, /if HQC were broken, Frncaa's message layer would be too/);
   assert.match(main, /no independent security audit/);
   assert.match(main, /Neither algorithm is proven unbreakable/);
   assert.match(main, /taken on trust unless you compare safety numbers/);
