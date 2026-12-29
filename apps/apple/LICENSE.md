@@ -2,7 +2,7 @@
 
 <https://polyformproject.org/licenses/strict/1.0.0>
 
-Required Notice: Copyright 2026 Martin Rougeron (https://github.com/HQChat/HQCHAT)
+Required Notice: Copyright 2026 Martin Rougeron (https://github.com/LigneLibre/Frncaa)
 
 ## Acceptance
 

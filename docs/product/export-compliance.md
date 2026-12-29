@@ -63,7 +63,7 @@ frameworks or Node.js.
 
 **Two facts that may change the U.S. analysis:**
 
-- **The source is published** (<https://github.com/HQChat/HQCHAT>): the server and infrastructure under
+- **The source is published** (<https://github.com/LigneLibre/Frncaa>): the server and infrastructure under
   AGPL-3.0, and the iOS/macOS client alongside them. The EAR treats publicly
   available encryption source code differently from binaries, which may resolve
   the source side without a classification request.
