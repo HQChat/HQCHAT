@@ -7,8 +7,21 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { inflateSync } from "node:zlib";
 
-import { ANDROID, COLORS, GEOMETRY, IOS_IMAGES, RING, androidBackground, androidForeground, androidMonochrome, svg } from "./app-icon.mjs";
+import {
+  ANDROID,
+  COLORS,
+  GEOMETRY,
+  IOS_IMAGES,
+  RING,
+  SITE,
+  androidBackground,
+  androidForeground,
+  androidMonochrome,
+  siteFavicon,
+  svg,
+} from "./app-icon.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(join(root, path), "utf8");
@@ -132,4 +145,91 @@ test("the logo the Android app draws uses the same numbers", () => {
   for (const [name, value] of Object.entries({ GRID: grid, CELL: cell, CORE: core, SHADOW: shadow })) {
     assert.match(kotlin, new RegExp(`const val LOGO_${name} = ${value}f\\b`), name);
   }
+});
+
+/** A PNG's pixels: `{ width, height, at(x, y) }`, where `at` gives `[r, g, b, a]`. Eight bits a channel, not interlaced. */
+function decodePng(png) {
+  assert.equal(png.toString("latin1", 1, 4), "PNG");
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  assert.equal(png[24], 8, "bit depth");
+  const channels = { 2: 3, 6: 4 }[png[25]];
+  assert.ok(channels, `colour type ${png[25]}`);
+  assert.equal(png[28], 0, "interlaced");
+  const data = [];
+  for (let at = 8; at < png.length; ) {
+    const length = png.readUInt32BE(at);
+    if (png.toString("latin1", at + 4, at + 8) === "IDAT") data.push(png.subarray(at + 8, at + 8 + length));
+    at += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  const stride = width * channels;
+  const pixels = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    for (let i = 0; i < stride; i++) {
+      const left = i >= channels ? pixels[y * stride + i - channels] : 0;
+      const up = y > 0 ? pixels[(y - 1) * stride + i] : 0;
+      const corner = i >= channels && y > 0 ? pixels[(y - 1) * stride + i - channels] : 0;
+      const paeth = () => {
+        const p = left + up - corner;
+        const [a, b, c] = [Math.abs(p - left), Math.abs(p - up), Math.abs(p - corner)];
+        return a <= b && a <= c ? left : b <= c ? up : corner;
+      };
+      const predicted = [0, left, up, (left + up) >> 1, paeth()][filter];
+      pixels[y * stride + i] = (raw[y * (stride + 1) + 1 + i] + predicted) & 255;
+    }
+  }
+  const at = (x, y) => {
+    const i = (y * width + x) * channels;
+    return [pixels[i], pixels[i + 1], pixels[i + 2], channels === 4 ? pixels[i + 3] : 255];
+  };
+  return { width, height, at };
+}
+
+const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+
+/** That an image of the icon has the core's green at its centre and a white cell at the top of the ring. */
+function assertIsTheMark(image, name) {
+  const middle = Math.floor(image.width / 2);
+  assert.deepEqual(image.at(middle, middle).slice(0, 3), rgb(COLORS.core), `${name}: the centre is not the core`);
+  if (image.width >= 32) {
+    const top = Math.floor((image.width * (grid / 2 - radius)) / grid);
+    assert.deepEqual(image.at(middle, top).slice(0, 3), rgb(COLORS.cell), `${name}: no cell at the top of the ring`);
+  }
+}
+
+const site = read("apps/site/src/index.js");
+const siteImage = (name) => Buffer.from(site.match(new RegExp(`const ${name} =\\n  "([^"]*)";`))[1], "base64");
+
+test("the iOS images show the mark", () => {
+  const set = "apps/apple/HQChat/Assets.xcassets/AppIcon.appiconset";
+  for (const name of Object.keys(IOS_IMAGES)) assertIsTheMark(decodePng(readFileSync(join(root, set, name))), name);
+});
+
+test("the site's icon is this drawing, on a tile with rounded corners", () => {
+  assert.equal(site.match(/const FAVICON_SVG = `([^`]*)`;/)[1], siteFavicon());
+  assert.match(siteFavicon(), new RegExp(`<rect width="${grid}" height="${grid}" rx="${SITE.corner}" fill="${COLORS.tile}"/>`));
+  assert.doesNotMatch(siteFavicon(), /gradient|filter|opacity|\n/i);
+});
+
+test("the site's touch icon, which is also the logo in its header, shows the mark", () => {
+  const image = decodePng(siteImage("TOUCH_ICON_PNG"));
+  assert.deepEqual([image.width, image.height], [SITE.touchIcon, SITE.touchIcon]);
+  assertIsTheMark(image, "the touch icon");
+  assert.deepEqual(image.at(0, 0), [...rgb(COLORS.tile), 255], "the touch icon has no corners of its own: the phone cuts them");
+});
+
+test("the site's favicon.ico holds the mark at each of its sizes", () => {
+  const ico = siteImage("FAVICON_ICO");
+  assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2), ico.readUInt16LE(4)], [0, 1, SITE.icoSizes.length]);
+  SITE.icoSizes.forEach((size, i) => {
+    const entry = 6 + 16 * i;
+    assert.deepEqual([ico[entry], ico[entry + 1]], [size, size]);
+    const start = ico.readUInt32LE(entry + 12);
+    const image = decodePng(ico.subarray(start, start + ico.readUInt32LE(entry + 8)));
+    assert.deepEqual([image.width, image.height], [size, size]);
+    assertIsTheMark(image, `favicon.ico at ${size}`);
+    assert.equal(image.at(0, 0)[3], 0, `favicon.ico at ${size}: the corner is not cut`);
+  });
 });

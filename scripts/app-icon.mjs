@@ -3,8 +3,8 @@
 // a flat shadow. This file is the drawing; the images and drawings in the apps
 // are written from it.
 //
-//   node scripts/app-icon.mjs      writes the Android drawings and the iOS images
-//                                  (the images need rsvg-convert on the PATH)
+//   node scripts/app-icon.mjs      writes the Android drawings, the iOS images and
+//                                  the site's icons (needs rsvg-convert on the PATH)
 //
 // The drawing sits on a grid of 60 units, one per point of an iPhone
 // home-screen icon. The cells are centred on whole grid points of a circle of
@@ -14,7 +14,7 @@
 // corner to corner, so the ring looks evenly spaced all the way round.
 
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -54,6 +54,12 @@ export const IOS_IMAGES = Object.freeze({
   "mac-512.png": 512,
 });
 
+/**
+ * The site's icons, held as text in its one file. The favicon's tile has corners of its own, a browser tab cuts
+ * none; the touch icon is square, and is also the logo in the site's header, where the page rounds it.
+ */
+export const SITE = Object.freeze({ corner: 13.5, touchIcon: 180, icoSizes: Object.freeze([16, 32, 48]) });
+
 /** Every square of the mark as `{ x, y, side, core }`, top-left corner first, in units of `unit` around `centre`. */
 function squares(centre, unit) {
   const { cell, core } = GEOMETRY;
@@ -68,20 +74,23 @@ function squares(centre, unit) {
 
 const number = (value) => String(Number(value.toFixed(2)));
 
-/** The icon as an SVG on the 60-unit grid. */
-export function svg() {
+/** The icon as an SVG on the 60-unit grid. `corner` rounds the tile; `oneLine` leaves out the line breaks. */
+export function svg({ corner = 0, oneLine = false } = {}) {
   const { grid, shadow } = GEOMETRY;
   const rect = (x, y, side, fill) => `<rect x="${number(x)}" y="${number(y)}" width="${number(side)}" height="${number(side)}" fill="${fill}"/>`;
   const all = squares(grid / 2, 1);
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${grid} ${grid}">`,
-    rect(0, 0, grid, COLORS.tile),
+    corner ? `<rect width="${grid}" height="${grid}" rx="${corner}" fill="${COLORS.tile}"/>` : rect(0, 0, grid, COLORS.tile),
     ...all.map((s) => rect(s.x + shadow, s.y + shadow, s.side, COLORS.shadow)),
     ...all.map((s) => rect(s.x, s.y, s.side, s.core ? COLORS.core : COLORS.cell)),
     "</svg>",
     "",
-  ].join("\n");
+  ].join(oneLine ? "" : "\n");
 }
+
+/** The site's /favicon.svg: the icon on a tile with rounded corners, on one line. */
+export const siteFavicon = () => svg({ corner: SITE.corner, oneLine: true });
 
 const argb = (hex) => `#FF${hex.slice(1).toUpperCase()}`;
 
@@ -126,6 +135,35 @@ export function androidBackground() {
   return androidVector("The icon's tile: the apps' screen black, flat.", [[argb(COLORS.tile), `M0,0h${canvas}v${canvas}h-${canvas}z`]]);
 }
 
+/** `drawing` as a PNG of `size` pixels a side. */
+function png(drawing, size) {
+  const made = spawnSync("rsvg-convert", ["-w", String(size), "-h", String(size)], { input: drawing, maxBuffer: 1 << 26 });
+  if (made.error || made.status !== 0) {
+    console.error(`rsvg-convert could not draw the icon at ${size}: ${made.error?.message ?? made.stderr}`);
+    process.exit(1);
+  }
+  return made.stdout;
+}
+
+/** An .ico file holding `images`, PNGs listed as `[size, bytes]`. */
+function ico(images) {
+  const header = Buffer.alloc(6 + 16 * images.length);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(images.length, 4);
+  let start = header.length;
+  images.forEach(([size, bytes], i) => {
+    const entry = 6 + 16 * i;
+    header[entry] = size;
+    header[entry + 1] = size;
+    header.writeUInt16LE(1, entry + 4);
+    header.writeUInt16LE(32, entry + 6);
+    header.writeUInt32LE(bytes.length, entry + 8);
+    header.writeUInt32LE(start, entry + 12);
+    start += bytes.length;
+  });
+  return Buffer.concat([header, ...images.map(([, bytes]) => bytes)]);
+}
+
 function write() {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const drawable = join(root, "apps/kotlin/android/src/main/res/drawable");
@@ -134,14 +172,25 @@ function write() {
   writeFileSync(join(drawable, "ic_launcher_background.xml"), androidBackground());
 
   const set = join(root, "apps/apple/HQChat/Assets.xcassets/AppIcon.appiconset");
-  for (const [name, size] of Object.entries(IOS_IMAGES)) {
-    const made = spawnSync("rsvg-convert", ["-w", String(size), "-h", String(size), "-o", join(set, name)], { input: svg() });
-    if (made.error || made.status !== 0) {
-      console.error(`rsvg-convert could not write ${name}: ${made.error?.message ?? made.stderr}`);
+  for (const [name, size] of Object.entries(IOS_IMAGES)) writeFileSync(join(set, name), png(svg(), size));
+
+  const worker = join(root, "apps/site/src/index.js");
+  const held = {
+    FAVICON_SVG: [/(const FAVICON_SVG = `)[^`]*(`;)/, siteFavicon()],
+    FAVICON_ICO: [/(const FAVICON_ICO =\n  ")[^"]*(";)/, ico(SITE.icoSizes.map((size) => [size, png(siteFavicon(), size)])).toString("base64")],
+    TOUCH_ICON_PNG: [/(const TOUCH_ICON_PNG =\n  ")[^"]*(";)/, png(svg(), SITE.touchIcon).toString("base64")],
+  };
+  let source = readFileSync(worker, "utf8");
+  for (const [name, [place, value]] of Object.entries(held)) {
+    if (!place.test(source)) {
+      console.error(`the site's file has no ${name} to replace`);
       process.exit(1);
     }
+    source = source.replace(place, (_, before, after) => before + value + after);
   }
-  console.log(`wrote 3 Android drawings and ${Object.keys(IOS_IMAGES).length} iOS images`);
+  writeFileSync(worker, source);
+
+  console.log(`wrote 3 Android drawings, ${Object.keys(IOS_IMAGES).length} iOS images and the site's 3 icons`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) write();
