@@ -93,7 +93,7 @@
 const CANONICAL_HOST = "frncaa.com";
 const SITE_ORIGIN = `https://${CANONICAL_HOST}`;
 
-/* ── The server, which is no longer this site's host ───────────────────────
+/* ── The server, which has an address of its own ───────────────────────────
  * The apps' server stays at hqchat.app: released apps name it and cannot be
  * told otherwise. Three things a visitor meets belong to it, because they need
  * the database or Stripe's secret: the supporters list, the checkout the

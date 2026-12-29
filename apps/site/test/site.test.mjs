@@ -907,8 +907,9 @@ test("the files the server's pages are drawn with are still served on the server
 
 /**
  * On its own domain the Worker is handed every address, not only the exact
- * ones the edge used to pick. So what the edge tidied on hqchat.app (a trailing
- * slash, capitals, the front page under a file name) the Worker tidies here.
+ * ones the edge picks for it on hqchat.app. So what the edge tidies there (a
+ * trailing slash, capitals, the front page under a file name) the Worker
+ * tidies here.
  */
 test("a page asked for with a trailing slash, capitals or a file name is sent to the page", async () => {
   const pages = workerPaths().filter((p) => !p.includes(".") && p !== "/announcement/edit");
