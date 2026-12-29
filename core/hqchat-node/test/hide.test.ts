@@ -6,7 +6,10 @@
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import * as fs from "node:fs";
 import { createRequire } from "node:module";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
 import {
   HideSession,
@@ -235,4 +238,89 @@ test("the Rust gateway end speaks to the TS reference", async () => {
     { type: "ack", received: 7n },
     { type: "data", offset: 7n, bytes: Buffer.from("PUBACK") },
   ]);
+});
+
+// ── The engine in hide mode ─────────────────────────────────────────────────
+
+type Asked = { kind: string; req: number; path: string; body?: Buffer; waitMs?: number; state?: string };
+
+test("an Engine in hide mode reaches the gateway's end through request bodies and nothing else", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-node-hide-"));
+  try {
+    const now = 1_790_000_000_000;
+    const origin = "https://hqchat.test";
+    const e = new core.Engine({ serverUrl: origin, profileId: "hidden", dir, hide: true });
+    e.createIdentity(now);
+    const limits = { window: 256 * 1024, maxWant: 256 * 1024 };
+
+    /** The API's answers a sign-in needs; everything else is an empty object. */
+    const api = (x: Asked): object => {
+      const body = x.body?.length ? JSON.parse(x.body.toString()) : {};
+      if (x.path === "/auth/init") {
+        return { ct: core.authChallenge(Buffer.from(body.pk, "hex"), origin).ct.toString("base64") };
+      }
+      if (x.path === "/auth/verify") {
+        const at = Math.floor(now / 1000);
+        return { id: e.myId(), sessionToken: "t".repeat(32), serverTime: at, mqttKeyId: "1".repeat(32), mqttKeyExpiresAt: at + 43_200 };
+      }
+      if (x.path === "/auth/transport") {
+        const keys = [{ keyId: 3, x25519: server.x25519.toString("base64"), hqc: server.hqc.toString("base64") }];
+        return {
+          hqn: { enabled: true, host: "gw.hqchat.test", port: 443, addrs: ["203.0.113.7"], ws: "/hqn", keys },
+          hide: { path: "/sync", idle: 300, window: limits.window, hold: 60, body: limits.maxWant },
+        };
+      }
+      return {};
+    };
+
+    const seen: Asked[] = [];
+    const carried: Asked[] = [];
+    /** Carries out what the engine asks until only bodies for the carrier are left. */
+    const settle = (effects: Asked[]) => {
+      const queue = [...effects];
+      for (let x = queue.shift(); x; x = queue.shift()) {
+        seen.push(x);
+        if (x.kind === "http") queue.push(...e.onHttp(x.req, 200, Buffer.from(JSON.stringify(api(x))), now));
+        if (x.kind === "carry") carried.push(x);
+      }
+    };
+    settle(e.start(now, "wired"));
+
+    // One body left, the opening: to the carrier's path, with a time to wait.
+    assert.equal(carried.length, 1);
+    const opening = carried[0]!;
+    assert.equal(opening.path, "/sync");
+    assert.equal(opening.body?.length, 16 * 1024);
+    assert.equal(opening.waitMs, 15_000);
+
+    // The gateway's end accepts it: inside is an MQTT CONNECT.
+    const { accepted, want, end: gateway } = await accept(opening.body!, limits);
+    const connect: Buffer = accepted.takeConnect();
+    assert.equal(connect[0], 0x10);
+    gateway.send(Buffer.from([0x20, 0x02, 0x00, 0x00]));
+    settle(e.onHttp(opening.req, 200, gateway.openingAnswer(want), now));
+    assert.ok(seen.some((x) => x.kind === "connection" && x.state === "connected"));
+
+    // What the engine says next crosses in session requests: a SUBSCRIBE first.
+    assert.ok(carried.length > 1);
+    let stream = Buffer.alloc(0);
+    for (const x of carried.slice(1)) {
+      assert.equal(x.path, "/sync");
+      assert.ok(core.hideSessionIdOf(x.body).equals(gateway.id));
+      assert.ok(gateway.request(x.body));
+      stream = Buffer.concat([stream, gateway.take()]);
+    }
+    assert.equal(stream[0], 0x82);
+    // One of them waits at the gateway for what the broker sends.
+    assert.equal(carried.filter((x) => x.waitMs === 75_000).length, 1);
+
+    // No connection was ever asked for, and nothing names the gateway.
+    assert.deepEqual(
+      seen.filter((x) => ["open", "write", "close"].includes(x.kind)),
+      [],
+    );
+    assert.ok(!JSON.stringify(seen.filter((x) => x.kind !== "http")).includes("gw.hqchat.test"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

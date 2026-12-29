@@ -172,6 +172,8 @@ export interface EngineOptions {
   deviceKey?: Buffer;
   /** Reach the broker over hqn/1 when the server offers it (default true); false keeps to WSS. */
   hqn?: boolean;
+  /** Hide mode: reach the broker through the bodies of HTTPS requests and no other way (default false). */
+  hide?: boolean;
 }
 
 /** What `importLegacy` did. */
@@ -202,6 +204,7 @@ export interface CoreMessage {
 export interface CoreEffect {
   kind:
     | "http"
+    | "carry"
     | "open"
     | "write"
     | "close"
@@ -235,6 +238,8 @@ export interface CoreEffect {
   path?: string;
   authorization?: string;
   body?: Buffer;
+  /** carry: how long to wait for the answer before reporting status 0. */
+  waitMs?: number;
   conn?: number;
   transport?: "tcp" | "wss";
   host?: string;
