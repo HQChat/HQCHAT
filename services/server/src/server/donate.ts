@@ -47,7 +47,7 @@ function page(title: string, inner: string, listing: Listing = { seg: "donate" }
     : `<meta name="robots" content="noindex, follow">`;
   return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)} · hqChat</title>
+<title>${esc(title)} · Frnca</title>
 ${head}
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#070809">
@@ -88,9 +88,9 @@ ${head}
   a:focus-visible, button:focus-visible { outline:2px solid #7fe6b0; outline-offset:3px; }
   footer { padding-top:26px; padding-bottom:48px; border-top:1px solid rgba(255,255,255,.08); display:flex; flex-wrap:wrap; gap:8px 22px; }
 </style></head>
-<body><header class="bar"><a class="logo" href="/" aria-label="hqChat home"><img src="/apple-touch-icon.png" width="38" height="38" alt=""><span>hq<b>chat</b></span></a>
+<body><header class="bar"><a class="logo" href="/" aria-label="Frnca home"><img src="/apple-touch-icon.png" width="38" height="38" alt=""><span><b>frnca</b></span></a>
 <nav aria-label="main"><a href="/donate">donate</a><a href="/security">security</a></nav></header>
-<main><p class="kicker" aria-hidden="true"><b>hqchat</b>:~/<i>${esc(listing.seg)}</i>$</p>
+<main><p class="kicker" aria-hidden="true"><b>frnca</b>:~/<i>${esc(listing.seg)}</i>$</p>
 ${inner}</main>
 <footer><a href="/">hqchat.app</a><a href="/supporters">supporters</a><a href="/faq">questions</a><a href="/privacy">privacy</a><a href="/support">support</a></footer></body></html>`;
 }
@@ -158,7 +158,7 @@ export function notFoundPage(req: IncomingMessage, res: ServerResponse): boolean
       "Not found",
       `<h1>There is no page at this address</h1>
     <p>It may be mistyped, or the page may have moved.</p>
-    <p><a href="/">hqChat's front page</a> says what the app is. The
+    <p><a href="/">Frnca's front page</a> says what the app is. The
        <a href="/faq">questions and answers</a> and <a href="/support">support</a>
        cover most of the rest.</p>`,
       { seg: "404" },
@@ -220,7 +220,7 @@ async function supportersPage(req: IncomingMessage, res: ServerResponse): Promis
        the name is all this server keeps.</p>`,
       {
         seg: "supporters",
-        desc: "The people who pay for hqChat's servers and asked to be named. hqChat is a free, open-source messenger; a donation buys nothing.",
+        desc: "The people who pay for Frnca's servers and asked to be named. Frnca is a free, open-source messenger; a donation buys nothing.",
         canonical: `${baseUrl(req)}/supporters`,
       },
     ),
@@ -240,7 +240,7 @@ async function offerPage(res: ServerResponse): Promise<void> {
     200,
     page(
       "Donate",
-      `<h1>Support hqchat</h1>
+      `<h1>Support frnca</h1>
     <p>The app is free and always will be. This pays for the servers it runs
        on — it buys you nothing, and everyone has every feature either way.</p>
     <form method="POST" action="/donate/checkout">

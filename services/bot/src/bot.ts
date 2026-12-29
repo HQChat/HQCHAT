@@ -88,7 +88,7 @@ const AI_MEMORY_TURNS = 10;
 
 const WELCOME = (name: string, ai: boolean) =>
   [
-    `welcome to hqchat, @${name}.`,
+    `welcome to frnca, @${name}.`,
     "",
     "i'm helper — the account you start with, so your first conversation isn't an empty screen. this chat is end-to-end encrypted like every other one: the server relays it and can't read it.",
     ...(ai

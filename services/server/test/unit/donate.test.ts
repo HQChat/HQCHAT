@@ -613,7 +613,7 @@ test("an unmatched path under /donate falls through to the offer page", async ()
   for (const url of ["/donate/", "/donate/anything", "/donate"]) {
     const out = await call({ url });
     assert.equal(out.status, 200, url);
-    assert.match(out.body, /Support hqchat/, url);
+    assert.match(out.body, /Support frnca/, url);
   }
 });
 
@@ -623,7 +623,7 @@ test("GET on the checkout path shows the offer instead of charging", async () =>
   const out = await call({ url: "/donate/checkout", method: "GET" });
   assert.equal(out.status, 200);
   assert.equal(checkouts.length, 0, "a GET must never create a checkout session");
-  assert.match(out.body, /Support hqchat/);
+  assert.match(out.body, /Support frnca/);
 });
 
 test("a client that vanishes mid-redirect does not throw a second time", async () => {
@@ -642,7 +642,7 @@ test("a client that vanishes mid-redirect does not throw a second time", async (
 test("the supporters page can be indexed under its one address; the passing pages cannot", async () => {
   supporters = [];
   const page = await call({ url: "/supporters" });
-  assert.match(page.body, /<title>Supporters · hqChat<\/title>/);
+  assert.match(page.body, /<title>Supporters · Frnca<\/title>/);
   assert.match(page.body, /<meta name="description" content="[^"]{70,160}">/);
   assert.match(page.body, /<meta name="robots" content="index, follow">/);
   assert.match(page.body, /<link rel="canonical" href="https?:\/\/[^"]+\/supporters">/);
