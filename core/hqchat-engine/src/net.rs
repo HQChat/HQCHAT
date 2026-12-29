@@ -662,12 +662,13 @@ impl Core {
         }
         self.resend_unanswered(now);
         self.pace_tick(now);
+        self.early_roster_tick(now);
         self.keep_schedule(now);
         self.schedule(now);
     }
 
     /// Asks the shell for a tick at the next deadline, when it moved.
-    pub fn schedule(&mut self, _now: i64) {
+    pub fn schedule(&mut self, now: i64) {
         let mut next: Option<i64> = None;
         let mut at = |t: i64| next = Some(next.map_or(t, |n: i64| n.min(t)));
         if let Some(c) = self.net.conn.as_ref() {
@@ -688,6 +689,11 @@ impl Core {
             at(*t);
         }
         if let Some(t) = self.fanout.wake {
+            at(t);
+        }
+        // One already due goes at the next flush: asked for again, it would
+        // hold every later deadline back.
+        if let Some(t) = self.next_early_roster(now) {
             at(t);
         }
         // Only while linked: a shell with nothing else armed may stop, and
