@@ -242,7 +242,7 @@ struct ContactDetailView: View {
             if !friend.isReadOnly {
                 HQActionRow(icon: "flag.fill", tint: HQColor.warning,
                             title: "report",
-                            subtitle: "tell hqchat's moderators about @\(friend.username)") {
+                            subtitle: "tell frncaa's moderators about @\(friend.username)") {
                     reportDraft = ReportDraft(excerpt: nil, messageId: nil)
                 }
                 HQRowDivider()

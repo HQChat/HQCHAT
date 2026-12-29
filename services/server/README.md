@@ -1,6 +1,6 @@
 # hqchat server
 
-The server half of [hqchat](https://github.com/HQChat/HQCHAT), an
+The server half of [hqchat](https://github.com/LigneLibre/Frncaa), an
 end-to-end encrypted messenger with a post-quantum handshake.
 
 It never sees a message. It proves that a client holds a private key, keeps the
@@ -64,7 +64,7 @@ Operator tools: `npm run reports` (the moderation queue) and `npm run check-push
 
 ## Where this code lives
 
-The server is developed in [one repository](https://github.com/HQChat/HQCHAT)
+The server is developed in [one repository](https://github.com/LigneLibre/Frncaa)
 with the Apple clients, the infrastructure and the runbooks, so it can be
 deployed and not just read. Issues and pull requests are welcome there.
 

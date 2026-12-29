@@ -183,7 +183,7 @@ struct CreateProfileSheet: View {
             Button { showingServer = true } label: {
                 HQNavRow(icon: "server.rack", tint: HQColor.textSecond,
                          title: "use your own server",
-                         subtitle: "optional · the default is hqchat's",
+                         subtitle: "optional · the default is frncaa's",
                          trailing: .none)
                     .hqCard(padding: 0)
             }

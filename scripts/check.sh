@@ -83,11 +83,13 @@ unit() {
   run "site" bash -c "cd '$site' && node --test test/*.test.mjs"
   run "log review" "$root/infra/nixos/log-review/test.sh"
   run "ios versions" node --test "$root/apps/apple/asc-next.test.mjs"
+  run "app review" node --test "$root/apps/apple/asc-review.test.mjs"
   run "play upload" node --test "$root/apps/kotlin/play-upload.test.mjs"
   run "release secrets" "$root/apps/kotlin/release-secrets.test.sh"
   run "launch check" "$root/apps/kotlin/launch-check.test.sh"
   run "secret names" "$root/infra/scripts/secret-names.test.sh"
   run "android emulator" "$root/scripts/android-emulator.test.sh"
+  run "app icon" node --test "$root/scripts/app-icon.test.mjs"
   finish
 }
 
