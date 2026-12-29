@@ -59,6 +59,9 @@ class LiveStackTest {
     private val hideAt = env["TEST_HIDE_URL"]
     private val botName = env["TEST_BOT_USERNAME"] ?: "helper"
     private val root = Files.createTempDirectory("hqchat-live-")
+
+    /** How long a step that failed is watched on, to say whether it was only late. */
+    private val lateWaitSeconds = 60
     private val users = mutableListOf<User>()
 
     private class Opened {
@@ -146,14 +149,24 @@ class LiveStackTest {
     private suspend fun until(
         label: String,
         seconds: Int = 20,
+        /** What each side holds, for the message of a failure. */
+        holds: () -> String = { "" },
         condition: () -> Boolean,
     ) {
         repeat(seconds * 10) {
             if (condition()) return println("  ✓ $label")
             delay(100)
         }
-        if (!condition()) fail("✗ $label")
-        println("  ✓ $label")
+        if (condition()) return println("  ✓ $label")
+        val then = holds()
+        // Whether it comes at all, and when, says which wait was the short one.
+        var extra = 0
+        while (extra < lateWaitSeconds * 10 && !condition()) {
+            delay(100)
+            extra++
+        }
+        val late = if (condition()) "met ${extra / 10} s later" else "not met $lateWaitSeconds s later: ${holds()}"
+        fail("✗ $label\n    after $seconds s: $then\n    $late")
     }
 
     private fun check(
@@ -248,7 +261,14 @@ class LiveStackTest {
         until("the invitation reaches bob and carol") { listOf(bob, carol).all { u -> u.store.state.value.groupInvites.any { it.group == hike } } }
         bob.store.acceptGroup(hike)
         carol.store.acceptGroup(hike)
-        until("all three are members and read its name") { listOf(alice, bob, carol).all { it.group(hike).let { g -> g?.members?.size == 3 && g.name == hikeName } } }
+        val held = {
+            listOf(alice, bob, carol).joinToString("; ") { u ->
+                val g = u.group(hike)
+                val invites = u.store.state.value.groupInvites.count { it.group == hike }
+                "${u.name} ${u.store.state.value.connection}: " + (g?.let { "${it.members.size} members, ${it.invited.size} invited, named '${it.name}'" } ?: "no group") + ", $invites invitation(s)"
+            }
+        }
+        until("all three are members and read its name", holds = held) { listOf(alice, bob, carol).all { it.group(hike).let { g -> g?.members?.size == 3 && g.name == hikeName } } }
         check("an invitation answered is no longer listed", bob.store.state.value.groupInvites.none { it.group == hike })
         alice.store.openGroup(hike)
         bob.store.openGroup(hike)
