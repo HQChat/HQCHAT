@@ -16,8 +16,8 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const ORIGIN = "https://frncaa.com";
 const get = (path) => worker.fetch(new Request(`${ORIGIN}${path}`));
 // Written out here, not imported: a typo in the Worker's copy must fail a test.
-const APK_URL = "https://github.com/HQChat/HQCHAT/releases/download/android-preview/hqchat-android-preview.apk";
-const RELEASE_URL = "https://github.com/HQChat/HQCHAT/releases/tag/android-preview";
+const APK_URL = "https://github.com/LigneLibre/Frncaa/releases/download/android-preview/hqchat-android-preview.apk";
+const RELEASE_URL = "https://github.com/LigneLibre/Frncaa/releases/tag/android-preview";
 
 const page = async () => {
   const res = await get("/android");

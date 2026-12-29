@@ -1222,7 +1222,7 @@ test("download leads to the store for the device that asked", async () => {
   // Beside it, the repository, under GitHub's mark.
   assert.match(
     hero,
-    /<a class="cap" href="https:\/\/github\.com\/HQChat\/HQCHAT"><svg class="brand"[^>]*><path d="[^"]+"\/><\/svg>source code<\/a>/,
+    /<a class="cap" href="https:\/\/github\.com\/LigneLibre\/Frncaa"><svg class="brand"[^>]*><path d="[^"]+"\/><\/svg>source code<\/a>/,
   );
   // A crawler has nothing to find behind it.
   assert.match(await (await get("/robots.txt")).text(), /^Disallow: \/download$/m);

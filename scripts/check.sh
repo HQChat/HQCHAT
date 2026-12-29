@@ -88,6 +88,7 @@ unit() {
   run "launch check" "$root/apps/kotlin/launch-check.test.sh"
   run "secret names" "$root/infra/scripts/secret-names.test.sh"
   run "android emulator" "$root/scripts/android-emulator.test.sh"
+  run "app icon" node --test "$root/scripts/app-icon.test.mjs"
   finish
 }
 

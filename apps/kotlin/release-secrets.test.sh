@@ -28,7 +28,7 @@ echo "gh $*" >>"$STATE/calls"
 name="${3:-}"
 case "$1 $2" in
   "auth status") ;;
-  "api repos/HQChat/HQCHAT/environments/production") echo '{"name":"production"}' ;;
+  "api repos/LigneLibre/Frncaa/environments/production") echo '{"name":"production"}' ;;
   "secret list") for f in "$STATE"/secret.*; do [[ -e "$f" ]] && echo "${f##*/secret.}"; done; true ;;
   "secret set") cat >"$STATE/secret.$name" ;;
   "variable set")

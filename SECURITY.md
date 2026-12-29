@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report privately through a [security advisory](https://github.com/HQChat/HQCHAT/security/advisories/new),
+Report privately through a [security advisory](https://github.com/LigneLibre/Frncaa/security/advisories/new),
 not a public issue. If that is not possible, use the contact address on the
 website's support page.
 

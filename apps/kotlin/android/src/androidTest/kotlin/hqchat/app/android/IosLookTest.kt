@@ -7,6 +7,7 @@
 package hqchat.app.android
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -46,7 +47,7 @@ class IosLookTest {
     fun theWelcomeScreenShowsTheLogoAndTheWordmark() {
         rule.setContent { HQChatTheme { Onboarding(onCreate = {}) } }
         rule.onNodeWithTag("logo").assertIsDisplayed()
-        rule.onNodeWithTag("wordmark").assertIsDisplayed()
+        rule.onNodeWithTag("wordmark").assertIsDisplayed().assertTextEquals("frncaa")
         rule.onNodeWithText("private, post-quantum messaging").assertIsDisplayed()
     }
 

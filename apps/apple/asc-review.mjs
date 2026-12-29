@@ -52,7 +52,7 @@ export function buildProblem(build) {
 
 /** The states in which a listing record (name, subtitle, category) still takes changes. */
 const EDITABLE_INFO = new Set(["PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"]);
-/** A record a newer one has replaced: what it says no longer matters. */
+/** A record a newer one has replaced: what it says is not read. */
 const REPLACED_INFO = "REPLACED_WITH_NEW_INFO";
 
 /**
