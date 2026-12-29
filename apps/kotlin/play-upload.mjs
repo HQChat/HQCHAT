@@ -5,6 +5,8 @@
 //     Prints the next version code: one above every bundle Play holds.
 //   PLAY_SERVICE_ACCOUNT='<JSON key>' node play-upload.mjs upload <package> <track> <draft|completed> <aab> <mapping.txt> <version code>
 //     One edit: the bundle, its R8 mapping, the track's release, commit.
+//   PLAY_SERVICE_ACCOUNT='<JSON key>' node play-upload.mjs title <package> <title>
+//     One edit: the store listing's title, in every language that has another.
 //
 // Only the internal track is uploaded to; closed testing and production are
 // promoted in the Play Console, where managed publishing holds them for the
@@ -139,14 +141,45 @@ export function publish({ fetch = globalThis.fetch, token, packageName, track, s
   });
 }
 
+/**
+ * Gives the store listing `title` in every language that has another, and
+ * returns those languages. The title alone is sent: descriptions stay as they
+ * are in the Play Console. A listing that already has it costs no edit.
+ */
+export function retitle({ fetch = globalThis.fetch, token, packageName, title }) {
+  if (typeof title !== "string" || !title.trim() || title.trim() !== title || title.length > 30) {
+    throw new Error("a Play title is 1 to 30 characters, with no space at either end");
+  }
+  return inEdit({ fetch, token, packageName }, async (_id, edit) => {
+    const { listings = [] } = await call(fetch, token, "GET", `${edit}/listings`);
+    if (!listings.length) throw new Error("the app has no store listing yet: write it in the Play Console first");
+    const stale = listings.filter((l) => l.title !== title).map((l) => l.language);
+    if (!stale.length) {
+      await call(fetch, token, "DELETE", edit);
+      return stale;
+    }
+    for (const language of stale) {
+      await call(fetch, token, "PATCH", `${edit}/listings/${encodeURIComponent(language)}`, { json: { language, title } });
+    }
+    await call(fetch, token, "POST", `${edit}:commit`);
+    return stale;
+  });
+}
+
 const USAGE = `usage: PLAY_SERVICE_ACCOUNT=… node play-upload.mjs next <package>
-       PLAY_SERVICE_ACCOUNT=… node play-upload.mjs upload <package> <track> <draft|completed> <aab> <mapping.txt> <version code>`;
+       PLAY_SERVICE_ACCOUNT=… node play-upload.mjs upload <package> <track> <draft|completed> <aab> <mapping.txt> <version code>
+       PLAY_SERVICE_ACCOUNT=… node play-upload.mjs title <package> <title>`;
 
 async function main([command, packageName, ...rest]) {
-  if (!packageName || !["next", "upload"].includes(command)) throw new Error(USAGE);
+  if (!packageName || !["next", "upload", "title"].includes(command)) throw new Error(USAGE);
   const token = await accessToken(serviceAccount(process.env.PLAY_SERVICE_ACCOUNT));
   if (command === "next") {
     console.log(await versionCodeAfter({ token, packageName }));
+    return;
+  }
+  if (command === "title") {
+    const changed = await retitle({ token, packageName, title: rest[0] });
+    console.log(changed.length ? `the listing is now titled ${rest[0]} in ${changed.join(", ")}` : `the listing is already titled ${rest[0]}`);
     return;
   }
   const [track, status, aabPath, mappingPath, code] = rest;

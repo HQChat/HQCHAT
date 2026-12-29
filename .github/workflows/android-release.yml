@@ -42,6 +42,9 @@ jobs:
     environment: production
     env:
       PACKAGE: martin.rougeron.dissqus
+      # What the Play listing is titled. Set after each upload: the first run
+      # under a new name retitles the listing, the ones after change nothing.
+      APP_NAME: Frnca
     steps:
       - name: The ref is main
         run: |
@@ -127,3 +130,10 @@ jobs:
           out=apps/kotlin/android/build/outputs
           node apps/kotlin/play-upload.mjs upload "$PACKAGE" "$TRACK" "$STATUS" \
             "$out/bundle/release/android-release.aab" "$out/mapping/release/mapping.txt" "$CODE"
+      # Its own edit, after the bundle is in: a refusal here (the service account
+      # needs the right to edit the store listing) fails the run without losing
+      # the upload.
+      - name: Title the listing
+        env:
+          PLAY_SERVICE_ACCOUNT: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: node apps/kotlin/play-upload.mjs title "$PACKAGE" "$APP_NAME"
