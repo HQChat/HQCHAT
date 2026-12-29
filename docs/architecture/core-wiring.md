@@ -230,7 +230,9 @@ active users to open the app once.
   `vanished_at`), `invites`, `sent_invites`, `fingerprint`.
 - I/O results: `on_http`, `on_opened`, `on_bytes`, `on_closed`,
   `on_network_changed`.
-- Effects: `Http`, `Open`, `Write`, `Close`, `Timer`, `NeedUnlock`,
+- Effects: `Http`, `Carry` (a body of the
+  [hide carrier](hide-transport.md#the-engine-in-hide-mode), answered through
+  `on_http`), `Open`, `Write`, `Close`, `Timer`, `NeedUnlock`,
   `MessageAdded`, `MessageStatus`, `FriendsChanged`, `InvitesChanged`,
   `ActionDone`, `PresenceChanged`, `Connection`, `TierChanged`, `Notify`,
   `ActionFailed`, `AccountDeleted`, `Dropped`, `StorageFailed`.

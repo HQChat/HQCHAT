@@ -61,6 +61,25 @@ export function dialOf(
   return { kind: "ws", url: (brokers ? o.wssUrl : o.sealedWsUrl) ?? e.url! };
 }
 
+/**
+ * Posts one body of the hide carrier and returns what came back; status 0
+ * when nothing did within `waitMs`. Bytes out, bytes back: no authorization,
+ * no cookie, nothing that names the client.
+ */
+export async function postBody(url: string, body: Buffer, waitMs: number): Promise<{ status: number; body: Buffer }> {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: new Uint8Array(body),
+      signal: AbortSignal.timeout(waitMs),
+    });
+    return { status: res.status, body: Buffer.from(await res.arrayBuffer()) };
+  } catch {
+    return { status: 0, body: NO_BODY };
+  }
+}
+
 /** The bytes a command put on the wire: the bodies of its writes. */
 export function wireBytes(effects: readonly CoreEffect[]): number {
   return effects.reduce((n, e) => (e.kind === "write" ? n + (e.body?.length ?? 0) : n), 0);
@@ -183,6 +202,10 @@ export class CoreClient {
         if (this.unreachable) setImmediate(() => this.run(() => this.engine.onHttp(e.req!, 0, NO_BODY, Date.now())));
         else void this.http(e);
         return;
+      case "carry":
+        if (this.unreachable) setImmediate(() => this.run(() => this.engine.onHttp(e.req!, 0, NO_BODY, Date.now())));
+        else void this.carry(e);
+        return;
       case "open":
         if (this.stopped) return;
         if (this.unreachable) setImmediate(() => this.run(() => this.engine.onClosed(e.conn!, "failed", Date.now())));
@@ -238,6 +261,13 @@ export class CoreClient {
       this.o.log?.(`${e.method} ${e.path}: ${(err as Error).message}`);
     }
     this.run(() => this.engine.onHttp(e.req!, status, body, Date.now()));
+  }
+
+  /** One body of the hide carrier; the engine reads the answer, or status 0 for none. */
+  private async carry(e: CoreEffect): Promise<void> {
+    const wait = e.waitMs ?? this.o.httpTimeoutMs ?? 15_000;
+    const answer = await postBody(`${this.o.serverUrl}${e.path}`, e.body ?? NO_BODY, wait);
+    this.run(() => this.engine.onHttp(e.req!, answer.status, answer.body, Date.now()));
   }
 
   private open(e: CoreEffect): void {

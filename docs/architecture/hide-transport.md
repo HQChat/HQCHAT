@@ -6,8 +6,10 @@ opening's bodies, chunks, the replay window, records) is in
 `hide_stream.rs`, and the two ends of a session (the opening, a request, an
 answer) in `hide_ends.rs`. The gateway's side of the exchange (the session
 table, the broker's stream, held answers, the bounds below) is in
-`services/server/src/gateway/hide.ts`; no process starts it and no app uses
-the carrier yet.** The last section lists
+`services/server/src/gateway/hide.ts`; no process starts it. The engine
+speaks the carrier in hide mode (`core/hqchat-engine/src/hide_link.rs`,
+[below](#the-engine-in-hide-mode)), with a plain sending rule that stands in
+for the profile's; no app can choose the mode yet.** The last section lists
 the choices it makes that are still open to change.
 
 Hide mode is one of the two modes a person can choose (the other is speed,
@@ -292,6 +294,49 @@ replayed msg1. In addition:
 Left to others: the sizes and times of bodies (the profile and the sending
 rule), whether ECH is in use on this platform, the switch between modes, and
 the rule that hide never falls back to hqn/1.
+
+## The engine in hide mode
+
+`Config.mode` is `Speed` or `Hide`. In hide mode the engine never asks its
+shell for a connection. It asks for bodies to be posted (`Effect::Carry`:
+the path, the bytes, how long to wait) and reads each answer; a shell posts
+them with the platform's own HTTP stack, as `application/octet-stream`, with
+no authorization and no cookie.
+
+**Hide never falls back.** The code that dials hqn/1, its WebSocket and the
+broker's is not reached in hide mode, and the gateway's host and addresses
+are never handed to the shell. When the server describes no carrier, when
+the served key is not one the build pins, or when an opening fails, the
+engine is offline and tries the same way in again a backoff step later.
+
+The description is held to the build's own bounds whatever the server says:
+`window` and `body` at most 1 MiB, `hold` at most 60 s, `idle` at most an
+hour. One with a `body` under 16 KiB (no opening fits), no window, or a
+`path` that is not a plain path on the home server is refused.
+
+The sending rule in the engine today is the one a carrier needs to work at
+all. It imitates nothing and ties moments on the wire to what the person
+does; the profile's rule takes its place before any build offers the mode.
+
+- The opening is 16 KiB; every answer is asked at 16 KiB; request bodies are
+  whole kibibytes, as large as what they carry needs.
+- One request waits at the gateway (`hold` as described) for what the broker
+  sends. When it comes back another leaves, no sooner than a second after
+  the one before when that one brought nothing.
+- What the client writes leaves at once, in requests answered at once
+  (`hold` 0): at most four requests under way with the one that waits, and
+  never more stream bytes than the window past the last acknowledgement. A
+  PINGREQ is the exception: it waits for a request that leaves anyway.
+- A request with no answer by its deadline (15 s, or `hold` plus 15 s) is
+  reported lost in the next request, which leaves a second later; until an
+  answer comes, one request at a time. Three in a row end the link. An
+  answer that nothing opens counts the same.
+- An unknown-path answer, or the gateway's `close`, ends the link at once.
+  A new session is opened a backoff step later.
+- On a change of network the engine says `close` in one last request and
+  opens a new session.
+- The two pauses above are a second at most. One that seems longer is a
+  device clock that stepped back, and the link does not wait for it.
 
 ## Shared with hqn/1
 

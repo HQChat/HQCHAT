@@ -8011,6 +8011,36 @@ sealed class Effect {
     }
     
     /**
+     * Post one body of the hide carrier to the home server: `POST` to
+     * `path` as `application/octet-stream`, with no authorization and no
+     * cookie; answer with `on_http`, the status 0 when no answer came
+     * within `wait_ms`.
+     */
+    data class Carry(
+        /**
+         * Correlates the answer.
+         */
+        val `req`: kotlin.ULong, 
+        /**
+         * Path on the home server.
+         */
+        val `path`: kotlin.String, 
+        /**
+         * The body, sent as it is.
+         */
+        val `body`: kotlin.ByteArray, 
+        /**
+         * How long to wait for the answer, in milliseconds.
+         */
+        val `waitMs`: kotlin.UInt) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * Open a connection; answer with `on_opened` or `on_closed`.
      */
     data class Open(
@@ -8487,96 +8517,102 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterOptionalString.read(buf),
                 FfiConverterByteArray.read(buf),
                 )
-            2 -> Effect.Open(
+            2 -> Effect.Carry(
+                FfiConverterULong.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterByteArray.read(buf),
+                FfiConverterUInt.read(buf),
+                )
+            3 -> Effect.Open(
                 FfiConverterULong.read(buf),
                 FfiConverterTypeEndpoint.read(buf),
                 )
-            3 -> Effect.Write(
+            4 -> Effect.Write(
                 FfiConverterULong.read(buf),
                 FfiConverterByteArray.read(buf),
                 )
-            4 -> Effect.Close(
+            5 -> Effect.Close(
                 FfiConverterULong.read(buf),
                 )
-            5 -> Effect.Timer(
+            6 -> Effect.Timer(
                 FfiConverterLong.read(buf),
                 )
-            6 -> Effect.NeedUnlock(
+            7 -> Effect.NeedUnlock(
                 FfiConverterTypeUnlockReason.read(buf),
                 )
-            7 -> Effect.MessageAdded(
+            8 -> Effect.MessageAdded(
                 FfiConverterTypeMessage.read(buf),
                 )
-            8 -> Effect.MessageStatus(
+            9 -> Effect.MessageStatus(
                 FfiConverterString.read(buf),
                 FfiConverterTypeDelivery.read(buf),
                 )
-            9 -> Effect.FriendsChanged
-            10 -> Effect.InvitesChanged
-            11 -> Effect.ActionDone(
+            10 -> Effect.FriendsChanged
+            11 -> Effect.InvitesChanged
+            12 -> Effect.ActionDone(
                 FfiConverterTypeAction.read(buf),
                 )
-            12 -> Effect.PresenceChanged(
+            13 -> Effect.PresenceChanged(
                 FfiConverterString.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            13 -> Effect.Connection(
+            14 -> Effect.Connection(
                 FfiConverterTypeConnState.read(buf),
                 )
-            14 -> Effect.TierChanged(
+            15 -> Effect.TierChanged(
                 FfiConverterTypeTier.read(buf),
                 )
-            15 -> Effect.ResetRequested(
+            16 -> Effect.ResetRequested(
                 FfiConverterString.read(buf),
                 )
-            16 -> Effect.ClockSkew(
+            17 -> Effect.ClockSkew(
                 FfiConverterString.read(buf),
                 )
-            17 -> Effect.Notify(
+            18 -> Effect.Notify(
                 FfiConverterOptionalString.read(buf),
                 )
-            18 -> Effect.ActionFailed(
+            19 -> Effect.ActionFailed(
                 FfiConverterTypeAction.read(buf),
                 FfiConverterUShort.read(buf),
                 FfiConverterString.read(buf),
                 )
-            19 -> Effect.AccountDeleted
-            20 -> Effect.Dropped(
+            20 -> Effect.AccountDeleted
+            21 -> Effect.Dropped(
                 FfiConverterString.read(buf),
                 )
-            21 -> Effect.StorageFailed(
+            22 -> Effect.StorageFailed(
                 FfiConverterString.read(buf),
                 )
-            22 -> Effect.Upload(
+            23 -> Effect.Upload(
                 FfiConverterULong.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterSequenceTypeHeader.read(buf),
                 FfiConverterByteArray.read(buf),
                 )
-            23 -> Effect.Download(
+            24 -> Effect.Download(
                 FfiConverterULong.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterULong.read(buf),
                 )
-            24 -> Effect.MediaReady(
+            25 -> Effect.MediaReady(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            25 -> Effect.MediaFailed(
+            26 -> Effect.MediaFailed(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterTypeMediaFailure.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            26 -> Effect.GroupsChanged
-            27 -> Effect.GroupInvitesChanged
-            28 -> Effect.MessageReceipts(
+            27 -> Effect.GroupsChanged
+            28 -> Effect.GroupInvitesChanged
+            29 -> Effect.MessageReceipts(
                 FfiConverterString.read(buf),
                 FfiConverterUInt.read(buf),
                 FfiConverterUInt.read(buf),
                 )
-            29 -> Effect.NotifyGroup(
+            30 -> Effect.NotifyGroup(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -8593,6 +8629,16 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 + FfiConverterString.allocationSize(value.`path`)
                 + FfiConverterOptionalString.allocationSize(value.`authorization`)
                 + FfiConverterByteArray.allocationSize(value.`body`)
+            )
+        }
+        is Effect.Carry -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterULong.allocationSize(value.`req`)
+                + FfiConverterString.allocationSize(value.`path`)
+                + FfiConverterByteArray.allocationSize(value.`body`)
+                + FfiConverterUInt.allocationSize(value.`waitMs`)
             )
         }
         is Effect.Open -> {
@@ -8817,111 +8863,119 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterByteArray.write(value.`body`, buf)
                 Unit
             }
-            is Effect.Open -> {
+            is Effect.Carry -> {
                 buf.putInt(2)
+                FfiConverterULong.write(value.`req`, buf)
+                FfiConverterString.write(value.`path`, buf)
+                FfiConverterByteArray.write(value.`body`, buf)
+                FfiConverterUInt.write(value.`waitMs`, buf)
+                Unit
+            }
+            is Effect.Open -> {
+                buf.putInt(3)
                 FfiConverterULong.write(value.`conn`, buf)
                 FfiConverterTypeEndpoint.write(value.`endpoint`, buf)
                 Unit
             }
             is Effect.Write -> {
-                buf.putInt(3)
+                buf.putInt(4)
                 FfiConverterULong.write(value.`conn`, buf)
                 FfiConverterByteArray.write(value.`bytes`, buf)
                 Unit
             }
             is Effect.Close -> {
-                buf.putInt(4)
+                buf.putInt(5)
                 FfiConverterULong.write(value.`conn`, buf)
                 Unit
             }
             is Effect.Timer -> {
-                buf.putInt(5)
+                buf.putInt(6)
                 FfiConverterLong.write(value.`at`, buf)
                 Unit
             }
             is Effect.NeedUnlock -> {
-                buf.putInt(6)
+                buf.putInt(7)
                 FfiConverterTypeUnlockReason.write(value.`reason`, buf)
                 Unit
             }
             is Effect.MessageAdded -> {
-                buf.putInt(7)
+                buf.putInt(8)
                 FfiConverterTypeMessage.write(value.`message`, buf)
                 Unit
             }
             is Effect.MessageStatus -> {
-                buf.putInt(8)
+                buf.putInt(9)
                 FfiConverterString.write(value.`msgId`, buf)
                 FfiConverterTypeDelivery.write(value.`status`, buf)
                 Unit
             }
             is Effect.FriendsChanged -> {
-                buf.putInt(9)
-                Unit
-            }
-            is Effect.InvitesChanged -> {
                 buf.putInt(10)
                 Unit
             }
-            is Effect.ActionDone -> {
+            is Effect.InvitesChanged -> {
                 buf.putInt(11)
+                Unit
+            }
+            is Effect.ActionDone -> {
+                buf.putInt(12)
                 FfiConverterTypeAction.write(value.`action`, buf)
                 Unit
             }
             is Effect.PresenceChanged -> {
-                buf.putInt(12)
+                buf.putInt(13)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterBoolean.write(value.`online`, buf)
                 Unit
             }
             is Effect.Connection -> {
-                buf.putInt(13)
+                buf.putInt(14)
                 FfiConverterTypeConnState.write(value.`state`, buf)
                 Unit
             }
             is Effect.TierChanged -> {
-                buf.putInt(14)
+                buf.putInt(15)
                 FfiConverterTypeTier.write(value.`tier`, buf)
                 Unit
             }
             is Effect.ResetRequested -> {
-                buf.putInt(15)
-                FfiConverterString.write(value.`peer`, buf)
-                Unit
-            }
-            is Effect.ClockSkew -> {
                 buf.putInt(16)
                 FfiConverterString.write(value.`peer`, buf)
                 Unit
             }
-            is Effect.Notify -> {
+            is Effect.ClockSkew -> {
                 buf.putInt(17)
+                FfiConverterString.write(value.`peer`, buf)
+                Unit
+            }
+            is Effect.Notify -> {
+                buf.putInt(18)
                 FfiConverterOptionalString.write(value.`peer`, buf)
                 Unit
             }
             is Effect.ActionFailed -> {
-                buf.putInt(18)
+                buf.putInt(19)
                 FfiConverterTypeAction.write(value.`action`, buf)
                 FfiConverterUShort.write(value.`status`, buf)
                 FfiConverterString.write(value.`code`, buf)
                 Unit
             }
             is Effect.AccountDeleted -> {
-                buf.putInt(19)
+                buf.putInt(20)
                 Unit
             }
             is Effect.Dropped -> {
-                buf.putInt(20)
-                FfiConverterString.write(value.`reason`, buf)
-                Unit
-            }
-            is Effect.StorageFailed -> {
                 buf.putInt(21)
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
-            is Effect.Upload -> {
+            is Effect.StorageFailed -> {
                 buf.putInt(22)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+            is Effect.Upload -> {
+                buf.putInt(23)
                 FfiConverterULong.write(value.`job`, buf)
                 FfiConverterString.write(value.`url`, buf)
                 FfiConverterSequenceTypeHeader.write(value.`headers`, buf)
@@ -8929,21 +8983,21 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 Unit
             }
             is Effect.Download -> {
-                buf.putInt(23)
+                buf.putInt(24)
                 FfiConverterULong.write(value.`job`, buf)
                 FfiConverterString.write(value.`url`, buf)
                 FfiConverterULong.write(value.`maxBytes`, buf)
                 Unit
             }
             is Effect.MediaReady -> {
-                buf.putInt(24)
+                buf.putInt(25)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`msgId`, buf)
                 FfiConverterOptionalString.write(value.`group`, buf)
                 Unit
             }
             is Effect.MediaFailed -> {
-                buf.putInt(25)
+                buf.putInt(26)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`msgId`, buf)
                 FfiConverterTypeMediaFailure.write(value.`reason`, buf)
@@ -8951,22 +9005,22 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 Unit
             }
             is Effect.GroupsChanged -> {
-                buf.putInt(26)
-                Unit
-            }
-            is Effect.GroupInvitesChanged -> {
                 buf.putInt(27)
                 Unit
             }
-            is Effect.MessageReceipts -> {
+            is Effect.GroupInvitesChanged -> {
                 buf.putInt(28)
+                Unit
+            }
+            is Effect.MessageReceipts -> {
+                buf.putInt(29)
                 FfiConverterString.write(value.`msgId`, buf)
                 FfiConverterUInt.write(value.`delivered`, buf)
                 FfiConverterUInt.write(value.`recipients`, buf)
                 Unit
             }
             is Effect.NotifyGroup -> {
-                buf.putInt(29)
+                buf.putInt(30)
                 FfiConverterString.write(value.`group`, buf)
                 Unit
             }

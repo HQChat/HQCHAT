@@ -128,6 +128,21 @@ pub enum Effect {
         /// JSON body, empty for GET.
         body: Vec<u8>,
     },
+    /// Post one body of the hide carrier to the home server: `POST` to
+    /// `path` with `content-type: application/octet-stream`, no
+    /// authorization and no cookie. Answer with `Engine::on_http`, the
+    /// status 0 when no answer came within `wait_ms`.
+    Carry {
+        /// Correlates the answer.
+        req: u64,
+        /// Path on the home server.
+        path: String,
+        /// The body: sealed bytes, sent as they are.
+        body: Vec<u8>,
+        /// How long to wait for the answer, in milliseconds: the gateway
+        /// may hold one.
+        wait_ms: u32,
+    },
     /// Open a connection; answer with `Engine::on_opened` or `on_closed`.
     Open {
         /// Names the connection in later effects and commands.

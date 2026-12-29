@@ -49,7 +49,12 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         let mut core = self.core();
         core.out.clear();
-        let result = catch_unwind(AssertUnwindSafe(|| f(&mut core)));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let done = f(&mut core);
+            // Whatever the call wrote to a hide link leaves in one go.
+            core.hide_flush();
+            done
+        }));
         let effects = std::mem::take(&mut core.out);
         match result {
             Ok(r) => r.map(|()| effects),
@@ -737,6 +742,7 @@ mod tests {
             profile_id: "legacy".into(),
             device: Device::Headless,
             allow_hqn: true,
+            mode: crate::types::Mode::Speed,
             hqn_pins: vec![],
             media_url: None,
             moderation_key: None,

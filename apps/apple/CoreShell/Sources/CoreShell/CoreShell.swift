@@ -126,6 +126,9 @@ public actor CoreShell {
         switch effect {
         case let .http(req, method, path, authorization, body):
             request(req, method: method, path: path, bearer: authorization, body: body)
+        case let .carry(req, _, _, _):
+            // This shell carries no hide bodies yet: no answer came.
+            deliver { $0.onHttp(req: req, status: 0, body: Data(), now: $1) }
         case let .open(conn, endpoint):
             connect(conn, endpoint)
         case let .write(conn, bytes):

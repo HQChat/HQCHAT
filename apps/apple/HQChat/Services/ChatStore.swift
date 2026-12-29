@@ -870,7 +870,7 @@ final class ChatStore: ObservableObject {
             ProtocolLog.record(.dropped(stage: "core", peerID: nil, reason: reason))
         case let .storageFailed(reason):
             Log.storage.error("[ChatStore] \(reason)")
-        case .tierChanged, .http, .`open`, .write, .close, .timer, .needUnlock:
+        case .tierChanged, .http, .carry, .`open`, .write, .close, .timer, .needUnlock:
             break
         case .upload, .download:
             break
