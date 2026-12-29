@@ -8,13 +8,13 @@
  *   node apps/site/scripts/indexnow.mjs --send   sends it
  *
  * The pages are the sitemap's, read from the Worker itself. The key is public:
- * IndexNow fetches https://hqchat.app/<key>.txt to check that the notice comes
+ * IndexNow fetches https://frncaa.com/<key>.txt to check that the notice comes
  * from the site, so the script first checks that the Worker serves it there.
  * Nothing but the host, the key and the page addresses is sent.
  */
 import worker from "../src/index.js";
 
-const ORIGIN = "https://hqchat.app";
+const ORIGIN = "https://frncaa.com";
 const KEY = "0dbb7afdbcc067fa4b9d9a0257768c40";
 const ENDPOINT = "https://api.indexnow.org/indexnow";
 

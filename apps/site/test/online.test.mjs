@@ -8,7 +8,7 @@ import { afterEach, test } from "node:test";
 
 import worker from "../src/index.js";
 
-const ORIGIN = "https://hqchat.app";
+const ORIGIN = "https://frncaa.com";
 const ONLINE_URL = "https://api.hqchat.example/usage/online";
 const realFetch = globalThis.fetch;
 

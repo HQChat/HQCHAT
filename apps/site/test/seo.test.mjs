@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import worker from "../src/index.js";
 
-const ORIGIN = "https://hqchat.app";
+const ORIGIN = "https://frncaa.com";
 const REPO_URL = "https://github.com/HQChat/HQCHAT";
 const get = (path) => worker.fetch(new Request(`${ORIGIN}${path}`));
 const text = async (path) => (await get(path)).text();
@@ -379,7 +379,7 @@ test("each page says what it is in the words people search with", async () => {
 test("every page says when it last changed: in view, in its structured data and in the sitemap", async () => {
   const sitemap = await text("/sitemap.xml");
   const days = new Map(
-    [...sitemap.matchAll(/<loc>https:\/\/hqchat\.app([^<]*)<\/loc><lastmod>([^<]+)<\/lastmod>/g)].map((m) => [
+    [...sitemap.matchAll(/<loc>https:\/\/frncaa\.com([^<]*)<\/loc><lastmod>([^<]+)<\/lastmod>/g)].map((m) => [
       m[1],
       m[2],
     ]),
@@ -404,7 +404,7 @@ test("security.txt says where to report a vulnerability, and has not run out", a
   const body = await res.text();
   assert.match(body, /^Contact: https:\/\/github\.com\/HQChat\/HQCHAT\/security\/advisories\/new$/m);
   assert.match(body, /^Contact: mailto:\S+@\S+$/m);
-  assert.match(body, /^Canonical: https:\/\/hqchat\.app\/\.well-known\/security\.txt$/m);
+  assert.match(body, /^Canonical: https:\/\/frncaa\.com\/\.well-known\/security\.txt$/m);
   const expires = Date.parse(body.match(/^Expires: (.+)$/m)[1]);
   const month = 30 * 24 * 3600 * 1000;
   // RFC 9116: an expiry is required and should be less than a year away. This

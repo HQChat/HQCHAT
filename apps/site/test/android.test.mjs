@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import worker from "../src/index.js";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const ORIGIN = "https://hqchat.app";
+const ORIGIN = "https://frncaa.com";
 const get = (path) => worker.fetch(new Request(`${ORIGIN}${path}`));
 // Written out here, not imported: a typo in the Worker's copy must fail a test.
 const APK_URL = "https://github.com/HQChat/HQCHAT/releases/download/android-preview/hqchat-android-preview.apk";

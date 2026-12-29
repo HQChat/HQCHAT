@@ -1,5 +1,5 @@
 /**
- * frncaa — the marketing site, served at the root of hqchat.app.
+ * frncaa — the marketing site, served at frncaa.com.
  *
  * The site and the API are the same host, which is what keeps the donate form
  * a same-origin POST: the Worker takes the exact paths below and everything
@@ -68,26 +68,46 @@
  */
 
 /* ── Where this site lives, and the one host it admits to ──────────────────
- * hqchat.app is the site's address. Everything that states an address — the
+ * frncaa.com is the site's address. Everything that states an address — the
  * canonical, og:url, every <loc> in the sitemap, the Sitemap: line in
  * robots.txt — says so, absolutely: a relative canonical is valid HTML that
  * silently does nothing, which is the worst combination a tag can have.
  *
- * ⚠️ THE OTHER HOSTS. This Worker is also routed on www.hqchat.app, and would
- * answer on any other name the edge ever sends it. A request arriving on one
- * is answered with a 301 here, not with the page — two hosts serving the same
- * markup is the duplicate-content problem a canonical tag only half-solves.
+ * frncaa.com holds nothing but this site, so the edge hands this Worker every
+ * address on it (cloudflare.siteZones in infra/terraform/cloudflare.tf).
  *
- * That redirect is safe ONLY because the edge routes this Worker to EXACT
- * marketing paths (var.worker_paths). Every request it can possibly see on the
- * old host is a page. The API on that host — /auth, /mqtt, /donate/checkout,
- * /stripe/webhook, /health — never reaches this code and must never be routed
- * to it, or the redirect would start answering API calls with a 301 to a host
- * that has no API on it. Widening those routes to "/*" is the way to cause
- * that, which is the third reason infra/terraform refuses a glob.
+ * ⚠️ THE OTHER HOSTS. This Worker is also routed on www.frncaa.com, on
+ * frnca.com, and on hqchat.app, the site's address until December 2026. A
+ * request arriving on any of them is answered with a 301 here, not with the
+ * page — two hosts serving the same markup is the duplicate-content problem a
+ * canonical tag only half-solves.
+ *
+ * On hqchat.app that redirect is safe ONLY because the edge routes this Worker
+ * to EXACT marketing paths there (worker_paths). hqchat.app is still the apps'
+ * server: its API — /auth, /mqtt, /donate/checkout, /stripe/webhook, /health —
+ * never reaches this code and must never be routed to it, or the redirect
+ * would start answering API calls with a 301 to a host that has no API on it.
+ * Widening those routes to "/*" is the way to cause that, which is why
+ * infra/terraform refuses a whole-host route in the server's zone.
  */
-const CANONICAL_HOST = "hqchat.app";
+const CANONICAL_HOST = "frncaa.com";
 const SITE_ORIGIN = `https://${CANONICAL_HOST}`;
+
+/* ── The server, which is no longer this site's host ───────────────────────
+ * The apps' server stays at hqchat.app: released apps name it and cannot be
+ * told otherwise. Three things a visitor meets belong to it, because they need
+ * the database or Stripe's secret: the supporters list, the checkout the
+ * donate buttons post to, and the two pages Stripe returns to. This site links
+ * to them there, and sends there anyone who asks it for one.
+ *
+ * The site's mail keeps that domain too. It is where the mailboxes are and
+ * where the sending domain is verified; moving the site moved neither.
+ */
+const SERVER_ORIGIN = "https://hqchat.app";
+const SUPPORTERS_URL = `${SERVER_ORIGIN}/supporters`;
+const CHECKOUT_URL = `${SERVER_ORIGIN}/donate/checkout`;
+const SERVER_PAGES = ["/supporters", "/donate/thanks", "/donate/cancelled"];
+const MAIL_HOST = "hqchat.app";
 
 /**
  * Hosts where "not canonical" means "not deployed", so the 301 must not fire.
@@ -322,8 +342,9 @@ const COST_MAP = `<div class="bill">${COSTS.map(
  * Where Stripe Checkout lives, and why this constant exists on a page that
  * never fetches it.
  *
- * The donate buttons POST to /donate/checkout, which answers 302 →
- * checkout.stripe.com. `form-action` is enforced ACROSS THAT REDIRECT, and it
+ * The donate buttons POST to the server's /donate/checkout (CHECKOUT_URL),
+ * which answers 302 → checkout.stripe.com. `form-action` must name the server
+ * for the POST to leave at all. It is also enforced ACROSS THAT REDIRECT, and it
  * is checked against the CSP of the document that submitted the form — this
  * one — not against the CSP of the 302. Omit the Stripe origin here and the
  * browser drops the redirect silently: the server logs a healthy 302, the page
@@ -349,7 +370,7 @@ const CSP = [
   "connect-src 'self'",
   "img-src 'self' data:",
   "font-src 'self'",
-  `form-action 'self' ${CHECKOUT_ORIGIN}`,
+  `form-action 'self' ${SERVER_ORIGIN} ${CHECKOUT_ORIGIN}`,
   "frame-ancestors 'none'",
   "base-uri 'none'",
 ].join("; ");
@@ -1814,7 +1835,7 @@ const FOOTER = `<footer>
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number.</p></div>
     <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
-    <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a></div>
+    <div><b>the project</b><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/support">support</a></div>
   </nav>
   <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a><a href="/legal">legal notice</a><a href="/law-enforcement">requests from authorities</a></p>
   <p>The server and the cryptographic core are open source under AGPL-3.0; the apps' source is
@@ -1823,17 +1844,16 @@ const FOOTER = `<footer>
 </footer>`;
 
 /**
- * The donate control. A plain cross-document form POST to the origin's
- * /donate/checkout, which is same-origin with this page: the Worker and the
- * API answer on the same host, and /donate/* below the bare path is not a
- * Worker route (infra/terraform/cloudflare.tf).
+ * The donate control. A plain cross-document form POST to the server's
+ * /donate/checkout (CHECKOUT_URL): this site's own domain has no server
+ * behind it, and the CSP's form-action names the server for that reason.
  *
  * There are no inputs. Stripe collects everything at checkout, including the
  * optional name for the supporters page, so nothing anyone types about
  * themselves passes through our server
  * (services/server/src/server/donate.ts).
  */
-const DONATE_FORM = `<form method="POST" action="/donate/checkout">
+const DONATE_FORM = `<form method="POST" action="${CHECKOUT_URL}">
   ${TIERS.map((t, i) => `<button type="submit" name="choice" value="tier${i}">${t.label}</button>`).join("")}
   <button type="submit" name="choice" value="once">${ONE_TIME.label}</button>
 </form>`;
@@ -2160,7 +2180,7 @@ const LIMITS = `
  * and the trace is printed in full.
  */
 const LIVE_TAG = '<script src="/live.js" defer></script>';
-const LIVE_JS = String.raw`/* hqchat.app /live.js: the moving parts of the front page. It draws; it
+const LIVE_JS = String.raw`/* frncaa.com /live.js: the moving parts of the front page. It draws; it
    requests nothing, stores nothing and reads nothing about the visitor. */
 (function () {
   "use strict";
@@ -4071,7 +4091,7 @@ const privacyPage = shell(
         it is the reporter's own copy and anyone could type anything — so it is read as what
         somebody handed in, not as proof of what was said.</li>
     <li><strong>A report you send from this website, if you send one</strong> — the form at
-        <a href="${REPORT_PATH}">hqchat.app${REPORT_PATH}</a> emails us what you type into it: the
+        <a href="${REPORT_PATH}">${CANONICAL_HOST}${REPORT_PATH}</a> emails us what you type into it: the
         username you are reporting, the reason, your description and, only if you give one, your
         email address. Resend, an email service, delivers that email. To keep the form
         from being flooded, a scrambled form of your network address is counted for one hour and
@@ -4093,7 +4113,7 @@ const privacyPage = shell(
         It is kept in memory, not stored.</li>
     <li><strong>A supporter name, if you type one</strong> — donations are optional and
         processed by Stripe. If you choose to put a name on the
-        <a href="/supporters">supporters</a> page, that name is stored on its own: no email,
+        <a href="${SUPPORTERS_URL}">supporters</a> page, that name is stored on its own: no email,
         no hash of one, no customer id, no amount, and nothing linking it to any account.
         A donation and an identity cannot be connected from our database by anyone,
         including us. If you type nothing, nothing is stored at all.</li>
@@ -4294,7 +4314,7 @@ const termsPage = shell(
   and will not pretend otherwise, but we would rather return money than keep it from someone
   who regrets giving it.</p>
   <p>If you give a name at checkout it is published on the
-  <a href="/supporters">supporters</a> page. That is the only thing a donation records on
+  <a href="${SUPPORTERS_URL}">supporters</a> page. That is the only thing a donation records on
   this server; write to the address above to have a name removed.</p>
 
   <h2>the helper's AI replies</h2>
@@ -4684,7 +4704,7 @@ ${sec(
   </div>
   <p class="note">stripe asks for an optional name at checkout. leave it blank and nothing at
   all is recorded here; fill it in and it appears on the
-  <a href="/supporters">supporters</a> page, stored on its own with nothing to join it to.</p>
+  <a href="${SUPPORTERS_URL}">supporters</a> page, stored on its own with nothing to join it to.</p>
   <h2>Get Frncaa</h2>
   ${downloadBlock()}`,
 )}
@@ -5053,7 +5073,7 @@ async function editAnnouncement(request, env) {
  */
 const RESEND_URL = "https://api.resend.com/emails";
 const REPORT_SEND_TIMEOUT_MS = 8000;
-const REPORT_SENDER = `reports@${CANONICAL_HOST}`;
+const REPORT_SENDER = `reports@${MAIL_HOST}`;
 const REPORT_CATEGORIES = [
   ["harassment", "harassment or bullying"],
   ["spam", "spam or a scam"],
@@ -5402,7 +5422,7 @@ function respondText(body, contentType) {
 }
 
 /**
- * The move to hqchat.app, as one answer.
+ * A move from one address to another, as one answer.
  *
  * 301 rather than 302, because a 302 asks a search engine to keep indexing the
  * OLD url — which is the entire thing this is trying to stop. A permanent
@@ -5445,6 +5465,54 @@ function downloadFor(request) {
   });
 }
 
+/**
+ * The pages a person is sent to, as opposed to the files they load. On the
+ * site's own domain the Worker is handed every address, so it tidies what the
+ * edge tidies on the former host (the site_redirects rules in
+ * infra/terraform/cloudflare.tf): a trailing slash, capitals, and the front
+ * page asked for under a file name.
+ */
+const PAGES = new Set([
+  "/",
+  "/security",
+  "/open-source",
+  "/compare",
+  "/faq",
+  "/post-quantum-messaging",
+  "/crypto",
+  "/download",
+  "/privacy",
+  "/terms",
+  "/eula",
+  "/legal",
+  "/law-enforcement",
+  "/support",
+  "/donate",
+  "/android",
+  "/announcement",
+  REPORT_PATH,
+]);
+const FRONT_PAGE_NAMES = new Set(["/index.html", "/index.htm", "/home"]);
+
+/**
+ * The page an untidy address means, or null. Only a known page is ever
+ * returned: "//other.example/" without its slash is an address on another
+ * site, and a location built from what was asked would send a visitor there.
+ */
+function tidied(pathname) {
+  const lower = pathname.toLowerCase();
+  const page = FRONT_PAGE_NAMES.has(lower) ? "/" : lower.length > 1 && lower.endsWith("/") ? lower.slice(0, -1) : lower;
+  return page !== pathname && PAGES.has(page) ? page : null;
+}
+
+/** A page the server draws: temporary, since which host draws it is an arrangement and not the page's address. */
+function onTheServer(url) {
+  return new Response(null, {
+    status: 302,
+    headers: { ...HEADERS, location: `${SERVER_ORIGIN}${url.pathname}${url.search}`, "cache-control": "no-store" },
+  });
+}
+
 function redirectToCanonical(url) {
   return new Response(null, {
     status: 301,
@@ -5461,11 +5529,15 @@ export default {
     const url = new URL(request.url);
 
     // Before anything is routed: one host serves this site, and the others say
-    // so. Safe to do blindly because the edge only ever hands this Worker a
-    // marketing path — see the note on CANONICAL_HOST.
+    // so. Safe to do blindly because on the server's host the edge only ever
+    // hands this Worker a marketing path — see the note on CANONICAL_HOST.
     if (url.hostname !== CANONICAL_HOST && !isDevHost(url.hostname)) {
       return redirectToCanonical(url);
     }
+
+    const tidy = tidied(url.pathname);
+    if (tidy) return movedTo(`${tidy}${url.search}`);
+    if (SERVER_PAGES.includes(url.pathname)) return onTheServer(url);
 
     switch (url.pathname) {
       case "/":
