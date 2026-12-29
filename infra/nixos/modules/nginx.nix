@@ -23,6 +23,10 @@ let
 
   upstream = "http://127.0.0.1:8090";
 
+  # The hide carrier's path (docs/architecture/hide-transport.md), in an
+  # environment that runs one.
+  hidePath = env.hidePath or null;
+
   apiPaths = [
     "/friends"
     "/username"
@@ -60,6 +64,19 @@ lib.mkIf (cfg.role == "app") {
       # every opening costs the auth service a database lookup.
       limit_req_zone $binary_remote_addr zone=mqtt:10m rate=2r/s;
       limit_conn_zone $binary_remote_addr zone=mqtt_conn:10m;
+      ${lib.optionalString (hidePath != null) ''
+        # The hide carrier: a phone makes its requests in bursts, several at
+        # once, so its zone lets a burst through that the API's would refuse.
+        limit_req_zone $binary_remote_addr zone=hide:10m rate=40r/s;
+        # The path's POST requests are the gateway's, and every other method
+        # the API's, whose answer to them is the one it gives an unknown path.
+        upstream hide_gateway { server ${wg.mqtt}:8085; }
+        upstream hide_api { server 127.0.0.1:8090; }
+        map $request_method $hide_upstream {
+            POST    hide_gateway;
+            default hide_api;
+        }
+      ''}
 
       ${lib.concatMapStringsSep "\n" (r: "set_real_ip_from ${r};") (cf.v4 ++ cf.v6)}
       real_ip_header CF-Connecting-IP;
@@ -136,6 +153,23 @@ lib.mkIf (cfg.role == "app") {
         };
 
         "/" = apiLocation;
+      }
+      // lib.optionalAttrs (hidePath != null) {
+        # hqh/1: one MQTT stream across the bodies of POST requests, sealed
+        # for noise-gw. Bodies stay under the size this host allows any
+        # request (the gateway refuses what is over its own bound, the way
+        # the API answers an unknown path); a request the gateway holds for
+        # something to send is answered within its bound of 60 seconds.
+        "= ${hidePath}" = {
+          proxyPass = "http://$hide_upstream";
+          extraConfig = ''
+            limit_req zone=hide burst=160 nodelay;
+            ${fwd}
+            proxy_buffering off;
+            client_body_buffer_size 256k;
+            proxy_read_timeout 90s;
+          '';
+        };
       }
       // lib.genAttrs apiPaths (_: apiLocation);
     };

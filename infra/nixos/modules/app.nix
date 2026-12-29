@@ -153,6 +153,10 @@ let
       APNS_TOPIC_MACOS = env.apns.topicMacos;
       APNS_KEY_P8_FILE = "%d/apns_key_p8";
       FCM_SERVICE_ACCOUNT_FILE = "%d/fcm_service_account";
+    }
+    // lib.optionalAttrs (env ? hidePath) {
+      # /auth/transport passes on the gateway's description of the hide carrier.
+      HIDE_ENABLED = "1";
     };
 
   # App Store Connect sales reports, read by `hqcat-ops usage` only: the key
