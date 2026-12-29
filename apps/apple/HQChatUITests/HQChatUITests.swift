@@ -90,8 +90,8 @@ final class HQChatUITests: XCTestCase {
         let mode = app.switches["hide-mode"]
         XCTAssertTrue(mode.waitForExistence(timeout: 20))
         XCTAssertEqual(mode.value as? String, "0", "a profile starts in speed mode")
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'a network can tell this is HQChat'")).firstMatch.exists
-                      || (mode.label.contains("a network can tell this is HQChat")))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'a network can tell which app this is'")).firstMatch.exists
+                      || (mode.label.contains("a network can tell which app this is")))
 
         mode.switches.firstMatch.exists ? mode.switches.firstMatch.tap() : mode.tap()
         XCTAssertTrue(app.buttons["connection: Connected in hide mode · end-to-end encrypted"].waitForExistence(timeout: 10))

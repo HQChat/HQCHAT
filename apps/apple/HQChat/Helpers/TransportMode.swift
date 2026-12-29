@@ -64,7 +64,7 @@ enum TransportMode {
     static func cost(hide: Bool) -> String {
         hide
             ? "hide mode: to a network this looks like someone scrolling a media app. it uses megabytes of data a minute while open, and a text can take 3 seconds longer."
-            : "speed mode: the lightest path, for weak networks. a network can tell this is HQChat and when messages pass, never what they say."
+            : "speed mode: the lightest path, for weak networks. a network can tell which app this is and when messages pass, never what they say."
     }
 
     // The question asked once, before a profile is made. Yes is speed mode,

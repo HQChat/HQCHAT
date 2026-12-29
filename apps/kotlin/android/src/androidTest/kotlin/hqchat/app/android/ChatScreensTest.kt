@@ -478,7 +478,7 @@ class ChatScreensTest {
         launch(account = account.copy(offersHide = true))
         tab("settings")
         rule.onNodeWithTag("hide-mode").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("A network can tell this is HQChat", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("A network can tell which app this is", substring = true).assertIsDisplayed()
         rule.onNodeWithTag("hide-mode").performClick()
         assertEquals(true, actions.hide)
     }
