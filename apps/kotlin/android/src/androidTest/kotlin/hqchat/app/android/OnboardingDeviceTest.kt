@@ -71,6 +71,33 @@ class OnboardingDeviceTest {
         }
 
     @Test
+    fun theModeIsKeptWithTheProfileAndUsedOnlyWhereTheBuildOffersIt() =
+        runBlocking {
+            fun offering() = AppModel(app, UNREACHABLE, PREFS, offersHide = true).also { models += it }
+            val first = offering()
+            first.create("tester_5")
+            assertTrue(first.account.value.offersHide)
+            assertFalse(first.account.value.hide, "a new profile is in speed mode")
+            first.setHide(true)
+            assertTrue(first.account.value.hide)
+            assertTrue(assertIs<AppModel.Phase.Ready>(first.phase.value).session.hide, "the engine was told")
+            assertTrue(assertNotNull(first.profiles.current()).hide)
+            first.close()
+
+            val again = offering()
+            assertTrue(assertIs<AppModel.Phase.Ready>(again.phase.value).session.hide, "the engine starts in the mode the profile chose")
+            assertTrue(again.account.value.hide)
+            again.close()
+
+            val plain = model()
+            assertFalse(assertIs<AppModel.Phase.Ready>(plain.phase.value).session.hide, "a build without the switch runs in speed mode")
+            assertFalse(plain.account.value.hide)
+            plain.setHide(true)
+            assertFalse(plain.account.value.hide)
+            assertTrue(assertNotNull(plain.profiles.current()).hide, "and leaves the profile's choice as it was")
+        }
+
+    @Test
     fun withoutAScreenLockNoProfileIsMadeAndNothingStays() =
         runBlocking {
             ScreenLock.clear()

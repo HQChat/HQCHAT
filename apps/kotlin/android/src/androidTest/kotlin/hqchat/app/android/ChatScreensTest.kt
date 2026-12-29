@@ -5,6 +5,8 @@
 
 package hqchat.app.android
 
+import hqchat.core.ConnState
+import hqchat.app.Presentation
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -45,6 +47,11 @@ class ChatScreensTest {
         var deleted = 0
         var erased = 0
         var locked = 0
+        var hide: Boolean? = null
+
+        override fun setHide(on: Boolean) {
+            hide = on
+        }
 
         override fun setKeepConnected(on: Boolean) {
             keepConnected = on
@@ -437,6 +444,68 @@ class ChatScreensTest {
         tab("settings")
         rule.onNodeWithTag("keep-connected").performClick()
         assertEquals(true, actions.keepConnected)
+    }
+
+    // The mode: speed, or hide
+
+    @Test
+    fun aBuildThatDoesNotOfferHideShowsNoSwitchForIt() {
+        launch()
+        rule.onNodeWithContentDescription("Connected · end-to-end encrypted").assertIsDisplayed()
+        tab("settings")
+        rule.onNodeWithTag("hide-mode").assertDoesNotExist()
+    }
+
+    @Test
+    fun theModeIsTheUsersSwitchAndSpeedSaysWhatANetworkCanTell() {
+        launch(account = account.copy(offersHide = true))
+        tab("settings")
+        rule.onNodeWithTag("hide-mode").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("A network can tell this is HQChat", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("hide-mode").performClick()
+        assertEquals(true, actions.hide)
+    }
+
+    @Test
+    fun inHideModeTheSwitchSaysWhatItCostsAndTheStatusNamesTheModeOnEveryTab() {
+        launch(account = account.copy(offersHide = true, hide = true))
+        for (name in listOf("chats", "contacts", "settings")) {
+            tab(name)
+            rule.onNodeWithContentDescription("Connected in hide mode · end-to-end encrypted").assertIsDisplayed()
+        }
+        rule.onNodeWithText("megabytes of data a minute", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("hide-mode").performClick()
+        assertEquals(false, actions.hide)
+    }
+
+    @Test
+    fun hideModeLeftWithoutALinkSaysThereIsNoPrivateConnectionAndLeadsToTheSwitch() {
+        val chat = launch(account = account.copy(offersHide = true, hide = true))
+        chat.connection(ConnState.OFFLINE)
+        rule.onNodeWithContentDescription("Hide mode, disconnected").assertIsDisplayed()
+        // A pause between two attempts is not a verdict on the network.
+        rule.mainClock.advanceTimeBy(Presentation.NO_PRIVATE_LINK_AFTER_MS - 1_000)
+        rule.onNodeWithTag("no-private-link").assertDoesNotExist()
+        chat.connection(ConnState.CONNECTING)
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.onNodeWithTag("no-private-link").assertIsDisplayed()
+        rule.onNodeWithText("No private connection on this network", substring = true).assertIsDisplayed()
+
+        rule.onNodeWithTag("no-private-link:mode").performClick()
+        rule.onNodeWithTag("hide-mode").assertIsDisplayed()
+        assertEquals(null, actions.hide, "the person changes the mode, never the app")
+
+        chat.connection(ConnState.CONNECTED)
+        rule.onNodeWithTag("no-private-link").assertDoesNotExist()
+    }
+
+    @Test
+    fun speedModeWithoutALinkSaysNothingAboutAPrivateConnection() {
+        val chat = launch(account = account.copy(offersHide = true))
+        chat.connection(ConnState.OFFLINE)
+        rule.mainClock.advanceTimeBy(Presentation.NO_PRIVATE_LINK_AFTER_MS * 2)
+        rule.onNodeWithContentDescription("Disconnected").assertIsDisplayed()
+        rule.onNodeWithTag("no-private-link").assertDoesNotExist()
     }
 
     @Test

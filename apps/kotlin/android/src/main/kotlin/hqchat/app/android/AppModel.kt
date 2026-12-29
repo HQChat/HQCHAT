@@ -33,6 +33,8 @@ class AppModel(
     private val app: HQChatApp,
     private val serverUrl: String = Deployment.SERVER_URL,
     prefsName: String = "profiles",
+    /** This build shows the mode's switch; without it every profile runs in speed mode. */
+    private val offersHide: Boolean = Deployment.OFFERS_HIDE,
 ) : AccountActions {
     sealed interface Phase {
         data object Onboarding : Phase
@@ -55,6 +57,7 @@ class AppModel(
             softwareOnly = false,
             keepConnected = settings.getBoolean(KEEP_CONNECTED, false),
             neverShowSensitive = settings.getBoolean(NEVER_SHOW_SENSITIVE, false),
+            offersHide = offersHide,
         ))
     val account: StateFlow<Account> = _account.asStateFlow()
 
@@ -101,7 +104,7 @@ class AppModel(
         val profile = profiles.create(username)
         val s =
             try {
-                Session(app, profile, serverUrl, notices, ::neverShowSensitive).also { it.store.createIdentity() }
+                sessionFor(profile).also { it.store.createIdentity() }
             } catch (e: Exception) {
                 wipe(profile)
                 profiles.remove(profile.id)
@@ -114,11 +117,14 @@ class AppModel(
 
     private fun open(profile: Profile) {
         try {
-            ready(Session(app, profile, serverUrl, notices, ::neverShowSensitive))
+            ready(sessionFor(profile))
         } catch (e: Exception) {
             _phase.value = Phase.Failed("This profile couldn't be opened: ${e.message}")
         }
     }
+
+    /** A profile's session, in the mode it chose where this build offers the choice. */
+    private fun sessionFor(profile: Profile) = Session(app, profile, serverUrl, notices, ::neverShowSensitive, hide = offersHide && profile.hide)
 
     private fun ready(s: Session) {
         s.onEffect = { effect -> scope.launch { onEffect(s, effect) } }
@@ -173,7 +179,13 @@ class AppModel(
         val profile = profiles.all().firstOrNull { it.id == s.profile.id }
         val (protection, softwareOnly) = s.protection()
         _account.update {
-            it.copy(username = profile?.username, needsUsername = profile?.needsUsername == true, protection = protection, softwareOnly = softwareOnly)
+            it.copy(
+                username = profile?.username,
+                needsUsername = profile?.needsUsername == true,
+                protection = protection,
+                softwareOnly = softwareOnly,
+                hide = s.hide,
+            )
         }
     }
 
@@ -199,6 +211,15 @@ class AppModel(
         _account.update { it.copy(neverShowSensitive = on) }
     }
 
+    /** Kept with the profile, and the engine changes link at once. */
+    override fun setHide(on: Boolean) {
+        val s = session ?: return
+        if (!offersHide) return
+        profiles.all().firstOrNull { it.id == s.profile.id }?.let { profiles.update(it.copy(hide = on)) }
+        s.choose(on)
+        _account.update { it.copy(hide = on) }
+    }
+
     override suspend fun deleteAccount() {
         val s = session ?: return
         s.store.deleteAccount()
@@ -211,7 +232,7 @@ class AppModel(
         prefs.edit().clear().apply()
         settings.edit().clear().apply()
         KeepConnected.stop(app)
-        _account.value = Account(null, "", softwareOnly = false, keepConnected = false, neverShowSensitive = false)
+        _account.value = Account(null, "", softwareOnly = false, keepConnected = false, neverShowSensitive = false, offersHide = offersHide)
         _phase.value = Phase.Onboarding
     }
 
