@@ -221,7 +221,8 @@ active users to open the app once.
 
 - `core_api_version()`, checked by the shell at startup.
 - `Engine::new(config, vault, store)`, `create_identity`, `start`,
-  `unlock`, `lock`, `tick`, `set_presence`.
+  `unlock`, `lock`, `tick`, `set_presence`, `set_mode` (speed or hide, the
+  person's switch).
 - User actions: `send_text`, `retry`, `invite`, `cancel`, `accept`, `remove`,
   `block`, `unblock`, `forget` (a vanished identity), `mark_read`,
   `set_verified`, `rotate_keys`, `report`, `set_username`, `delete_account`,
