@@ -3,6 +3,7 @@
 
 package hqchat.app.android
 
+import android.view.WindowManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,5 +27,13 @@ class LaunchTest {
     @Test
     fun theAppOpens() {
         compose.onNodeWithTag("app").assertIsDisplayed()
+    }
+
+    @Test
+    fun theKeyboardIsLeftToTheScreens() {
+        // The screens make room for the keyboard themselves; a window that
+        // also moves up for it would shift them twice.
+        val adjust = compose.activity.window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+        assertEquals(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE, adjust)
     }
 }

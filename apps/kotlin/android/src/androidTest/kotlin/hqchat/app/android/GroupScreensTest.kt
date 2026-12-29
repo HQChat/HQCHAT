@@ -6,7 +6,6 @@ package hqchat.app.android
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,12 +16,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import hqchat.app.ui.Account
 import hqchat.app.ui.AccountActions
 import hqchat.app.ui.ChatApp
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -91,9 +90,20 @@ class GroupScreensTest {
         rule.onNodeWithTag("composer").performTextInput("on my way")
         rule.onNodeWithContentDescription("send").performClick()
         rule.waitUntil { chat.sent == listOf(DemoChat.HIKE to "on my way") }
-        // The keyboard may still be rising over the end of the list: go to the message, then look.
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("on my way") and !hasSetTextAction())
         rule.onNode(hasText("on my way") and !hasSetTextAction()).assertIsDisplayed()
+    }
+
+    @Test
+    fun theKeyboardTakesItsRoomFromTheListAndTheLastMessageStaysAboveTheComposer() {
+        val chat = launch()
+        // More than a screen of messages, so the end is not also the beginning.
+        runBlocking { repeat(30) { chat.sendToGroup("line $it", DemoChat.HIKE) } }
+        openGroup()
+        rule.onNodeWithText("line 29").assertIsDisplayed()
+        rule.raiseKeyboard(rule.onNodeWithTag("composer"))
+        rule.onNodeWithText("line 29").assertIsDisplayed()
+        // The window is not moved up for the keyboard as well: the bar is where it was.
+        rule.onNodeWithText("3 members · e2e").assertIsDisplayed()
     }
 
     @Test

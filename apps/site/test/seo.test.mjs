@@ -29,6 +29,8 @@ const PAGES = [
   "/privacy",
   "/terms",
   "/eula",
+  "/legal",
+  "/law-enforcement",
 ];
 
 /** The text of some markup. Tags are removed until none is left, so removing one cannot leave another behind. */
