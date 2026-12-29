@@ -139,6 +139,7 @@ class ProfileManager: ObservableObject {
         MessageKeyStore.delete(for: profile.id)
         CoreMigration.purge(profileID: profile.id, context: modelContext)
         KeyProtectionTier.deleteMarker(for: profile.id.uuidString)
+        TransportMode.forget(profile.id)
         modelContext.delete(profile)
 
         // If this was the active profile, activate another one or clear

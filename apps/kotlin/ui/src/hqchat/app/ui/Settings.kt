@@ -60,6 +60,23 @@ fun SettingsScreen(
             ActionRow(Icons.lock, "lock now", actions::lock, tint = HQColor.purpleLight)
         }
 
+        if (account.offersHide) {
+            Group("network") {
+                SwitchRow(
+                    "hide from the network",
+                    account.hide,
+                    actions::setHide,
+                    Modifier.testTag("hide-mode"),
+                    subtitle =
+                        if (account.hide) {
+                            "Hide mode: to a network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and a text can take 3 seconds longer."
+                        } else {
+                            "Speed mode: the lightest path, for weak networks. A network can tell this is HQChat and when messages pass, never what they say."
+                        },
+                )
+            }
+        }
+
         Group("notifications") {
             SwitchRow(
                 "keep connected",

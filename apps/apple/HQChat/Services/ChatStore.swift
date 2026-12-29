@@ -96,13 +96,14 @@ final class ChatStore: ObservableObject {
     convenience init(profile: Profile) throws {
         try self.init(profileID: profile.id, username: profile.username,
                       server: Self.serverURL(for: profile),
-                      vault: SecureEnclaveVault(profileID: profile.id))
+                      vault: SecureEnclaveVault(profileID: profile.id),
+                      hide: TransportMode.hide(for: profile.id, offered: Deployment.offersHide))
     }
 
     /// The engine for `profileID` on `server`, with `vault`. `connections`
     /// replaces the platform's (the live check maps the stack's hosts).
     init(profileID: UUID, username: String?, server: URL, vault: KeyVault,
-         connections: ((URLSession) -> any ConnectionFactory)? = nil) throws {
+         connections: ((URLSession) -> any ConnectionFactory)? = nil, hide: Bool = false) throws {
         self.profileID = profileID
         self.username = username
         let root = try Self.storeDirectory(for: profileID)
@@ -116,7 +117,8 @@ final class ChatStore: ObservableObject {
                            hqnPins: Deployment.hqnKeyPins, mediaUrl: Deployment.mediaURL,
                            moderationKey: Deployment.moderationKey.flatMap { key in
                                Data(base64Encoded: key.publicKey).map { ModerationKey(id: key.id, public: $0) }
-                           }),
+                           },
+                           hide: hide),
             vault: vault,
             store: try FileStore(root: root)
         )
@@ -231,6 +233,13 @@ final class ChatStore: ObservableObject {
         guard let shell else { return }
         let network = Self.network()
         Task { await shell.start(network: network) }
+    }
+
+    /// The person's switch: the engine closes the link of the mode it leaves
+    /// and opens the other's.
+    func setMode(hide: Bool) {
+        guard let shell else { return }
+        Task { await shell.perform { $0.setMode(hide: hide, now: $1) } }
     }
 
     /// The network path changed: the engine reconnects as it sees fit.

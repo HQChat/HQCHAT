@@ -40,6 +40,13 @@ object Deployment {
     /** Fingerprints of the hqn/1 gateway keys this build trusts; empty takes the served key on TLS alone. */
     val HQN_KEY_PINS: List<String> = emptyList()
 
+    /**
+     * Whether this build shows the switch between speed and hide. Off: every
+     * profile runs in speed mode, whatever it chose in another build. It
+     * stays off while hide mode's traffic has not passed its shape tests.
+     */
+    const val OFFERS_HIDE = false
+
     /** The helper bot's peer ids, marked "AI" in the app: pinned here, never told by the server. */
     val HELPER_IDS: List<String> =
         listOf(

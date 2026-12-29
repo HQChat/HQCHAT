@@ -21,6 +21,17 @@ enum Deployment {
     /// so a device that already holds several can always get back in.
     static let profileSwitching = false
 
+    /// Whether this build shows the switch between speed and hide
+    /// (`TransportMode`). Off: every profile runs in speed mode. It stays off
+    /// while hide mode's traffic has not passed its shape tests; a debug build
+    /// launched with `OFFER_HIDE=1` shows it, for the UI tests.
+    static var offersHide: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["OFFER_HIDE"] == "1" { return true }
+        #endif
+        return false
+    }
+
     /// The host of the site and legal pages, served by the Cloudflare Worker.
     /// It is not `serverHost`: the apex is the Worker, `api.` is the origin.
     static let siteHost = "hqchat.app"

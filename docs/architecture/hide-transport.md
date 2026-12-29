@@ -371,9 +371,32 @@ Both carriers (`URLSessionCarrier` in `apps/apple/CoreShell`,
 - An answer is read up to 1 MiB, the largest body a session allows. One
   that is longer, cut off, or late is status 0.
 
-The apps pass the carrier to the shell and start every engine in speed
-mode: where the switch sits, and where the choice is kept, come with the
-screen.
+The apps pass the carrier to the shell.
+
+### The switch
+
+The mode is one choice per profile, kept on the device and never sent to
+the server: a field of the profile's record on Android, a key per profile
+in the app's defaults on Apple. The engine starts in it, and the switch
+calls `set_mode`. It sits in Settings, in a group of its own, and says what
+the mode in force costs: speed, that a network can tell this is HQChat and
+when messages pass; hide, the data it uses and the delay it adds.
+
+The mode is shown on every tab by the status chip, which names it in every
+state in hide mode (`HIDDEN`, `HIDE..`, `HIDE DOWN`) and reads as before in
+speed mode.
+
+Hide mode left without a link for 20 seconds says so under the header: "No
+private connection on this network", with a control that opens Settings.
+The app does not change the mode by itself and does not offer to in one
+tap: the engine keeps trying through bodies, and going to speed is the
+person's move, made where the switch says what speed shows.
+
+A build offers the switch only where its deployment constants say so
+(`Deployment.OFFERS_HIDE` in Kotlin, `Deployment.offersHide` in Swift), and
+they say no while hide mode's traffic has not passed its shape tests. Such
+a build shows no switch and runs every profile in speed mode, whatever
+another build stored for it.
 
 ## In a deployment
 
