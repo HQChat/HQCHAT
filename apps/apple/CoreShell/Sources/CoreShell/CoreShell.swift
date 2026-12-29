@@ -7,6 +7,13 @@ public protocol HTTPPerformer: Sendable {
     func perform(method: HQChatCore.Method, url: URL, bearer: String?, body: Data) async -> (status: UInt16, body: Data)
 }
 
+/// One body of the hide carrier (hqh/1), posted to the home server's domain.
+/// Bytes out, bytes back: no authorization and no cookie. Returns status 0
+/// when no answer came within `waitMs`.
+public protocol BodyCarrier: Sendable {
+    func carry(url: URL, body: Data, waitMs: UInt32) async -> (status: UInt16, body: Data)
+}
+
 /// An open connection, as the engine sees it: bytes out, and a close.
 public protocol ByteConnection: Sendable {
     func write(_ data: Data)
@@ -49,6 +56,7 @@ public actor CoreShell {
     public let engine: Engine
     private let baseURL: URL
     private let http: any HTTPPerformer
+    private let carrier: (any BodyCarrier)?
     private let connections: any ConnectionFactory
     private let media: (any MediaTransfer)?
     private let clock: @Sendable () -> Int64
@@ -60,6 +68,8 @@ public actor CoreShell {
     /// - Parameters:
     ///   - media: moves sealed files to and from the media domain; without
     ///     it every transfer fails, as on a build with media off.
+    ///   - carrier: posts the bodies an engine in hide mode asks for; without
+    ///     it none gets an answer, and hide mode stays offline.
     ///   - askToUnlock: prompts the user (Face ID, Touch ID, the passcode) so
     ///     the vault can use the device key; true to go ahead with the unlock.
     ///   - onEffect: every effect, after the shell carried out its part; the
@@ -70,6 +80,7 @@ public actor CoreShell {
         http: any HTTPPerformer,
         connections: any ConnectionFactory,
         media: (any MediaTransfer)? = nil,
+        carrier: (any BodyCarrier)? = nil,
         clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
         askToUnlock: @escaping @Sendable (UnlockReason) async -> Bool,
         onEffect: @escaping @Sendable (Effect) -> Void
@@ -79,6 +90,7 @@ public actor CoreShell {
         self.http = http
         self.connections = connections
         self.media = media
+        self.carrier = carrier
         self.clock = clock
         self.askToUnlock = askToUnlock
         self.onEffect = onEffect
@@ -126,9 +138,8 @@ public actor CoreShell {
         switch effect {
         case let .http(req, method, path, authorization, body):
             request(req, method: method, path: path, bearer: authorization, body: body)
-        case let .carry(req, _, _, _):
-            // This shell carries no hide bodies yet: no answer came.
-            deliver { $0.onHttp(req: req, status: 0, body: Data(), now: $1) }
+        case let .carry(req, path, body, waitMs):
+            carry(req, path: path, body: body, waitMs: waitMs)
         case let .open(conn, endpoint):
             connect(conn, endpoint)
         case let .write(conn, bytes):
@@ -158,6 +169,17 @@ public actor CoreShell {
         let http = self.http
         Task {
             let (status, answer) = await http.perform(method: method, url: url, bearer: bearer, body: body)
+            self.deliver { $0.onHttp(req: req, status: status, body: answer, now: $1) }
+        }
+    }
+
+    private func carry(_ req: UInt64, path: String, body: Data, waitMs: UInt32) {
+        // No carrier, or a path that makes no URL: no answer came.
+        guard let carrier, let url = URL(string: path, relativeTo: baseURL) else {
+            return deliver { $0.onHttp(req: req, status: 0, body: Data(), now: $1) }
+        }
+        Task {
+            let (status, answer) = await carrier.carry(url: url, body: body, waitMs: waitMs)
             self.deliver { $0.onHttp(req: req, status: status, body: answer, now: $1) }
         }
     }

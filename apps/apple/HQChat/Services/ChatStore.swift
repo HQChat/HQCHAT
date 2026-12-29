@@ -133,6 +133,8 @@ final class ChatStore: ObservableObject {
             connections: connections?(session) ?? PlatformConnections(webSocketSession: session),
             // Its own session: presigned URLs never meet the API's pinned one.
             media: URLSessionMediaTransfer(),
+            // The API's pinned session: hide bodies go to the same host.
+            carrier: URLSessionCarrier(session: session),
             // The store unlocks the engine itself, so it knows it is unlocked;
             // the shell has nothing left to do.
             askToUnlock: { reason in
