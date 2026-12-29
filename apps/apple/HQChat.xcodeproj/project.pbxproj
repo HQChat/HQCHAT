@@ -81,6 +81,7 @@
 				Helpers/ProtocolLog.swift,
 				Helpers/Redaction.swift,
 				Helpers/StatusPresentation.swift,
+				Helpers/TransportMode.swift,
 				Helpers/UsernameClaim.swift,
 				Helpers/UsernameRule.swift,
 				Migration/CoreMigration.swift,

@@ -63,12 +63,67 @@ final class HQChatUITests: XCTestCase {
 
     /// - Parameter tab: opens straight onto a tab, skipping a tap when the test
     ///   isn't about navigation itself.
-    private func launchDemoApp(tab: String? = nil) -> XCUIApplication {
+    private func launchDemoApp(tab: String? = nil, environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DEMO_MODE"] = "1"
         if let tab { app.launchEnvironment["DEMO_TAB"] = tab }
+        for (key, value) in environment { app.launchEnvironment[key] = value }
         app.launch()
         return app
+    }
+
+    // MARK: - The mode: speed, or hide
+
+    /// A build that does not offer hide mode shows no switch for it, and the
+    /// status reads as it always did.
+    func testABuildThatDoesNotOfferHideShowsNoSwitchForIt() {
+        let app = launchDemoApp(tab: "settings")
+        XCTAssertTrue(app.buttons["connection: Connected · end-to-end encrypted"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.switches["hide-mode"].exists)
+    }
+
+    /// The mode is the person's switch. Speed says what a network can tell;
+    /// once in hide mode the switch says what it costs and the status names
+    /// the mode.
+    func testTheModeIsThePersonsSwitchAndTheStatusNamesIt() {
+        let app = launchDemoApp(tab: "settings", environment: ["OFFER_HIDE": "1"])
+        let mode = app.switches["hide-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 20))
+        XCTAssertEqual(mode.value as? String, "0", "a profile starts in speed mode")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'a network can tell this is HQChat'")).firstMatch.exists
+                      || (mode.label.contains("a network can tell this is HQChat")))
+
+        mode.switches.firstMatch.exists ? mode.switches.firstMatch.tap() : mode.tap()
+        XCTAssertTrue(app.buttons["connection: Connected in hide mode · end-to-end encrypted"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.switches["hide-mode"].value as? String, "1")
+
+        app.tabBars.buttons["chats"].tap()
+        XCTAssertTrue(app.buttons["connection: Connected in hide mode · end-to-end encrypted"].waitForExistence(timeout: 10),
+                      "the mode is shown on every tab")
+    }
+
+    /// Hide mode left without a link says there is no private connection on
+    /// this network, after a while and not at once, and leads to the switch
+    /// without changing the mode.
+    func testHideModeWithoutALinkSaysSoAndLeadsToTheSwitch() {
+        let app = launchDemoApp(environment: ["OFFER_HIDE": "1", "DEMO_HIDE": "1", "DEMO_LINK": "down"])
+        XCTAssertTrue(app.buttons["connection: Hide mode, disconnected"].waitForExistence(timeout: 20))
+        let notice = app.staticTexts["no-private-link"]
+        XCTAssertFalse(notice.exists, "a pause is not a verdict on the network")
+        XCTAssertTrue(notice.waitForExistence(timeout: 40))
+
+        app.buttons["no-private-link-mode"].tap()
+        let mode = app.switches["hide-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        XCTAssertEqual(mode.value as? String, "1", "the person changes the mode, never the app")
+    }
+
+    /// Speed mode without a link says nothing about a private connection.
+    func testSpeedModeWithoutALinkSaysNothingAboutAPrivateConnection() {
+        let app = launchDemoApp(environment: ["OFFER_HIDE": "1", "DEMO_LINK": "down"])
+        XCTAssertTrue(app.buttons["connection: Disconnected"].waitForExistence(timeout: 20))
+        sleep(25)
+        XCTAssertFalse(app.staticTexts["no-private-link"].exists)
     }
 
     // MARK: - Chats

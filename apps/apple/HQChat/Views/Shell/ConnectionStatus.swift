@@ -10,8 +10,11 @@ struct HQScreenHeader: View {
     @State private var showingServerInfo = false
 
     var body: some View {
-        HQPromptHeader(path: path) {
-            ConnectionStatusChip(appState: appState) { showingServerInfo = true }
+        VStack(spacing: 0) {
+            HQPromptHeader(path: path) {
+                ConnectionStatusChip(appState: appState) { showingServerInfo = true }
+            }
+            NoPrivateLinkNotice(appState: appState)
         }
         .sheet(isPresented: $showingServerInfo) {
             ServerInfoView(
@@ -33,13 +36,14 @@ struct ConnectionStatusChip: View {
 
     var body: some View {
         let status = appState.connectionStatus
+        let label = status.label(hide: appState.hideMode)
         Button(action: onOpen) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(status.indicatorColor)
                     .frame(width: 7, height: 7)
                     .shadow(color: status.indicatorColor.opacity(0.9), radius: 4)
-                Text(status.terminalCode)
+                Text(status.terminalCode(hide: appState.hideMode))
                     .font(HQFont.mono(12, weight: .bold))
                     .tracking(1)
                     .lineLimit(1)
@@ -57,9 +61,9 @@ struct ConnectionStatusChip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(HQPressStyle())
-        .accessibilityLabel("connection: \(status.label)")
+        .accessibilityLabel("connection: \(label)")
         .accessibilityHint("shows the server and lets you reconnect")
-        .help(status.label)
+        .help(label)
         .hqGlitch(on: status)
     }
 }
@@ -102,11 +106,80 @@ extension AppState.ConnectionStatus {
         }
     }
 
+    /// The link as hide mode names it; nil where a state reads the same in
+    /// both modes (making keys, no network at all, an error).
+    private var hideLink: TransportMode.Link? {
+        switch self {
+        case .authenticated: return .up
+        case .connecting, .connected: return .connecting
+        case .disconnected: return .down
+        case .makingKeys, .offline, .error: return nil
+        }
+    }
+
+    /// The code for the prompt header: in hide mode it names the mode.
+    func terminalCode(hide: Bool) -> String {
+        hide ? hideLink.map(TransportMode.code) ?? terminalCode : terminalCode
+    }
+
+    /// The state in words: in hide mode it names the mode.
+    func label(hide: Bool) -> String {
+        hide ? hideLink.map(TransportMode.label) ?? label : label
+    }
+
+    /// Hide mode has no link on a network that is there: after a while the app
+    /// says so (`NoPrivateLinkNotice`).
+    var lacksPrivateLink: Bool {
+        switch self {
+        case .connecting, .connected, .disconnected, .error: return true
+        case .authenticated, .makingKeys, .offline: return false
+        }
+    }
+
     /// Whether a manual reconnect makes sense from this state.
     var canReconnect: Bool {
         switch self {
         case .disconnected, .error: return true
         default:                    return false
+        }
+    }
+}
+
+/// Hide mode left without a link: said under every tab's header, with the way
+/// to the switch. Hide never falls back to a link a network could recognise,
+/// and the app never changes mode by itself.
+struct NoPrivateLinkNotice: View {
+    @ObservedObject var appState: AppState
+    @State private var shown = false
+
+    private var down: Bool { appState.hideMode && appState.connectionStatus.lacksPrivateLink }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Always there, so the wait below runs while the notice is not.
+            Color.clear.frame(height: 0).accessibilityHidden(true)
+            if shown {
+                HStack(alignment: .center, spacing: 10) {
+                    Text(TransportMode.noPrivateLink)
+                        .font(HQFont.ui(13))
+                        .foregroundColor(HQColor.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("no-private-link")
+                    Spacer(minLength: 0)
+                    Button("mode") { appState.selectedTab = .settings }
+                        .buttonStyle(HQCompactButtonStyle())
+                        .accessibilityIdentifier("no-private-link-mode")
+                        .accessibilityHint("opens settings, where the mode is chosen")
+                }
+                .padding(.horizontal, HQMetric.gutter)
+                .padding(.top, 6)
+            }
+        }
+        .task(id: down) {
+            shown = false
+            guard down else { return }
+            try? await Task.sleep(nanoseconds: UInt64(TransportMode.noPrivateLinkAfter * 1_000_000_000))
+            if !Task.isCancelled { shown = true }
         }
     }
 }
@@ -132,7 +205,7 @@ struct ServerInfoView: View {
                             .fill(status.indicatorColor)
                             .frame(width: 12, height: 12)
                             .shadow(color: status.indicatorColor.opacity(0.9), radius: 6)
-                        Text(status.label)
+                        Text(status.label(hide: appState.hideMode))
                             .font(HQFont.ui(17, weight: .semibold))
                             .foregroundColor(HQColor.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -190,6 +263,7 @@ struct ConnectionStatusButton: View {
 
     var body: some View {
         let status = appState.connectionStatus
+        let label = status.label(hide: appState.hideMode)
         Button {
             if status.canReconnect { Task { await appState.connectToServer(force: true) } }
         } label: {
@@ -209,6 +283,6 @@ struct ConnectionStatusButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!status.canReconnect)
-        .help(status.canReconnect ? "\(status.label) — click to reconnect" : status.label)
+        .help(status.canReconnect ? "\(label) — click to reconnect" : label)
     }
 }
