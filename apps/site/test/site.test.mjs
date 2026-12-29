@@ -765,7 +765,11 @@ test("the legal pages name the listing a reviewer would actually find", async ()
   // rejection is written about, so the pages name both until the record moves.
   for (const path of ["/privacy", "/terms", "/eula"]) {
     const body = await (await get(path)).text();
-    assert.match(body, /frnca \(listed on the App Store as hqChat\)/, `${path} must name the listing as it is published`);
+    assert.match(
+      body,
+      /frnca \(listed on the App Store as hqChat\)/,
+      `${path} must name the listing as it is published`,
+    );
     assert.doesNotMatch(body, /as HQChat/, `${path} names the pre-launch working title`);
   }
 });
