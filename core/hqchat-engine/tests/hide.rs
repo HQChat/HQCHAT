@@ -50,12 +50,9 @@ fn carried(c: &Client) -> Vec<(String, usize, u32)> {
 
 /// Whether this client's shell was ever asked for a connection.
 fn opened_a_connection(c: &Client) -> bool {
-    c.seen.iter().any(|e| {
-        matches!(
-            e,
-            Effect::Open { .. } | Effect::Write { .. } | Effect::Close { .. }
-        )
-    })
+    c.seen
+        .iter()
+        .any(|e| matches!(e, Effect::Open { .. } | Effect::Close { .. }))
 }
 
 fn dropped(c: &Client) -> Vec<String> {
@@ -657,4 +654,105 @@ fn a_device_clock_that_steps_back_does_not_stall_the_link() {
     a.tick(a.now - 3_600_000);
     assert_eq!(carried(&a).len(), before + 1);
     assert!(connected(&a));
+}
+
+/// How many of each this client's shell was asked for: connections opened,
+/// connections closed.
+fn connections(c: &Client) -> (usize, usize) {
+    let count = |pick: fn(&Effect) -> bool| c.seen.iter().filter(|e| pick(e)).count();
+    (
+        count(|e| matches!(e, Effect::Open { .. })),
+        count(|e| matches!(e, Effect::Close { .. })),
+    )
+}
+
+#[test]
+fn choosing_hide_closes_the_connection_and_opens_a_session() {
+    let server = offering_hide();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    assert_eq!(connections(&a), (1, 0));
+    assert!(carried(&a).is_empty());
+
+    let e = a.engine.set_mode(Mode::Hide, a.now);
+    a.pump(e);
+    // The connection is closed by the engine and never asked for again.
+    assert_eq!(connections(&a), (1, 1));
+    assert!(connected(&a));
+    assert_eq!(server.borrow_mut().gate().sessions(), 1);
+    send(&mut a, &b, "from hide now");
+    send(&mut b, &a, "to hide now");
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&b, &a), ["from hide now"]);
+    assert_eq!(texts(&a, &b), ["to hide now"]);
+    assert_eq!(connections(&a), (1, 1));
+}
+
+#[test]
+fn choosing_speed_says_goodbye_and_opens_a_connection() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    assert_eq!(connections(&a), (0, 0));
+    let before = carried(&a).len();
+
+    let e = a.engine.set_mode(Mode::Speed, a.now);
+    a.pump(e);
+    // One last body tells the gateway the session is over.
+    assert_eq!(carried(&a).len(), before + 1);
+    assert_eq!(carried(&a)[before].1, 1024);
+    assert_eq!(server.borrow_mut().gate().sessions(), 0);
+    assert_eq!(connections(&a), (1, 0));
+    assert!(connected(&a));
+    send(&mut a, &b, "from speed now");
+    send(&mut b, &a, "to speed now");
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&b, &a), ["from speed now"]);
+    assert_eq!(texts(&a, &b), ["to speed now"]);
+    // Nothing more is posted, whatever the clock says.
+    a.tick(a.now + 120_000);
+    assert_eq!(carried(&a).len(), before + 1);
+}
+
+#[test]
+fn choosing_the_mode_it_is_in_changes_nothing() {
+    let server = offering_hide();
+    let a = Client::signed_in_with(&server, "a", hidden("a"));
+    let b = Client::signed_in(&server, "b");
+    assert!(a.engine.set_mode(Mode::Hide, a.now).is_empty());
+    assert!(b.engine.set_mode(Mode::Speed, b.now).is_empty());
+    assert_eq!(server.borrow_mut().gate().opened, 1);
+    assert_eq!(connections(&b), (1, 0));
+}
+
+#[test]
+fn choosing_hide_where_no_carrier_is_described_leaves_the_engine_offline_until_speed_is_chosen() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let e = a.engine.set_mode(Mode::Hide, a.now);
+    a.pump(e);
+    assert_eq!(state(&a), Some(ConnState::Offline));
+    assert_eq!(dropped(&a), ["the server describes no hide connection"]);
+    assert_eq!(connections(&a), (1, 1));
+    // Hide never falls back by itself: the person chooses.
+    a.tick(a.now + 60_000);
+    assert_eq!(connections(&a), (1, 1));
+    let e = a.engine.set_mode(Mode::Speed, a.now);
+    a.pump(e);
+    assert!(connected(&a));
+    assert_eq!(connections(&a), (2, 1));
+}
+
+#[test]
+fn a_mode_chosen_before_sign_in_is_the_one_the_first_link_uses() {
+    let server = offering_hide();
+    let mut a = Client::new(&server, "a");
+    assert!(a.engine.set_mode(Mode::Hide, NOW).is_empty());
+    let e = a.engine.create_identity(NOW).unwrap();
+    a.pump(e);
+    a.start(NOW);
+    assert!(connected(&a));
+    assert!(!opened_a_connection(&a));
 }

@@ -897,6 +897,21 @@ impl Core {
         self.connect(now);
     }
 
+    /// The person chose a mode. The link of the mode it leaves is closed and
+    /// the other mode's is opened at once; nothing is left to a timer, and
+    /// nothing changes when it is the mode in use.
+    pub fn set_mode(&mut self, mode: Mode, now: i64) {
+        if self.config.mode == mode {
+            return;
+        }
+        self.config.mode = mode;
+        self.net.backoff_ms = 0;
+        if let Some(conn) = self.net.conn.as_ref().map(|c| c.id) {
+            self.drop_conn(conn, now, false);
+        }
+        self.connect(now);
+    }
+
     /// A timer fired or the shell resumed.
     pub fn tick(&mut self, now: i64) {
         // Woken before the deadline asked for (Node's loop clock lags behind
