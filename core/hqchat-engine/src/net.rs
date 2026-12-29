@@ -950,6 +950,7 @@ impl Core {
         }
         self.resend_unanswered(now);
         self.pace_tick(now);
+        self.early_roster_tick(now);
         self.keep_schedule(now);
         self.schedule(now);
     }
@@ -979,6 +980,11 @@ impl Core {
             at(*t);
         }
         if let Some(t) = self.fanout.wake {
+            at(t);
+        }
+        // One already due goes at the next flush: asked for again, it would
+        // hold every later deadline back.
+        if let Some(t) = self.next_early_roster(now) {
             at(t);
         }
         // Only while linked: a shell with nothing else armed may stop, and
