@@ -5,54 +5,44 @@ import CryptoKit
 
 // MARK: - Logo mark
 
-/// The hqchat 3×3 grid logo: a dark rounded tile with two lit cells
-/// (green top-right, violet bottom-left) over soft brand glows.
+/// The Frncaa mark: a dark rounded tile holding a ring of twelve square cells
+/// around one green core, each with a flat shadow. It is the app icon's
+/// drawing (`scripts/app-icon.mjs`), on the same grid of 60 units with the
+/// cells centred on whole points of a circle of radius 17.
 struct HQLogoMark: View {
     var size: CGFloat = 56
-    var lit: [Int: Color] = [2: HQColor.green, 6: HQColor.purple]   // 3×3 indices
+
+    static let grid: CGFloat = 60
+    static let cell: CGFloat = 5
+    static let core: CGFloat = 12
+    static let shadow: CGFloat = 1
+    /// Cell centres from the tile's centre, clockwise from the top.
+    static let ring: [(Int, Int)] = [
+        (0, -17), (8, -15), (15, -8), (17, 0), (15, 8), (8, 15),
+        (0, 17), (-8, 15), (-15, 8), (-17, 0), (-15, -8), (-8, -15),
+    ]
 
     var body: some View {
-        let corner = size * 0.21
-        let cell = size * 0.62 / 3
-        let gap = cell * 0.18
-        ZStack {
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(HQColor.screen)
-                .overlay(
-                    RoundedRectangle(cornerRadius: corner, style: .continuous)
-                        .stroke(Color.white.opacity(0.06), lineWidth: 1)
-                )
-            // brand glows
-            Circle().fill(RadialGradient(colors: [HQColor.green.opacity(0.7), .clear],
-                                         center: .center, startRadius: 0, endRadius: size * 0.5))
-                .frame(width: size, height: size)
-                .blur(radius: size * 0.18)
-                .offset(x: -size * 0.18, y: -size * 0.18)
-            Circle().fill(RadialGradient(colors: [HQColor.purple.opacity(0.7), .clear],
-                                         center: .center, startRadius: 0, endRadius: size * 0.5))
-                .frame(width: size, height: size)
-                .blur(radius: size * 0.18)
-                .offset(x: size * 0.18, y: size * 0.18)
-
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: gap), count: 3), spacing: gap) {
-                ForEach(0..<9, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: cell * 0.18)
-                        .fill(lit[i] == nil ? Color.white.opacity(0.07) : Color.clear)
-                        .overlay {
-                            if let c = lit[i] {
-                                RoundedRectangle(cornerRadius: cell * 0.18)
-                                    .fill(RadialGradient(colors: [.white, c],
-                                                         center: .init(x: 0.42, y: 0.36),
-                                                         startRadius: 0, endRadius: cell))
-                                    .shadow(color: c.opacity(0.9), radius: cell * 0.4)
-                            }
-                        }
-                        .frame(width: cell, height: cell)
-                }
+        let tile = RoundedRectangle(cornerRadius: size * 0.21, style: .continuous)
+        Canvas { context, canvas in
+            let unit = canvas.width / Self.grid
+            let middle = Self.grid / 2
+            let faces = Self.ring.map { (CGFloat($0.0), CGFloat($0.1), Self.cell, HQColor.textPrimary) }
+                + [(0, 0, Self.core, HQColor.greenBright)]
+            func square(_ x: CGFloat, _ y: CGFloat, _ side: CGFloat, shift: CGFloat) -> Path {
+                Path(CGRect(x: (middle + x - side / 2 + shift) * unit, y: (middle + y - side / 2 + shift) * unit,
+                            width: side * unit, height: side * unit))
             }
-            .frame(width: cell * 3 + gap * 2, height: cell * 3 + gap * 2)
+            for (x, y, side, _) in faces {
+                context.fill(square(x, y, side, shift: Self.shadow), with: .color(HQColor.greenDeep))
+            }
+            for (x, y, side, color) in faces {
+                context.fill(square(x, y, side, shift: 0), with: .color(color))
+            }
         }
         .frame(width: size, height: size)
+        .background(tile.fill(HQColor.screen))
+        .overlay(tile.stroke(Color.white.opacity(0.06), lineWidth: 1))
     }
 }
 

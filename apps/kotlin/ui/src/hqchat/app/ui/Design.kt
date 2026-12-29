@@ -216,7 +216,19 @@ fun Backdrop(
     )
 }
 
-/** The 3×3 grid logo (Identity.swift `HQLogoMark`): green top right, violet bottom left. */
+/** The mark's grid and sizes in grid units: the app icon's drawing (`scripts/app-icon.mjs`). */
+const val LOGO_GRID = 60f
+const val LOGO_CELL = 5f
+const val LOGO_CORE = 12f
+const val LOGO_SHADOW = 1f
+
+/** Cell centres from the tile's centre, clockwise from the top: whole points of a circle of radius 17. */
+val LOGO_RING = listOf(
+    0 to -17, 8 to -15, 15 to -8, 17 to 0, 15 to 8, 8 to 15,
+    0 to 17, -8 to 15, -15 to 8, -17 to 0, -15 to -8, -8 to -15,
+)
+
+/** The Frncaa mark (Identity.swift `HQLogoMark`): a ring of twelve square cells around one green core, each with a flat shadow. */
 @Composable
 fun LogoMark(
     size: Dp = 56.dp,
@@ -227,31 +239,17 @@ fun LogoMark(
         val corner = CornerRadius(s * 0.21f)
         drawRoundRect(HQColor.screen, cornerRadius = corner)
         drawRoundRect(Color.White.copy(alpha = 0.06f), cornerRadius = corner, style = Stroke(1.dp.toPx()))
-        for ((color, shift) in listOf(HQColor.green to -0.18f, HQColor.purple to 0.18f)) {
-            val c = Offset(s / 2 + s * shift, s / 2 + s * shift)
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.45f), Color.Transparent), c, s * 0.5f), s * 0.5f, c)
-        }
-        val cell = s * 0.62f / 3
-        val gap = cell * 0.18f
-        val origin = (s - (cell * 3 + gap * 2)) / 2
-        val lit = mapOf(2 to HQColor.green, 6 to HQColor.purple)
-        for (i in 0 until 9) {
-            val topLeft = Offset(origin + (i % 3) * (cell + gap), origin + (i / 3) * (cell + gap))
-            val r = CornerRadius(cell * 0.18f)
-            val color = lit[i]
-            if (color == null) {
-                drawRoundRect(Color.White.copy(alpha = 0.07f), topLeft, Size(cell, cell), r)
-            } else {
-                val mid = Offset(topLeft.x + cell / 2, topLeft.y + cell / 2)
-                drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.6f), Color.Transparent), mid, cell * 1.1f), cell * 1.1f, mid)
-                drawRoundRect(
-                    Brush.radialGradient(listOf(Color.White, color), Offset(topLeft.x + cell * 0.42f, topLeft.y + cell * 0.36f), cell),
-                    topLeft,
-                    Size(cell, cell),
-                    r,
-                )
-            }
-        }
+        val unit = s / LOGO_GRID
+        val middle = LOGO_GRID / 2
+        val faces = LOGO_RING.map { (x, y) -> Triple(Offset(x.toFloat(), y.toFloat()), LOGO_CELL, HQColor.textPrimary) } +
+            Triple(Offset.Zero, LOGO_CORE, HQColor.greenBright)
+        fun square(color: Color, centre: Offset, side: Float, shift: Float) = drawRect(
+            color,
+            Offset((middle + centre.x - side / 2 + shift) * unit, (middle + centre.y - side / 2 + shift) * unit),
+            Size(side * unit, side * unit),
+        )
+        for ((centre, side, _) in faces) square(HQColor.greenDeep, centre, side, LOGO_SHADOW)
+        for ((centre, side, color) in faces) square(color, centre, side, 0f)
     }
 }
 
