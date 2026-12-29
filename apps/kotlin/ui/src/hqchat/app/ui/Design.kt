@@ -61,14 +61,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -253,16 +250,13 @@ fun LogoMark(
     }
 }
 
-/** The "hq**chat**" wordmark. */
+/** The "frncaa" wordmark: the name in lowercase, bold, as the site writes it. */
 @Composable
 fun Wordmark(size: TextUnit = 34.sp) {
     Text(
-        buildAnnotatedString {
-            withStyle(SpanStyle(fontWeight = FontWeight.Light)) { append("hq") }
-            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append("chat") }
-        },
+        "frncaa",
         Modifier.testTag("wordmark"),
-        style = TextStyle(fontSize = size, letterSpacing = (-1).sp, color = Color.White),
+        style = TextStyle(fontSize = size, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp, color = Color.White),
     )
 }
 

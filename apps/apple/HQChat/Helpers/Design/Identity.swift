@@ -46,12 +46,12 @@ struct HQLogoMark: View {
     }
 }
 
-/// The "hq**chat**" wordmark (light "hq", bold "chat").
+/// The "frncaa" wordmark: the name in lowercase, bold, as the site writes it.
 struct HQWordmark: View {
     var size: CGFloat = 34
     var body: some View {
-        (Text("hq").fontWeight(.light) + Text("chat").fontWeight(.bold))
-            .font(.system(size: size))
+        Text("frncaa")
+            .font(.system(size: size, weight: .bold))
             .tracking(-1)
             .foregroundColor(.white)
     }
