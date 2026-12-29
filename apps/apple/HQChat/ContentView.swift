@@ -60,7 +60,7 @@ private struct RenewIdentityView: View {
     var body: some View {
         VStack(spacing: 18) {
             HQLogoMark(size: 48)
-            Text("hqchat's encryption was upgraded")
+            Text("frnca's encryption was upgraded")
                 .font(HQFont.ui(19, weight: .semibold))
                 .foregroundColor(HQColor.textPrimary)
                 .multilineTextAlignment(.center)
@@ -93,10 +93,10 @@ private struct UpdateRequiredView: View {
     var body: some View {
         VStack(spacing: 18) {
             HQLogoMark(size: 48)
-            Text("update hqchat")
+            Text("update frnca")
                 .font(HQFont.ui(19, weight: .semibold))
                 .foregroundColor(HQColor.textPrimary)
-            Text("The server uses a newer version of HQChat's encryption. Update the app to sign in again.")
+            Text("The server uses a newer version of Frnca's encryption. Update the app to sign in again.")
                 .font(HQFont.ui(15))
                 .foregroundColor(HQColor.textSecond)
                 .multilineTextAlignment(.center)

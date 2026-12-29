@@ -140,7 +140,7 @@ enum LegacyIdentity {
         let tier = KeyProtectionTier.stored(for: profileID.uuidString)
         let shared = tier.holdsKeyForSession ? MessageKeyStore.sharedAuthenticatedContext() : nil
         let context = shared ?? LAContext()
-        context.localizedReason = "Update your HQChat data"
+        context.localizedReason = "Update your Frnca data"
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service(profileID),

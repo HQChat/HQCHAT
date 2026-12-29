@@ -14,7 +14,7 @@ enum UsernameRule {
         "admin", "administrator", "root", "system", "support", "help", "contact",
         "info", "security", "test", "tester", "bot", "moderator", "mod",
         "staff", "team", "owner", "founder",
-        "helper", "hqchat"
+        "helper", "hqchat", "frnca"
     ]
 
     /// Human-readable rule, for field hints.

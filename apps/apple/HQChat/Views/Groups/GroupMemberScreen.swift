@@ -241,7 +241,7 @@ struct GroupMemberScreen: View {
     private var reportRow: some View {
         HQActionRow(icon: "flag.fill", tint: HQColor.warning,
                     title: "report",
-                    subtitle: "tell hqchat's moderators about @\(name)") {
+                    subtitle: "tell frnca's moderators about @\(name)") {
             reportDraft = ReportDraft(excerpt: nil, messageId: nil)
         }
     }

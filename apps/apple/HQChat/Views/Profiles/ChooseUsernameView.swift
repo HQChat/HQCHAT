@@ -31,7 +31,7 @@ struct ChooseUsernameView: View {
                         .font(HQFont.ui(22, weight: .bold))
                         .foregroundColor(HQColor.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Everyone on hqchat has a username: it's how people find and add you. Pick one to continue.")
+                    Text("Everyone on frnca has a username: it's how people find and add you. Pick one to continue.")
                         .font(HQFont.ui(15))
                         .foregroundColor(HQColor.textSecond)
                         .fixedSize(horizontal: false, vertical: true)

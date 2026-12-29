@@ -54,6 +54,8 @@ check(UsernameRule.normalized("  alice  ") == "alice", "surrounding whitespace i
 
 check(UsernameRule.reserved.contains("helper"),
       "the helper bot's own handle is reserved, or a user could take it")
+check(!UsernameRule.isValid("frnca") && !UsernameRule.isValid("Frnca") && !UsernameRule.isValid("hqchat"),
+      "the product's name, and its former one, are reserved")
 check(UsernameRule.reserved.allSatisfy { $0 == $0.lowercased() },
       "the reserved set is lowercase, or the case-folded lookup misses entries")
 
