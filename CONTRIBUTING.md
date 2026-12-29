@@ -3,7 +3,7 @@
 ## Getting a working checkout
 
 ```bash
-git clone git@github.com:HQChat/HQCHAT.git && cd HQCHAT
+git clone git@github.com:LigneLibre/Frncaa.git && cd Frncaa
 cd services && npm ci             # Node 22; the server, the bot and common, as workspaces
 open apps/apple/HQChat.xcodeproj # Xcode 26+
 ```

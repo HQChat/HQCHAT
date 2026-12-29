@@ -1,7 +1,7 @@
 # Security policy
 
 Report vulnerabilities privately through a
-[security advisory](https://github.com/HQChat/HQCHAT/security/advisories/new)
+[security advisory](https://github.com/LigneLibre/Frncaa/security/advisories/new)
 rather than a public issue.
 
 This server's claim is that it cannot read messages. The most serious bugs
