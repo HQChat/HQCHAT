@@ -112,11 +112,10 @@ test("the CSP lets the donate form redirect out to Stripe", async () => {
     const csp = (await get(path)).headers.get("content-security-policy");
     assert.ok(csp, `${path} must set a CSP`);
     assert.match(csp, /form-action [^;]*'self'/, `${path}: form-action must be stated`);
+    // Each source as a whole, never a substring: "https://hqchat.app.other.example" names another host.
+    const sources = new Set(csp.match(/form-action ([^;]*)/)[1].split(" "));
     assert.ok(
-      csp
-        .match(/form-action [^;]*/)[0]
-        .split(" ")
-        .includes(SERVER_ORIGIN),
+      sources.has(SERVER_ORIGIN),
       `${path}: the donate form posts to the server, so form-action must name it or the button dies silently`,
     );
     assert.match(
@@ -155,9 +154,9 @@ test("the Stripe origin matches the server's CHECKOUT_ORIGIN", async () => {
 test("the donate form posts to the origin and asks for nothing", async () => {
   for (const path of ["/", "/donate"]) {
     const body = await (await get(path)).text();
-    assert.match(
-      body,
-      new RegExp(`<form method="POST" action="${SERVER_ORIGIN}/donate/checkout">`),
+    assert.equal(
+      body.match(/<form method="POST" action="([^"]+)">/)?.[1],
+      `${SERVER_ORIGIN}/donate/checkout`,
       `${path}: the form must POST to the server's /donate/checkout; this site has no server behind it`,
     );
     assert.doesNotMatch(
@@ -950,7 +949,11 @@ test("the pages the server draws are found from this site", async () => {
     assert.doesNotMatch(body, /href="\/supporters"/, `${path}: a relative link to /supporters costs a redirect`);
   }
   const home = await (await get("/")).text();
-  assert.ok(home.includes(`href="${SERVER_ORIGIN}/supporters"`), "the footer links the supporters list on the server");
+  const links = [...home.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(
+    links.some((link) => link === `${SERVER_ORIGIN}/supporters`),
+    "the footer links the supporters list on the server",
+  );
 });
 
 test("the redirect carries the query string across", async () => {
@@ -1004,11 +1007,8 @@ test("every address the site states is frncaa.com", async () => {
         `${path} still gives ${address} as an address of this site`,
       );
     }
-    assert.match(
-      body,
-      new RegExp(`<link rel="canonical" href="${ORIGIN}`),
-      `${path}: the canonical names another host`,
-    );
+    const canonical = body.match(/<link rel="canonical" href="([^"]+)"/)?.[1];
+    assert.equal(new URL(canonical).origin, ORIGIN, `${path}: the canonical names another host`);
   }
   const robots = await (await get("/robots.txt")).text();
   assert.match(robots, new RegExp(`^Sitemap: ${ORIGIN}/sitemap\\.xml$`, "m"));
