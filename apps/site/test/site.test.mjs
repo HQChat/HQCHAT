@@ -16,10 +16,14 @@ import worker from "../src/index.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..", "..");
 
-// The site's own host. Every assertion below asks for a page AS hqchat.app,
+// The site's own host. Every assertion below asks for a page AS frncaa.com,
 // because asking as anything else now gets a 301 — which is the point, and is
 // covered by its own tests at the bottom of this file.
-const ORIGIN = "https://hqchat.app";
+const ORIGIN = "https://frncaa.com";
+// The apps' server, and the site's address until December 2026. Released apps
+// name it and cannot be told otherwise, so the API stays there; so do the pages
+// the server draws (the supporters list, the checkout).
+const SERVER_ORIGIN = "https://hqchat.app";
 // Any host that is not the canonical one: the rule is "anything else
 // redirects".
 const OTHER_ORIGIN = "https://hqchat.example";
@@ -108,6 +112,12 @@ test("the CSP lets the donate form redirect out to Stripe", async () => {
     const csp = (await get(path)).headers.get("content-security-policy");
     assert.ok(csp, `${path} must set a CSP`);
     assert.match(csp, /form-action [^;]*'self'/, `${path}: form-action must be stated`);
+    // Each source as a whole, never a substring: "https://hqchat.app.other.example" names another host.
+    const sources = new Set(csp.match(/form-action ([^;]*)/)[1].split(" "));
+    assert.ok(
+      sources.has(SERVER_ORIGIN),
+      `${path}: the donate form posts to the server, so form-action must name it or the button dies silently`,
+    );
     assert.match(
       csp,
       /form-action [^;]*https:\/\/checkout\.stripe\.com/,
@@ -144,10 +154,10 @@ test("the Stripe origin matches the server's CHECKOUT_ORIGIN", async () => {
 test("the donate form posts to the origin and asks for nothing", async () => {
   for (const path of ["/", "/donate"]) {
     const body = await (await get(path)).text();
-    assert.match(
-      body,
-      /<form method="POST" action="\/donate\/checkout">/,
-      `${path}: the form must POST same-origin to /donate/checkout`,
+    assert.equal(
+      body.match(/<form method="POST" action="([^"]+)">/)?.[1],
+      `${SERVER_ORIGIN}/donate/checkout`,
+      `${path}: the form must POST to the server's /donate/checkout; this site has no server behind it`,
     );
     assert.doesNotMatch(
       body,
@@ -673,7 +683,10 @@ test("robots.txt is plain text, and points at the sitemap", async () => {
   assert.match(body, /^User-agent: \*$/m);
   assert.match(body, /^Allow: \/$/m);
   // Absolute, per the standard — a relative Sitemap: line is ignored outright.
-  assert.match(body, new RegExp(`^Sitemap: ${ORIGIN}/sitemap\\.xml$`, "m"));
+  assert.equal(
+    body.split("\n").find((line) => line.startsWith("Sitemap: ")),
+    `Sitemap: ${ORIGIN}/sitemap.xml`,
+  );
   // The disallow list covers the ORIGIN's paths, not just this Worker's: they
   // share a host, and robots.txt is per host.
   assert.match(body, /^Disallow: \/donate\/checkout$/m, "crawling checkout mints Stripe sessions");
@@ -819,17 +832,18 @@ test("the structured data is on the home page, parses, and overstates nothing", 
 });
 
 /* ────────────────────────────────────────────────────────────────────────────
- * The move to hqchat.app.
+ * The move to frncaa.com.
  *
- * hqchat.app is the one host, and anything else that reaches this Worker is
- * answered with a 301 rather than a copy of the page.
+ * frncaa.com is the one host, and anything else that reaches this Worker is
+ * answered with a 301 rather than a copy of the page. That includes hqchat.app,
+ * the site's address until December 2026, where the Worker is still routed.
  *
  * The danger these cover is precise: the redirect fires before routing, so a
  * route list that ever grew an API path would answer an API call with "go
  * somewhere else" instead of serving it. Hence the worker_paths check below.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-test("the old host sends every page to hqchat.app, permanently", async () => {
+test("any other host sends every page to frncaa.com, permanently", async () => {
   for (const path of [...ROUTES, ...FILES]) {
     const res = await worker.fetch(new Request(OTHER_ORIGIN + path));
     assert.equal(res.status, 301, `${path}: a 302 asks a search engine to keep the old url indexed`);
@@ -838,10 +852,112 @@ test("the old host sends every page to hqchat.app, permanently", async () => {
   }
 });
 
-test("www.hqchat.app is not a second copy of the site", async () => {
-  const res = await worker.fetch(new Request("https://www.hqchat.app/security"));
-  assert.equal(res.status, 301);
-  assert.equal(res.headers.get("location"), `${ORIGIN}/security`);
+test("the site's other names are not second copies of it", async () => {
+  for (const host of ["www.frncaa.com", "frnca.com", "www.frnca.com", "hqchat.app", "www.hqchat.app"]) {
+    const res = await worker.fetch(new Request(`https://${host}/security`));
+    assert.equal(res.status, 301, host);
+    assert.equal(res.headers.get("location"), `${ORIGIN}/security`, host);
+  }
+});
+
+test("the former address still leads released apps to what they ask it for", async () => {
+  // Apps already installed name hqchat.app: they read the announcement feed
+  // there and open the legal pages there. Each must land on the same thing.
+  const swift = readFileSync(join(REPO, "apps/apple/HQChat/Deployment.swift"), "utf8");
+  const asked = [...swift.matchAll(/siteURL\.appendingPathComponent\("([^"]+)"\)/g)].map((m) => `/${m[1]}`);
+  assert.ok(asked.length >= 4, "could not read the app's site links from Deployment.swift");
+  for (const path of [...asked, "/announcement.json"]) {
+    const old = await worker.fetch(new Request(`${SERVER_ORIGIN}${path}`));
+    assert.equal(old.status, 301, path);
+    const landed = await worker.fetch(new Request(old.headers.get("location")));
+    assert.equal(landed.status, 200, `${path}: the former address forwards to a page that does not answer`);
+  }
+});
+
+/**
+ * The server's pages (the supporters list, the pages Stripe returns to) are
+ * drawn with this site's typefaces and icon, asked for on the server's own
+ * host, under a policy that allows fonts and images from that host only. A
+ * redirect to frncaa.com would be refused by that policy, and the page would
+ * lose its type and its mark. So those files, and only those, are still served
+ * on the former address.
+ */
+test("the files the server's pages are drawn with are still served on the server's host", async () => {
+  const src = readFileSync(join(REPO, "services/server/src/server/donate.ts"), "utf8");
+  const loaded = new Set([...src.matchAll(/(?:src="|url\(|rel="icon" href=")(\/[^")]+)/g)].map((m) => m[1]));
+  assert.ok(
+    loaded.has("/fonts/inter.woff2") && loaded.has("/apple-touch-icon.png"),
+    "could not read what the server's pages load",
+  );
+  for (const path of loaded) {
+    const res = await worker.fetch(new Request(`${SERVER_ORIGIN}${path}`));
+    assert.equal(
+      res.status,
+      200,
+      `${path}: the server's pages ask ${SERVER_ORIGIN} for it and may not follow a redirect`,
+    );
+    const elsewhere = await worker.fetch(new Request(`${OTHER_ORIGIN}${path}`));
+    assert.equal(elsewhere.status, 301, `${path}: served on a host that is neither the site nor the server`);
+  }
+  // A document is never one of them: the former address must not be a second copy of a page.
+  for (const path of ROUTES) {
+    assert.equal((await worker.fetch(new Request(`${SERVER_ORIGIN}${path}`))).status, 301, path);
+  }
+});
+
+/**
+ * On its own domain the Worker is handed every address, not only the exact
+ * ones the edge picks for it on hqchat.app. So what the edge tidies there (a
+ * trailing slash, capitals, the front page under a file name) the Worker
+ * tidies here.
+ */
+test("a page asked for with a trailing slash, capitals or a file name is sent to the page", async () => {
+  const pages = workerPaths().filter((p) => !p.includes(".") && p !== "/announcement/edit");
+  assert.ok(pages.includes("/security") && pages.includes("/"), "worker_paths did not parse");
+  for (const page of pages.filter((p) => p !== "/")) {
+    for (const asked of [`${page}/`, page.toUpperCase(), `${page.toUpperCase()}/`]) {
+      const res = await get(asked);
+      assert.equal(res.status, 301, asked);
+      assert.equal(res.headers.get("location"), page, asked);
+    }
+  }
+  for (const asked of ["/index.html", "/index.htm", "/home", "/INDEX.HTML"]) {
+    const res = await get(asked);
+    assert.equal(res.status, 301, asked);
+    assert.equal(res.headers.get("location"), "/", asked);
+  }
+  const tagged = await get("/Security/?utm_source=launch");
+  assert.equal(tagged.headers.get("location"), "/security?utm_source=launch", "the query string is carried across");
+});
+
+test("tidying an address never sends a visitor to another site", async () => {
+  // "//evil.example/" with its slash removed is a protocol-relative address:
+  // as a location it would leave the site. Only a known page is ever a target.
+  for (const asked of ["//evil.example/", "//EVIL.example", "/\\evil.example/", "/nothing-here/", "/NOTHING"]) {
+    const res = await get(asked);
+    assert.equal(res.status, 404, asked);
+    assert.equal(res.headers.get("location"), null, asked);
+  }
+});
+
+test("the pages the server draws are found from this site", async () => {
+  // The supporters list and the pages Stripe returns to need the database. They
+  // live on the server; a visitor who asks this site for one is sent there.
+  for (const path of ["/supporters", "/donate/thanks", "/donate/cancelled"]) {
+    const res = await get(path);
+    assert.equal(res.status, 302, path);
+    assert.equal(res.headers.get("location"), `${SERVER_ORIGIN}${path}`, path);
+  }
+  for (const path of ROUTES) {
+    const body = await (await get(path)).text();
+    assert.doesNotMatch(body, /href="\/supporters"/, `${path}: a relative link to /supporters costs a redirect`);
+  }
+  const home = await (await get("/")).text();
+  const links = [...home.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(
+    links.some((link) => link === `${SERVER_ORIGIN}/supporters`),
+    "the footer links the supporters list on the server",
+  );
 });
 
 test("the redirect carries the query string across", async () => {
@@ -881,18 +997,38 @@ test("local and preview hosts are served, not redirected", async () => {
   }
 });
 
-test("every address the site states is hqchat.app", async () => {
+test("every address the site states is frncaa.com", async () => {
   // The canonical, og:url, the sitemap and robots.txt all name a host. If any of
   // them still named the old one, the 301 above would be pointing at a page that
   // disowns itself.
   for (const path of ROUTES) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(body, /hqchat\.martinrougeron\.me/, `${path} still names the old host in its own markup`);
+    // The former address appears only as the server: the supporters list and the checkout.
+    for (const [address] of body.matchAll(/https?:\/\/(?:www\.)?hqchat\.app[^"'\s<]*/g)) {
+      assert.ok(
+        [`${SERVER_ORIGIN}/supporters`, `${SERVER_ORIGIN}/donate/checkout`].includes(address),
+        `${path} still gives ${address} as an address of this site`,
+      );
+    }
+    const canonical = body.match(/<link rel="canonical" href="([^"]+)"/)?.[1];
+    assert.equal(new URL(canonical).origin, ORIGIN, `${path}: the canonical names another host`);
   }
   const robots = await (await get("/robots.txt")).text();
-  assert.match(robots, new RegExp(`^Sitemap: ${ORIGIN}/sitemap\\.xml$`, "m"));
+  assert.equal(
+    robots.split("\n").find((line) => line.startsWith("Sitemap: ")),
+    `Sitemap: ${ORIGIN}/sitemap.xml`,
+  );
   const sitemap = await (await get("/sitemap.xml")).text();
-  assert.doesNotMatch(sitemap, /martinrougeron\.me/, "the sitemap must list the new host");
+  assert.doesNotMatch(sitemap, /martinrougeron\.me|hqchat\.app/, "the sitemap must list the new host");
+});
+
+test("the site's address is the first of the zones the infrastructure gives it", async () => {
+  // The edge sends the tidied addresses of the former host to the first zone in
+  // cloudflare.siteZones; this Worker serves CANONICAL_HOST. They must agree.
+  const env = JSON.parse(readFileSync(join(REPO, "infra/environments/production.json"), "utf8"));
+  assert.equal(`https://${env.cloudflare.siteZones[0]}`, ORIGIN);
+  assert.equal(`https://${env.domain}`, SERVER_ORIGIN, "the server keeps the address released apps name");
 });
 
 /**
@@ -942,12 +1078,13 @@ test("no API path is routed to the Worker", async () => {
  * interchangeable:
  *
  *   api.hqchat.app  the origin the app talks to        — `serverHost`
- *   hqchat.app      the Worker that serves these pages — `siteHost`
+ *   frncaa.com      the Worker that serves these pages — `siteHost`
  *
- * The apex answers both (the Worker takes the exact marketing paths, everything
- * else falls through to nginx), so pointing the app at it looks fine. `api.`
- * answers only the second: the Worker is not routed there, so a page request
- * gets nginx's REST 404.
+ * They are on different domains since December 2026. Before that the site was
+ * hqchat.app, whose apex answered both (the Worker took the exact marketing
+ * paths, everything else fell through to nginx), so pointing the app at it
+ * looked fine. `api.` answers only the server: the Worker is not routed there,
+ * so a page request gets nginx's REST 404.
  *
  * That is not hypothetical. The two were briefly collapsed into one constant,
  * `siteURL` was derived from `serverHost`, and when the API moved back to
@@ -966,7 +1103,7 @@ test("the app's two hosts are the API and the site, and not each other", async (
   assert.ok(serverHost, "could not read serverHost from Deployment.swift");
   assert.equal(
     `https://${serverHost}`,
-    ORIGIN.replace("https://", "https://api."),
+    SERVER_ORIGIN.replace("https://", "https://api."),
     "the app must talk to the api. subdomain, not the apex",
   );
 

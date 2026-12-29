@@ -1,5 +1,5 @@
 // The team's announcement to everyone, from the site's feed
-// (`https://hqchat.app/announcement.json`, written in the site's editor; see
+// (`https://frncaa.com/announcement.json`, written in the site's editor; see
 // docs/runbooks/announcements.md). Foundation only, so the pure tests compile it.
 
 import Foundation

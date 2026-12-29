@@ -92,7 +92,7 @@ ${head}
 <nav aria-label="main"><a href="/donate">donate</a><a href="/security">security</a></nav></header>
 <main><p class="kicker" aria-hidden="true"><b>frncaa</b>:~/<i>${esc(listing.seg)}</i>$</p>
 ${inner}</main>
-<footer><a href="/">hqchat.app</a><a href="/supporters">supporters</a><a href="/faq">questions</a><a href="/privacy">privacy</a><a href="/support">support</a></footer></body></html>`;
+<footer><a href="/">frncaa.com</a><a href="/supporters">supporters</a><a href="/faq">questions</a><a href="/privacy">privacy</a><a href="/support">support</a></footer></body></html>`;
 }
 
 /**

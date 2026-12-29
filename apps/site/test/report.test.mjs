@@ -10,7 +10,7 @@ import { afterEach, mock, test } from "node:test";
 
 import worker from "../src/index.js";
 
-const ORIGIN = "https://hqchat.app";
+const ORIGIN = "https://frncaa.com";
 const PATH = "/report-abuse";
 const TO = "operator@example.test";
 const KEY = "re_test_key_for_these_tests";

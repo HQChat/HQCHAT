@@ -6,12 +6,12 @@ One JSON file per deployment environment. Nix (`flake.nix`) and Terraform
 | Field | Meaning |
 |---|---|
 | `name` | Environment name; prefixes droplets, tags, state key, channels and secret bundles. |
-| `domain`, `siteDomains` | The origin's public hostname and extra names on the same vhost (Cloudflare-proxied); these carry the site Worker's routes. |
+| `domain`, `siteDomains` | The origin's public hostname and extra names on the same vhost (Cloudflare-proxied). They carry the site Worker's exact-path routes: the site itself when no `cloudflare.siteZones` is set, otherwise forwards to the site's own domain. |
 | `apiHost` | Optional. The hostname the apps call (`Deployment.swift` `serverHost`): proxied to the same origin and on its certificate, with no Worker route. |
 | `hqnHost` | DNS-only hostname of the hqn/1 gateway (the broker's reserved IP). |
 | `region`, `vpcRange` | DigitalOcean region and the environment's private network. |
 | `sizes` | Droplet, database and EMQX volume sizes. `sim`, when present, adds the sim node at that droplet size (`docs/runbooks/sim.md`). |
-| `cloudflare` | Account, zone, whether this environment deploys the site Worker and owns the zone-wide settings (TLS, DNSSEC, CAA). Optional: `siteZones` (zones that hold only the site, each with its `www.`: the Worker answers every address in them, the names point at no server, and they get the same TLS, HSTS, DNSSEC and CAA; never the API's zone, which is refused), `caaIssuers` (default Let's Encrypt, Google Trust Services, SSL.com) `rateLimit` (edge rate-limiting rule; needs a plan that allows it) and `siteRedirects` (the site's pages asked for with a query string, a trailing slash or capitals are sent to the page; the deploy token needs Single Redirect: Edit). |
+| `cloudflare` | Account, zone, whether this environment deploys the site Worker and owns the zone-wide settings (TLS, DNSSEC, CAA). Optional: `siteZones` (zones that hold only the site, each with its `www.`; the first is the site's address and the others forward to it: the Worker answers every address in them, the names point at no server, and they get the same TLS, HSTS, DNSSEC and CAA; never the API's zone, which is refused), `caaIssuers` (default Let's Encrypt, Google Trust Services, SSL.com) `rateLimit` (edge rate-limiting rule; needs a plan that allows it) and `siteRedirects` (the site's pages asked for with a query string, a trailing slash or capitals are sent to the page; the deploy token needs Single Redirect: Edit). |
 | `cache` | Public URL and bucket of the Nix binary cache, and the key closures are signed with. |
 | `stateBucket` | R2 bucket holding Terraform state (`<name>/terraform.tfstate`). |
 | `apns`, `sentryDsn` | Non-secret push and error-reporting configuration. `sentryDsn` is embedded in the server, gateway and bot units; Deploy warns when it (or the app's `Deployment.sentryDSN`) is empty. |
