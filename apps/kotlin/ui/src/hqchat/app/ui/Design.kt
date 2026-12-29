@@ -79,7 +79,7 @@ import hqchat.core.ConnState
 // The iOS app's design (apps/apple/HQChat/Helpers/Design), drawn in Compose:
 // one product on both phones.
 
-/** The hqchat palette (Tokens.swift `HQColor`). */
+/** The frnca palette (Tokens.swift `HQColor`). */
 object HQColor {
     val bgTop = Color(0xFF101116)
     val bgBottom = Color(0xFF16171D)
@@ -222,7 +222,7 @@ fun LogoMark(
     size: Dp = 56.dp,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier.size(size).testTag("logo").semantics { contentDescription = "hqchat" }) {
+    Canvas(modifier.size(size).testTag("logo").semantics { contentDescription = "frnca" }) {
         val s = this.size.width
         val corner = CornerRadius(s * 0.21f)
         drawRoundRect(HQColor.screen, cornerRadius = corner)
@@ -293,14 +293,14 @@ private fun PromptPath(
     modifier: Modifier = Modifier,
 ) {
     Row(modifier.semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
-        Text("hqchat", style = mono(size, FontWeight.Bold, HQColor.green))
+        Text("frnca", style = mono(size, FontWeight.Bold, HQColor.green))
         Text(":~/", style = mono(size, color = HQColor.textDim))
         Text(path, style = mono(size, FontWeight.SemiBold, HQColor.purpleLight), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("$", style = mono(size, color = HQColor.textDim))
     }
 }
 
-/** A tab root's top bar (Headers.swift `HQPromptHeader`): `hqchat:~/chats$ █` and the caller's status. */
+/** A tab root's top bar (Headers.swift `HQPromptHeader`): `frnca:~/chats$ █` and the caller's status. */
 @Composable
 fun PromptHeader(
     path: String,

@@ -123,21 +123,21 @@ fun ReportDialog(
             Column {
                 if (file != null && fileHandedIn) {
                     Text(
-                        "This $file is sent to HQChat's moderators with your report, sealed so only they can open it, and can't be taken back. Your other messages stay encrypted.",
+                        "This $file is sent to Frnca's moderators with your report, sealed so only they can open it, and can't be taken back. Your other messages stay encrypted.",
                         Modifier.testTag("report-uploads-file"),
                     )
                 } else if (file != null) {
                     Text(
-                        "This version can't hand in the $file itself: the report goes to HQChat's moderators with $name's username. Your messages stay encrypted.",
+                        "This version can't hand in the $file itself: the report goes to Frnca's moderators with $name's username. Your messages stay encrypted.",
                         Modifier.testTag("report-file-withheld"),
                     )
                 } else if (uploadsText) {
                     Text(
-                        "This message's text is sent to HQChat's moderators with your report, and can't be taken back. Your other messages stay encrypted.",
+                        "This message's text is sent to Frnca's moderators with your report, and can't be taken back. Your other messages stay encrypted.",
                         Modifier.testTag("report-uploads-text"),
                     )
                 } else {
-                    Text("The report goes to HQChat's moderators with $name's username. Your messages stay encrypted.")
+                    Text("The report goes to Frnca's moderators with $name's username. Your messages stay encrypted.")
                 }
                 // Each a row as tall as a button: the row is the choice, not its 20 dp ring.
                 for (c in CATEGORIES) {

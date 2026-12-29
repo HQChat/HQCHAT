@@ -200,7 +200,7 @@ fun ContactScreen(
 
         Group("this contact") {
             if (!contact.readOnly) {
-                ActionRow(Icons.flag, "report", { reporting = true }, tint = HQColor.warning, subtitle = "tell HQChat's moderators about @$name")
+                ActionRow(Icons.flag, "report", { reporting = true }, tint = HQColor.warning, subtitle = "tell Frnca's moderators about @$name")
                 RowDivider()
             }
             if (contact.blocked) {

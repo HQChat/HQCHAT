@@ -236,7 +236,7 @@ private fun FileView(
     if (confirming) {
         Confirm(
             title = if (summary.kind == MediaKind.VIDEO) "Show this video?" else "Show this picture?",
-            text = "HQChat's on-device check rated it explicit. It runs only on this phone and tells no one, and it can be wrong.",
+            text = "Frnca's on-device check rated it explicit. It runs only on this phone and tells no one, and it can be wrong.",
             action = "show",
             onConfirm = {
                 confirming = false
