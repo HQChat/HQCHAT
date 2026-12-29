@@ -186,7 +186,7 @@ const ANDROID_MIN = "12";
  * of the project as a place where all the code is public, and "published" or
  * "readable" of the apps, in the same breath wherever the first is said.
  */
-const ORG_URL = "https://github.com/HQChat/HQCHAT";
+const ORG_URL = "https://github.com/LigneLibre/Frncaa";
 /** The author's own profile: the account the repository's commits are signed off by. */
 const AUTHOR_URL = "https://github.com/MartinRougeron2";
 const ANDROID_APK_URL = `${ORG_URL}/releases/download/${ANDROID_PREVIEW_TAG}/${ANDROID_PREVIEW_APK}`;
@@ -1415,8 +1415,8 @@ const typed = (y, text, delay, cls = "w") =>
   `<text class="${cls} ty" x="16" y="${y}" style="animation-delay:${delay}s">${text}</text>`;
 const FIG_BUILD = fig(
   "A terminal: clone the repository, enter the pinned environment, run the build and its tests",
-  `${typed(34, "$ git clone github.com/HQChat/HQCHAT", 0)}
-${typed(62, "$ cd HQCHAT &amp;&amp; nix develop", 2.2)}
+  `${typed(34, "$ git clone github.com/LigneLibre/Frncaa", 0)}
+${typed(62, "$ cd Frncaa &amp;&amp; nix develop", 2.2)}
 ${typed(90, "$ bash apps/apple/verify.sh", 4.4)}
 ${typed(124, "builds, suites, UI tests: passed", 7, "g")}
 ${typed(158, "then run the app you built", 9.5, "")}`,
@@ -2871,7 +2871,7 @@ ${block(
       we say; its licence does not allow redistributing the apps.</p>
       <p>For an encrypted messenger that is the point of open source: the end-to-end encryption
       is code you can read, and the server is one you can self-host.</p>
-      <div class="caps"><a class="cap" href="${ORG_URL}">HQChat/HQCHAT on github</a></div>
+      <div class="caps"><a class="cap" href="${ORG_URL}">LigneLibre/Frncaa on github</a></div>
       <p class="more"><a href="/open-source">what is in the repository, and its licences</a></p>
     </div>
     <div class="scroll term"><pre><b>$</b> git clone ${ORG_URL}
@@ -3106,7 +3106,7 @@ const openSourcePage = shell(
   post-quantum end-to-end encryption is Rust code you can read on GitHub, the apps build from
   source, and the server is free software you can self-host.</p>
   <div class="caps">
-    <a class="cap go" href="${ORG_URL}">HQChat/HQCHAT on github</a>
+    <a class="cap go" href="${ORG_URL}">LigneLibre/Frncaa on github</a>
     <a class="cap" href="${ORG_URL}/issues">report an issue</a>
   </div>
 </div>
@@ -3180,7 +3180,7 @@ ${block(
   build is not reproducible yet. If that matters to you, build it from the repository and run
   that instead. Everything runs inside <code>nix develop</code>, which pins every tool.</p>
   ${code(`git clone ${ORG_URL}
-cd HQCHAT
+cd Frncaa
 nix develop
 open apps/apple/HQChat.xcodeproj     # schemes: HQChat (macOS), HQChat iOS
 bash apps/apple/verify.sh            # the whole Apple gate: builds, suites, UI tests`)}`,

@@ -14,7 +14,7 @@ import { test } from "node:test";
 import worker from "../src/index.js";
 
 const ORIGIN = "https://hqchat.app";
-const REPO_URL = "https://github.com/HQChat/HQCHAT";
+const REPO_URL = "https://github.com/LigneLibre/Frncaa";
 const get = (path) => worker.fetch(new Request(`${ORIGIN}${path}`));
 const text = async (path) => (await get(path)).text();
 const PAGES = [
@@ -402,7 +402,7 @@ test("security.txt says where to report a vulnerability, and has not run out", a
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type"), /^text\/plain/);
   const body = await res.text();
-  assert.match(body, /^Contact: https:\/\/github\.com\/HQChat\/HQCHAT\/security\/advisories\/new$/m);
+  assert.match(body, /^Contact: https:\/\/github\.com\/LigneLibre\/Frncaa\/security\/advisories\/new$/m);
   assert.match(body, /^Contact: mailto:\S+@\S+$/m);
   assert.match(body, /^Canonical: https:\/\/hqchat\.app\/\.well-known\/security\.txt$/m);
   const expires = Date.parse(body.match(/^Expires: (.+)$/m)[1]);
