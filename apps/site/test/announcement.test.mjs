@@ -73,7 +73,7 @@ test("the feed is version 1, and says null when nothing is announced or the stor
 
 test("a published announcement reaches the feed and the page as plain text", async () => {
   const env = await announceEnv();
-  const text = "Frnca upgrades its encryption on Monday.\n\n<b>Update</b> the app & sign in again.";
+  const text = "Frncaa upgrades its encryption on Monday.\n\n<b>Update</b> the app & sign in again.";
   const res = await edit(env, { password: PASSWORD, action: "publish", text: `  ${text.replace(/\n/g, "\r\n")}  ` });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "no-store");

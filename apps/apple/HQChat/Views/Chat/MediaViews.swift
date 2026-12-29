@@ -161,7 +161,7 @@ private struct FileView: View {
                 Button("show") { reveal() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Frnca's on-device check rated it explicit. It runs only on this device and tells no one, and it can be wrong.")
+                Text("Frncaa's on-device check rated it explicit. It runs only on this device and tells no one, and it can be wrong.")
             }
     }
 

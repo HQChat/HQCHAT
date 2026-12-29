@@ -44,7 +44,7 @@ jobs:
       PACKAGE: martin.rougeron.dissqus
       # What the Play listing is titled. Set after each upload: the first run
       # under a new name retitles the listing, the ones after change nothing.
-      APP_NAME: Frnca
+      APP_NAME: Frncaa
     steps:
       - name: The ref is main
         run: |

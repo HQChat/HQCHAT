@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The share sheet's "Frnca": copies the shared photos or video into the
-/// share inbox and says to open Frnca, which asks who gets them. It never
+/// The share sheet's "Frncaa": copies the shared photos or video into the
+/// share inbox and says to open Frncaa, which asks who gets them. It never
 /// sees the friend list or a key, and prepares nothing: an extension gets too
 /// little memory for the sandbox or the video encoder.
 final class ShareViewController: UIViewController {
@@ -45,7 +45,7 @@ final class ShareModel: ObservableObject {
                 && $0.hasItemConformingToTypeIdentifier(UTType.image.identifier)
         }
         guard !(videos.isEmpty && photos.isEmpty) else {
-            return state = .failed("frnca can send photos and videos only.")
+            return state = .failed("frncaa can send photos and videos only.")
         }
         guard videos.count <= ShareInbox.maxVideos, photos.count <= ShareInbox.maxPhotos,
               videos.isEmpty || photos.isEmpty
@@ -61,13 +61,13 @@ final class ShareModel: ObservableObject {
             }
             try ShareInbox.commit(dir)
             let what = videos.isEmpty ? (photos.count == 1 ? "photo" : "\(photos.count) photos") : "video"
-            state = .saved("your \(what) is ready to send. open frnca to choose who gets it.")
+            state = .saved("your \(what) is ready to send. open frncaa to choose who gets it.")
         } catch ShareError.tooLarge {
             if let incoming { try? FileManager.default.removeItem(at: incoming) }
             state = .failed("that file is too large to send.")
         } catch {
             if let incoming { try? FileManager.default.removeItem(at: incoming) }
-            state = .failed("that couldn't be handed to frnca.")
+            state = .failed("that couldn't be handed to frncaa.")
         }
     }
 
@@ -109,13 +109,13 @@ private struct ShareView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Text("frnca")
+            Text("frncaa")
                 .font(.system(size: 20, weight: .bold, design: .monospaced))
                 .foregroundColor(.white)
             switch model.state {
             case .saving:
                 ProgressView().tint(.white)
-                Text("handing it to frnca…").foregroundColor(.white.opacity(0.7))
+                Text("handing it to frncaa…").foregroundColor(.white.opacity(0.7))
             case let .saved(message), let .failed(message):
                 Text(message)
                     .multilineTextAlignment(.center)

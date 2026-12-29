@@ -365,7 +365,7 @@ final class ChatStore: ObservableObject {
     func send(_ text: String, to peer: String) async throws {
         guard let shell else { return demoSend(text, to: peer) }
         if !isUnlocked, !(await unlock(retry: true)) {
-            throw AppError.keychain("Unlock Frnca to send messages.")
+            throw AppError.keychain("Unlock Frncaa to send messages.")
         }
         do {
             try await shell.perform { engine, now in try engine.sendText(peer: peer, text: text, now: now) }
@@ -402,7 +402,7 @@ final class ChatStore: ObservableObject {
             return
         }
         if !isUnlocked, !(await unlock(reason: .read)) {
-            throw AppError.keychain("Unlock Frnca to open files.")
+            throw AppError.keychain("Unlock Frncaa to open files.")
         }
         media[msgID] = .fetching
         do {
@@ -417,7 +417,7 @@ final class ChatStore: ObservableObject {
     func sendFile(_ file: OutgoingFile, to peer: String) async throws {
         guard let shell else { return demoSendFile(file, to: peer) }
         if !isUnlocked, !(await unlock(retry: true)) {
-            throw AppError.keychain("Unlock Frnca to send files.")
+            throw AppError.keychain("Unlock Frncaa to send files.")
         }
         do {
             try await shell.perform { engine, now in try engine.sendFile(peer: peer, file: file, now: now) }
@@ -617,7 +617,7 @@ final class ChatStore: ObservableObject {
     func sendToGroup(_ text: String, group: String) async throws {
         guard let shell else { return demoSendToGroup(text, nil, group) }
         if !isUnlocked, !(await unlock(retry: true)) {
-            throw AppError.keychain("Unlock Frnca to send messages.")
+            throw AppError.keychain("Unlock Frncaa to send messages.")
         }
         do {
             try await shell.perform { engine, now in try engine.sendGroupText(group: group, text: text, now: now) }
@@ -630,7 +630,7 @@ final class ChatStore: ObservableObject {
     func sendFile(_ file: OutgoingFile, toGroup group: String) async throws {
         guard let shell else { return demoSendToGroup("", file, group) }
         if !isUnlocked, !(await unlock(retry: true)) {
-            throw AppError.keychain("Unlock Frnca to send files.")
+            throw AppError.keychain("Unlock Frncaa to send files.")
         }
         do {
             try await shell.perform { engine, now in try engine.sendGroupFile(group: group, file: file, now: now) }
@@ -646,7 +646,7 @@ final class ChatStore: ObservableObject {
             return
         }
         if !isUnlocked, !(await unlock(reason: .read)) {
-            throw AppError.keychain("Unlock Frnca to open files.")
+            throw AppError.keychain("Unlock Frncaa to open files.")
         }
         media[msgID] = .fetching
         do {
@@ -1049,7 +1049,7 @@ final class ChatStore: ObservableObject {
                          refusable command: @escaping (Engine, Int64) throws -> [Effect]) async throws {
         guard let shell else { return }
         if !isUnlocked, !(await unlock(retry: true)) {
-            throw AppError.keychain("Unlock Frnca to do that.")
+            throw AppError.keychain("Unlock Frncaa to do that.")
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let waiter = enqueue(action, continuation)
@@ -1081,7 +1081,7 @@ final class ChatStore: ObservableObject {
     /// What the prompt says the unlock is for.
     private static func prompt(_ reason: UnlockReason) -> String {
         switch reason {
-        case .signIn: return "Sign in to Frnca"
+        case .signIn: return "Sign in to Frncaa"
         case .send: return "Send your message"
         case .read: return "Read your messages"
         }
@@ -1107,7 +1107,7 @@ final class ChatStore: ObservableObject {
         case "FRIEND_LIMIT": message = "The contact limit has been reached."
         case "NOT_FRIENDS", "NOT_A_MEMBER", "NO_CONVERSATION": message = "You're not connected with that person."
         case "RATE_LIMITED": message = "Too many requests. Wait a moment and try again."
-        case "LOCKED": message = "Unlock Frnca to do that."
+        case "LOCKED": message = "Unlock Frncaa to do that."
         case "NOT_REPORTABLE": message = "Only a message they sent can be reported."
         case "": message = "The server refused that (\(status))."
         default: message = code
@@ -1126,7 +1126,7 @@ final class ChatStore: ObservableObject {
         case CoreError.State: return .validation(groupRefused)
         case CoreError.NotAFriend: return .validation("Nothing can be sent to this contact.")
         case CoreError.NoPrekeys: return .crypto("They haven't finished setting up yet. Try again in a moment.")
-        case CoreError.Locked: return .keychain("Unlock Frnca to do that.")
+        case CoreError.Locked: return .keychain("Unlock Frncaa to do that.")
         default: return .from(error)
         }
     }

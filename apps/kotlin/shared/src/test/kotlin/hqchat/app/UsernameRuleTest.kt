@@ -37,7 +37,7 @@ class UsernameRuleTest {
     @Test
     fun lookalikesAndReservedNamesAreRefusedInAnyCase() {
         for (confusable in listOf("аlice", "alicе", "ａlice")) assertFalse(UsernameRule.isValid(confusable), confusable)
-        for (name in listOf("admin", "ADMIN", "AdMiN", "helper", "HQChat", "frnca", "Frnca")) assertFalse(UsernameRule.isValid(name), name)
+        for (name in listOf("admin", "ADMIN", "AdMiN", "helper", "HQChat", "frnca", "frncaa", "Frncaa")) assertFalse(UsernameRule.isValid(name), name)
         assertTrue(UsernameRule.RESERVED.all { it == it.lowercase() })
     }
 

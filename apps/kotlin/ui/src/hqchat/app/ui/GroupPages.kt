@@ -373,7 +373,7 @@ fun GroupMemberScreen(
         }
 
         Group("this person") {
-            val report = @Composable { ActionRow(Icons.flag, "report", { reporting = true }, Modifier.testTag("member-report"), tint = HQColor.warning, subtitle = "tell Frnca's moderators about @$name") }
+            val report = @Composable { ActionRow(Icons.flag, "report", { reporting = true }, Modifier.testTag("member-report"), tint = HQColor.warning, subtitle = "tell Frncaa's moderators about @$name") }
             if (who.friend) {
                 // Message, block and remove are on their own screen, as ever.
                 ActionRow(Icons.contacts, "contact", contact, Modifier.testTag("member-contact"), subtitle = "message @$name, block or remove them", trailing = Trailing.CHEVRON)

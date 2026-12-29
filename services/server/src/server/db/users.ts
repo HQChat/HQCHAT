@@ -46,6 +46,7 @@ const RESERVED_USERNAMES = new Set([
   "helper",
   "hqchat",
   "frnca",
+  "frncaa",
 ]);
 
 /**

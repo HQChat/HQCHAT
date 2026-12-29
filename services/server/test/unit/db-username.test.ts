@@ -27,6 +27,7 @@ test("a reserved username is refused to anyone but its owner", async () => {
   await assert.rejects(() => DB.setUsername(ID, "helper", null), /USERNAME_RESERVED/);
   await assert.rejects(() => DB.setUsername(ID, "Admin", "b".repeat(64)), /USERNAME_RESERVED/);
   // The product's own name, and the one it had before: neither is a person's to take.
-  await assert.rejects(() => DB.setUsername(ID, "Frnca", null), /USERNAME_RESERVED/);
+  await assert.rejects(() => DB.setUsername(ID, "Frncaa", null), /USERNAME_RESERVED/);
+  await assert.rejects(() => DB.setUsername(ID, "frnca", null), /USERNAME_RESERVED/);
   await assert.rejects(() => DB.setUsername(ID, "hqchat", null), /USERNAME_RESERVED/);
 });

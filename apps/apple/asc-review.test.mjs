@@ -45,22 +45,22 @@ test("the listing's name changes on the record that is open, in every language",
     info("READY_FOR_DISTRIBUTION", { live: "hqChat" }),
     info("PREPARE_FOR_SUBMISSION", { en: "hqChat", fr: "hqChat" }),
   ];
-  assert.deepEqual(nameChanges(infos, "Frnca"), ["en", "fr"]);
+  assert.deepEqual(nameChanges(infos, "Frncaa"), ["en", "fr"]);
 });
 
 test("a language that already carries the name is left alone", () => {
-  assert.deepEqual(nameChanges([info("PREPARE_FOR_SUBMISSION", { en: "Frnca", fr: "hqChat" })], "Frnca"), ["fr"]);
-  assert.deepEqual(nameChanges([info("REJECTED", { en: "Frnca" }, "appStoreState")], "Frnca"), []);
+  assert.deepEqual(nameChanges([info("PREPARE_FOR_SUBMISSION", { en: "Frncaa", fr: "hqChat" })], "Frncaa"), ["fr"]);
+  assert.deepEqual(nameChanges([info("REJECTED", { en: "Frncaa" }, "appStoreState")], "Frncaa"), []);
 });
 
 test("a listing already under the name needs no open record", () => {
-  const infos = [info("REPLACED_WITH_NEW_INFO", { old: "hqChat" }), info("READY_FOR_DISTRIBUTION", { live: "Frnca" })];
-  assert.deepEqual(nameChanges(infos, "Frnca"), []);
+  const infos = [info("REPLACED_WITH_NEW_INFO", { old: "hqChat" }), info("READY_FOR_DISTRIBUTION", { live: "Frncaa" })];
+  assert.deepEqual(nameChanges(infos, "Frncaa"), []);
 });
 
 test("a version is not submitted under a name its listing cannot take", () => {
-  assert.throws(() => nameChanges([info("READY_FOR_DISTRIBUTION", { live: "hqChat" })], "Frnca"), /no listing record/);
-  assert.throws(() => nameChanges([info("IN_REVIEW", { en: "hqChat" })], "Frnca"), /no listing record/);
+  assert.throws(() => nameChanges([info("READY_FOR_DISTRIBUTION", { live: "hqChat" })], "Frncaa"), /no listing record/);
+  assert.throws(() => nameChanges([info("IN_REVIEW", { en: "hqChat" })], "Frncaa"), /no listing record/);
 });
 
 test("a name the App Store would refuse is refused before any request", () => {

@@ -28,7 +28,7 @@ class AppErrorTest {
                 "FRIEND_LIMIT" to "The contact limit has been reached.",
                 "NOT_FRIENDS" to "You're not connected with that person.",
                 "RATE_LIMITED" to "Too many requests. Wait a moment and try again.",
-                "LOCKED" to "Unlock Frnca to do that.",
+                "LOCKED" to "Unlock Frncaa to do that.",
                 "NOT_REPORTABLE" to "Only a message they sent can be reported.",
             )
         for ((code, words) in table) {

@@ -85,7 +85,7 @@ test("every routed path answers 200 with HTML", async () => {
     assert.match(res.headers.get("content-type"), /text\/html/);
     const body = await res.text();
     assert.match(body, /^<!doctype html>/, `${path} should be a full document`);
-    assert.match(body, /<title>[^<]*Frnca[^<]*<\/title>/, `${path} needs a title that names Frnca`);
+    assert.match(body, /<title>[^<]*Frncaa[^<]*<\/title>/, `${path} needs a title that names Frncaa`);
   }
 });
 
@@ -640,7 +640,7 @@ test("the social card mirrors the page, rather than inventing a second one", asy
     assert.equal(meta(body, "og:description"), desc, `${path}: og:description drifted`);
     assert.equal(meta(body, "twitter:title"), title, `${path}: twitter:title drifted`);
     assert.equal(meta(body, "twitter:description"), desc, `${path}: twitter:description drifted`);
-    assert.equal(meta(body, "og:site_name"), "Frnca");
+    assert.equal(meta(body, "og:site_name"), "Frncaa");
     // A link shared anywhere shows the card image, at its absolute address.
     assert.equal(meta(body, "twitter:card"), "summary_large_image");
     assert.equal(meta(body, "og:image"), `${ORIGIN}/og.png`, `${path}: og:image must be absolute`);
@@ -759,7 +759,7 @@ test("no page still says the app is unreleased", async () => {
 });
 
 test("the legal pages name the listing a reviewer would actually find", async () => {
-  // The store record is still called hqChat: the product was renamed Frnca on
+  // The store record is still called hqChat: the product was renamed Frncaa on
   // 2026-12-29 and a listing changes only with a new version. A licence
   // agreement naming a different app is the kind of detail an App Review
   // rejection is written about, so the pages name both until the record moves.
@@ -767,7 +767,7 @@ test("the legal pages name the listing a reviewer would actually find", async ()
     const body = await (await get(path)).text();
     assert.match(
       body,
-      /frnca \(listed on the App Store as hqChat\)/,
+      /frncaa \(listed on the App Store as hqChat\)/,
       `${path} must name the listing as it is published`,
     );
     assert.doesNotMatch(body, /as HQChat/, `${path} names the pre-launch working title`);
@@ -1182,7 +1182,7 @@ test("the privacy policy matches what the service does today", async () => {
   assert.match(body, /Android Keystore/, "where the key lives on Android");
 });
 
-test("Frnca is for adults, and both pages that mention age say 18", async () => {
+test("Frncaa is for adults, and both pages that mention age say 18", async () => {
   for (const path of ["/privacy", "/terms"]) {
     const body = await (await get(path)).text();
     assert.match(body, /at least 18/, `${path} states the minimum age`);

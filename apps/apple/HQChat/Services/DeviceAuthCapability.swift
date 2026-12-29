@@ -138,7 +138,7 @@ enum DeviceAuthCapability: Equatable {
         case .passcodeOnly:
             return "No Face ID or Touch ID is set up on this device."
         case .biometryDenied:
-            return "frnca is not allowed to use Face ID or Touch ID."
+            return "frncaa is not allowed to use Face ID or Touch ID."
         case .none:
             return "This device has no passcode."
         }
@@ -154,7 +154,7 @@ enum DeviceAuthCapability: Equatable {
         case .passcodeOnly:
             return "Set up Face ID or Touch ID in Settings for full protection, or continue with passcode-only protection."
         case .biometryDenied:
-            return "Turn Face ID back on for frnca in Settings for full protection, or continue with passcode-only protection. Existing profiles are not affected — they open again as soon as it is back on."
+            return "Turn Face ID back on for frncaa in Settings for full protection, or continue with passcode-only protection. Existing profiles are not affected — they open again as soon as it is back on."
         case .none:
             return "Set a passcode in Settings. Your keys cannot be protected without one."
         }

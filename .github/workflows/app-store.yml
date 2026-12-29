@@ -42,7 +42,7 @@ env:
   # What the listing is called. A store record takes a new name only with a new
   # version, so each submission sets it: the first one under a new name renames
   # the listing, and the ones after find nothing to change.
-  APP_NAME: Frnca
+  APP_NAME: Frncaa
   ENVIRONMENT: production
 
 jobs:

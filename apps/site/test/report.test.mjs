@@ -194,8 +194,8 @@ clocked("a report is emailed to the operator, once, as plain text", async () => 
   assert.equal(env.sent.length, 1);
   const [mail] = env.sent;
   assert.deepEqual(mail.to, [TO]);
-  assert.equal(mail.from, "Frnca report form <reports@hqchat.app>");
-  assert.equal(mail.subject, "Frnca report: harassment, @loud_account");
+  assert.equal(mail.from, "Frncaa report form <reports@hqchat.app>");
+  assert.equal(mail.subject, "Frncaa report: harassment, @loud_account");
   assert.equal(mail.html, undefined, "typed text is never sent as markup");
   assert.equal(mail.reply_to, undefined);
   assert.match(mail.text, /About: {5}@loud_account/);
@@ -235,7 +235,7 @@ clocked("reports go to the site's contact address unless the environment names a
   const named = reportEnv({ REPORT_FROM: "abuse@mail.example.test" });
   await fileReport(named);
   assert.deepEqual(named.sent[0].to, [TO]);
-  assert.equal(named.sent[0].from, "Frnca report form <abuse@mail.example.test>");
+  assert.equal(named.sent[0].from, "Frncaa report form <abuse@mail.example.test>");
 });
 
 clocked("an email address, when given, is where a reply goes", async () => {
@@ -244,7 +244,7 @@ clocked("an email address, when given, is where a reply goes", async () => {
   const [mail] = env.sent;
   assert.equal(mail.reply_to, "someone@example.org");
   assert.match(mail.text, /Reply to: {2}someone@example\.org/);
-  assert.match(mail.subject, /^URGENT Frnca report: csae, /, "the worst category stands out in a mailbox");
+  assert.match(mail.subject, /^URGENT Frncaa report: csae, /, "the worst category stands out in a mailbox");
 });
 
 clocked("a filled trap field gets the same page a person gets, and no email", async () => {

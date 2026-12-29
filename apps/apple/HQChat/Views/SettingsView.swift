@@ -83,7 +83,7 @@ struct SettingsView: View {
 
                     links("advanced", Self.advanced, tint: HQColor.warning)
 
-                    Text("frnca \(appVersion)")
+                    Text("frncaa \(appVersion)")
                         .font(HQFont.mono(13))
                         .foregroundColor(HQColor.textSecond)
                         .padding(.top, 2)

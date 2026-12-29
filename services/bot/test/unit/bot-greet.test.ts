@@ -52,7 +52,7 @@ test("a failed welcome is retried as the same message until the friend confirms 
 
     bot.greetFriends();
     assert.equal(sent.length, 1);
-    assert.match(sent.join(), /welcome to frnca, @alice/);
+    assert.match(sent.join(), /welcome to frncaa, @alice/);
 
     emit({ kind: "messageStatus", msgId: "m1", state: "failed" } as CoreEffect);
     bot.greetFriends();

@@ -24,14 +24,14 @@ struct HQRule: View {
     }
 }
 
-/// The shell prompt that names a screen: `frnca:~/chats$`.
+/// The shell prompt that names a screen: `frncaa:~/chats$`.
 struct HQPromptPath: View {
     let path: String
     var size: CGFloat = 16
 
     var body: some View {
         HStack(spacing: 0) {
-            Text("frnca")
+            Text("frncaa")
                 .font(HQFont.mono(size, weight: .bold))
                 .foregroundColor(HQColor.green)
             Text(":~/")

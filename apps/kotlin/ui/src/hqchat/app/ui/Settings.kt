@@ -66,7 +66,7 @@ fun SettingsScreen(
                 account.keepConnected,
                 actions::setKeepConnected,
                 Modifier.testTag("keep-connected"),
-                subtitle = "A quiet notification keeps Frnca running, so messages arrive even when push is late.",
+                subtitle = "A quiet notification keeps Frncaa running, so messages arrive even when push is late.",
             )
         }
 
