@@ -975,6 +975,7 @@ impl Client {
                     }
                     Effect::Close { conn } => {
                         self.server.borrow_mut().mqtt_closed(&self.profile, conn);
+                        self.seen.push(Effect::Close { conn });
                     }
                     Effect::Upload {
                         job,

@@ -183,6 +183,11 @@ pub struct Config {
     /// none lets this build report text only.
     #[uniffi(default)]
     pub moderation_key: Option<ModerationKey>,
+    /// The mode the person chose: hide (the broker is reached through the
+    /// bodies of HTTPS requests, `Effect::Carry`) or, by default, speed. A
+    /// shell that carries no such body leaves it off.
+    #[uniffi(default = false)]
+    pub hide: bool,
 }
 
 /// The operator's public moderation key, as the app ships it.
@@ -194,6 +199,15 @@ pub struct ModerationKey {
     pub public: Vec<u8>,
 }
 
+/// The engine's mode for a shell's choice.
+pub(crate) fn mode(hide: bool) -> core::Mode {
+    if hide {
+        core::Mode::Hide
+    } else {
+        core::Mode::Speed
+    }
+}
+
 impl From<Config> for core::Config {
     fn from(c: Config) -> Self {
         core::Config {
@@ -201,9 +215,7 @@ impl From<Config> for core::Config {
             profile_id: c.profile_id,
             // The apps take hqn/1 whenever the server offers it.
             allow_hqn: true,
-            // The app shells do not carry hide bodies (`Effect::Carry`): no
-            // app can choose the mode before its shell does.
-            mode: core::Mode::Speed,
+            mode: mode(c.hide),
             hqn_pins: c.hqn_pins,
             media_url: c.media_url,
             moderation_key: c.moderation_key.map(|k| core::ModerationKey {

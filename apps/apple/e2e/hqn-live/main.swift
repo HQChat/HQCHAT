@@ -7,12 +7,15 @@ import HQChatCore
 // live against the local e2e stack: two users sign up, connect over hqn/1
 // through noise-gw, befriend each other, exchange messages and read them;
 // a third, whose raw TCP is refused, falls back to WSS and messages them; the
-// three then share a group. Only the vault is a software one: the Secure
+// three then share a group. Then the shell alone, with an engine in hide
+// mode: it speaks through request bodies only, then chooses speed (the store
+// has no mode of its own). Only the vault is a software one: the Secure
 // Enclave needs a signed device build.
 //
 // Driven by run.sh, which is driven by services/server/test/scenarios/run-local.sh.
 // Environment: TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST (optional),
-// TEST_HQN_WS_URL (the gateway's WebSocket, where no web server fronts it).
+// TEST_HQN_WS_URL (the gateway's WebSocket, where no web server fronts it),
+// TEST_HIDE_URL (the gateway's hide listener, likewise).
 
 var failures = 0
 func check(_ ok: Bool, _ label: String) {
@@ -246,12 +249,71 @@ func run() async throws {
     try? FileManager.default.removeItem(at: ChatStore.rootOverride!)
 }
 
+/// The connection states an engine reported, in order.
+final class States: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [ConnState] = []
+    func note(_ effect: Effect) {
+        if case let .connection(state) = effect { lock.withLock { seen.append(state) } }
+    }
+    var last: ConnState? { lock.withLock { seen.last } }
+    /// How many times it came online.
+    var connects: Int { lock.withLock { seen.filter { $0 == .connected }.count } }
+}
+
+/// An engine in hide mode behind the shell, with the platform's carrier
+/// (URLSession) against the stack's gateway: the link is held by requests the
+/// gateway keeps open, so it has to outlive one of those.
+@MainActor
+func hide() async throws {
+    guard let gateway = env["TEST_HIDE_URL"].flatMap({ URL(string: $0) }) else {
+        return check(false, "TEST_HIDE_URL names the gateway's hide listener")
+    }
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("hqchat-live-hide-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let engine = try Engine(
+        config: Config(serverUrl: base.absoluteString, profileId: UUID().uuidString, device: .macos, hqnPins: [],
+                       hide: true),
+        vault: SoftwareVault(), store: try FileStore(root: root)
+    )
+    _ = try engine.createIdentity(now: Int64(Date().timeIntervalSince1970 * 1000))
+    let session = URLSession(configuration: .ephemeral)
+    let opened = Opened()
+    let states = States()
+    let shell = CoreShell(
+        engine: engine, baseURL: base, http: URLSessionHTTP(session: session),
+        connections: StackConnections(platform: PlatformConnections(webSocketSession: session), refuseTCP: false,
+                                      opened: opened),
+        carrier: URLSessionCarrier(session: session, origin: gateway),
+        askToUnlock: { _ in true }, onEffect: { states.note($0) }
+    )
+    await shell.start(network: NetworkInfo(key: "live", expensive: false))
+    check(await until { states.last == .connected }, "an engine in hide mode signs in and connects")
+    // Longer than the gateway holds a request (60 s): one was held to its
+    // end and another took its place, and the link never dropped.
+    try await Task.sleep(nanoseconds: 65_000_000_000)
+    check(states.last == .connected && states.connects == 1,
+          "the link outlives a request the gateway held to its end")
+    check(opened.counts == (0, 0), "with no connection of its own, raw or WebSocket")
+    await shell.perform { $0.setMode(hide: false, now: $1) }
+    check(await until { opened.counts == (1, 0) && states.last == .connected },
+          "choosing speed opens a connection over hqn/1")
+    await shell.perform { $0.setMode(hide: true, now: $1) }
+    check(await until { states.last == .connected }, "choosing hide again connects through bodies")
+    check(opened.counts == (1, 0), "still on the one connection it opened in speed mode")
+    await shell.stop()
+}
+
 do {
     try await run()
+    print("")
+    print("hide mode, through request bodies only")
+    try await hide()
 } catch {
     print("  ✗ \(error)")
     failures += 1
 }
 print("")
 if failures > 0 { print("✗ \(failures) live check(s) failed"); exit(1) }
-print("✅ the app's store live over hqn/1 and WSS")
+print("✅ the app's store live over hqn/1 and WSS, and the shell over the hide carrier")

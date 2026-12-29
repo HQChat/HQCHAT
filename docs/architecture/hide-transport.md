@@ -10,7 +10,9 @@ table, the broker's stream, held answers, the bounds below) is in
 environment names a path for it ([below](#in-a-deployment)). The engine
 speaks the carrier in hide mode (`core/hqchat-engine/src/hide_link.rs`,
 [below](#the-engine-in-hide-mode)), with a plain sending rule that stands in
-for the profile's; no app can choose the mode yet.** The last section lists
+for the profile's, and the Apple and Kotlin shells post its bodies
+([below](#the-shells)); no app shows a way to choose the mode yet.** The last
+section lists
 the choices it makes that are still open to change.
 
 Hide mode is one of the two modes a person can choose (the other is speed,
@@ -304,6 +306,14 @@ the path, the bytes, how long to wait) and reads each answer; a shell posts
 them with the platform's own HTTP stack, as `application/octet-stream`, with
 no authorization and no cookie.
 
+**The mode is the person's, and changes while the engine runs.**
+`set_mode` closes the link of the mode it leaves (hide says `close` in one
+last request, speed closes its connection) and opens the other mode's at
+once, with no backoff step: nothing waits for a timer, and no moment has
+both. Choosing the mode in use does nothing. The engine does not keep the
+choice; the shell does, and gives it back in `Config` at the next start.
+Through the binding the mode is `Config.hide` and `set_mode(hide, now)`.
+
 **Hide never falls back.** The code that dials hqn/1, its WebSocket and the
 broker's is not reached in hide mode, and the gateway's host and addresses
 are never handed to the shell. When the server describes no carrier, when
@@ -338,6 +348,32 @@ does; the profile's rule takes its place before any build offers the mode.
   opens a new session.
 - The two pauses above are a second at most. One that seems longer is a
   device clock that stepped back, and the link does not wait for it.
+
+## The shells
+
+A shell is given a carrier for hide bodies apart from its API client, and
+answers `Carry` through `on_http`: the status and the bytes, or status 0
+when no answer came. A shell with no carrier answers every one with status
+0, so hide mode stays offline there and speed mode is untouched.
+
+Both carriers (`URLSessionCarrier` in `apps/apple/CoreShell`,
+`OkHttpCarrier` in `apps/kotlin/shared`) hold to the same rules:
+
+- The request goes through the client the API's requests use, with its TLS
+  trust and pins: to a watcher it is one more request from the same app to
+  the same host, and a certificate the app would refuse for the API is
+  refused here too.
+- `POST`, `Content-Type: application/octet-stream`, the body as given.
+  No authorization, no cookie sent or kept, no cache, no redirect followed.
+- The time allowed is the engine's (`wait_ms`), for the whole exchange. The
+  client's own shorter timeout does not apply: the gateway holds a request
+  open on purpose.
+- An answer is read up to 1 MiB, the largest body a session allows. One
+  that is longer, cut off, or late is status 0.
+
+The apps pass the carrier to the shell and start every engine in speed
+mode: where the switch sits, and where the choice is kept, come with the
+screen.
 
 ## In a deployment
 

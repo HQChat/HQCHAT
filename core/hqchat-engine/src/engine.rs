@@ -654,6 +654,17 @@ impl Engine {
         .unwrap_or_default()
     }
 
+    /// The person chose speed or hide. The link is closed and opened again in
+    /// the mode chosen; choosing the mode in use does nothing. The shell
+    /// keeps the choice and gives it back in `Config` at the next start.
+    pub fn set_mode(&self, mode: crate::types::Mode, now: i64) -> Vec<Effect> {
+        self.run(|c| {
+            c.set_mode(mode, now);
+            Ok(())
+        })
+        .unwrap_or_default()
+    }
+
     /// The device moved to another network.
     pub fn on_network_changed(&self, network: NetworkInfo, now: i64) -> Vec<Effect> {
         self.run(|c| {

@@ -17,16 +17,39 @@ final class StubServer: URLProtocol, @unchecked Sendable {
 
     nonisolated(unsafe) static var answer: (URLRequest) -> Reply = { _ in Reply() }
     nonisolated(unsafe) static var seen: [URLRequest] = []
+    /// The body each request brought, in the order of `seen`.
+    nonisolated(unsafe) static var bodies: [Data] = []
+    /// A server that takes a request and never answers it.
+    nonisolated(unsafe) static var silent = false
     static let lock = NSLock()
+
+    /// What a request uploads: URLSession hands it over as a stream.
+    private static func uploaded(_ request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var out = Data()
+        var chunk = [UInt8](repeating: 0, count: 16_384)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&chunk, maxLength: chunk.count)
+            if n <= 0 { break }
+            out.append(chunk, count: n)
+        }
+        return out
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let reply = Self.lock.withLock {
+        let body = Self.uploaded(request)
+        let (reply, silent) = Self.lock.withLock {
             Self.seen.append(request)
-            return Self.answer(request)
+            Self.bodies.append(body)
+            return (Self.answer(request), Self.silent)
         }
+        if silent { return }
         var headers = reply.headers
         headers["Content-Length"] = headers["Content-Length"] ?? String(reply.body.count)
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1",
