@@ -78,7 +78,8 @@ locals {
   caa_issuers = try(local.env.cloudflare.caaIssuers, ["letsencrypt.org", "pki.goog", "ssl.com"])
   # One cloudflare_zone_setting per setting (v5 has no single override
   # resource). 0-RTT stays off: early data can be replayed.
-  zone_settings = local.zone_owner ? {
+  zone_settings = local.zone_owner ? local.zone_settings_floor : {}
+  zone_settings_floor = {
     ssl                      = "strict"
     always_use_https         = "on"
     automatic_https_rewrites = "on"
@@ -90,7 +91,16 @@ locals {
     "0rtt"                   = "off"
     security_level           = "medium"
     browser_check            = "on"
-  } : {}
+  }
+  security_header = {
+    strict_transport_security = {
+      enabled            = true
+      max_age            = 31536000
+      include_subdomains = true
+      preload            = true
+      nosniff            = true
+    }
+  }
 }
 
 resource "cloudflare_zone_setting" "this" {
@@ -104,15 +114,7 @@ resource "cloudflare_zone_setting" "security_header" {
   count      = local.zone_owner ? 1 : 0
   zone_id    = local.zone_id
   setting_id = "security_header"
-  value = {
-    strict_transport_security = {
-      enabled            = true
-      max_age            = 31536000
-      include_subdomains = true
-      preload            = true
-      nosniff            = true
-    }
-  }
+  value      = local.security_header
 }
 
 # DNSSEC for the zone; the DS record at the registrar is set by hand.
@@ -244,6 +246,92 @@ resource "cloudflare_workers_route" "site" {
   zone_id = local.zone_id
   pattern = each.key
   script  = cloudflare_workers_script.site[0].script_name
+}
+
+# Zones that hold nothing but the site (cloudflare.siteZones): a domain the
+# site is reached at, with its www. The Worker answers every address in them,
+# so the route is the whole host. That is only safe because no server lives
+# there: the same route in the API's zone would hand the apps' requests to the
+# site, which is why that zone lists exact paths above and is refused here.
+#
+# The names resolve to Cloudflare and to nothing behind it. 100:: is the
+# discard prefix: a proxied record needs an address, and this one says there is
+# no origin, so a request the Worker did not answer cannot reach the server.
+#
+# Which of its hosts the site calls its own is the Worker's decision
+# (CANONICAL_HOST in apps/site/src/index.js): it serves that one and sends
+# every other host to it. A zone listed here before the Worker knows it is
+# therefore a forward to the site, never a second copy of it.
+locals {
+  site_zones      = local.env.cloudflare.site ? try(local.env.cloudflare.siteZones, []) : []
+  site_zone_hosts = { for pair in setproduct(local.site_zones, ["", "www."]) : "${pair[1]}${pair[0]}" => pair[0] }
+}
+
+data "cloudflare_zone" "site" {
+  for_each = toset(local.site_zones)
+  filter = {
+    name = each.key
+  }
+}
+
+resource "cloudflare_dns_record" "site_zone" {
+  for_each = local.site_zone_hosts
+  zone_id  = data.cloudflare_zone.site[each.value].id
+  name     = each.key
+  type     = "AAAA"
+  content  = "100::"
+  proxied  = true
+  ttl      = 1
+  comment  = "${local.name} site, no origin"
+}
+
+resource "cloudflare_workers_route" "site_zone" {
+  for_each = local.site_zone_hosts
+  zone_id  = data.cloudflare_zone.site[each.value].id
+  pattern  = "${each.key}/*"
+  script   = cloudflare_workers_script.site[0].script_name
+
+  lifecycle {
+    precondition {
+      condition     = each.value != local.env.cloudflare.zone && !contains(local.origin_hosts, each.key)
+      error_message = "${each.value} is the API's zone: a whole-host route there would send the apps' requests to the site."
+    }
+  }
+}
+
+# The same floor as the API's zone: TLS, HSTS, DNSSEC and the CAs that may issue.
+resource "cloudflare_zone_setting" "site_zone" {
+  for_each   = { for pair in setproduct(local.site_zones, keys(local.zone_settings_floor)) : "${pair[0]}/${pair[1]}" => pair }
+  zone_id    = data.cloudflare_zone.site[each.value[0]].id
+  setting_id = each.value[1]
+  value      = local.zone_settings_floor[each.value[1]]
+}
+
+resource "cloudflare_zone_setting" "site_zone_security_header" {
+  for_each   = toset(local.site_zones)
+  zone_id    = data.cloudflare_zone.site[each.key].id
+  setting_id = "security_header"
+  value      = local.security_header
+}
+
+resource "cloudflare_zone_dnssec" "site_zone" {
+  for_each = toset(local.site_zones)
+  zone_id  = data.cloudflare_zone.site[each.key].id
+  status   = "active"
+}
+
+resource "cloudflare_dns_record" "site_zone_caa" {
+  for_each = { for pair in setproduct(local.site_zones, local.caa_issuers) : "${pair[0]}/${pair[1]}" => pair }
+  zone_id  = data.cloudflare_zone.site[each.value[0]].id
+  name     = each.value[0]
+  type     = "CAA"
+  ttl      = 3600
+  comment  = "${local.name} CAA"
+  data = {
+    flags = 0
+    tag   = "issue"
+    value = each.value[1]
+  }
 }
 
 # The site's addresses, tidied before a Worker route is tried. A route is an
