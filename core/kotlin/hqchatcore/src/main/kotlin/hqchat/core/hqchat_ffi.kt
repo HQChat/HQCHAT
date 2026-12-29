@@ -907,6 +907,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_set_media_allowed(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_engine_set_mode(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_set_presence(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_engine_set_username(
@@ -1082,6 +1084,8 @@ internal object UniffiLib {
     external fun uniffi_hqchat_ffi_fn_method_engine_sent_invites(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_set_media_allowed(`ptr`: Long,`peer`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`allowed`: Byte,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_method_engine_set_mode(`ptr`: Long,`hide`: Byte,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_engine_set_presence(`ptr`: Long,`online`: Byte,`now`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1507,6 +1511,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_set_media_allowed() and 0xFFFF) != 23549) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_set_mode() and 0xFFFF) != 49287) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_set_presence() and 0xFFFF) != 17527) {
@@ -2389,6 +2396,14 @@ public interface EngineInterface {
      * arrived of that type, video excepted.
      */
     fun `setMediaAllowed`(`peer`: kotlin.String, `kind`: MediaKind, `allowed`: kotlin.Boolean, `now`: kotlin.Long): List<Effect>
+    
+    /**
+     * The person chose hide mode, or speed. The link is closed and opened
+     * again in the mode chosen; choosing the mode in use does nothing. The
+     * shell keeps the choice and gives it back in `Config.hide` at the next
+     * start.
+     */
+    fun `setMode`(`hide`: kotlin.Boolean, `now`: kotlin.Long): List<Effect>
     
     /**
      * Announces presence: offline on going to the background, online back.
@@ -3555,6 +3570,27 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         FfiConverterString.lower(`peer`),
         FfiConverterTypeMediaKind.lower(`kind`),
         FfiConverterBoolean.lower(`allowed`),
+        FfiConverterLong.lower(`now`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The person chose hide mode, or speed. The link is closed and opened
+     * again in the mode chosen; choosing the mode in use does nothing. The
+     * shell keeps the choice and gives it back in `Config.hide` at the next
+     * start.
+     */override fun `setMode`(`hide`: kotlin.Boolean, `now`: kotlin.Long): List<Effect> {
+            return FfiConverterSequenceTypeEffect.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_engine_set_mode(
+        it,
+        
+        FfiConverterBoolean.lower(`hide`),
         FfiConverterLong.lower(`now`),_status)
 }
     }
@@ -4968,6 +5004,13 @@ data class Config (
      * none lets this build report text only.
      */
     var `moderationKey`: ModerationKey? = null 
+    , 
+    /**
+     * The mode the person chose: hide (the broker is reached through the
+     * bodies of HTTPS requests, `Effect::Carry`) or, by default, speed. A
+     * shell that carries no such body leaves it off.
+     */
+    var `hide`: kotlin.Boolean = false 
     
 ){
     
@@ -4990,6 +5033,7 @@ public object FfiConverterTypeConfig: FfiConverterRustBuffer<Config> {
             FfiConverterSequenceString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalTypeModerationKey.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -4999,7 +5043,8 @@ public object FfiConverterTypeConfig: FfiConverterRustBuffer<Config> {
             FfiConverterTypeDevice.allocationSize(value.`device`) +
             FfiConverterSequenceString.allocationSize(value.`hqnPins`) +
             FfiConverterOptionalString.allocationSize(value.`mediaUrl`) +
-            FfiConverterOptionalTypeModerationKey.allocationSize(value.`moderationKey`)
+            FfiConverterOptionalTypeModerationKey.allocationSize(value.`moderationKey`) +
+            FfiConverterBoolean.allocationSize(value.`hide`)
     )
 
     override fun write(value: Config, buf: ByteBuffer) {
@@ -5009,6 +5054,7 @@ public object FfiConverterTypeConfig: FfiConverterRustBuffer<Config> {
             FfiConverterSequenceString.write(value.`hqnPins`, buf)
             FfiConverterOptionalString.write(value.`mediaUrl`, buf)
             FfiConverterOptionalTypeModerationKey.write(value.`moderationKey`, buf)
+            FfiConverterBoolean.write(value.`hide`, buf)
     }
 }
 

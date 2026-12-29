@@ -951,6 +951,14 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func setMediaAllowed(peer: String, kind: MediaKind, allowed: Bool, now: Int64) throws  -> [Effect]
     
     /**
+     * The person chose hide mode, or speed. The link is closed and opened
+     * again in the mode chosen; choosing the mode in use does nothing. The
+     * shell keeps the choice and gives it back in `Config.hide` at the next
+     * start.
+     */
+    func setMode(hide: Bool, now: Int64)  -> [Effect]
+    
+    /**
      * Announces presence: offline on going to the background, online back.
      */
     func setPresence(online: Bool, now: Int64)  -> [Effect]
@@ -1816,6 +1824,23 @@ open func setMediaAllowed(peer: String, kind: MediaKind, allowed: Bool, now: Int
         FfiConverterString.lower(peer),
         FfiConverterTypeMediaKind_lower(kind),
         FfiConverterBool.lower(allowed),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The person chose hide mode, or speed. The link is closed and opened
+     * again in the mode chosen; choosing the mode in use does nothing. The
+     * shell keeps the choice and gives it back in `Config.hide` at the next
+     * start.
+     */
+open func setMode(hide: Bool, now: Int64) -> [Effect]  {
+    return try!  FfiConverterSequenceTypeEffect.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_set_mode(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(hide),
         FfiConverterInt64.lower(now),uniffiCallStatus
     )
 })
@@ -2856,6 +2881,12 @@ public struct Config: Equatable, Hashable {
      * none lets this build report text only.
      */
     public var moderationKey: ModerationKey?
+    /**
+     * The mode the person chose: hide (the broker is reached through the
+     * bodies of HTTPS requests, `Effect::Carry`) or, by default, speed. A
+     * shell that carries no such body leaves it off.
+     */
+    public var hide: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2880,13 +2911,19 @@ public struct Config: Equatable, Hashable {
         /**
          * The operator's moderation key, which a reported file is sealed to;
          * none lets this build report text only.
-         */moderationKey: ModerationKey? = nil) {
+         */moderationKey: ModerationKey? = nil, 
+        /**
+         * The mode the person chose: hide (the broker is reached through the
+         * bodies of HTTPS requests, `Effect::Carry`) or, by default, speed. A
+         * shell that carries no such body leaves it off.
+         */hide: Bool = false) {
         self.serverUrl = serverUrl
         self.profileId = profileId
         self.device = device
         self.hqnPins = hqnPins
         self.mediaUrl = mediaUrl
         self.moderationKey = moderationKey
+        self.hide = hide
     }
 
     
@@ -2910,7 +2947,8 @@ public struct FfiConverterTypeConfig: FfiConverterRustBuffer {
                 device: FfiConverterTypeDevice.read(from: &buf), 
                 hqnPins: FfiConverterSequenceString.read(from: &buf), 
                 mediaUrl: FfiConverterOptionString.read(from: &buf), 
-                moderationKey: FfiConverterOptionTypeModerationKey.read(from: &buf)
+                moderationKey: FfiConverterOptionTypeModerationKey.read(from: &buf), 
+                hide: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2921,6 +2959,7 @@ public struct FfiConverterTypeConfig: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.hqnPins, into: &buf)
         FfiConverterOptionString.write(value.mediaUrl, into: &buf)
         FfiConverterOptionTypeModerationKey.write(value.moderationKey, into: &buf)
+        FfiConverterBool.write(value.hide, into: &buf)
     }
 }
 
@@ -10229,6 +10268,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_set_media_allowed() != 23549) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_set_mode() != 49287) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_set_presence() != 17527) {
