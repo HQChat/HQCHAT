@@ -115,7 +115,7 @@ test("the comparison's pictures say what its table says", async () => {
   const cells = (name) =>
     [...row(name).matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1].replace(/\s+/g, " ").trim());
   const [signup] = figuresOf(compare);
-  const order = ["hqChat", "Signal", "WhatsApp", "Telegram", "iMessage", "SimpleX"];
+  const order = ["Frnca", "Signal", "WhatsApp", "Telegram", "iMessage", "SimpleX"];
   const given = cells("To sign up you give");
   assert.equal(given.length, order.length, "the sign-up row was not found in the table");
   for (const [i, name] of order.entries()) {
