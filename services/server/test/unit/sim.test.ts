@@ -170,7 +170,7 @@ test("an own ping with other text is corrupted, and the helper bot is ignored", 
   const t = setup({ friends: [{ id: "s2" }] });
   t.sim.ping();
   t.message("s2", t.sent[0]!.text.replace(/·[0-9a-f]{8}$/, "·deadbeef"));
-  t.message("bot", "welcome to hqchat");
+  t.message("bot", "welcome to frncaa");
   assert.equal(t.sent.length, 1);
   const c = t.counts();
   assert.equal(c.corrupted, 1);
