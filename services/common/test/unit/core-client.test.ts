@@ -137,9 +137,9 @@ test("no answer within the time the engine gave, or no server at all, is status 
 });
 
 /** A client on `serverUrl` whose engine records what it is handed back. */
-function watched(serverUrl: string) {
+function watched(serverUrl: string, stack: { hideVia?: string } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-carry-"));
-  const client = new CoreClient({ serverUrl, profileId: "carry", dir, hide: true });
+  const client = new CoreClient({ serverUrl, profileId: "carry", dir, hide: true, ...stack });
   const handed: { req: number; status: number; body: Buffer }[] = [];
   const engine = client.engine as unknown as { onHttp: Engine["onHttp"] };
   const real = engine.onHttp.bind(client.engine);
@@ -176,6 +176,22 @@ test("the client carries a body the engine asks for and hands the answer back un
     await w.until(2);
     assert.equal(w.handed[1]?.req, 42);
     assert.equal(c.seen[1]?.body.length, 0);
+  } finally {
+    w.end();
+    c.close();
+  }
+});
+
+test("a stack with no web server names where hide bodies go, and the path stays the engine's", async () => {
+  const answer = crypto.randomBytes(512);
+  const c = await carrier(() => ({ status: 200, body: answer }));
+  // The API is somewhere nothing listens: only the place named can answer.
+  const w = watched("http://127.0.0.1:1", { hideVia: c.url });
+  try {
+    w.carryOut({ kind: "carry", req: 7, path: "/sync", body: Buffer.alloc(1_024), waitMs: 5_000 });
+    await w.until(1);
+    assert.deepEqual(w.handed[0], { req: 7, status: 200, body: answer });
+    assert.equal(c.seen[0]?.url, "/sync");
   } finally {
     w.end();
     c.close();

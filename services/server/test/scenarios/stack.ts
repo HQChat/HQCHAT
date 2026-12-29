@@ -20,6 +20,8 @@ export const BASE_URL = (process.env.TEST_BASE_URL || "http://127.0.0.1:8090").r
 export const MQTT_URL = process.env.TEST_MQTT_URL || "ws://127.0.0.1:8083/mqtt";
 /** The gateway's WebSocket, where the stack runs one with no web server in front; empty otherwise. */
 export const HQN_WS_URL = process.env.TEST_HQN_WS_URL || "";
+/** The origin of the gateway's hide carrier, where the stack runs one with no web server in front; empty otherwise. */
+export const HIDE_URL = (process.env.TEST_HIDE_URL || "").replace(/\/$/, "");
 export const BOT_USERNAME = process.env.TEST_BOT_USERNAME || "helper";
 
 const created: Client[] = [];

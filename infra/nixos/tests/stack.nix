@@ -217,6 +217,8 @@ in
     };
 
   testScript = ''
+    import json
+
     # `sim` starts further down, once the metadata service answers.
     app.start()
     mqtt.start()
@@ -285,8 +287,41 @@ in
         )
         assert out.strip() == "101", f"expected a WebSocket upgrade through nginx to the gateway, got {out!r}"
 
+    with subtest("the hide carrier: nginx hands the path's POST requests to noise-gw, and only those"):
+        def refusals():
+            health = json.loads(mqtt.succeed("curl -fsS 127.0.0.1:8081/health"))
+            return sum(health["hide"]["refused"].values())
+
+        def answer(path, post):
+            body = "-X POST -H 'Content-Type: application/octet-stream' --data-binary 'not an opening' " if post else ""
+            return app.succeed(
+                f"curl -sk https://127.0.0.1{path} -H 'Host: test.invalid' {body}"
+                "-w '\\n%{http_code}' --max-time 5"
+            )
+
+        assert refusals() == 0
+        # What cannot be authenticated gets the API's answer to an unknown path.
+        assert answer("${environment.hidePath}", True) == answer("/no-such-path", True)
+        assert refusals() == 1, "the gateway never saw the request"
+        # Any other method is the API's own.
+        assert answer("${environment.hidePath}", False) == answer("/no-such-path", False)
+        assert refusals() == 1, "a GET reached the gateway"
+        # A burst the API's zone would turn away reaches the gateway whole.
+        refused = answer("/no-such-path", True).split()[-1]
+        codes = app.succeed(
+            "seq 100 | xargs -P 100 -I{} curl -sk -o /dev/null -w '%{http_code}\\n' -X POST "
+            "https://127.0.0.1${environment.hidePath} -H 'Host: test.invalid' --data-binary x --max-time 20"
+        ).split()
+        assert codes == [refused] * 100, f"a burst was not let through: {sorted(set(codes))}"
+        assert refusals() == 101, "part of the burst never reached the gateway"
+        # The server passes the gateway's description on to clients.
+        app.wait_until_succeeds(
+            "curl -fsS 127.0.0.1:8090/auth/transport | grep -q '\"path\":\"${environment.hidePath}\"'",
+            timeout=60,
+        )
+
     with subtest("nothing of the broker's is reachable outside wg"):
-        for port in (1883, 1884, 8083, 8084, 18083, 4370, 5369, 8081):
+        for port in (1883, 1884, 8083, 8084, 8085, 18083, 4370, 5369, 8081):
             app.fail(f"nc -z -w3 ${addr.mqtt} {port}")
         mqtt.fail("nc -z -w3 ${addr.app} 8090")
 

@@ -11,6 +11,11 @@
  *   NOISE_GW_WS_HOST      comma-separated addresses for it, private ones
  *                         only: the web server is its one client  (127.0.0.1)
  *   NOISE_GW_WS_PATH      the path that is upgraded                 (/hqn)
+ *   NOISE_GW_HIDE_PORT    the hide carrier, hqh/1 (hide.ts)        (unset: off)
+ *   NOISE_GW_HIDE_HOST    its one address, a private one: the web server
+ *                         is its one client                    (127.0.0.1)
+ *   NOISE_GW_HIDE_PATH    the path whose POST bodies it reads   (required
+ *                         with the port; a plain path of its own)
  *   NOISE_KEYS_FILE       secret seeds, see keys.ts              (required)
  *   EMQX_TCP_HOST/PORT    the broker's internal TCP listener  (127.0.0.1:1883)
  *   NOISE_GW_WORKERS      decapsulations at once        (cpus - 1, at least 1;
@@ -27,7 +32,9 @@ import { initObservability } from "@hqchat/common/observability";
 import { listenOn, parseHosts } from "../common/listen";
 import { DecapPool } from "./decap-pool";
 import { createGateway } from "./gateway";
-import { loadServerKeys, publicKeys, readKeySeeds } from "./keys";
+import { createHideListener } from "./hide";
+import { gatewayInfoHandler, hideDescription, hideListenerFromEnv } from "./hide-config";
+import { loadServerKeys, readKeySeeds } from "./keys";
 import { createWebSocketListener } from "./ws-listener";
 
 if (require.main === module) {
@@ -44,10 +51,11 @@ if (require.main === module) {
     Number(process.env.NOISE_GW_QUEUE || 64),
   );
 
+  const upstream = { host: process.env.EMQX_TCP_HOST || "127.0.0.1", port: Number(process.env.EMQX_TCP_PORT || 1883) };
   const { server, accept, stats } = createGateway({
     keys,
     decapsulate: (keyId, ct) => pool.decapsulate(keyId, ct),
-    upstream: { host: process.env.EMQX_TCP_HOST || "127.0.0.1", port: Number(process.env.EMQX_TCP_PORT || 1883) },
+    upstream,
     onEvent: (e) => {
       // Refusals are routine on a public listener: counted, never logged as errors.
       if (e.t === "established")
@@ -73,25 +81,34 @@ if (require.main === module) {
     );
   }
 
+  // The same MQTT stream across the bodies of POST requests, for the web
+  // server to hand over. One session table, so one address.
+  const hideAt = hideListenerFromEnv(process.env);
+  const hide = hideAt
+    ? createHideListener({
+        path: hideAt.path,
+        keys,
+        decapsulate: (keyId, ct) => pool.decapsulate(keyId, ct),
+        upstream,
+        onEvent: (e) => {
+          if (e.t === "established")
+            logger.debug(`[noise-gw] hide ${e.clientId?.slice(0, 12) ?? "?"}… from ${e.ip} in ${e.handshakeMs}ms`);
+        },
+      })
+    : null;
+  if (hide && hideAt) {
+    hide.server.listen(hideAt.port, hideAt.host, () =>
+      logger.startup(`🔒 noise-gw hide carrier on ${hideAt.host}:${hideAt.port}${hideAt.path}`),
+    );
+  }
+
   // /health and /keys: loopback and the WireGuard address, never the public one.
-  listenOn(
-    () =>
-      http.createServer((req, res) => {
-        if (req.url === "/health") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ ok: true, service: "noise-gw", ...stats(), decapQueued: pool.queued }));
-          return;
-        }
-        if (req.url === "/keys") {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ keys: publicKeys(keys) }));
-          return;
-        }
-        res.writeHead(404).end();
-      }),
-    healthPort,
-    parseHosts(process.env.NOISE_GW_HEALTH_HOST),
-  );
+  const info = gatewayInfoHandler({
+    keys,
+    health: () => ({ ...stats(), decapQueued: pool.queued }),
+    ...(hide && hideAt ? { hide: { description: hideDescription(hideAt.path), stats: hide.stats } } : {}),
+  });
+  listenOn(() => http.createServer(info), healthPort, parseHosts(process.env.NOISE_GW_HEALTH_HOST));
 
   startHealthMonitor();
 }

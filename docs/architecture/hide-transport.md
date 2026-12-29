@@ -6,7 +6,8 @@ opening's bodies, chunks, the replay window, records) is in
 `hide_stream.rs`, and the two ends of a session (the opening, a request, an
 answer) in `hide_ends.rs`. The gateway's side of the exchange (the session
 table, the broker's stream, held answers, the bounds below) is in
-`services/server/src/gateway/hide.ts`; no process starts it. The engine
+`services/server/src/gateway/hide.ts`, and `hqcat-noise-gw` runs it where an
+environment names a path for it ([below](#in-a-deployment)). The engine
 speaks the carrier in hide mode (`core/hqchat-engine/src/hide_link.rs`,
 [below](#the-engine-in-hide-mode)), with a plain sending rule that stands in
 for the profile's; no app can choose the mode yet.** The last section lists
@@ -41,8 +42,8 @@ listener, with the same CONNECT proof.
 One URL, `POST https://<api host><path>`. `GET /auth/transport` names the
 path and the session's bounds (`hide: { path, idle, window, hold, body }`);
 the gateway's keys are the ones it serves for hqn/1, and a build's key pins
-apply to them the same way. `{"hide": null}` switches the carrier off for a
-server without a release.
+apply to them the same way. An answer with no `hide`, or with `hide: null`,
+is a server with no carrier: that switches it off without a release.
 
 A request carries `content-type: application/octet-stream` and whatever the
 platform's stack adds; no cookie and no authorization header. An answer is
@@ -337,6 +338,37 @@ does; the profile's rule takes its place before any build offers the mode.
   opens a new session.
 - The two pauses above are a second at most. One that seems longer is a
   device clock that stepped back, and the link does not wait for it.
+
+## In a deployment
+
+An environment that names a path for the carrier (`hidePath` in
+`infra/environments`) gets all of it; one that names none gets nothing, and
+its answers are the ones it gave before.
+
+- **The gateway** listens for it on the broker host's WireGuard address,
+  port 8085 (`NOISE_GW_HIDE_PORT`, `NOISE_GW_HIDE_HOST`,
+  `NOISE_GW_HIDE_PATH`). A port with no plain path of its own stops the
+  process. Sessions share the decapsulation pool with hqn/1 and keep an
+  admission count of their own.
+- **The description** comes from the gateway itself: its private `/keys`
+  page gives the path and the bounds beside the public keys, and the server
+  passes them on in `GET /auth/transport` when `HIDE_ENABLED=1`. The server
+  drops a description that is not a plain path of its own with bounds inside
+  what any build accepts. Keys set by hand describe no carrier.
+- **nginx** matches the path exactly. Its `POST` requests go to the gateway
+  over WireGuard, every other method to the API. A phone makes its requests
+  in bursts, so the path has a rate zone of its own: 40 requests a second
+  per address, a burst of 160. Bodies keep the size limit of any request to
+  this host (1 MiB): the gateway refuses what is over `body` with the answer
+  to an unknown path, where nginx would answer with a page of its own.
+  Answers are not buffered, and a held request has 90 seconds.
+- **The CDN** needs nothing set for the path: it does not cache the answer
+  to a `POST`, and a held request ends well inside the time it lets an
+  origin stay silent. Whether its bot rules leave a burst of requests alone
+  is not known until a phone has made one through it.
+
+`/health` on the gateway's private page counts the carrier's sessions, held
+requests and refusals by reason.
 
 ## Shared with hqn/1
 

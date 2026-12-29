@@ -21,6 +21,10 @@ export interface CoreClientOptions extends EngineOptions {
    *  relay in front of it (the shape recorder, test/shape). Noise still checks
    *  the gateway's key, so a relay can carry the bytes and nothing more. */
   tcpVia?: { host: string; port: number };
+  /** The origin hide bodies are posted to instead of `serverUrl`: a stack
+   *  with no web server to hand the carrier's path to the gateway (local
+   *  runs). The path stays the one the core names. */
+  hideVia?: string;
   /** Named to the engine as the network, so a failed hqn/1 is remembered per network. */
   network?: string;
   /** Bound on each HTTP request. */
@@ -266,7 +270,7 @@ export class CoreClient {
   /** One body of the hide carrier; the engine reads the answer, or status 0 for none. */
   private async carry(e: CoreEffect): Promise<void> {
     const wait = e.waitMs ?? this.o.httpTimeoutMs ?? 15_000;
-    const answer = await postBody(`${this.o.serverUrl}${e.path}`, e.body ?? NO_BODY, wait);
+    const answer = await postBody(`${this.o.hideVia ?? this.o.serverUrl}${e.path}`, e.body ?? NO_BODY, wait);
     this.run(() => this.engine.onHttp(e.req!, answer.status, answer.body, Date.now()));
   }
 

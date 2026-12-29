@@ -5,6 +5,7 @@
   "siteDomains": ["www.hqchat.app"],
   "apiHost": "api.hqchat.app",
   "hqnHost": "mqtt.hqchat.app",
+  "hidePath": "/sync",
   "region": "lon1",
   "vpcRange": "10.110.0.0/20",
   "sizes": {

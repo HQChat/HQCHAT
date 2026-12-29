@@ -4,6 +4,7 @@
 #   users    ── hqn/1 ──► :443 noise-gw ─► 127.0.0.1:1883 EMQX
 #   app host ── wg0  ──► 8083 WebSocket, 1884 internal, 18083 admin API, 8081 gateway keys
 #   app host ── wg0  ──► 8084 noise-gw's WebSocket: hqn/1 for a network with no raw TCP
+#   app host ── wg0  ──► 8085 noise-gw's hide carrier: hqh/1 in the bodies of POST requests
 #   EMQX     ── wg0  ──► app host :8090 authn hooks
 {
   config,
@@ -233,6 +234,12 @@ lib.mkIf (cfg.role == "mqtt") {
       LOG_LEVEL = "info";
       HEALTH_RSS_WARN_MB = "380";
       HEALTH_RSS_CRIT_MB = "460";
+    }
+    // lib.optionalAttrs (env ? hidePath) {
+      # The hide carrier, for nginx on the app host and no one else.
+      NOISE_GW_HIDE_HOST = wg.mqtt;
+      NOISE_GW_HIDE_PORT = "8085";
+      NOISE_GW_HIDE_PATH = env.hidePath;
     };
     serviceConfig = cfg.hardenedService // {
       ExecStart = lib.getExe' server "hqcat-noise-gw";

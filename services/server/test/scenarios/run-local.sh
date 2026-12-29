@@ -32,6 +32,7 @@ EMQX_API_PORT="${EMQX_API_PORT:-58084}"
 HQN_PORT="${HQN_PORT:-58443}"
 HQN_HEALTH_PORT="${HQN_HEALTH_PORT:-58444}"
 HQN_WS_PORT="${HQN_WS_PORT:-58446}"
+HIDE_PORT="${HIDE_PORT:-58447}"
 ANTHROPIC_STUB_PORT="${ANTHROPIC_STUB_PORT:-58445}"
 NAME_PG="hqchat-scenarios-pg"
 NAME_MQ="hqchat-scenarios-emqx"
@@ -104,7 +105,7 @@ BOT_ID="$(npm run --silent --prefix "$ROOT/services/bot" bot -- --print-id)"
 
 step "Server"
 setsid env PORT="$SERVER_PORT" BOT_ID="$BOT_ID" EMQX_INTERNAL_URL="mqtt://127.0.0.1:${MQTT_INTERNAL_PORT}" \
-  HQN_ENABLED=1 HQN_PUBLIC_HOST=127.0.0.1 HQN_PUBLIC_PORT="$HQN_PORT" HQN_WS_PATH=/hqn \
+  HQN_ENABLED=1 HQN_PUBLIC_HOST=127.0.0.1 HQN_PUBLIC_PORT="$HQN_PORT" HQN_WS_PATH=/hqn HIDE_ENABLED=1 \
   HQN_GATEWAY_KEYS_URL="http://localhost:${HQN_HEALTH_PORT}/keys" \
   npm run server >"$WORK/server.log" 2>&1 &
 SERVER_PID=$!
@@ -145,7 +146,7 @@ step "noise-gw"
 printf '{"keys":[{"keyId":1,"x25519":"%s","hqcSeed":"%s"}]}\n' \
   "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" >"$WORK/noise_keys"
 setsid env NOISE_KEYS_FILE="$WORK/noise_keys" NOISE_GW_PORT="$HQN_PORT" NOISE_GW_HEALTH_PORT="$HQN_HEALTH_PORT" \
-  NOISE_GW_WS_PORT="$HQN_WS_PORT" \
+  NOISE_GW_WS_PORT="$HQN_WS_PORT" NOISE_GW_HIDE_PORT="$HIDE_PORT" NOISE_GW_HIDE_PATH=/sync \
   EMQX_TCP_HOST=127.0.0.1 EMQX_TCP_PORT="$MQTT_TCP_PORT" \
   npm run gateway >"$WORK/noise-gw.log" 2>&1 &
 GW_PID=$!
@@ -155,6 +156,9 @@ export TEST_BASE_URL="http://localhost:${SERVER_PORT}"
 export TEST_MQTT_URL="ws://localhost:${MQTT_PORT}/mqtt"
 # No web server stands in front of the gateway here: its WebSocket is dialled directly.
 export TEST_HQN_WS_URL="ws://127.0.0.1:${HQN_WS_PORT}/hqn"
+# Nor in front of its hide carrier: bodies are posted to it directly, on the
+# path the server names.
+export TEST_HIDE_URL="http://127.0.0.1:${HIDE_PORT}"
 export TEST_BOT_USERNAME=helper
 export SCENARIOS_REQUIRED=1
 
