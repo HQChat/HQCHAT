@@ -382,6 +382,14 @@ calls `set_mode`. It sits in Settings, in a group of its own, and says what
 the mode in force costs: speed, that a network can tell this is HQChat and
 when messages pass; hide, the data it uses and the delay it adds.
 
+The choice is first made before the profile exists. Making a profile
+starts with one question, ahead of the username: "Can your network be
+trusted?" Yes is speed mode and no is hide mode; each answer says what it
+costs, and the form that follows shows the answer with a way back to the
+question. The profile's engine starts in the mode answered, so its first
+connection never runs in the other one. Nothing is preselected: a profile
+is not made until the question is answered.
+
 The mode is shown on every tab by the status chip, which names it in every
 state in hide mode (`HIDDEN`, `HIDE..`, `HIDE DOWN`) and reads as before in
 speed mode.
