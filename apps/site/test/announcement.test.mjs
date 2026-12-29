@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import worker from "../src/index.js";
 
-const ORIGIN = "https://hqchat.app";
+const ORIGIN = "https://frncaa.com";
 const PASSWORD = "correct horse battery staple";
 
 /** A Workers KV namespace in memory. */

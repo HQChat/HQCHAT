@@ -12,10 +12,10 @@ class DeploymentTest {
     @Test
     fun theDefaultsAreTheAppleApps() {
         assertEquals("https://api.hqchat.app", Deployment.SERVER_URL)
-        assertEquals("https://hqchat.app/privacy", Deployment.PRIVACY_URL)
-        assertEquals("https://hqchat.app/terms", Deployment.TERMS_URL)
-        assertEquals("https://hqchat.app/eula", Deployment.EULA_URL)
-        assertEquals("https://hqchat.app/support", Deployment.SUPPORT_URL)
+        assertEquals("https://frncaa.com/privacy", Deployment.PRIVACY_URL)
+        assertEquals("https://frncaa.com/terms", Deployment.TERMS_URL)
+        assertEquals("https://frncaa.com/eula", Deployment.EULA_URL)
+        assertEquals("https://frncaa.com/support", Deployment.SUPPORT_URL)
     }
 
     @Test

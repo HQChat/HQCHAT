@@ -7,13 +7,13 @@ standardisation in 2025. A KEM double ratchet with prekeys gives forward
 secrecy, messages, photos and videos are sealed with AES-256-GCM, and the
 server moves ciphertext it cannot read.
 
-- The website: [hqchat.app](https://hqchat.app)
+- The website: [frncaa.com](https://frncaa.com)
 - The app, for iPhone and iPad: [hqChat on the App Store](https://apps.apple.com/app/hqchat/id6786412967).
   An Android app is coming to Google Play.
 - How it protects a conversation, and where the protection stops:
-  [hqchat.app/security](https://hqchat.app/security)
+  [frncaa.com/security](https://frncaa.com/security)
 - What post-quantum messaging is, and which messengers have it:
-  [hqchat.app/post-quantum-messaging](https://hqchat.app/post-quantum-messaging)
+  [frncaa.com/post-quantum-messaging](https://frncaa.com/post-quantum-messaging)
 
 What it is not: the key agreement is HQC-256 alone, not a hybrid with a
 classical algorithm; there has been no independent security audit; and there
