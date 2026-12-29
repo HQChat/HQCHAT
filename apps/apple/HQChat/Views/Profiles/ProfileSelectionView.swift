@@ -16,6 +16,8 @@ struct ProfileSelectionView: View {
     @State private var showingCreateProfile = false
     @State private var newProfileUsername = ""
     @State private var newProfileServerURL = ""
+    /// Whether the network of the profile being made can be trusted; nil until answered.
+    @State private var newProfileHide: Bool?
     @State private var errorMessage: String?
     @State private var showingResetConfirmation = false
 
@@ -73,6 +75,8 @@ struct ProfileSelectionView: View {
         .hqScreenBackground()
         .sheet(isPresented: $showingCreateProfile) {
             CreateProfileSheet(
+                hide: $newProfileHide,
+                offersHide: Deployment.offersHide,
                 username: $newProfileUsername,
                 serverURL: $newProfileServerURL,
                 tier: $selectedTier,
@@ -255,6 +259,8 @@ struct ProfileSelectionView: View {
             // Claimed with the server after the first sign-in (AppState.claimDesiredUsername).
             profile.desiredUsername = username
             try? modelContext.save()
+            // Before the profile opens: its engine starts in the mode chosen at the question.
+            if Deployment.offersHide, newProfileHide == true { TransportMode.set(true, for: profile.id) }
             try profileManager.switchToProfile(profile)
             resetForm()
             showingCreateProfile = false
@@ -268,6 +274,7 @@ struct ProfileSelectionView: View {
     private func resetForm() {
         newProfileUsername = ""
         newProfileServerURL = ""
+        newProfileHide = nil
         selectedTier = nil
     }
 

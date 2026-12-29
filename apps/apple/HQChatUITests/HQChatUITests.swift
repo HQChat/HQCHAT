@@ -397,6 +397,50 @@ final class HQChatUITests: XCTestCase {
                       "The header should open the contact's screen")
     }
 
+    // MARK: - The first-run question (no DEMO_MODE: it is asked before a profile exists)
+
+    /// A build that offers hide mode asks whether the network can be trusted
+    /// before it asks for a username; the answer shows on the form and can be
+    /// changed there.
+    func testABuildThatOffersHideAsksAboutTheNetworkBeforeTheUsername() {
+        let app = XCUIApplication()
+        app.launchEnvironment["UITEST_FRESH"] = "1"
+        app.launchEnvironment["OFFER_HIDE"] = "1"
+        app.launch()
+
+        let newProfile = app.buttons["new profile"].firstMatch
+        XCTAssertTrue(newProfile.waitForExistence(timeout: 30))
+        newProfile.tap()
+
+        XCTAssertTrue(app.staticTexts["Can your network be trusted?"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.textFields["handle"].exists, "the username comes after the question")
+        XCTAssertFalse(app.buttons["create"].exists)
+
+        app.buttons["network-untrusted"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["handle"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["network not trusted · hide mode"].exists)
+
+        app.buttons["network-change"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Can your network be trusted?"].waitForExistence(timeout: 10))
+        app.buttons["network-trusted"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["network trusted · speed mode"].waitForExistence(timeout: 10))
+    }
+
+    /// A build that does not offer the mode asks nothing about the network.
+    func testABuildWithoutHideGoesStraightToTheUsername() {
+        let app = XCUIApplication()
+        app.launchEnvironment["UITEST_FRESH"] = "1"
+        app.launch()
+
+        let newProfile = app.buttons["new profile"].firstMatch
+        XCTAssertTrue(newProfile.waitForExistence(timeout: 30))
+        newProfile.tap()
+
+        XCTAssertTrue(app.textFields["handle"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Can your network be trusted?"].exists)
+        XCTAssertFalse(app.buttons["network-change"].exists)
+    }
+
     // MARK: - Profile creation (real store, no DEMO_MODE)
 
     /// Creating a profile must land in the app, not on the "no key for this

@@ -67,5 +67,20 @@ enum TransportMode {
             : "speed mode: the lightest path, for weak networks. a network can tell this is HQChat and when messages pass, never what they say."
     }
 
+    // The question asked once, before a profile is made. Yes is speed mode,
+    // no is hide mode; each answer says what it costs.
+    static let question = "Can your network be trusted?"
+    static let questionWhy = "The Wi-Fi or mobile network you are on cannot read your messages. It can tell which app you use, and when messages pass."
+    static let trusted = "yes, I trust it"
+    static let trustedCost = "speed mode: the lightest path, for weak networks"
+    static let untrusted = "no, hide what I do"
+    static let untrustedCost = "hide mode: to the network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and a text can take 3 seconds longer"
+    static let questionLater = "You can change this in Settings at any time."
+
+    /// The answer, as the form that follows the question shows it.
+    static func answer(hide: Bool) -> String {
+        hide ? "network not trusted · hide mode" : "network trusted · speed mode"
+    }
+
     static let noPrivateLink = "No private connection on this network. Hide mode never uses a link the network could recognise."
 }
