@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import worker from "../src/index.js";
 
-const ORIGIN = "https://hqchat.app";
+const ORIGIN = "https://frncaa.com";
 const text = async (path) => (await worker.fetch(new Request(`${ORIGIN}${path}`))).text();
 const repo = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 const SPEC = repo("docs/architecture/e2ee-protocol.md");

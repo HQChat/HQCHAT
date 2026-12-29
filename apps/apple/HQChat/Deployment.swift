@@ -21,15 +21,17 @@ enum Deployment {
     /// so a device that already holds several can always get back in.
     static let profileSwitching = false
 
-    /// The host of the site and legal pages, served by the Cloudflare Worker.
-    /// It is not `serverHost`: the apex is the Worker, `api.` is the origin.
-    static let siteHost = "hqchat.app"
+    /// The host of the site and legal pages, served by the Cloudflare Worker on
+    /// a domain of its own. It is not `serverHost`, which stays on the address
+    /// released apps name. A release that still asks hqchat.app for a page or
+    /// for the announcement feed is forwarded here.
+    static let siteHost = "frncaa.com"
 
     /// The published legal pages, under `siteHost`.
     ///
-    /// Each path must be listed in `worker_paths` (`infra/terraform/cloudflare.tf`),
-    /// which takes exact paths. A missing one falls through to the origin and
-    /// answers a REST 404; a site test checks the list.
+    /// Each path must be one the Worker serves, and be listed in `worker_paths`
+    /// (`infra/terraform/cloudflare.tf`) so that the former address, which
+    /// takes exact paths, forwards it too; a site test checks both.
     static var siteURL: URL { URL(string: "https://\(siteHost)")! }
     static var eulaURL: URL { siteURL.appendingPathComponent("eula") }
     static var privacyURL: URL { siteURL.appendingPathComponent("privacy") }
