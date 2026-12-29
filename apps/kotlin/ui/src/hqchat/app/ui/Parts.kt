@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +29,28 @@ fun Header(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     if (back == null) PromptHeader(path, actions) else SubHeader(path, back, actions)
+}
+
+/**
+ * Keeps the end of a conversation in view. A new message is scrolled to; and
+ * when the list loses room from below (the keyboard rises), it moves up by
+ * as much, so what sat above the composer still does.
+ */
+@Composable
+fun FollowEnd(
+    list: LazyListState,
+    count: Int,
+) {
+    LaunchedEffect(count) { if (count > 0) list.animateScrollToItem(count - 1) }
+    LaunchedEffect(list) {
+        var height = list.layoutInfo.viewportSize.height
+        snapshotFlow { list.layoutInfo.viewportSize.height }.collect { now ->
+            val lost = height - now
+            height = now
+            // Not a scroll of its own: one under way, to a new message, goes on.
+            if (lost > 0) list.dispatchRawDelta(lost.toFloat())
+        }
+    }
 }
 
 /** A section's label: monospace capitals, in the section's tint. */

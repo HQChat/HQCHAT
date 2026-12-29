@@ -37,6 +37,8 @@ const ROUTES = [
   "/privacy",
   "/terms",
   "/eula",
+  "/legal",
+  "/law-enforcement",
 ];
 // Pages that became part of another page: the old address answers 301 to the
 // new one, so it stays routed to the Worker and out of every list of documents.
@@ -402,10 +404,10 @@ test("the privacy page no longer makes a claim the report feature broke", async 
 
 test("legal pages carry the corrections that brought them back in line", async () => {
   const privacy = await (await get("/privacy")).text();
-  assert.doesNotMatch(
+  assert.match(
     privacy,
-    /7 days|seven days/i,
-    "the 7-day server-side queue no longer exists; it is the broker session now",
+    /in memory[\s\S]{0,200}not written to any database/i,
+    "undelivered messages wait in the broker's session, not in a server-side queue",
   );
   assert.doesNotMatch(privacy, /in-app purchase/i, "StoreKit was removed; nothing is sold through Apple");
   const terms = await (await get("/terms")).text();
@@ -549,7 +551,7 @@ test("the copy names client ids where the server stores ids", async () => {
   assert.doesNotMatch(crypto, /ACL in Postgres/i, "the broker's ACL is a static file, not a database lookup");
 });
 
-/** The broker keeps an offline session two hours and 1000 messages (EMQX's defaults). */
+/** The broker keeps an offline session seven days and 1000 messages (infra/emqx/emqx.conf). */
 test("the copy states how long the broker holds undelivered messages", async () => {
   for (const path of ["/security", "/privacy"]) {
     const body = await (await get(path)).text();
@@ -559,7 +561,7 @@ test("the copy states how long the broker holds undelivered messages", async () 
       `${path}: an offline session does not wait forever`,
     );
     assert.match(body, /1000\s+messages/i, `${path}: names the queue limit`);
-    assert.match(body, /two\s+hours/i, `${path}: names the session expiry`);
+    assert.match(body, /seven\s+days/i, `${path}: names the session expiry`);
   }
 });
 
@@ -1111,4 +1113,91 @@ test("the licence, the privacy policy and the abuse report are in sight on every
   assert.equal(home.split('<p class="note legal">').length - 1, 2);
   // Each of them answers.
   for (const path of ["/eula", "/privacy", "/terms"]) assert.equal((await get(path)).status, 200, path);
+});
+
+/* ── who runs this, and what an authority can ask for ──────────────────────────
+ * French law asks a public site to name its publisher and its host, and GDPR
+ * asks the privacy policy to name who is responsible, on what basis, where the
+ * data is and what a person can ask for. Each assertion below is one of those
+ * statements; a page that loses one stops being the page the law asks for.
+ */
+
+test("the legal notice names the publisher, a contact and both hosts", async () => {
+  const body = await (await get("/legal")).text();
+  assert.match(body, /Martin Rougeron/, "the publisher");
+  assert.match(body, /France/, "where the publisher is");
+  assert.match(body, /mailto:/, "a contact");
+  assert.match(body, /Cloudflare, Inc\./, "the site's host");
+  assert.match(body, /101 Townsend St/, "…with its address");
+  assert.match(body, /DigitalOcean, LLC/, "the service's host");
+  assert.match(body, /105 Edgeview Drive/, "…with its address");
+  assert.match(body, /href="\/report-abuse"/, "how to report illegal content");
+  assert.match(body, /href="\/law-enforcement"/, "where an authority goes");
+});
+
+test("the page for authorities says what is held, what cannot be produced, and how to ask", async () => {
+  const body = await (await get("/law-enforcement")).text();
+  assert.match(body, /mailto:legal@hqchat\.app/, "where a request is sent");
+  assert.match(body, /username/i, "a request has to name a username");
+  assert.match(body, /push token/i, "the most identifying datum held is named");
+  assert.match(body, /Apple or Google/, "…and who can tie it to a device");
+  assert.match(body, /14 days/, "how long upload records of a file can be asked for");
+  assert.match(body, /90 days/, "how long a report is held");
+  assert.match(body, /no key/i, "content cannot be produced, and why");
+  assert.match(body, /not a refusal/i, "…said as an impossibility");
+  assert.match(body, /email address/i, "no email address is held");
+  assert.match(body, /phone number/i, "no phone number is held");
+  assert.match(body, /mutual legal assistance/i, "the route for an authority outside France");
+  assert.match(body, /href="\/security"/, "the description of the encryption");
+});
+
+test("the privacy policy says who is responsible, why, where the data is, and what you can ask for", async () => {
+  const body = await (await get("/privacy")).text();
+  assert.match(body, /Martin Rougeron/, "the data controller is named");
+  assert.match(body, /mailto:privacy@hqchat\.app/, "…with a contact for privacy requests");
+  assert.match(body, /why we are allowed/i, "the legal bases");
+  assert.match(body, /United Kingdom/, "where the servers are");
+  assert.match(body, /DigitalOcean/, "…and whose they are");
+  assert.match(body, /standard\s+contractual\s+clauses/i, "what covers data leaving the EU");
+  assert.match(body, /a copy of what we hold/i, "the right of access");
+  assert.match(body, /within one month/i, "…and the delay to answer");
+  assert.match(body, /CNIL/, "the authority to complain to");
+  assert.match(body, /href="\/law-enforcement"/, "what an authority can ask for");
+});
+
+test("the privacy policy matches what the service does today", async () => {
+  const body = await (await get("/privacy")).text();
+  assert.match(body, /seven days offline/, "the broker keeps an offline session for seven days");
+  assert.doesNotMatch(body, /two hours/, "…not the two hours it once did");
+  assert.match(body, /Apple.{0,40}Google|Google.{0,40}Apple/s, "push goes through Apple, or Google on Android");
+  assert.match(body, /Encrypted photos and videos/, "files are stored, encrypted");
+  assert.match(body, /14 days/, "…for 14 days");
+  assert.match(body, /Contacts you removed/, "an ended contact is remembered");
+  assert.match(body, /30 days/, "…for 30 days");
+  assert.match(body, /Android Keystore/, "where the key lives on Android");
+});
+
+test("hqChat is for adults, and both pages that mention age say 18", async () => {
+  for (const path of ["/privacy", "/terms"]) {
+    const body = await (await get(path)).text();
+    assert.match(body, /at least 18/, `${path} states the minimum age`);
+    assert.doesNotMatch(body, /under 13/, `${path} still carries the earlier age`);
+  }
+});
+
+test("the terms say who provides the service, how to contest a removal, and which law applies", async () => {
+  const body = await (await get("/terms")).text();
+  assert.match(body, /Martin Rougeron/, "the provider");
+  assert.match(body, /href="\/legal"/, "…and the legal notice");
+  assert.match(body, /a person will review it/i, "a removal can be contested");
+  assert.match(body, /French law/, "the governing law");
+  assert.match(body, /country where you live/i, "a consumer keeps their own country's protection");
+});
+
+test("every page's footer links the legal notice and the page for authorities", async () => {
+  for (const path of ROUTES) {
+    const body = await (await get(path)).text();
+    assert.match(body, /<a href="\/legal">legal notice<\/a>/, `${path}: legal notice`);
+    assert.match(body, /<a href="\/law-enforcement">requests from authorities<\/a>/, `${path}: authorities`);
+  }
 });

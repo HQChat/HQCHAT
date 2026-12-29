@@ -43,6 +43,14 @@ use crate::types::{CoreError, Delivery};
 /// this long: the queue the broker holds for a member away is bounded, and
 /// sending more often would fill it.
 pub(crate) const ROSTER_RESEND_MS: i64 = 6 * 60 * 60 * 1000;
+/// A roster the broker first took on this run goes again after each of
+/// these waits while its member confirms nothing. The broker keeps nothing
+/// for a topic nobody reads, and someone who just accepted reads their
+/// mailbox only once the server's answer reached them: the admin can learn
+/// of them sooner. Three more copies at most, so the queue of a member who
+/// is away stays small; after them, and after a restart, the long wait
+/// applies.
+pub(crate) const ROSTER_EARLY_MS: [i64; 3] = [10_000, 60_000, 600_000];
 /// The pace of copies for groups: the broker allows a connection 50
 /// messages and 1 MB a second, and receipts and everything else share it.
 const PACE_WINDOW_MS: i64 = 1000;
@@ -64,6 +72,9 @@ pub(crate) struct Fanout {
     roster_frames: HashMap<String, (GroupId, PeerId, u32)>,
     /// Rosters published on this link the broker has not acknowledged.
     rosters_in_flight: HashSet<(GroupId, PeerId)>,
+    /// Rosters the broker first took on this run and nobody confirmed: how
+    /// many early copies followed, and when the next one goes. Not kept.
+    early: HashMap<(GroupId, PeerId), (usize, i64)>,
     /// Messages sent to groups lately: where a receipt for one belongs.
     sent: HashMap<String, GroupId>,
     /// The second being counted: when it began, and the copies and bytes
@@ -506,9 +517,15 @@ impl Core {
             .values()
             .filter(|g| !g.is_read_only() && g.mailboxes.contains_key(peer))
             .filter(|g| {
-                g.owed
-                    .get(peer)
-                    .is_some_and(|at| *at == 0 || now.saturating_sub(*at) >= ROSTER_RESEND_MS)
+                g.owed.get(peer).is_some_and(|at| {
+                    *at == 0
+                        || now.saturating_sub(*at) >= ROSTER_RESEND_MS
+                        || self
+                            .fanout
+                            .early
+                            .get(&(g.id, peer.clone()))
+                            .is_some_and(|(_, due)| now >= *due)
+                })
             })
             .filter(|g| {
                 !self
@@ -568,12 +585,66 @@ impl Core {
         Ok(true)
     }
 
-    /// The broker took a roster for `peer`: it is not sent again for a while.
+    /// The broker took a roster for `peer`: it is not sent again for a
+    /// while. The first time on this run, a few early copies are planned;
+    /// one taken on an earlier run waits the long wait only.
     pub(crate) fn on_roster_puback(&mut self, gid: &GroupId, peer: &PeerId, now: i64) {
-        self.fanout.rosters_in_flight.remove(&(*gid, peer.clone()));
-        if let Some(at) = self.groups.get_mut(gid).and_then(|g| g.owed.get_mut(peer)) {
-            *at = now.max(1);
-            self.persist_state();
+        let key = (*gid, peer.clone());
+        self.fanout.rosters_in_flight.remove(&key);
+        let Some(at) = self.groups.get_mut(gid).and_then(|g| g.owed.get_mut(peer)) else {
+            self.fanout.early.remove(&key);
+            return;
+        };
+        let first = *at == 0;
+        *at = now.max(1);
+        let copies = if first {
+            Some(0)
+        } else {
+            self.fanout
+                .early
+                .get(&key)
+                .map(|(n, _)| n.saturating_add(1))
+        };
+        match copies.and_then(|n| ROSTER_EARLY_MS.get(n).map(|wait| (n, *wait))) {
+            Some((n, wait)) => {
+                self.fanout.early.insert(key, (n, now.saturating_add(wait)));
+            }
+            None => {
+                self.fanout.early.remove(&key);
+            }
+        }
+        self.persist_state();
+    }
+
+    /// When the next early copy of a roster goes, if one is planned later
+    /// than `now`.
+    pub(crate) fn next_early_roster(&self, now: i64) -> Option<i64> {
+        self.fanout
+            .early
+            .values()
+            .map(|(_, due)| *due)
+            .filter(|due| *due > now)
+            .min()
+    }
+
+    /// Sends the early copies that are due, and forgets those planned for
+    /// someone who is owed nothing any more.
+    pub(crate) fn early_roster_tick(&mut self, now: i64) {
+        let groups = &self.groups;
+        self.fanout.early.retain(|(gid, peer), _| {
+            groups
+                .get(gid)
+                .is_some_and(|g| !g.is_read_only() && g.owed.contains_key(peer))
+        });
+        let due: Vec<PeerId> = self
+            .fanout
+            .early
+            .iter()
+            .filter(|(_, (_, at))| now >= *at)
+            .map(|((_, peer), _)| peer.clone())
+            .collect();
+        for peer in due {
+            self.flush(&peer, now);
         }
     }
 
@@ -906,6 +977,7 @@ impl Core {
                 .get_mut(&gid)
                 .is_some_and(|g| g.confirmed(sender, version))
             {
+                self.fanout.early.remove(&(gid, peer));
                 self.persist_state();
             }
             return;

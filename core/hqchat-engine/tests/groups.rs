@@ -632,3 +632,153 @@ fn what_is_written_at_once_is_refused_while_locked_and_nothing_is_half_done() {
     run(&mut b, e);
     assert_eq!(b.engine.groups().len(), 1);
 }
+
+/// How many frames the broker routed to `topic`.
+fn routed_to(server: &Server, topic: &str) -> usize {
+    let server = server.borrow();
+    server
+        .broker
+        .routed
+        .iter()
+        .filter(|(t, _)| t == topic)
+        .count()
+}
+
+/// Lets `ms` pass in steps short enough for the link to stay up.
+fn pass(clients: &mut [&mut Client], ms: i64) {
+    let end = clients[0].now + ms;
+    while clients[0].now < end {
+        let now = (clients[0].now + 5_000).min(end);
+        for c in clients.iter_mut() {
+            c.tick(now);
+        }
+        settle(clients);
+    }
+}
+
+/// `a` and `b` are friends who wrote to each other, so a session stands and
+/// a roster leaves the moment it is sealed. `a` invited `b` to a group, and
+/// the server has taken `b`'s acceptance; its answer is returned, not yet
+/// given to `b`, who therefore does not read their mailbox.
+fn accepted_unanswered(
+    server: &Server,
+    a: &mut Client,
+    b: &mut Client,
+) -> (String, u64, u16, serde_json::Value) {
+    Client::befriend(a, b);
+    let e = a.engine.send_text(b.id(), "hello".into(), a.now);
+    run(a, e);
+    settle(&mut [a, b]);
+    let gid = create(a, "trip");
+    let e = a.engine.invite_to_group(gid.clone(), b.id());
+    run(a, e);
+    sync(b);
+
+    let mut effects = b.engine.accept_group(gid.clone()).unwrap();
+    let at = effects
+        .iter()
+        .position(|e| matches!(e, Effect::Http { path, .. } if path == "/groups/accept"))
+        .expect("the acceptance is asked of the server");
+    let Effect::Http {
+        req,
+        method,
+        path,
+        authorization,
+        body,
+    } = effects.remove(at)
+    else {
+        panic!("an Http effect stands at that place")
+    };
+    b.pump(effects);
+    let (status, reply) = server
+        .borrow_mut()
+        .http(method, &path, &authorization, &body, b.now);
+    (gid, req, status, reply)
+}
+
+/// The admin can learn of the newcomer before the newcomer has the server's
+/// answer, and so before their mailbox has a reader: the roster sent then
+/// reaches nobody, though the broker takes it. An early copy does.
+#[test]
+fn a_roster_sent_before_the_newcomer_reads_their_mailbox_still_reaches_them() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    let (gid, req, status, reply) = accepted_unanswered(&server, &mut a, &mut b);
+    let to_b = mailbox(&server, &gid, &b);
+
+    // The admin reads the list first and sends the roster at once.
+    sync(&mut a);
+    settle(&mut [&mut a]);
+    assert_eq!(member_ids(&a, &gid), sorted(vec![a.id(), b.id()]));
+    assert!(
+        !server.borrow().subscriptions(&b.id()).contains(&to_b),
+        "nobody reads the mailbox yet"
+    );
+    assert_eq!(routed_to(&server, &to_b), 1);
+
+    // The answer arrives: the newcomer reads their mailbox from here on.
+    let now = b.now;
+    let more = b
+        .engine
+        .on_http(req, status, reply.to_string().into_bytes(), now);
+    b.pump(more);
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(group(&b, &gid).name, None, "the first copy is lost");
+
+    pass(&mut [&mut a, &mut b], 9_000);
+    assert_eq!(routed_to(&server, &to_b), 1, "not before its time");
+    pass(&mut [&mut a, &mut b], 1_000);
+    assert_eq!(routed_to(&server, &to_b), 2);
+    let joined = group(&b, &gid);
+    assert_eq!(joined.name.as_deref(), Some("trip"));
+    assert_eq!(member_ids(&b, &gid), sorted(vec![a.id(), b.id()]));
+
+    // Confirmed: nothing more goes.
+    pass(&mut [&mut a, &mut b], 700_000);
+    assert_eq!(routed_to(&server, &to_b), 2);
+}
+
+/// A member who confirms nothing is sent three more copies, then one every
+/// six hours: the broker's queue for someone away is not filled.
+#[test]
+fn a_roster_nobody_confirms_goes_three_more_times_and_then_waits() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    let (gid, ..) = accepted_unanswered(&server, &mut a, &mut b);
+    let to_b = mailbox(&server, &gid, &b);
+    sync(&mut a);
+    settle(&mut [&mut a]);
+    assert_eq!(routed_to(&server, &to_b), 1);
+
+    for (ms, copies) in [(10_000, 2), (60_000, 3), (600_000, 4), (3_600_000, 4)] {
+        pass(&mut [&mut a], ms);
+        assert_eq!(routed_to(&server, &to_b), copies, "after {ms} ms more");
+    }
+    pass(&mut [&mut a], 6 * 3_600_000);
+    assert_eq!(routed_to(&server, &to_b), 5, "the long wait");
+}
+
+/// The usual order: the newcomer reads their mailbox before the admin
+/// learns of them. One copy, confirmed, and no other.
+#[test]
+fn a_roster_confirmed_is_sent_once() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    let (gid, req, status, reply) = accepted_unanswered(&server, &mut a, &mut b);
+    let to_b = mailbox(&server, &gid, &b);
+    let now = b.now;
+    let more = b
+        .engine
+        .on_http(req, status, reply.to_string().into_bytes(), now);
+    b.pump(more);
+    sync(&mut a);
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(group(&b, &gid).name.as_deref(), Some("trip"));
+    assert_eq!(routed_to(&server, &to_b), 1);
+
+    pass(&mut [&mut a, &mut b], 700_000);
+    assert_eq!(routed_to(&server, &to_b), 1);
+}

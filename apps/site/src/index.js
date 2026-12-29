@@ -43,6 +43,8 @@
  *   /privacy      privacy policy   (App Store requires a public privacy URL)
  *   /terms        terms of service
  *   /eula         the custom EULA given to App Store Connect
+ *   /legal        the legal notice: who publishes the site, and who hosts it
+ *   /law-enforcement  what an authority can ask for, and how
  *   /support      support + contact (App Store requires a support URL)
  *   /report-abuse a form that emails a report of an account (noindex)
  *   /android      the Android preview for friends (noindex, unlisted)
@@ -141,6 +143,12 @@ const TIERS = [{ label: "€2 / month" }, { label: "€5 / month" }, { label: "�
 const ONE_TIME = { label: "€10 once" };
 
 const CONTACT_EMAIL = "support@martinrougeron.me";
+/** Who publishes this site and runs the service: the legal notice, the terms and the privacy policy name them. */
+const PUBLISHER = "Martin Rougeron";
+/** Where an authority sends a request (/law-enforcement). */
+const LEGAL_EMAIL = "legal@hqchat.app";
+/** Where a request about one's own data goes (/privacy). */
+const PRIVACY_EMAIL = "privacy@hqchat.app";
 
 /**
  * The report form's address on this site. Not /report: that path is the API
@@ -183,7 +191,9 @@ const CLIENT_REPO = `${ORG_URL}/tree/main/apps/apple`;
 const SERVER_REPO = `${ORG_URL}/tree/main/services/server`;
 const LAST_UPDATED = "December 19, 2026";
 /** The privacy policy changes on its own: it is the page that lists what is collected. */
-const PRIVACY_UPDATED = "December 21, 2026";
+const PRIVACY_UPDATED = "December 26, 2026";
+/** The terms, the legal notice and the page for authorities: who runs the service and under which law. */
+const LEGAL_UPDATED = "December 26, 2026";
 
 /**
  * The social card: what a link to the site looks like when it is shared. The
@@ -1073,16 +1083,18 @@ const ld = (data) =>
  */
 const SITEMAP = [
   ["/", "2026-12-22"],
-  ["/security", "2026-12-22"],
+  ["/security", "2026-12-26"],
   ["/open-source", "2026-12-22"],
   ["/compare", "2026-12-22"],
   ["/faq", "2026-12-22"],
   ["/post-quantum-messaging", "2026-12-22"],
   ["/donate", "2026-12-22"],
   ["/support", "2026-12-21"],
-  ["/privacy", "2026-12-21"],
-  ["/terms", "2026-12-19"],
+  ["/privacy", "2026-12-26"],
+  ["/terms", "2026-12-26"],
   ["/eula", "2026-12-19"],
+  ["/legal", "2026-12-26"],
+  ["/law-enforcement", "2026-12-26"],
 ];
 
 const CHANGED = new Map(SITEMAP);
@@ -1800,7 +1812,7 @@ const FOOTER = `<footer>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
     <div><b>the project</b><a href="/donate">donate</a><a href="/supporters">supporters</a><a href="/support">support</a></div>
   </nav>
-  <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a></p>
+  <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a><a href="/legal">legal notice</a><a href="/law-enforcement">requests from authorities</a></p>
   <p>The server and the cryptographic core are open source under AGPL-3.0; the apps' source is
   published to be read and built.</p>
   <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
@@ -2001,7 +2013,7 @@ const TOPOLOGY = `<pre>   iOS / macOS app
                                         <s>sees a topic id, sends "New message"</s>
 
    two protocols, no third. the broker holds undelivered ciphertext in its own
-   QoS-1 session — up to 1000 messages, for two hours offline — and nothing
+   QoS-1 session — up to 1000 messages, for seven days offline — and nothing
    else does; there is no message table anywhere.</pre>`;
 
 /* ── shared prose blocks, used on / and on /security ───────────────────────── */
@@ -2049,7 +2061,7 @@ const SERVER_TABLE = scroll(`<table>
     <td>Bodies are AES-256-GCM under keys derived on the two devices; no server component
         holds those keys or ever has. Nothing is stored server-side —
         undelivered ciphertext sits in the broker's own session, in memory: at most
-        1000 messages, kept while you have been offline for under two hours.
+        1000 messages, kept while you have been offline for under seven days.
         Past either limit the broker drops them, oldest first.
         <b>One exception, and it is yours to make:</b> if you report a message, your copy
         of that one message is uploaded with the report, and deleted after 90 days. The
@@ -4036,10 +4048,16 @@ const privacyPage = shell(
     <li><strong>Undelivered messages</strong> — if you are offline, the encrypted message is
         held in your session on our message broker, in memory, for when your device
         reconnects. We cannot read it, and it is not written to any database. The session
-        holds at most 1000 messages and ends after two hours offline: past either limit,
+        holds at most 1000 messages and ends after seven days offline: past either limit,
         undelivered messages are dropped, oldest first, and never arrive.</li>
-    <li><strong>Push token</strong> — if you enable notifications, so we can wake your device.
-        Notification payloads contain no message content.</li>
+    <li><strong>Push token</strong> — if you enable notifications, so we can wake your device
+        through Apple, or through Google on Android. Notification payloads contain no message
+        content.</li>
+    <li><strong>Encrypted photos and videos</strong> — a file you send is encrypted on your
+        device and stored, unreadable to us, at Cloudflare until it is deleted 14 days after
+        upload. We keep which account uploaded it, its size and when, for up to 90 days.</li>
+    <li><strong>Contacts you removed</strong> — that two accounts were contacts is remembered
+        for 30 days after it ends, so that a report can still be filed, then deleted.</li>
     <li><strong>A message you report, if you report one</strong> — reporting uploads your
         own copy of that message so a human can read it (App Store Guideline 1.2 requires a
         way to report content, and a report with nothing to look at is a complaint). A
@@ -4118,7 +4136,8 @@ const privacyPage = shell(
   we cannot read.</p>
 
   <h2>your private keys</h2>
-  <p>Your identity's private key is stored in the device Keychain and Secure Enclave, protected
+  <p>Your identity's private key is stored in your device's hardware-backed key store (the
+  Keychain and Secure Enclave on Apple devices, the Android Keystore on Android), protected
   by your device biometrics. It is never transmitted to us. If you delete the app or reset your
   data, the identity — and your ability to decrypt past messages on that device — is
   permanently lost. This is by design, and there is no recovery path.</p>
@@ -4144,9 +4163,9 @@ const privacyPage = shell(
   own and nothing lengthens or shortens it. Donation records are held by Stripe, not by us, and are retained by Stripe as
   required for payment and tax purposes.</p>
 
-  <h2>children</h2>
-  <p>hqchat is not directed to children under 13 (or the minimum age in your country) and we do
-  not knowingly collect their data.</p>
+  <h2>age</h2>
+  <p>hqchat is for adults. You must be at least 18 to use it, and we do not knowingly collect
+  data from anyone younger.</p>
 
   <h2>the helper and its AI replies</h2>
   <p>Every new account starts with one contact, <strong>@helper</strong>, an account we run.
@@ -4161,17 +4180,54 @@ const privacyPage = shell(
   under its own commercial terms and privacy policy. AI replies can be wrong.</p>
 
   <h2>third parties</h2>
-  <p>We use Apple (push notifications), Stripe (donations), Cloudflare (network and edge),
+  <p>We use DigitalOcean (servers and database), Apple and Google (push notifications),
+  Stripe (donations), Cloudflare (network, edge and encrypted file storage),
   Resend (delivering a report sent from this website),
   Sentry (crash reporting), Better Stack (server logs) and, only if you turn on the helper's
   AI replies, Anthropic (AI replies). Each processes only the limited data described above under their own privacy
   terms.</p>
 
+  <h2>who is responsible</h2>
+  <p>hqchat is run by one person, ${PUBLISHER}, in France. That person is the data controller.
+  Privacy questions and requests: <a href="mailto:${PRIVACY_EMAIL}">${PRIVACY_EMAIL}</a>. See the
+  <a href="/legal">legal notice</a>.</p>
+
+  <h2>why we are allowed to use this data</h2>
+  <ul>
+    <li><strong>To provide the service you asked for</strong> — your account, your contacts,
+        delivery and notifications.</li>
+    <li><strong>Because the law requires it, or to keep people safe</strong> — reports, bans,
+        and answers to authorities.</li>
+    <li><strong>For the security of the service</strong> — server logs.</li>
+    <li><strong>With your consent, which you can withdraw in the app</strong> — crash reports
+        and the helper's AI replies.</li>
+  </ul>
+
+  <h2>where your data is</h2>
+  <p>Our servers and database are in the United Kingdom (London), rented from DigitalOcean.
+  Cloudflare carries the traffic and stores encrypted files. Server logs go to Better Stack and
+  report emails through Resend, both in the United States. The United Kingdom is covered by a
+  European adequacy decision. For providers in the United States, the transfer rests on the
+  EU–US Data Privacy Framework where the provider is certified under it, and on standard
+  contractual clauses otherwise.</p>
+
+  <h2>your rights</h2>
+  <p>You can ask for a copy of what we hold about your account, have it corrected, have it
+  deleted, or object to a use of it. Deleting is in the app itself: <em>settings → delete
+  account</em>. For the rest, write to <a href="mailto:${PRIVACY_EMAIL}">${PRIVACY_EMAIL}</a> with
+  your username; we may ask you to show the account is yours, and we answer within one month.
+  You can also complain to the French data protection authority, the CNIL
+  (<a href="https://www.cnil.fr" rel="noopener">cnil.fr</a>).</p>
+
+  <h2>requests from authorities</h2>
+  <p>We answer lawful requests with what this page lists, and cannot hand over the content of
+  messages. See <a href="/law-enforcement">requests from authorities</a>.</p>
+
   <h2>changes</h2>
   <p>We may update this policy; material changes will be reflected by the date above.</p>
 
   <h2>contact</h2>
-  <p>Questions about privacy: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
+  <p>Questions about privacy: <a href="mailto:${PRIVACY_EMAIL}">${PRIVACY_EMAIL}</a>.</p>
 </div>`,
 );
 
@@ -4185,12 +4241,19 @@ const termsPage = shell(
   },
   `<div class="doc">
   <h1>terms of service</h1>
-  <p class="updated">last updated: ${LAST_UPDATED}</p>
+  <p class="updated">last updated: ${LEGAL_UPDATED}</p>
 
   <p>By using hqchat (listed on the App Store as ${APP_STORE_NAME}) you agree to these terms.</p>
 
+  <h2>who provides the service</h2>
+  <p>hqchat is provided by ${PUBLISHER}, an individual, in France. See the
+  <a href="/legal">legal notice</a>.</p>
+
+  <h2>age</h2>
+  <p>You must be at least 18 years old to use hqchat.</p>
+
   <h2>the service</h2>
-  <p>hqchat provides end-to-end encrypted 1:1 messaging. You are responsible for your device,
+  <p>hqchat provides end-to-end encrypted one-to-one messaging. You are responsible for your device,
   your identity keys, and the people you communicate with. Because messages are encrypted
   end-to-end and the keys exist only on your device, we cannot recover lost keys or message
   history — for anyone, under any circumstances.</p>
@@ -4208,6 +4271,8 @@ const termsPage = shell(
   happens to accounts that do it, every message in the app can be reported, anyone can be
   blocked, and reports are acted on within 24 hours. Where that page and this one disagree
   about acceptable behaviour, that page governs.</p>
+  <p>If your account was removed and you think that was a mistake, write to
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>: a person will review it.</p>
 
   <h2>donations</h2>
   <p>hqchat is free. Nothing is sold, here or in the app, on any platform: there is no
@@ -4244,8 +4309,131 @@ const termsPage = shell(
   <p>To the maximum extent permitted by law, we are not liable for indirect or consequential
   damages arising from your use of the service.</p>
 
+  <h2>law and courts</h2>
+  <p>These terms are governed by French law. If you use hqchat as a consumer, you keep the
+  protection of the mandatory rules of the country where you live, and you may bring a claim
+  before its courts.</p>
+
   <h2>contact</h2>
   <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
+</div>`,
+);
+
+/* ── /legal ─────────────────────────────────────────────────────────────────
+ * The legal notice. French law (the LCEN) asks a public site to name who
+ * publishes it and who hosts it, with the host's address. Two hosts are named
+ * because there are two: Cloudflare serves these pages, and the messaging
+ * service runs on rented servers.
+ *
+ * ⚠️ The addresses are the ones each company gives for legal notices. Check
+ * them against the providers' own terms when this page is next edited.
+ */
+const legalPage = shell(
+  {
+    title: "hqChat legal notice",
+    path: "legal",
+    desc:
+      "Who publishes hqChat and runs the service, how to reach them, which companies host the " +
+      "site and the servers, and how to report illegal content.",
+  },
+  `<div class="doc">
+  <h1>legal notice</h1>
+  <p class="updated">last updated: ${LEGAL_UPDATED}</p>
+
+  <h2>publisher</h2>
+  <p>This site and the hqchat service are published and run by ${PUBLISHER}, an individual, in
+  France, who is also the director of publication.</p>
+  <p>Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>
+
+  <h2>hosting</h2>
+  <p>This site is served by Cloudflare, Inc., 101 Townsend St., San Francisco, California 94107,
+  United States (<a href="https://www.cloudflare.com" rel="noopener">cloudflare.com</a>).</p>
+  <p>The messaging service runs on servers rented from DigitalOcean, LLC, 105 Edgeview Drive,
+  Ste. 425, Broomfield, CO 80021, United States
+  (<a href="https://www.digitalocean.com" rel="noopener">digitalocean.com</a>), in its London data
+  centre.</p>
+
+  <h2>reporting illegal content</h2>
+  <p>Use the <a href="${REPORT_PATH}">report form</a>, or the report action on any message in the
+  app. A person reads every report, and we act within 24 hours.</p>
+  <p>Authorities: see <a href="/law-enforcement">requests from authorities</a>.</p>
+
+  <h2>the code and the name</h2>
+  <p>The code is published under the licences described on the
+  <a href="/open-source">open source</a> page. The name hqChat and its icon are not covered by
+  those licences.</p>
+
+  <h2>your data</h2>
+  <p>See the <a href="/privacy">privacy policy</a> and the <a href="/terms">terms of service</a>.</p>
+</div>`,
+);
+
+/* ── /law-enforcement ───────────────────────────────────────────────────────
+ * What an authority can ask for, and how. It exists so that a request asks for
+ * the right thing, and so that "we cannot hand over content" is read before a
+ * request is written rather than in the answer to it.
+ *
+ * ⚠️ Every line of "what we hold" is a row of the database, and
+ * `hqcat-ops account` prints the same list (docs/runbooks/account-export.md).
+ * A table added to the schema changes this page on the same day.
+ */
+const lawPage = shell(
+  {
+    title: "hqChat and requests from authorities",
+    path: "law-enforcement",
+    desc:
+      "What hqChat holds for an account and what it cannot produce: no message content and " +
+      "no key. How an authority sends a lawful request, in France and from abroad.",
+  },
+  `<div class="doc">
+  <h1>requests from authorities</h1>
+  <p class="updated">last updated: ${LEGAL_UPDATED}</p>
+
+  <p>We answer every lawful request, in writing, with what we hold. This page says what that
+  is, so that a request can ask for the right thing.</p>
+
+  <h2>what we hold for an account</h2>
+  <ul>
+    <li>the username it chose, its account id and its public keys;</li>
+    <li>when it was created, and when its current sessions were issued;</li>
+    <li>its contacts, invitations and blocks, as account ids;</li>
+    <li>a push token for each device that allowed notifications. Apple or Google issued it,
+        and only they can tie it to a device;</li>
+    <li>for each encrypted file it uploaded, the size and the time. The file itself is deleted
+        after 14 days and is unreadable to us;</li>
+    <li>any report it filed, or that was filed about it, for 90 days.</li>
+  </ul>
+
+  <h2>what we do not hold, and cannot produce</h2>
+  <ul>
+    <li><strong>The content of messages and files.</strong> They are encrypted on the sender's
+        device and decrypted on the recipient's, with keys that never leave those devices. We
+        hold no key and have no technical means of obtaining one. This is not a refusal: there
+        is nothing to hand over. <a href="/security">How the encryption works</a>.</li>
+    <li><strong>An email address, a phone number or a legal name.</strong> None is asked for.
+        A request that gives only one of these matches nothing here.</li>
+    <li><strong>A history of network addresses.</strong> Our database records none. Our
+        servers' own system logs can show connection addresses for a short time, so ask
+        promptly.</li>
+  </ul>
+
+  <h2>how to send a request</h2>
+  <p>Write to <a href="mailto:${LEGAL_EMAIL}">${LEGAL_EMAIL}</a> from an official address. Give
+  the legal basis, the procedure number, the requesting authority, and the username or account
+  id concerned. We acknowledge every request and answer it in writing.</p>
+
+  <h2>authorities outside france</h2>
+  <p>hqchat is run from France. We respond to requests received through the French authorities
+  under mutual legal assistance and, from European Union member states, to European production
+  and preservation orders. If a life is in danger, say so and we will answer at once.</p>
+
+  <h2>what we will not do</h2>
+  <p>We will not weaken the encryption, add a hidden recipient to a conversation, or ship a
+  different app to one person. The <a href="/open-source">code is published</a> so that this can
+  be checked.</p>
+
+  <h2>see also</h2>
+  <p><a href="/privacy">privacy policy</a> · <a href="/legal">legal notice</a></p>
 </div>`,
 );
 
@@ -5297,6 +5485,10 @@ export default {
         return page(termsPage);
       case "/eula":
         return page(eulaPage);
+      case "/legal":
+        return page(legalPage);
+      case "/law-enforcement":
+        return page(lawPage);
       case "/support":
         return page(supportPage);
       case "/android":
