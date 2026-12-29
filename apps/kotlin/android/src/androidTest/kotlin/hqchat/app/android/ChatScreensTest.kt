@@ -558,6 +558,8 @@ class ChatScreensTest {
         rule.onNodeWithTag("network-question").assertDoesNotExist()
         rule.onNodeWithTag("network-answer").assertDoesNotExist()
         rule.onNodeWithText("new profile").assertIsNotEnabled()
+        // Where the reason sits is said with the keyboard up and at rest, not while it rises.
+        rule.raiseKeyboard(rule.onNodeWithTag("username"), mover = rule.onNodeWithText("new profile"))
         rule.onNodeWithTag("username").performTextInput("admin")
         rule.onNodeWithText("that username is reserved").assertIsDisplayed()
         rule.onNodeWithTag("username").performTextInput("_7")

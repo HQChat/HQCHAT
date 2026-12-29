@@ -1,5 +1,12 @@
 package hqchat.app.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -316,7 +323,18 @@ fun UsernameField(
     onChange: (String) -> Unit,
     reason: String?,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    // The line under the field says why a name is refused. A scrolling screen
+    // keeps only the field itself above the keyboard, so the line is brought
+    // into view with it: when the field is entered, as the keyboard takes its
+    // room, and when what the line says changes.
+    val whole = remember { BringIntoViewRequester() }
+    var entered by remember { mutableStateOf(false) }
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(entered, keyboard, reason) { if (entered) whole.bringIntoView() }
+    Column(
+        Modifier.bringIntoViewRequester(whole).onFocusChanged { entered = it.hasFocus },
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         LineField(
             value = value,
             onValueChange = { onChange(UsernameRule.sanitized(it)) },
