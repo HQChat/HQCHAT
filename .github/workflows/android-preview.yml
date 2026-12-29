@@ -4,7 +4,7 @@
 #
 # Builds and checks the signed release APK (apps/kotlin/release-check.sh), then
 # replaces the GitHub prerelease `android-preview` with it, so the link on
-# hqchat.app/android (apps/site, android.test.mjs checks the names) never
+# frncaa.com/android (apps/site, android.test.mjs checks the names) never
 # changes. Signed with the upload key: each preview installs over the last,
 # but not under the Play build, which Play App Signing signs with its own key.
 #
@@ -113,4 +113,4 @@ jobs:
           gh release create "$TAG" "$RUNNER_TEMP/$APK" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Android preview $CODE" \
-            --notes "The Android preview for friends (https://hqchat.app/android), version code $CODE, built from $GITHUB_SHA. SHA-256 of $APK: $sum"
+            --notes "The Android preview for friends (https://frncaa.com/android), version code $CODE, built from $GITHUB_SHA. SHA-256 of $APK: $sum"
