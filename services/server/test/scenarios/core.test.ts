@@ -2,7 +2,8 @@
 // apps link, over hqn/1 when the server offers it) and a user on the TS
 // reference client befriend each other and talk both ways; the core user is
 // also welcomed by the helper bot, which runs on the core too. Three users on
-// the core hold a group, two of them not friends of each other.
+// the core hold a group, two of them not friends of each other. A user in
+// hide mode reaches the broker through the gateway's carrier and nothing else.
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -11,7 +12,7 @@ import * as path from "node:path";
 import { after, test } from "node:test";
 import type { CoreEffect, CoreMessage } from "@hqchat/common/core";
 import { CoreClient, type CoreClientOptions } from "@hqchat/common/core-client";
-import { BASE_URL, BOT_USERNAME, HQN_WS_URL, MQTT_URL, signedUp, stackUp, tag } from "./stack";
+import { BASE_URL, BOT_USERNAME, HIDE_URL, HQN_WS_URL, MQTT_URL, signedUp, stackUp, tag } from "./stack";
 
 const dirs: string[] = [];
 const clients: CoreClient[] = [];
@@ -132,6 +133,52 @@ test("a core user whose network lets no raw TCP through talks over the gateway's
   await until(() => other.messages.some((m) => m.text === text), "the message from the blocked network");
   other.client.send(blocked.id, `and back ${text}`);
   await until(() => blocked.messages.some((m) => m.text === `and back ${text}`), "the reply on the blocked network");
+});
+
+test("a core user in hide mode talks through request bodies only, with one in speed mode and one in hide mode", async (t) => {
+  if (!(await stackUp(t))) return;
+  const offered = (await (await fetch(`${BASE_URL}/auth/transport`)).json()) as { hide?: { path: string } };
+  if (!offered.hide || !HIDE_URL) {
+    t.skip("this stack offers no hide carrier");
+    return;
+  }
+  // Every way to the broker that is a connection leads nowhere: what gets
+  // through went in a request body.
+  const nowhere = {
+    tcpVia: { host: "127.0.0.1", port: 1 },
+    sealedWsUrl: "ws://127.0.0.1:1/hqn",
+    wssUrl: "ws://127.0.0.1:1/mqtt",
+  };
+  const hidden = await coreUser({ hide: true, hideVia: HIDE_URL, ...nowhere });
+  const alsoHidden = await coreUser({ hide: true, hideVia: HIDE_URL, ...nowhere });
+  const plain = await coreUser();
+
+  await befriend(hidden, plain);
+  await befriend(hidden, alsoHidden);
+  for (const [from, to] of [
+    [hidden, plain],
+    [plain, hidden],
+    [hidden, alsoHidden],
+    [alsoHidden, hidden],
+  ] as const) {
+    const text = `hide ${tag()}`;
+    from.client.send(to.id, text);
+    await until(() => to.messages.some((m) => m.text === text), `"${text}" on the other side`);
+  }
+
+  for (const user of [hidden, alsoHidden]) {
+    assert.equal(user.effects.filter((e) => e.kind === "open").length, 0, "no connection was ever asked for");
+    const carried = user.effects.filter((e) => e.kind === "carry");
+    assert.ok(carried.length > 1, "an opening, then session requests");
+    assert.ok(
+      carried.every((e) => e.path === offered.hide?.path),
+      "all to the one path the server names",
+    );
+  }
+  assert.ok(
+    plain.effects.every((e) => e.kind !== "carry"),
+    "a user in speed mode posts no body",
+  );
 });
 
 test("three core users hold a group, and two who are not friends read each other in it", async (t) => {
