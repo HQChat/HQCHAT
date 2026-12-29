@@ -683,7 +683,10 @@ test("robots.txt is plain text, and points at the sitemap", async () => {
   assert.match(body, /^User-agent: \*$/m);
   assert.match(body, /^Allow: \/$/m);
   // Absolute, per the standard — a relative Sitemap: line is ignored outright.
-  assert.match(body, new RegExp(`^Sitemap: ${ORIGIN}/sitemap\\.xml$`, "m"));
+  assert.equal(
+    body.split("\n").find((line) => line.startsWith("Sitemap: ")),
+    `Sitemap: ${ORIGIN}/sitemap.xml`,
+  );
   // The disallow list covers the ORIGIN's paths, not just this Worker's: they
   // share a host, and robots.txt is per host.
   assert.match(body, /^Disallow: \/donate\/checkout$/m, "crawling checkout mints Stripe sessions");
@@ -1011,7 +1014,10 @@ test("every address the site states is frncaa.com", async () => {
     assert.equal(new URL(canonical).origin, ORIGIN, `${path}: the canonical names another host`);
   }
   const robots = await (await get("/robots.txt")).text();
-  assert.match(robots, new RegExp(`^Sitemap: ${ORIGIN}/sitemap\\.xml$`, "m"));
+  assert.equal(
+    robots.split("\n").find((line) => line.startsWith("Sitemap: ")),
+    `Sitemap: ${ORIGIN}/sitemap.xml`,
+  );
   const sitemap = await (await get("/sitemap.xml")).text();
   assert.doesNotMatch(sitemap, /martinrougeron\.me|hqchat\.app/, "the sitemap must list the new host");
 });
