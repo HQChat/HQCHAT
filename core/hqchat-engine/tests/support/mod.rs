@@ -6,6 +6,7 @@
 
 pub mod broker;
 pub mod groups;
+pub mod hide;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -48,6 +49,7 @@ pub fn config(profile: &str) -> Config {
         profile_id: profile.into(),
         device: Device::Headless,
         allow_hqn: true,
+        mode: hqchat_engine::Mode::Speed,
         hqn_pins: vec![],
         media_url: Some("https://media.test".into()),
         moderation_key: Some(hqchat_engine::ModerationKey {
@@ -146,6 +148,12 @@ pub struct FakeServer {
     pub fail_put: Option<u16>,
     /// The groups, by id.
     pub groups: std::collections::BTreeMap<String, groups::FakeGroup>,
+    /// The hide carrier, when the gateway offers it.
+    pub hide: Option<hide::HideGate>,
+    /// `/auth/transport` is answered with this status, its body unchanged.
+    pub transport_status: Option<u16>,
+    /// The sign-in grant names a key id no CONNECT can be signed with.
+    pub bad_key_id: bool,
 }
 
 /// One upload slot and what was PUT to it.
@@ -290,7 +298,11 @@ impl FakeServer {
             .unwrap()
             .try_into()
             .unwrap();
-        let key_id = self.mint();
+        let key_id = if self.bad_key_id {
+            "k1".to_owned()
+        } else {
+            self.mint()
+        };
         self.users
             .get_mut(id)
             .unwrap()
@@ -416,19 +428,27 @@ impl FakeServer {
                 self.leave_all_groups(&id);
                 (200, json!({ "ok": true }))
             }
-            (Method::Get, "/auth/transport") => match &self.broker.gateway {
-                Some(g) => {
-                    let p = g.public();
-                    (
-                        200,
-                        json!({ "hqn": { "enabled": true, "host": "gw.hqchat.test", "port": 443,
-                        "addrs": self.broker.gateway_addrs, "ws": self.broker.sealed_ws, "keys": [{
-                        "keyId": p.key_id, "x25519": STANDARD.encode(p.x25519), "hqc": STANDARD.encode(p.hqc.as_bytes())
-                    }] } }),
-                    )
-                }
-                None => (200, json!({ "hqn": null })),
-            },
+            (Method::Get, "/auth/transport") => {
+                let hide = match &self.hide {
+                    Some(g) => json!({ "path": g.path, "idle": g.idle, "window": g.window,
+                        "hold": g.hold, "body": g.body }),
+                    None => Value::Null,
+                };
+                let (status, described) = match &self.broker.gateway {
+                    Some(g) => {
+                        let p = g.public();
+                        (
+                            200,
+                            json!({ "hqn": { "enabled": true, "host": "gw.hqchat.test", "port": 443,
+                            "addrs": self.broker.gateway_addrs, "ws": self.broker.sealed_ws, "keys": [{
+                            "keyId": p.key_id, "x25519": STANDARD.encode(p.x25519), "hqc": STANDARD.encode(p.hqc.as_bytes())
+                        }] }, "hide": hide }),
+                        )
+                    }
+                    None => (200, json!({ "hqn": null, "hide": hide })),
+                };
+                (self.transport_status.unwrap_or(status), described)
+            }
             (Method::Get, "/friends") => {
                 let Some(id) = self.session(authorization) else {
                     return err(401, "");
@@ -909,6 +929,27 @@ impl Client {
                             now,
                         ));
                     }
+                    Effect::Carry {
+                        req,
+                        path,
+                        body,
+                        wait_ms,
+                    } => {
+                        let answer = {
+                            let mut server = self.server.borrow_mut();
+                            server.clock(now);
+                            server.carry(&self.profile, req, &path, &body)
+                        };
+                        self.seen.push(Effect::Carry {
+                            req,
+                            path,
+                            body,
+                            wait_ms,
+                        });
+                        if let Some((status, answer)) = answer {
+                            queue.extend(self.engine.on_http(req, status, answer, now));
+                        }
+                    }
                     Effect::Open { conn, endpoint } => {
                         let to = match &endpoint {
                             hqchat_engine::Endpoint::Tcp { host, .. } => {
@@ -984,6 +1025,13 @@ impl Client {
             }
             for (conn, out) in deliveries {
                 let now = self.now;
+                if self.server.borrow().hide_conn(&self.profile, conn) {
+                    // A connection the gateway holds: the bytes ride the
+                    // answers of the requests it was keeping.
+                    let answers = self.server.borrow_mut().hide_down(&self.profile, conn, out);
+                    self.answer_carried(answers);
+                    continue;
+                }
                 match out {
                     broker::Out::Bytes(b) => queue.extend(self.engine.on_bytes(conn, b, now)),
                     broker::Out::Close => {
@@ -993,6 +1041,34 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// Hands answers of the hide carrier to the engine and carries out what
+    /// follows.
+    pub fn answer_carried(&mut self, answers: Vec<hide::Carried>) {
+        for (req, status, body) in answers {
+            let effects = self.engine.on_http(req, status, body, self.now);
+            self.pump(effects);
+        }
+    }
+
+    /// The request this client's engine left at the gateway: the last body
+    /// its shell was told to wait a hold for.
+    pub fn waiting_request(&self) -> u64 {
+        self.seen
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Effect::Carry { req, wait_ms, .. } if *wait_ms > 15_000 => Some(*req),
+                _ => None,
+            })
+            .expect("a request is waiting")
+    }
+
+    /// The holds of this client's requests run out at the gateway.
+    pub fn release_held(&mut self) {
+        let answers = self.server.borrow_mut().hide_release(&self.profile);
+        self.answer_carried(answers);
     }
 
     /// This client's id, as the server registered it.

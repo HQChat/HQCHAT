@@ -201,6 +201,9 @@ impl From<Config> for core::Config {
             profile_id: c.profile_id,
             // The apps take hqn/1 whenever the server offers it.
             allow_hqn: true,
+            // The app shells do not carry hide bodies (`Effect::Carry`): no
+            // app can choose the mode before its shell does.
+            mode: core::Mode::Speed,
             hqn_pins: c.hqn_pins,
             media_url: c.media_url,
             moderation_key: c.moderation_key.map(|k| core::ModerationKey {
@@ -805,6 +808,20 @@ pub enum Effect {
         /// JSON body.
         body: Vec<u8>,
     },
+    /// Post one body of the hide carrier to the home server: `POST` to
+    /// `path` as `application/octet-stream`, with no authorization and no
+    /// cookie; answer with `on_http`, the status 0 when no answer came
+    /// within `wait_ms`.
+    Carry {
+        /// Correlates the answer.
+        req: u64,
+        /// Path on the home server.
+        path: String,
+        /// The body, sent as it is.
+        body: Vec<u8>,
+        /// How long to wait for the answer, in milliseconds.
+        wait_ms: u32,
+    },
     /// Open a connection; answer with `on_opened` or `on_closed`.
     Open {
         /// The connection.
@@ -1078,6 +1095,17 @@ impl Effect {
                 authorization,
                 body,
             },
+            core::Effect::Carry {
+                req,
+                path,
+                body,
+                wait_ms,
+            } => Effect::Carry {
+                req,
+                path,
+                body,
+                wait_ms,
+            },
             core::Effect::Open { conn, endpoint } => Effect::Open {
                 conn,
                 endpoint: match endpoint {
@@ -1244,6 +1272,25 @@ mod tests {
             (2, 1, 3)
         );
         assert_eq!(message.delivery, Some(Delivery::Sent));
+    }
+
+    #[test]
+    fn a_body_for_the_hide_carrier_reaches_the_shell_whole() {
+        let asked = core::Effect::Carry {
+            req: 9,
+            path: "/sync".into(),
+            body: vec![7; 1024],
+            wait_ms: 75_000,
+        };
+        assert_eq!(
+            Effect::of(asked),
+            Effect::Carry {
+                req: 9,
+                path: "/sync".into(),
+                body: vec![7; 1024],
+                wait_ms: 75_000,
+            }
+        );
     }
 
     #[test]

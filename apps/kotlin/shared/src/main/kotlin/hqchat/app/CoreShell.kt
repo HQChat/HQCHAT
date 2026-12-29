@@ -146,6 +146,8 @@ class CoreShell(
     private fun carryOut(effect: Effect) {
         when (effect) {
             is Effect.Http -> request(effect)
+            // This shell carries no hide bodies yet: no answer came.
+            is Effect.Carry -> handle(engine.onHttp(effect.req, 0u, ByteArray(0), clock()))
             is Effect.Open -> connect(effect.conn, effect.endpoint)
             is Effect.Write -> open[effect.conn]?.write(effect.bytes)
             // The engine closed it: no onClosed goes back.

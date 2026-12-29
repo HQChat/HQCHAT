@@ -54,6 +54,8 @@ pub struct Broker {
     retained: HashMap<String, Vec<u8>>,
     pub outbox: Vec<(String, u64, Out)>,
     next_pid: u16,
+    /// The keep-alive each client declared in its last CONNECT.
+    keep_alives: HashMap<String, u16>,
     /// The gateway's keys, when hqn/1 is enabled.
     pub gateway: Option<ServerStatic>,
     /// Every network refuses raw TCP to the gateway.
@@ -74,6 +76,14 @@ pub struct Broker {
     pub silent_paths: Vec<String>,
     /// Publishes the broker routed: (topic, payload).
     pub routed: Vec<(String, Vec<u8>)>,
+}
+
+impl Broker {
+    /// The keep-alive `client_id` declared in its last CONNECT, in seconds.
+    #[allow(dead_code, reason = "used by some test binaries only")]
+    pub fn keep_alive(&self, client_id: &str) -> Option<u16> {
+        self.keep_alives.get(client_id).copied()
+    }
 }
 
 impl FakeServer {
@@ -277,6 +287,20 @@ impl FakeServer {
         }
     }
 
+    /// Closes the stream of a connected client, as the broker does when it
+    /// restarts or an operator kicks the client.
+    #[allow(dead_code, reason = "used by some test binaries only")]
+    pub fn kick(&mut self, client_id: &str) {
+        let conn = self
+            .broker
+            .sessions
+            .get(client_id)
+            .and_then(|s| s.conn.clone());
+        if let Some(key) = conn {
+            self.mqtt_kill(&key, true);
+        }
+    }
+
     /// Lets a test lose or reorder what the broker holds for an offline
     /// client: its queue as (topic, payload), oldest first.
     #[allow(dead_code, reason = "used by some test binaries only")]
@@ -366,10 +390,14 @@ impl FakeServer {
                     username,
                     password,
                     will,
+                    keep_alive,
                     ..
                 },
                 None,
             ) => {
+                self.broker
+                    .keep_alives
+                    .insert(client_id.clone(), keep_alive);
                 if !self.authorized(&client_id, &username, &password) {
                     self.send(
                         key,

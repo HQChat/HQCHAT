@@ -225,6 +225,10 @@ impl Core {
     /// to a request that carried a session is first read as a lapsed session
     /// (`session_refused`).
     pub fn on_http(&mut self, req: u64, status: u16, body: &[u8], now: i64) {
+        if let Some(carried) = self.net.carried.remove(&req) {
+            // A body of the hide carrier: sealed bytes, not JSON.
+            return self.on_carried(carried, status, body, now);
+        }
         let Some(Sent { pending, replay }) = self.http_pending.remove(&req) else {
             return;
         };

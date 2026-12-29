@@ -245,6 +245,7 @@ pub fn engine_config() -> hqchat_engine::Config {
         profile_id: "desktop".into(),
         device: hqchat_engine::Device::Headless,
         allow_hqn: true,
+        mode: hqchat_engine::Mode::Speed,
         hqn_pins: vec![],
         media_url: None,
         moderation_key: None,

@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use hqchat_engine::software::SoftwareVault;
 use hqchat_engine::{
-    CloseReason, Config, Delivery, Device, Effect, Endpoint, Engine, Message, Method, NetworkInfo,
-    PushToken, ReportInput,
+    CloseReason, Config, Delivery, Device, Effect, Endpoint, Engine, Message, Method, Mode,
+    NetworkInfo, PushToken, ReportInput,
 };
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
@@ -43,6 +43,9 @@ pub struct EngineOptions {
     /// Whether to reach the broker over hqn/1 when the server offers it
     /// (default true); false keeps to WSS.
     pub hqn: Option<bool>,
+    /// Hide mode: the broker is reached through `carry` effects only
+    /// (default false).
+    pub hide: Option<bool>,
 }
 
 /// A message as the UI shows it.
@@ -76,21 +79,23 @@ pub struct JsMessage {
 #[napi(object)]
 #[derive(Default)]
 pub struct JsEffect {
-    /// `http`, `open`, `write`, `close`, `timer`, `needUnlock`, `messageAdded`,
+    /// `http`, `carry`, `open`, `write`, `close`, `timer`, `needUnlock`, `messageAdded`,
     /// `messageStatus`, `friendsChanged`, `invitesChanged`, `presenceChanged`,
     /// `connection`, `tierChanged`, `notify`, `actionFailed`, `accountDeleted`,
     /// `dropped`, `groupsChanged`, `groupInvitesChanged`, `messageReceipts`,
     /// `notifyGroup`.
     pub kind: String,
-    /// http: correlates `onHttp`.
+    /// http, carry: correlates `onHttp`.
     pub req: Option<i64>,
     /// http: `GET` or `POST`.
     pub method: Option<String>,
-    /// http: the path on the home server.
+    /// http, carry: the path on the home server.
     pub path: Option<String>,
+    /// carry: how long to wait for the answer, in milliseconds.
+    pub wait_ms: Option<u32>,
     /// http: the bearer token.
     pub authorization: Option<String>,
-    /// http: the JSON body; write: the bytes.
+    /// http: the JSON body; carry: the body, sent as it is; write: the bytes.
     pub body: Option<Buffer>,
     /// open, write, close: the connection.
     pub conn: Option<i64>,
@@ -177,6 +182,18 @@ fn js(effect: Effect) -> JsEffect {
             authorization,
             body: Some(body.into()),
             ..k("http")
+        },
+        Effect::Carry {
+            req,
+            path,
+            body,
+            wait_ms,
+        } => JsEffect {
+            req: Some(to_js(req)),
+            path: Some(path),
+            body: Some(body.into()),
+            wait_ms: Some(wait_ms),
+            ..k("carry")
         },
         Effect::Open { conn, endpoint } => {
             let base = JsEffect {
@@ -488,6 +505,11 @@ impl JsEngine {
             profile_id: o.profile_id,
             device: Device::Headless,
             allow_hqn: o.hqn.unwrap_or(true),
+            mode: if o.hide.unwrap_or(false) {
+                Mode::Hide
+            } else {
+                Mode::Speed
+            },
             hqn_pins: vec![],
             media_url: None,
             moderation_key: None,

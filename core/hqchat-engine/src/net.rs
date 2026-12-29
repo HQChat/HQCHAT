@@ -21,8 +21,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use hqchat_protocol::group::GroupId;
 use hqchat_protocol::mqtt::{self, Decoder, Packet, QoS, Will};
 use hqchat_protocol::noise::{self, FrameReader, HqnInitiator, ServerStaticPublic, Transport};
@@ -33,7 +31,9 @@ use sha2::{Digest, Sha256};
 
 use crate::core::Core;
 use crate::effect::{CloseReason, ConnState, Effect, Endpoint, Method};
+use crate::hide_link::{Carried, HideInfo, Link, parse_hide, parse_key};
 use crate::http::{Answer, Pending};
+use crate::types::Mode;
 
 /// The keep-alive the broker is told: it drops a client silent for one and a
 /// half times this, publishes its last will, and a push follows.
@@ -125,16 +125,42 @@ pub(crate) struct Conn {
     raw: bool,
     noise: Noise,
     frames: FrameReader,
-    mqtt: Decoder,
-    opened: bool,
+    pub(crate) mqtt: Decoder,
+    pub(crate) opened: bool,
     pub up: bool,
     opened_at: i64,
-    last_write: i64,
-    last_read: i64,
+    pub(crate) last_write: i64,
+    pub(crate) last_read: i64,
     /// The silence after `last_write` that the next keep-alive ends.
     ping_after: i64,
     next_packet_id: u16,
     pub inflight: HashMap<u16, InFlight>,
+    /// The link is a hide one: no connection of the shell's, the stream
+    /// crosses request bodies (`hide_link.rs`).
+    pub(crate) hide: Option<Box<Link>>,
+}
+
+impl Conn {
+    /// A link not opened yet, over the broker's WebSocket until said otherwise.
+    pub(crate) fn new(id: u64, now: i64) -> Self {
+        Self {
+            id,
+            hqn: false,
+            raw: false,
+            noise: Noise::None,
+            frames: FrameReader::default(),
+            mqtt: Decoder::default(),
+            opened: false,
+            up: false,
+            opened_at: now,
+            last_write: now,
+            last_read: now,
+            ping_after: ping_after(),
+            next_packet_id: 0,
+            inflight: HashMap::new(),
+            hide: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -142,7 +168,14 @@ pub(crate) struct Net {
     pub conn: Option<Conn>,
     next_conn: u64,
     hqn: Option<HqnInfo>,
-    transport_fetched: bool,
+    /// The hide carrier, as the server describes it.
+    pub(crate) hide: Option<HideInfo>,
+    /// Bodies of the hide carrier whose answer has not come, by request id.
+    pub(crate) carried: HashMap<u64, Carried>,
+    /// The hide link has requests to make when this call into the engine
+    /// ends, as of this moment.
+    pub(crate) hide_flush: Option<i64>,
+    pub(crate) transport_fetched: bool,
     hqn_failed: HashSet<String>,
     /// Per network, which address of the gateway's book is dialled.
     hqn_addr: HashMap<String, usize>,
@@ -202,7 +235,7 @@ const HQN_WS_PATH_MAX: usize = 64;
 /// A path of the server and nothing else: one or more segments of letters,
 /// digits, `-` and `_`. No host, no query, no way up, and not the broker's
 /// own path, which takes no handshake.
-fn plain_path(path: &str) -> bool {
+pub(crate) fn plain_path(path: &str) -> bool {
     let segment = |s: &str| {
         !s.is_empty()
             && s.bytes()
@@ -246,14 +279,15 @@ impl Core {
 
     pub fn on_transport(&mut self, a: Answer, now: i64) {
         self.net.hqn = parse_hqn(&a);
-        if let Some(h) = &self.net.hqn
+        self.net.hide = parse_hide(&a);
+        // One key serves both carriers, and the pins hold it on both.
+        let served = parse_key(&a);
+        if let Some(key) = &served
             && !self.config.hqn_pins.is_empty()
-            && !self
-                .config
-                .hqn_pins
-                .contains(&hqn_key_fingerprint(&h.server))
+            && !self.config.hqn_pins.contains(&hqn_key_fingerprint(key))
         {
             self.net.hqn = None;
+            self.net.hide = None;
             self.emit(Effect::Dropped {
                 reason: "the gateway key served is not one this build trusts".into(),
             });
@@ -268,6 +302,10 @@ impl Core {
         self.net.retry_at = None;
         self.net.next_conn = self.net.next_conn.wrapping_add(1);
         let id = self.net.next_conn;
+        if self.config.mode == Mode::Hide {
+            // Nothing below is reached: no connection, and no fallback.
+            return self.hide_open(id, now);
+        }
         let raw = self.config.allow_hqn
             && self.net.hqn.is_some()
             && !self.net.hqn_failed.contains(&self.network_key());
@@ -308,20 +346,9 @@ impl Core {
             ),
         };
         self.net.conn = Some(Conn {
-            id,
             hqn,
             raw,
-            noise: Noise::None,
-            frames: FrameReader::default(),
-            mqtt: Decoder::default(),
-            opened: false,
-            up: false,
-            opened_at: now,
-            last_write: now,
-            last_read: now,
-            ping_after: ping_after(),
-            next_packet_id: 0,
-            inflight: HashMap::new(),
+            ..Conn::new(id, now)
         });
         self.emit(Effect::Connection(ConnState::Connecting));
         self.emit(Effect::Open { conn: id, endpoint });
@@ -334,27 +361,8 @@ impl Core {
 
     /// The connection is up: send the CONNECT (inside msg1 over hqn/1).
     pub fn on_opened(&mut self, conn: u64, now: i64) {
-        let Some(password) = self.connect_password(now) else {
+        let Some(connect) = self.connect_bytes(KEEP_ALIVE_SECS, now) else {
             return self.drop_conn(conn, now, true);
-        };
-        let Some(me) = self.me.clone() else {
-            return self.drop_conn(conn, now, false);
-        };
-        let connect = Packet::Connect {
-            client_id: me.to_string(),
-            username: Some(me.to_string()),
-            password: Some(password.into_bytes()),
-            keep_alive: KEEP_ALIVE_SECS,
-            clean_session: false,
-            will: Some(Will {
-                topic: topics::presence_topic(&me),
-                payload: presence_payload(false),
-                qos: QoS::AtLeastOnce,
-                retain: true,
-            }),
-        };
-        let Ok(connect) = mqtt::encode(&connect) else {
-            return;
         };
         let server = self.net.hqn.as_ref().map(|h| h.server.clone());
         let kem = self.kem;
@@ -382,8 +390,28 @@ impl Core {
         self.emit(Effect::Write { conn, bytes });
     }
 
+    /// The MQTT CONNECT of this client, with a proof made now and the last
+    /// will that says offline. `None` when no proof can be made.
+    pub(crate) fn connect_bytes(&mut self, keep_alive: u16, now: i64) -> Option<Vec<u8>> {
+        let password = self.connect_password(now)?;
+        let me = self.me.clone()?;
+        mqtt::encode(&Packet::Connect {
+            client_id: me.to_string(),
+            username: Some(me.to_string()),
+            password: Some(password.into_bytes()),
+            keep_alive,
+            clean_session: false,
+            will: Some(Will {
+                topic: topics::presence_topic(&me),
+                payload: presence_payload(false),
+                qos: QoS::AtLeastOnce,
+                retain: true,
+            }),
+        })
+        .ok()
+    }
+
     pub fn on_bytes(&mut self, conn: u64, bytes: &[u8], now: i64) {
-        let mut packets = Vec::new();
         let mut broken = false;
         {
             let Some(c) = self.current(conn) else { return };
@@ -412,6 +440,15 @@ impl Core {
             } else {
                 c.mqtt.push(bytes);
             }
+        }
+        self.on_stream(conn, broken, now);
+    }
+
+    /// Handles the packets the link's decoder holds. A stream that does not
+    /// parse, or a carrier already found `broken`, ends the link.
+    pub(crate) fn on_stream(&mut self, conn: u64, mut broken: bool, now: i64) {
+        let mut packets = Vec::new();
+        if let Some(c) = self.current(conn) {
             while !broken {
                 match c.mqtt.next_packet() {
                     Ok(Some(p)) => packets.push(p),
@@ -594,6 +631,10 @@ impl Core {
         let Some(c) = self.net.conn.as_mut().filter(|c| c.opened) else {
             return false;
         };
+        if c.hide.is_some() {
+            // A keep-alive rides the next request; it never causes one.
+            return self.hide_send(&bytes, !matches!(packet, Packet::Pingreq), now);
+        }
         let bytes = match &mut c.noise {
             Noise::None if !c.hqn => bytes,
             Noise::Open(t) => match noise::seal_frames(&mut t.send, &bytes) {
@@ -763,7 +804,9 @@ impl Core {
         if self.current(conn).is_none() {
             return;
         }
-        self.emit(Effect::Close { conn });
+        if !self.hide_goodbye(conn) {
+            self.emit(Effect::Close { conn });
+        }
         self.closed(conn, now, retry);
     }
 
@@ -771,7 +814,7 @@ impl Core {
         self.closed(conn, now, true);
     }
 
-    fn closed(&mut self, conn: u64, now: i64, retry: bool) {
+    pub(crate) fn closed(&mut self, conn: u64, now: i64, retry: bool) {
         let Some(c) = self.net.conn.take_if(|c| c.id == conn) else {
             return;
         };
@@ -849,8 +892,7 @@ impl Core {
         }
         self.net.backoff_ms = 0;
         if let Some(conn) = self.net.conn.as_ref().map(|c| c.id) {
-            self.emit(Effect::Close { conn });
-            self.closed(conn, now, false);
+            self.drop_conn(conn, now, false);
         }
         self.connect(now);
     }
@@ -879,6 +921,10 @@ impl Core {
                 }
             }
         }
+        if self.net.conn.as_ref().is_some_and(|c| c.hide.is_some()) {
+            // The moment the hide link may ask again has perhaps come.
+            self.net.hide_flush.get_or_insert(now);
+        }
         if self.link_up() && self.net.next_reread.is_some_and(|t| now >= t) {
             self.net.next_reread = Some(reread_at(now));
             self.sync_directory();
@@ -894,7 +940,7 @@ impl Core {
     }
 
     /// Asks the shell for a tick at the next deadline, when it moved.
-    pub fn schedule(&mut self, _now: i64) {
+    pub fn schedule(&mut self, now: i64) {
         let mut next: Option<i64> = None;
         let mut at = |t: i64| next = Some(next.map_or(t, |n: i64| n.min(t)));
         if let Some(c) = self.net.conn.as_ref() {
@@ -903,6 +949,9 @@ impl Core {
                 at(c.last_read.saturating_add(READ_TIMEOUT_MS));
             } else {
                 at(c.opened_at.saturating_add(CONNACK_TIMEOUT_MS));
+            }
+            if let Some(t) = c.hide.as_ref().and_then(|l| l.next_request(now)) {
+                at(t);
             }
         }
         if let Some(t) = self.net.retry_at {
@@ -957,14 +1006,7 @@ fn parse_hqn(a: &Answer) -> Option<HqnInfo> {
     }
     let host = h.get("host")?.as_str()?.to_owned();
     let port = u16::try_from(h.get("port")?.as_u64()?).ok()?;
-    let key = h.get("keys")?.as_array()?.first()?;
-    let x25519: [u8; 32] = STANDARD
-        .decode(key.get("x25519")?.as_str()?)
-        .ok()?
-        .try_into()
-        .ok()?;
-    let hqc = hqc::PublicKey::from_bytes(&STANDARD.decode(key.get("hqc")?.as_str()?).ok()?).ok()?;
-    let key_id = u8::try_from(key.get("keyId")?.as_u64()?).ok()?;
+    let server = parse_key(a)?;
     let addrs = h
         .get("addrs")
         .and_then(Value::as_array)
@@ -988,11 +1030,7 @@ fn parse_hqn(a: &Answer) -> Option<HqnInfo> {
         addrs,
         port,
         ws,
-        server: ServerStaticPublic {
-            key_id,
-            x25519,
-            hqc,
-        },
+        server,
     })
 }
 
