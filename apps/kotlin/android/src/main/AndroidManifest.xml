@@ -45,9 +45,14 @@
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
 
+        <!-- adjustResize: the keyboard comes to the screens as an inset, and
+             they make room for it (imePadding). Left unset, the system also
+             moves the window up for the focused field, and a screen is
+             shifted twice. -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
