@@ -99,9 +99,17 @@ class AppModel(
         profiles.current()?.let(::open)
     }
 
-    /** Makes a profile and its identity, then opens it. Nothing is left behind if it fails. */
-    suspend fun create(username: String) {
-        val profile = profiles.create(username)
+    /**
+     * Makes a profile and its identity, then opens it, in hide mode when the
+     * person said at first run that the network is not to be trusted: its
+     * first connection is already in that mode. Nothing is left behind if it
+     * fails.
+     */
+    suspend fun create(
+        username: String,
+        hide: Boolean = false,
+    ) {
+        val profile = profiles.create(username).let { if (offersHide && hide) it.copy(hide = true).also(profiles::update) else it }
         val s =
             try {
                 sessionFor(profile).also { it.store.createIdentity() }

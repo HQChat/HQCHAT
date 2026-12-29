@@ -552,13 +552,47 @@ class ChatScreensTest {
 
     @Test
     fun onboardingChecksTheUsernameThenCreates() {
-        var created: String? = null
-        rule.setContent { HQChatTheme { Onboarding(onCreate = { created = it }) } }
+        var created: Pair<String, Boolean>? = null
+        rule.setContent { HQChatTheme { Onboarding(onCreate = { name, hide -> created = name to hide }) } }
+        // A build that does not offer hide asks nothing about the network.
+        rule.onNodeWithTag("network-question").assertDoesNotExist()
+        rule.onNodeWithTag("network-answer").assertDoesNotExist()
         rule.onNodeWithText("new profile").assertIsNotEnabled()
         rule.onNodeWithTag("username").performTextInput("admin")
         rule.onNodeWithText("that username is reserved").assertIsDisplayed()
         rule.onNodeWithTag("username").performTextInput("_7")
         rule.onNodeWithText("new profile").performClick()
-        rule.waitUntil { created == "admin_7" }
+        rule.waitUntil { created == ("admin_7" to false) }
+    }
+
+    @Test
+    fun aBuildThatOffersHideAsksWhetherTheNetworkCanBeTrustedBeforeTheUsername() {
+        var created: Pair<String, Boolean>? = null
+        rule.setContent { HQChatTheme { Onboarding(offersHide = true, onCreate = { name, hide -> created = name to hide }) } }
+        rule.onNodeWithText("Can your network be trusted?").assertIsDisplayed()
+        rule.onNodeWithText("megabytes of data a minute", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("username").assertDoesNotExist()
+        rule.onNodeWithText("new profile").assertDoesNotExist()
+
+        rule.onNodeWithTag("network-untrusted").performClick()
+        rule.onNodeWithTag("network-question").assertDoesNotExist()
+        rule.onNodeWithText("network not trusted · hide mode").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("username").performTextInput("quiet_one")
+        rule.onNodeWithText("new profile").performClick()
+        rule.waitUntil { created == ("quiet_one" to true) }
+    }
+
+    @Test
+    fun theAnswerCanBeChangedBeforeTheProfileIsMadeAndTrustIsSpeedMode() {
+        var created: Pair<String, Boolean>? = null
+        rule.setContent { HQChatTheme { Onboarding(offersHide = true, onCreate = { name, hide -> created = name to hide }) } }
+        rule.onNodeWithTag("network-untrusted").performClick()
+        rule.onNodeWithTag("network-change").performScrollTo().performClick()
+        rule.onNodeWithText("Can your network be trusted?").assertIsDisplayed()
+        rule.onNodeWithTag("network-trusted").performClick()
+        rule.onNodeWithText("network trusted · speed mode").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("username").performTextInput("plain_one")
+        rule.onNodeWithText("new profile").performClick()
+        rule.waitUntil { created == ("plain_one" to false) }
     }
 }

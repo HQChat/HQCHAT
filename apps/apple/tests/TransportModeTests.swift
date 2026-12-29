@@ -58,4 +58,14 @@ check(TransportMode.cost(hide: true).contains("megabytes of data a minute"), "hi
 check(TransportMode.noPrivateLink.hasPrefix("No private connection on this network."), "the notice says what is missing")
 check(TransportMode.noPrivateLinkAfter == 20, "after twenty seconds without a link, not at the first failed attempt")
 
+// ── The question asked before a profile is made ────────────────────────────
+
+check(TransportMode.question == "Can your network be trusted?", "the first-run question")
+check(TransportMode.trustedCost.hasPrefix("speed mode"), "yes is speed mode")
+check(TransportMode.untrustedCost.hasPrefix("hide mode") && TransportMode.untrustedCost.contains("megabytes of data a minute"),
+      "no is hide mode, and says what it costs")
+check(!TransportMode.questionWhy.contains("HQChat"), "the question names no app")
+check(TransportMode.answer(hide: true) == "network not trusted · hide mode", "the form shows a network that is not trusted")
+check(TransportMode.answer(hide: false) == "network trusted · speed mode", "and one that is")
+
 finish()

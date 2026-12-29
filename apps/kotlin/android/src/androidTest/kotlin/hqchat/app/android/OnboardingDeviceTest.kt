@@ -98,6 +98,22 @@ class OnboardingDeviceTest {
         }
 
     @Test
+    fun aProfileMadeOnANetworkThatIsNotTrustedStartsInHideMode() =
+        runBlocking {
+            val m = AppModel(app, UNREACHABLE, PREFS, offersHide = true).also { models += it }
+            m.create("tester_6", hide = true)
+            assertTrue(assertIs<AppModel.Phase.Ready>(m.phase.value).session.hide, "its engine never ran in speed mode")
+            assertTrue(assertNotNull(m.profiles.current()).hide)
+            assertTrue(m.account.value.hide)
+            m.resetAllData()
+
+            val plain = model()
+            plain.create("tester_7", hide = true)
+            assertFalse(assertIs<AppModel.Phase.Ready>(plain.phase.value).session.hide, "a build without the choice makes it in speed mode")
+            assertFalse(assertNotNull(plain.profiles.current()).hide)
+        }
+
+    @Test
     fun withoutAScreenLockNoProfileIsMadeAndNothingStays() =
         runBlocking {
             ScreenLock.clear()

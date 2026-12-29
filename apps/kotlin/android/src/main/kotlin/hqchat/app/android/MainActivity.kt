@@ -83,7 +83,10 @@ private fun AppRoot(model: AppModel) {
     val updateRequired by model.updateRequired.collectAsState()
     if (updateRequired) return Refusal(stringResource(R.string.update_required))
     when (val p = phase) {
-        AppModel.Phase.Onboarding -> Onboarding(onCreate = model::create)
+        AppModel.Phase.Onboarding -> {
+            val account by model.account.collectAsState()
+            Onboarding(offersHide = account.offersHide, onCreate = model::create)
+        }
         is AppModel.Phase.Failed ->
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.Center) {
                 Text(p.message, style = MaterialTheme.typography.bodyLarge)
