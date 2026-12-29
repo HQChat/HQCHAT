@@ -23,8 +23,12 @@ object Deployment {
      */
     val MODERATION_KEY: ModerationKey? = null
 
-    /** The site and legal pages, served by the Cloudflare Worker (not the origin). */
-    const val SITE_URL = "https://hqchat.app"
+    /**
+     * The site and legal pages, served by the Cloudflare Worker on a domain of
+     * its own. It is not the server's: `SERVER_URL` stays on the address
+     * released apps name.
+     */
+    const val SITE_URL = "https://frncaa.com"
     const val EULA_URL = "$SITE_URL/eula"
     const val PRIVACY_URL = "$SITE_URL/privacy"
     const val TERMS_URL = "$SITE_URL/terms"
