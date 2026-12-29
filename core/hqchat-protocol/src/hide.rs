@@ -473,6 +473,13 @@ impl Session {
         })
     }
 
+    /// Never opens chunk `n`, whether or not it has been seen: for a
+    /// request the client reported lost, which must not be answered if it
+    /// turns up late.
+    pub fn refuse(&mut self, n: u64) {
+        self.window.mark(n);
+    }
+
     /// The chunks of an area that open, in the order they come. Reading
     /// stops at the first thing that is not a chunk of this session seen
     /// for the first time: what remains is tail.
