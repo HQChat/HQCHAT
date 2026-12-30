@@ -63,7 +63,7 @@ enum TransportMode {
     /// What the switch says about the mode in force: each says what it costs.
     static func cost(hide: Bool) -> String {
         hide
-            ? "hide mode: to a network this looks like someone scrolling a media app. it uses megabytes of data a minute while open, and a text can take 3 seconds longer."
+            ? "hide mode: to a network this looks like someone scrolling a media app. it uses megabytes of data a minute while open, and texts leave and arrive some seconds later."
             : "speed mode: the lightest path, for weak networks. a network can tell which app this is and when messages pass, never what they say."
     }
 
@@ -74,7 +74,7 @@ enum TransportMode {
     static let trusted = "yes, I trust it"
     static let trustedCost = "speed mode: the lightest path, for weak networks"
     static let untrusted = "no, hide what I do"
-    static let untrustedCost = "hide mode: to the network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and a text can take 3 seconds longer"
+    static let untrustedCost = "hide mode: to the network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and texts leave and arrive some seconds later"
     static let questionLater = "You can change this in Settings at any time."
 
     /// The answer, as the form that follows the question shows it.
