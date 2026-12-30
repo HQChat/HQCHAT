@@ -88,36 +88,46 @@ const REACHABLE = (a: string, b: string) =>
 
 const SENT_AT = `(EXTRACT(epoch FROM i.created_at) * 1000)::bigint::text AS sent_at`;
 
-/** The groups `myId` is in, or only `groupId`, as `myId` is shown them. */
-async function rowsFor(run: Run, myId: string, groupId: string | null = null): Promise<GroupRow[]> {
-  const members = await run<{
+/** The groups `myId` is in, or only `groupId`, as `myId` is shown them. Exported for its test. */
+export async function rowsFor(run: Run, myId: string, groupId: string | null = null): Promise<GroupRow[]> {
+  // One statement, so one moment of the database: members and pending
+  // invitations read apart can straddle an accept, and then show an invitee
+  // as neither. An admin's app takes that for a decline and never puts them
+  // in the roster.
+  const res = await run<{
+    invited: boolean;
     id: string;
     version: number;
     admin_id: string | null;
     user_id: string;
     username: string | null;
+    /** Empty on an invitation: only a member has a mailbox. */
     mailbox_id: string;
+    sent_at: string | null;
   }>(
-    `SELECT g.id, g.version, g.admin_id, m.user_id, u.username::text AS username, m.mailbox_id
+    `SELECT false AS invited, g.id, g.version, g.admin_id, m.user_id, u.username::text AS username,
+            m.mailbox_id, NULL::text AS sent_at, g.created_at AS made, m.joined_at AS at
        FROM group_members mine
        JOIN groups g ON g.id = mine.group_id
        JOIN group_members m ON m.group_id = g.id
        LEFT JOIN users u ON u.id = m.user_id
       WHERE mine.user_id = $1 AND ($2::text IS NULL OR g.id = $2)
-      ORDER BY g.created_at, g.id, m.joined_at, m.user_id`,
-    [myId, groupId],
-  );
-  const invited = await run<{ group_id: string; id: string; username: string | null; sent_at: string }>(
-    `SELECT i.group_id, i.to_id AS id, u.username::text AS username, ${SENT_AT}
+     UNION ALL
+     SELECT true, g.id, g.version, g.admin_id, i.to_id, u.username::text,
+            '', ${SENT_AT}, g.created_at, i.created_at
        FROM groups g
        JOIN group_invites i ON i.group_id = g.id
        LEFT JOIN users u ON u.id = i.to_id
       WHERE g.admin_id = $1 AND ($2::text IS NULL OR g.id = $2)
-      ORDER BY i.created_at, i.to_id`,
+      ORDER BY invited, made, id, at, user_id`,
     [myId, groupId],
   );
   const byId = new Map<string, GroupRow>();
-  for (const r of members.rows) {
+  for (const r of res.rows) {
+    if (r.invited) {
+      byId.get(r.id)?.invited?.push({ id: r.user_id, username: r.username, sent_at: Number(r.sent_at) });
+      continue;
+    }
     let g = byId.get(r.id);
     if (!g) {
       g = { id: r.id, version: r.version, admin: r.admin_id, members: [] };
@@ -125,9 +135,6 @@ async function rowsFor(run: Run, myId: string, groupId: string | null = null): P
       byId.set(r.id, g);
     }
     g.members.push({ id: r.user_id, username: r.username, mailbox_id: r.mailbox_id });
-  }
-  for (const r of invited.rows) {
-    byId.get(r.group_id)?.invited?.push({ id: r.id, username: r.username, sent_at: Number(r.sent_at) });
   }
   return [...byId.values()];
 }
