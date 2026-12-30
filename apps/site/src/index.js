@@ -434,13 +434,11 @@ body{
   font-family:var(--ui); font-size:17px; line-height:1.65; min-height:100vh;
   -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; overflow-x:hidden;
 }
-/* The artwork's ground, behind the top of the page: two glows over a faint
-   grid, fading out before the first section that is only text. */
+/* The ground behind the top of the page: a faint grid and nothing else, fading
+   out before the first section that is only text. */
 body::before{
   content:""; position:absolute; z-index:0; top:0; left:0; right:0; height:760px; pointer-events:none;
   background:
-    radial-gradient(ellipse 52% 70% at 6% 0%, rgba(22,196,110,.22), transparent 62%),
-    radial-gradient(ellipse 50% 80% at 100% 62%, rgba(123,47,247,.24), transparent 64%),
     linear-gradient(rgba(255,255,255,.028) 1px, transparent 1px) 0 0 / 64px 64px,
     linear-gradient(90deg, rgba(255,255,255,.028) 1px, transparent 1px) 0 0 / 64px 64px;
   -webkit-mask-image:linear-gradient(#000 55%, transparent);
@@ -473,6 +471,14 @@ body > *{position:relative; z-index:1}
 .bar nav a[aria-current]{color:var(--green-bright)}
 .bar nav a.cap{color:var(--text-primary); min-height:40px; padding:0 14px; margin-left:10px;
   font-size:14px}
+/* On a narrow screen the same links sit behind one button: a disclosure, so it opens with no script. */
+.menu{display:none; margin-left:auto}
+.menu summary{min-height:40px; padding:0 16px; font-size:14px; list-style:none}
+.menu summary::-webkit-details-marker{display:none}
+.menu[open] summary{color:var(--green-bright); border-color:var(--green)}
+.menu nav{position:absolute; left:0; right:0; top:100%; margin:0; display:grid; padding:0 var(--gut) 10px;
+  background:var(--bg); border-bottom:1px solid var(--surface-border)}
+.menu nav a{padding:14px 0; font-size:16.5px; color:var(--text-primary); border-top:1px solid var(--hairline)}
 
 /* ── type ───────────────────────────────────────────────────────────────── */
 /* A bare URL in mono will push a 320px viewport sideways. 'anywhere' is the
@@ -492,7 +498,7 @@ h2{font-size:clamp(28px,3.4vw,38px); font-weight:800; letter-spacing:-.025em; li
 h3{font-size:19px; font-weight:700; letter-spacing:-.01em; line-height:1.3}
 /* One phrase of a headline in green (what is protected) or violet (who you are). */
 h1 em,h2 em{font-style:normal; color:var(--green-bright)}
-h1 i,h2 i{font-style:normal; color:var(--purple-light)}
+h1 i,h2 i{font-style:normal; color:var(--green-bright)}
 p{margin:0 0 18px; max-width:64ch}
 ul,ol{margin:0 0 18px; padding-left:22px; max-width:64ch}
 li{margin:8px 0}
@@ -503,7 +509,7 @@ hr{border:0; border-top:1px solid var(--hairline); margin:56px 0}
 .lede{font-size:20px; line-height:1.55; color:var(--text-second); max-width:56ch; margin:0}
 .note{font-family:var(--mono); color:var(--text-faint); font-size:13px; line-height:1.7;
   font-variant-ligatures:none}
-.lbl{display:block; font-family:var(--mono); font-size:12.5px; font-weight:700; letter-spacing:.08em;
+.lbl{display:block; font-family:var(--mono); font-size:13px; font-weight:700; letter-spacing:.08em;
   text-transform:uppercase; color:var(--text-second); margin:0 0 12px}
 .updated{font-family:var(--mono); color:var(--text-faint); font-size:13px; margin:14px 0 30px}
 .stamp{font-family:var(--mono); color:var(--text-faint); font-size:13px; margin:64px 0 0}
@@ -514,7 +520,7 @@ hr{border:0; border-top:1px solid var(--hairline); margin:56px 0}
   font-variant-ligatures:none}
 .kicker b{color:var(--green-bright); font-weight:700}
 .kicker .p{color:var(--text-faint)}
-.kicker .seg{color:var(--purple-light)}
+.kicker .seg{color:var(--text-primary)}
 .cursor{display:inline-block; width:.6em; height:1.05em; margin-left:.4em; vertical-align:-.16em;
   background:var(--green-bright); animation:blink 1.1s steps(1) infinite}
 
@@ -529,7 +535,7 @@ hr{border:0; border-top:1px solid var(--hairline); margin:56px 0}
 .cmd{font-family:var(--mono); font-size:13px; color:var(--text-faint); margin:0 0 18px;
   font-variant-ligatures:none}
 .cmd::before{content:"$ "; color:var(--green); font-weight:700}
-.cmd em{color:var(--purple-light); font-style:normal}
+.cmd em{color:var(--text-second); font-style:normal}
 
 /* ── controls are key caps: a fill and an outline, never bare text ──────── */
 .cap,.btn,button{
@@ -558,7 +564,7 @@ form button{min-width:132px; flex:1 1 auto}
   padding:24px 26px; margin:0 0 18px}
 .card > :last-child{margin-bottom:0}
 .card.acc{border-color:rgba(22,196,110,.45); border-left:2px solid var(--green)}
-.card.vio{border-color:rgba(123,47,247,.55); border-left:2px solid var(--purple)}
+.card.vio{border-color:rgba(255,255,255,.3); border-left:2px solid var(--text-primary)}
 .card.warn{border-color:rgba(255,178,59,.38); border-left:2px solid var(--warning)}
 .block .card{margin-top:22px}
 .lede + .card{margin-top:30px}
@@ -583,8 +589,6 @@ form button{min-width:132px; flex:1 1 auto}
   background:rgba(22,196,110,.12); border:1px solid rgba(22,196,110,.5);
   font-family:var(--mono); font-size:14px; font-weight:800; color:var(--green-bright);
   font-variant-ligatures:none}
-.feats li:nth-child(4n+3) .tile,.feats li:nth-child(4n) .tile{background:rgba(123,47,247,.16);
-  border-color:rgba(160,107,255,.6); color:var(--purple-pale)}
 .feats h3{font-size:17.5px; margin:0 0 8px; text-transform:none}
 .feats p{margin:0; font-size:15.5px; line-height:1.55; color:var(--text-second); max-width:none}
 .aside{font-family:var(--mono); font-size:13.5px; color:var(--text-faint); margin:26px 0 0;
@@ -628,10 +632,10 @@ form button{min-width:132px; flex:1 1 auto}
 /* ── wide things scroll inside themselves, never the page ───────────────── */
 .scroll{overflow-x:auto; -webkit-overflow-scrolling:touch; margin:0 0 18px;
   border:1px solid var(--surface-border); background:var(--panel)}
-pre{margin:0; padding:20px 22px; font-family:var(--mono); font-size:12.5px; line-height:1.6;
+pre{margin:0; padding:20px 22px; font-family:var(--mono); font-size:13px; line-height:1.6;
   color:var(--text-second); white-space:pre; font-variant-ligatures:none}
 pre b{color:var(--green-bright); font-weight:600}
-pre u{color:var(--purple-light); text-decoration:none}
+pre u{color:var(--text-primary); text-decoration:none}
 pre s{color:var(--text-faint); text-decoration:none}
 .scroll.code pre{font-size:14px; line-height:1.75; color:var(--text-on-card)}
 .term{background:var(--screen)}
@@ -677,11 +681,10 @@ ul.bare li::before{content:"—"; position:absolute; left:0; color:var(--green)}
   background:rgba(7,8,9,.78); border:1px solid var(--surface-border)}
 .hud div{padding:11px 18px 12px; border-left:1px solid var(--hairline)}
 .hud div:first-child{border-left:0}
-.hud dt{font-family:var(--mono); font-size:11.5px; font-weight:600; color:var(--text-faint)}
+.hud dt{font-family:var(--mono); font-size:13px; font-weight:600; color:var(--text-faint)}
 .hud dd{margin:3px 0 0; font-family:var(--mono); font-size:14px; font-weight:700; color:#fff}
-/* The front page carries its colour in the field, so its ground is nearly black. */
+/* The front page carries its colour in the field, so its grid is fainter still. */
 body.home::before{background:
-  radial-gradient(ellipse 46% 60% at 4% 0%, rgba(22,196,110,.09), transparent 62%),
   linear-gradient(rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px,
   linear-gradient(90deg, rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px}
 
@@ -689,7 +692,7 @@ body.home::before{background:
 .c-id{--c:var(--amber)} .c-pub{--c:var(--purple-light)} .c-root{--c:var(--sky)}
 .c-msg,.c-enc{--c:var(--green-bright)} .c-bad{--c:var(--rose)}
 .hues{display:flex; flex-wrap:wrap; gap:8px 20px; margin:0 0 18px; max-width:none; font-family:var(--mono);
-  font-size:12.5px; color:var(--text-second)}
+  font-size:13px; color:var(--text-second)}
 .hues span{display:flex; align-items:center; gap:8px}
 .hues i{width:9px; height:9px; background:var(--c)}
 
@@ -700,10 +703,10 @@ body.home::before{background:
 .trace-bar,.trace-wire,.fleg{display:flex; gap:16px; margin:0; max-width:none; padding:12px 20px;
   font-size:12.5px; color:var(--text-faint); white-space:nowrap; overflow:hidden}
 .trace-bar{justify-content:space-between; border-bottom:1px solid var(--hairline)}
-.trace-bar b{color:var(--green-bright)} .trace-bar i{font-style:normal; color:var(--purple-light)}
+.trace-bar b{color:var(--green-bright)} .trace-bar i{font-style:normal; color:var(--text-primary)}
 .trace-wire{border-top:1px solid var(--hairline)}
 .trace-wire span{flex:none}
-.trace-wire code{flex:1 1 0; min-width:0; color:var(--purple-pale); font-size:12.5px; overflow:hidden}
+.trace-wire code{flex:1 1 0; min-width:0; color:var(--text-second); font-size:12.5px; overflow:hidden}
 /* The lane: the three machines on a rail of cells, and one packet of cells crossing it a cell at a time. */
 .lane{position:relative; display:grid; grid-template-columns:repeat(3,1fr); padding:24px 0 18px;
   border-bottom:1px solid var(--hairline); text-align:center}
@@ -974,8 +977,12 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
 @media (max-width:760px){
   :root{--gut:20px}
   body{font-size:16.5px}
-  .bar{padding:14px var(--gut)}
-  .bar nav{margin-left:-11px; width:100%}
+  .bar{padding:14px var(--gut); flex-wrap:nowrap}
+  .bar > nav{display:none}
+  .menu{display:block}
+  #field.on{opacity:.3}
+  .note a,.more a,.aside a,.legal a,.who a,footer p a{padding:9px 0}
+  .note.legal,.more,footer .legal,footer p{line-height:2.4}
   .block{padding-top:68px}
   .lede{font-size:18.5px}
   .phones{gap:12px}
@@ -1053,10 +1060,13 @@ const NAV = [
   ["donate", "donate"],
 ];
 
+const navLinks = (path) =>
+  NAV.map(([to, label]) => `<a href="/${to}"${to === path ? ' aria-current="page"' : ""}>${label}</a>`).join("");
+
+/** The header. Its links are written twice: in the row for a wide screen, behind "menu" for a narrow one. */
 const bar = (path) => `<header class="bar">${LOGO}
-  <nav aria-label="main">${NAV.map(
-    ([to, label]) => `<a href="/${to}"${to === path ? ' aria-current="page"' : ""}>${label}</a>`,
-  ).join("")}<a class="cap" href="${ORG_URL}">github</a></nav>
+  <nav aria-label="main">${navLinks(path)}<a class="cap" href="${ORG_URL}">github</a></nav>
+  <details class="menu"><summary class="cap">menu</summary><nav aria-label="menu">${navLinks(path)}<a href="${ORG_URL}">github</a></nav></details>
 </header>`;
 
 /** A section of a long write-up: the command that would print it, then the output. */
