@@ -275,3 +275,20 @@ test("the assurance page says what was checked, by what, and that no outsider ha
   assert.match(await text("/security"), /href="\/assurance"/);
   assert.match(await text("/"), /href="\/assurance"/);
 });
+
+test("the numbers page gives the figures there are, and names the ones that are not published", async () => {
+  const page = await text("/numbers");
+  const said = main(page);
+  assert.match(page, /<h1>Frncaa in numbers<\/h1>/);
+  assert.match(said, /16 September 2026/);
+  assert.match(said, /25 machine-checked models/);
+  assert.match(said, /no independent audit/i);
+  assert.match(said, /About \$\d+ a month/);
+  // What a funder asks for and the project does not publish yet is said, not left out.
+  const missing = strip(page.slice(page.indexOf('id="missing"'), page.indexOf("<footer")));
+  for (const figure of ["accounts", "donations received", "uptime"]) assert.ok(missing.includes(figure), figure);
+  assert.match(await text("/sitemap.xml"), /<loc>https:\/\/frncaa\.com\/numbers<\/loc>/);
+  assert.ok(footer(page).includes('href="/numbers"'));
+  // The privacy policy says where the count is shown.
+  assert.match(main(await text("/privacy")), /The "people online" line on the numbers page/);
+});
