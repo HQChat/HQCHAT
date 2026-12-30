@@ -41,6 +41,7 @@ function record(extra: Event[]): Event[] {
     mark(63_000, "back"),
     mark(100_000, "idle"),
     mark(400_000, "hide invite"),
+    mark(405_000, "hide first text h>a"),
     mark(410_000, "hide text h>a"),
     mark(420_000, "hide long text h>a"),
     mark(430_000, "hide text a>h"),

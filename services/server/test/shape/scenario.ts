@@ -233,6 +233,11 @@ export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
       a.client.run(() => a.client.engine.accept(h.id));
       await until(() => friendsWith(a, h) && friendsWith(h, a), "the friendship of A and H");
 
+      // The first message to a friend carries a handshake, which takes a
+      // page of its own for its last step: it gets a step to itself.
+      await mark("hide first text h>a");
+      await write(h, a, "first from h");
+
       await mark("hide text h>a");
       await write(h, a, "hello from h");
 
