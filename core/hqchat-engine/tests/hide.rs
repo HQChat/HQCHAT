@@ -154,14 +154,16 @@ fn a_person_in_hide_and_a_person_in_speed_talk_both_ways() {
     Client::befriend(&mut a, &mut b);
     pass(&mut [&mut a, &mut b], 5_000);
     send(&mut a, &b, "from the hidden side");
-    // The first message of a side carries key material, too much for a
-    // scroll: it leaves in a post, which starts within the deadline and
-    // lasts three seconds at most.
-    pass(&mut [&mut a, &mut b], 3_050 + 3_120);
-    assert_eq!(texts(&b, &a), ["from the hidden side"]);
-    // From then on a message is one frame, and has left within the deadline.
+    // The first message to a friend is a handshake: the friend asks for a
+    // proof, and the proof is nothing the person wrote, so it rides the
+    // requests that come. A few bursts.
+    let waited = until(&mut [&mut a, &mut b], |c| !texts(c[1], c[0]).is_empty());
+    assert_eq!(texts(&b, &a), ["from the hidden side"], "after {waited} ms");
+    assert!(waited <= 40_000, "{waited} ms");
+    // From then on a message is one frame. A page opens for it within the
+    // deadline, and a page's requests are all out three seconds later.
     send(&mut a, &b, "and again");
-    pass(&mut [&mut a, &mut b], 3_050);
+    pass(&mut [&mut a, &mut b], 3_050 + 3_120);
     assert_eq!(texts(&b, &a), ["from the hidden side", "and again"]);
     send(&mut b, &a, "and back");
     // What a friend wrote comes in the answer of a request the rule was
@@ -202,13 +204,91 @@ fn a_message_leaves_within_the_deadline_however_long_the_app_sat_untouched() {
     send(&mut a, &b, "first");
     pass(&mut [&mut a, &mut b], 40_000);
     // Untouched for a few seconds, then for minutes: the person is gone and
-    // the app only fetches, far apart. A message still leaves in 3 s.
+    // the app only fetches, far apart. A page still opens for a message
+    // within 3 s, and its requests are all out 3.1 s after that.
     for (n, idle) in [7_000, 31_000, 150_000, 240_000].into_iter().enumerate() {
         pass(&mut [&mut a, &mut b], idle);
+        let before = carried(&a).len();
         send(&mut a, &b, &format!("after {idle}"));
         pass(&mut [&mut a, &mut b], 3_050);
+        assert!(
+            carried(&a).len() > before,
+            "after {idle} ms: a request left"
+        );
+        pass(&mut [&mut a, &mut b], 3_120);
         assert_eq!(texts(&b, &a).len(), n + 2, "after {idle} ms untouched");
     }
+}
+
+#[test]
+fn a_handshake_a_friend_starts_is_answered_in_a_page_and_what_follows_opens_none() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    // Long enough for the person to be gone: fetches only from here on,
+    // none with a body over 3 kB.
+    pass(&mut [&mut a, &mut b], 200_000);
+    let largest = |a: &Client, from: usize| -> usize {
+        carried(a)[from..]
+            .iter()
+            .map(|(_, size, _)| *size)
+            .max()
+            .unwrap_or(0)
+    };
+    // The friend writes first: a handshake the hidden side has to answer
+    // within a minute of reading it. It comes with the fetches, and the
+    // answer leaves as something the person wrote would.
+    let before = carried(&a).len();
+    send(&mut b, &a, "are you there");
+    let mut waited = 0;
+    while texts(&a, &b).is_empty() && waited < 600_000 {
+        pass(&mut [&mut a, &mut b], 1_000);
+        waited += 1_000;
+    }
+    assert_eq!(texts(&a, &b), ["are you there"], "after {waited} ms");
+    assert!(largest(&a, before) > 3_037, "a page opened for the answer");
+    // Once the two know each other, what the friend writes is read and
+    // acknowledged in the requests of an app nobody touches.
+    pass(&mut [&mut a, &mut b], 200_000);
+    let before = carried(&a).len();
+    send(&mut b, &a, "and now");
+    let mut waited = 0;
+    while texts(&a, &b).len() < 2 && waited < 600_000 {
+        pass(&mut [&mut a, &mut b], 1_000);
+        waited += 1_000;
+    }
+    assert_eq!(texts(&a, &b).len(), 2, "after {waited} ms");
+    pass(&mut [&mut a, &mut b], 60_000);
+    assert!(largest(&a, before) <= 3_037, "{}", largest(&a, before));
+    assert!(!opened_a_connection(&a));
+}
+
+#[test]
+fn coming_back_to_the_app_opens_a_page_and_staying_in_it_does_not() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    pass(&mut [&mut a], 200_000);
+    let up = |a: &Client, from: usize| -> usize {
+        carried(a)[from..].iter().map(|(_, size, _)| *size).sum()
+    };
+    // Gone: three seconds bring a fetch at most.
+    let before = carried(&a).len();
+    pass(&mut [&mut a], 3_050);
+    assert!(up(&a, before) <= 2 * 3_037, "{}", up(&a, before));
+    // Back: a page opens within the deadline, as it would for a message.
+    let before = carried(&a).len();
+    let e = a.engine.set_presence(true, a.now);
+    a.pump(e);
+    pass(&mut [&mut a], 3_050 + 3_120);
+    let page = up(&a, before);
+    assert!(page >= 100_000, "{page}");
+    // Still there, and said so again: scrolls go on, no second page.
+    let before = carried(&a).len();
+    let e = a.engine.set_presence(true, a.now);
+    a.pump(e);
+    pass(&mut [&mut a], 3_050 + 3_120);
+    assert!(up(&a, before) < 100_000, "{}", up(&a, before));
 }
 
 #[test]
@@ -726,19 +806,24 @@ fn after_a_lost_request_one_goes_at_a_time_until_an_answer_comes() {
     let server = offering_hide();
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     pass(&mut [&mut a], 5_000);
+    // One request is lost, and the answers of those after it are slow.
     server.borrow_mut().gate().lose = 1;
-    until(&mut [&mut a], |c| c[0].server.borrow_mut().gate().lose == 0);
-    // The next request's answer is slow: nothing else leaves meanwhile,
-    // whatever the rule had planned.
     server.borrow_mut().gate().slow = true;
     let before = carried(&a).len();
+    until(&mut [&mut a], |c| c[0].server.borrow_mut().gate().lose == 0);
+    // What was lost goes again within the deadline, in one request.
+    pass(&mut [&mut a], 3_100);
+    let waiting = carried(&a).len();
+    assert!(waiting > before + 1, "the lost one, and one after it");
+    // While its answer is awaited nothing else leaves, whatever the rule
+    // had planned.
     pass(&mut [&mut a], 30_000);
-    assert_eq!(carried(&a).len(), before + 1);
+    assert_eq!(carried(&a).len(), waiting);
     // It comes: the bursts go on.
     deliver(&server, &mut a);
     server.borrow_mut().gate().slow = false;
     pass(&mut [&mut a], 30_000);
-    assert!(carried(&a).len() > before + 3);
+    assert!(carried(&a).len() > waiting + 3);
     assert!(connected(&a));
 }
 

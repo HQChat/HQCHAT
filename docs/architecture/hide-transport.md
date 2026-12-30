@@ -403,20 +403,28 @@ looks like, never how much a phone can be made to send.
 - **The session opens with an `open` burst.** Its first request is the
   carrier's opening, at least 16 KiB.
 - **The person is there** for a draw from `dwell` after each thing they do:
-  opening the app, bringing it to the front, writing a message. The app
-  going to the background ends it.
-- **What the person writes** (a message, a subscription) leaves in the next
-  request. When that one is further away than the deadline, it is brought to
-  a moment drawn inside the deadline, as a tap would bring one. When what
-  waits is more than a scroll sends, the next burst is a `post`.
-- **What nobody waits for** (a receipt, an acknowledgement, presence, a
-  keep-alive) rides the requests that come and causes none.
-- **Load more.** When the burst is over and something the person wrote has
-  not all left, or an answer came back nearly full of stream bytes, the next
-  burst follows after a draw from `more`.
+  opening the app, bringing it back to the front, writing a message. The
+  app going to the background ends it.
+- **A tap.** Something the person does (a message written, the app brought
+  back to the front after they had left) makes the next burst an `open`, a
+  page that opens, at a moment drawn inside the deadline when it was further
+  away. A tap is the same whatever was written, and when nothing was: a
+  session's requests do not depend on what the person wrote, up to what a
+  page's requests carry.
+- **What the app writes on its own** (an acknowledgement, a receipt,
+  presence, a keep-alive, what was queued while offline, an answer to
+  something that arrived) rides the requests that come and changes none of
+  them. One exception: the next step of a handshake a friend started, which
+  the friend waits a minute for, leaves as a tap does.
+- **What is too much shows.** When a burst is over and something the person
+  wrote has not all left (more than a page's requests carry: a photo, a
+  message to a large group), a `post` follows after a draw from `more`.
+  When all the answers of a burst came back nearly full while the person is
+  there, a `scroll` follows the same way, as "load more". For someone who
+  left, what waits comes with the fetches and adds none.
 - **No request is held.** What arrives for the client comes in the answers
   of requests that were leaving anyway: within the next `pause` while the
-  person is there, within the next `rest` once they have left.
+  person is there, within the next few `rest`s once they have left.
 
 Whatever the profile says, a minute costs at most 32 MiB both ways: past
 that, bursts are made of 1 KiB requests until the minute is over. A moment
@@ -588,7 +596,15 @@ TypeScript sides, as hqn/1's are.
   the client left at that moment; the gateway cannot delay what the broker
   does on its own. A friend's network may show a frame as the new session
   opens.
-- **The start of a message from its end.** A message begins to leave within
-  the deadline; a long one takes the bursts it needs.
+- **That the person did something, and when.** A tap opens a page within
+  the deadline. An observer cannot tell a message from coming back to the
+  app, and cannot tell what was written, but sees that a page opened.
+- **A first message from a new friend.** The handshake it starts is answered
+  at once, in a page that opens as if the person had tapped.
+- **Something large going up.** What a page's requests do not carry is
+  followed by posts until it has left.
+- **How late an idle app is.** Somebody who is not touching the app gets a
+  message with the fetches: with the built-in profile, up to a minute after
+  it was sent.
 - **A device that is switched off.** A session that stops making requests
   stopped.

@@ -8,11 +8,17 @@
 //! - A next burst is always scheduled. Its moment and its kind come from the
 //!   profile (`hide_profile.rs`): scrolls at a person's pace while the
 //!   person is there, far-apart fetches once they have left.
-//! - What the person writes leaves in the first request after it. If that
-//!   one is further than the deadline, it is brought to a moment drawn
-//!   inside the deadline, as a tap would.
-//! - What a burst could not carry goes in the next, which follows at once
-//!   as "load more"; an upload too large for a scroll asks for a post.
+//! - Something the person does (a message written, the app brought back to
+//!   the front) is a tap: the next burst is a page that opens, at a moment
+//!   drawn inside the deadline when it was further. A tap looks the same
+//!   whatever was written, and when nothing was.
+//! - What the app writes on its own (an acknowledgement, a receipt, an
+//!   answer to something that arrived) changes nothing: it rides the
+//!   requests that come.
+//! - Only what is too much for all of that shows: when a burst is over and
+//!   something the person wrote has not all left, a post follows at once;
+//!   when a burst came back nearly full while the person is there, a scroll
+//!   follows as "load more".
 //!
 //! And no two sessions look alike: every size, count and pause is drawn
 //! afresh, and each session draws a pace and a weight of its own, as two
@@ -163,11 +169,6 @@ impl Sender {
         i64::from(self.profile.deadline_ms)
     }
 
-    /// Whether `bytes` waiting are more than a scroll is for.
-    pub(crate) fn large(&self, bytes: usize) -> bool {
-        u64::try_from(bytes).unwrap_or(u64::MAX) > u64::from(self.profile.scroll.up.middle())
-    }
-
     /// Whether `at` has come. A moment too far ahead to be one this rule set
     /// is a clock that stepped back, and has come too.
     fn reached(at: i64, now: i64) -> bool {
@@ -288,46 +289,75 @@ impl Sender {
         self.there_until = now;
     }
 
-    /// The person wrote something. It leaves in the next request; one
-    /// further than the deadline is brought to a moment inside it. When
-    /// what waits is `large`, too much for a scroll, the next burst is a
-    /// post.
-    pub(crate) fn hurry(&mut self, now: i64, large: bool, entropy: &mut impl Entropy) {
+    /// Whether the person is there.
+    pub(crate) fn is_there(&self, now: i64) -> bool {
+        now < self.there_until
+    }
+
+    /// A moment drawn inside the deadline.
+    fn soon(&self, now: i64, entropy: &mut impl Entropy) -> i64 {
+        now.saturating_add(between(0, self.deadline_ms(), entropy))
+    }
+
+    /// The person did something in the app: they wrote a message, or came
+    /// back to it. They are there for a while yet, and the next burst is a
+    /// page that opens, at a moment inside the deadline when it was further
+    /// away. What was written, or whether anything was, changes nothing
+    /// here: every tap is the same.
+    pub(crate) fn tap(&mut self, now: i64, entropy: &mut impl Entropy) {
         self.act(now, entropy);
-        if large && self.plan.is_empty() {
-            self.asked = Some(Burst::Post);
-        }
+        self.asked = Some(Burst::Open);
         let deadline = self.deadline_ms();
-        if self.wake().saturating_sub(now) <= deadline {
+        let soon = self.soon(now, entropy);
+        // The page opens once the burst under way is over.
+        let after = self.plan.back().map_or(soon, |last| last.at.max(soon));
+        if let Some(shot) = self.plan.front_mut()
+            && shot.at.saturating_sub(now) > deadline
+        {
+            shot.at = soon;
+        }
+        if self.next_at.saturating_sub(now) > deadline {
+            self.next_at = self.next_at.min(after);
+        }
+    }
+
+    /// A request was lost: what it carried goes again in the next one,
+    /// brought inside the deadline when it was further away.
+    pub(crate) fn retry(&mut self, now: i64, entropy: &mut impl Entropy) {
+        if self.wake().saturating_sub(now) <= self.deadline_ms() {
             return;
         }
-        let soon = now.saturating_add(between(0, deadline, entropy));
+        let soon = self.soon(now, entropy);
         match self.plan.front_mut() {
             Some(shot) => shot.at = soon,
             None => self.next_at = soon,
         }
     }
 
-    /// Something is left that the burst could not carry, one way or the
-    /// other: the next burst follows as "load more", a post when what is
-    /// left is `large`. Nothing changes while a burst is under way: its
-    /// own requests come first.
-    pub(crate) fn more(&mut self, now: i64, large: bool, entropy: &mut impl Entropy) {
-        if !self.plan.is_empty() {
+    /// The burst after the one that just ended follows at once, as `burst`,
+    /// unless a burst is under way or one was asked for already.
+    fn follow(&mut self, burst: Burst, now: i64, entropy: &mut impl Entropy) {
+        if !self.plan.is_empty() || self.asked.is_some() {
             return;
         }
-        let first = self.asked.is_none();
-        if large {
-            self.asked = Some(Burst::Post);
-        } else if first {
-            self.asked = Some(Burst::Scroll);
-        }
-        if !first {
-            // Asked for before: the moment is set.
-            return;
-        }
+        self.asked = Some(burst);
         let soon = now.saturating_add(i64::from(self.profile.more.draw(entropy)));
         self.next_at = self.next_at.min(soon);
+    }
+
+    /// The burst is over and something the person wrote has not all left:
+    /// it was more than a page's requests carry. A post follows.
+    pub(crate) fn more_up(&mut self, now: i64, entropy: &mut impl Entropy) {
+        self.follow(Burst::Post, now, entropy);
+    }
+
+    /// The burst came back nearly full: there is more to bring. While the
+    /// person is there a scroll follows, as "load more". For someone who
+    /// left, nothing changes: what waits comes with the fetches.
+    pub(crate) fn more_down(&mut self, now: i64, entropy: &mut impl Entropy) {
+        if self.is_there(now) {
+            self.follow(Burst::Scroll, now, entropy);
+        }
     }
 
     /// One request outside any burst, the size of a fetch: the goodbye.
@@ -377,9 +407,10 @@ impl Entropy for Seeded {
 pub struct Write {
     /// When, in milliseconds from the opening.
     pub at: i64,
-    /// How many stream bytes.
+    /// How many stream bytes; none for something the person did that
+    /// writes nothing.
     pub bytes: usize,
-    /// The person wrote it: it does not wait for the next burst.
+    /// The person did it: a tap. Otherwise the app wrote it on its own.
     pub urgent: bool,
 }
 
@@ -412,7 +443,7 @@ pub fn simulate(profile: Option<&str>, seed: u64, millis: i64, writes: &[Write])
         while let Some(write) = writes.next_if(|w| w.at <= now) {
             waiting = waiting.saturating_add(write.bytes);
             if write.urgent {
-                sender.hurry(now, sender.large(waiting), &mut entropy);
+                sender.tap(now, &mut entropy);
                 pressing = true;
             }
         }
@@ -423,8 +454,8 @@ pub fn simulate(profile: Option<&str>, seed: u64, millis: i64, writes: &[Write])
             left = true;
         }
         pressing = pressing && waiting > 0;
-        if left && pressing {
-            sender.more(now, sender.large(waiting), &mut entropy);
+        if left && pressing && sender.between_bursts() {
+            sender.more_up(now, &mut entropy);
         }
         let next = writes.peek().map_or(i64::MAX, |w| w.at).min(sender.wake());
         // The clock only goes forward: a moment already past is the next
@@ -533,51 +564,88 @@ mod tests {
     }
 
     #[test]
-    fn what_the_person_writes_leaves_within_the_deadline_whenever_it_is_written() {
+    fn a_tap_opens_a_page_within_the_deadline_whenever_it_comes() {
         for seed in 0..300 {
             let mut entropy = Seeded(seed);
             let (mut sender, _) = Sender::new(Profile::built_in(), BODY, 0, &mut entropy);
-            // Written at a moment of its own in the first ten minutes.
+            // At a moment of its own in the first ten minutes.
             let mut pick = [0u8; 8];
             entropy.fill(&mut pick).unwrap();
             let at = i64::try_from(u64::from_le_bytes(pick) % 600_000).unwrap();
             run(&mut sender, &mut entropy, 0, at);
-            sender.hurry(at, false, &mut entropy);
+            sender.tap(at, &mut entropy);
+            assert_eq!(sender.asked, Some(Burst::Open));
             let left = sender.wake();
             assert!(
                 (at..=at + 3000).contains(&left),
-                "seed {seed}: written at {at}, leaves at {left}"
+                "seed {seed}: tapped at {at}, the next request leaves at {left}"
             );
-            // And it does leave: the request is due at that moment.
-            assert!(sender.due(left, &mut entropy).is_some());
+            // The burst under way ends, and the page opens: within the
+            // deadline, or as soon as that burst is over.
+            let over = sender.plan.back().map_or(at, |last| last.at);
+            assert!(
+                sender.next_at <= (at + 3000).max(over),
+                "seed {seed}: tapped at {at}, the page opens at {}",
+                sender.next_at
+            );
+            let opens = sender.next_at;
+            let shots = run(&mut sender, &mut entropy, at, opens + 3120);
+            let up: usize = shots.iter().map(|s| s.up).sum();
+            assert!(up >= 100_000, "seed {seed}: a page's requests, {up} bytes");
         }
     }
 
     #[test]
-    fn a_write_while_a_request_is_near_changes_no_moment() {
+    fn a_tap_while_a_request_is_near_changes_no_moment() {
         let (mut sender, mut entropy) = session(7);
-        let near = sender.wake();
+        let (near, next) = (sender.wake(), sender.next_at);
         assert!(near <= 3000, "the page is still loading");
-        sender.hurry(0, false, &mut entropy);
+        sender.tap(0, &mut entropy);
         assert_eq!(sender.wake(), near);
+        // The page it asks for opens when this one is over, not after the
+        // pause that was drawn.
+        let over = sender.plan.back().unwrap().at;
+        assert!(sender.next_at <= next);
+        assert!(sender.next_at <= over.max(3000), "{}", sender.next_at);
     }
 
     #[test]
     fn a_far_request_of_the_burst_under_way_is_brought_inside_the_deadline() {
-        let (mut sender, mut entropy) = session(7);
-        if let Some(shot) = sender.plan.front_mut() {
-            shot.at = 9000;
+        for tap in [true, false] {
+            let (mut sender, mut entropy) = session(7);
+            if let Some(shot) = sender.plan.front_mut() {
+                shot.at = 9000;
+            }
+            if tap {
+                sender.tap(0, &mut entropy);
+            } else {
+                sender.retry(0, &mut entropy);
+            }
+            assert!((0..=3000).contains(&sender.wake()));
         }
-        sender.hurry(0, false, &mut entropy);
-        assert!((0..=3000).contains(&sender.wake()));
     }
 
     #[test]
-    fn the_sizes_of_a_session_do_not_depend_on_what_it_carries() {
-        // The same person at the same moments, saying little or a lot that
-        // a scroll still carries: every request is the same.
+    fn a_lost_request_brings_the_next_one_near_and_asks_for_no_page() {
+        let (mut sender, mut entropy) = session(4);
+        let now = idle(&mut sender, &mut entropy, 300_000);
+        // One that is near already stays where it is.
+        sender.next_at = now + 2000;
+        sender.retry(now, &mut entropy);
+        assert_eq!((sender.wake(), sender.asked), (now + 2000, None));
+        sender.next_at = now + 20_000;
+        sender.retry(now, &mut entropy);
+        assert!((now..=now + 3000).contains(&sender.wake()));
+        assert_eq!(sender.asked, None);
+        assert!(!sender.is_there(now), "nobody came back");
+    }
+
+    #[test]
+    fn the_requests_of_a_session_do_not_depend_on_what_the_person_wrote() {
+        // The same person at the same moments, who wrote nothing, a word, or
+        // a first message with its keys: every request is the same.
         let taps = |bytes: usize| -> Vec<Write> {
-            [20_000, 47_000, 51_500, 140_000]
+            [20_000, 47_000, 51_500, 140_000, 400_000]
                 .into_iter()
                 .map(|at| Write {
                     at,
@@ -587,11 +655,34 @@ mod tests {
                 .collect()
         };
         for seed in 0..50 {
-            assert_eq!(
-                simulate(None, seed, 200_000, &taps(1)),
-                simulate(None, seed, 200_000, &taps(700)),
-                "seed {seed}"
-            );
+            let nothing = simulate(None, seed, 500_000, &taps(0));
+            for bytes in [1, 700, 22_086, 60_000] {
+                assert_eq!(
+                    simulate(None, seed, 500_000, &taps(bytes)),
+                    nothing,
+                    "seed {seed}, {bytes} bytes"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_app_writes_on_its_own_changes_no_request() {
+        // A receipt, an acknowledgement, an answer to something that came:
+        // small or large, the session is the one of somebody who is silent.
+        for seed in 0..50 {
+            let quiet = silent(seed, 400_000);
+            for bytes in [200, 22_086, 600_000] {
+                let wrote: Vec<Write> = [30_000, 300_000]
+                    .into_iter()
+                    .map(|at| Write {
+                        at,
+                        bytes,
+                        urgent: false,
+                    })
+                    .collect();
+                assert_eq!(simulate(None, seed, 400_000, &wrote), quiet, "seed {seed}");
+            }
         }
     }
 
@@ -633,13 +724,18 @@ mod tests {
     }
 
     #[test]
-    fn something_the_person_does_brings_the_scrolls_back() {
+    fn something_the_person_does_brings_a_page_and_the_scrolls_back() {
         let (mut sender, mut entropy) = session(3);
         run(&mut sender, &mut entropy, 0, 300_000);
-        sender.hurry(300_000, false, &mut entropy);
+        assert!(!sender.is_there(300_000));
+        sender.tap(300_000, &mut entropy);
+        assert!(sender.is_there(300_000));
         let shots = run(&mut sender, &mut entropy, 300_000, 320_000);
-        let down: u64 = shots.iter().map(|s| u64::from(s.down)).sum();
-        assert!(down > 300_000, "a scroll, not a fetch: {down}");
+        let (up, down) = shots.iter().fold((0u64, 0u64), |(up, down), s| {
+            (up + u64::try_from(s.up).unwrap(), down + u64::from(s.down))
+        });
+        assert!(up > 100_000, "a page: {up}");
+        assert!(down > 600_000, "and scrolls after it: {down}");
     }
 
     #[test]
@@ -655,70 +751,64 @@ mod tests {
     }
 
     #[test]
-    fn what_a_burst_could_not_carry_goes_in_one_that_follows_at_once() {
+    fn what_the_person_wrote_and_a_burst_could_not_carry_goes_in_a_post_that_follows() {
         let (mut sender, mut entropy) = session(11);
         let now = idle(&mut sender, &mut entropy, 200_000);
         let before = sender.wake();
-        sender.more(now, false, &mut entropy);
+        sender.more_up(now, &mut entropy);
         let soon = sender.wake();
         assert!(
             (now + 150..=now + 900).contains(&soon),
             "{before} then {soon}"
         );
-        // Asked twice, the moment stays.
-        sender.more(now + 100, false, &mut entropy);
-        assert_eq!(sender.wake(), soon);
-        // It is a scroll, though the person left long ago.
+        assert_eq!(sender.asked, Some(Burst::Post));
+        // Asked twice, the moment and the kind stay.
+        sender.more_up(now + 100, &mut entropy);
+        sender.more_down(now + 100, &mut entropy);
+        assert_eq!((sender.wake(), sender.asked), (soon, Some(Burst::Post)));
+        let shots = run(&mut sender, &mut entropy, soon, soon + 3120);
+        let up: usize = shots.iter().map(|s| s.up).sum();
+        assert!(up >= 100_000, "room for an upload: {up}");
+    }
+
+    #[test]
+    fn a_burst_that_came_back_full_is_followed_by_a_scroll_only_while_the_person_is_there() {
+        let (mut sender, mut entropy) = session(11);
+        // Long after the person left: fetches go on as they were.
+        let now = idle(&mut sender, &mut entropy, 200_000);
+        let (next, asked) = (sender.next_at, sender.asked);
+        sender.more_down(now, &mut entropy);
+        assert_eq!((sender.next_at, sender.asked), (next, asked));
+        // Back in the app: the scroll follows at once.
+        sender.act(now, &mut entropy);
+        sender.more_down(now, &mut entropy);
+        assert_eq!(sender.asked, Some(Burst::Scroll));
+        let soon = sender.wake();
+        assert!((now + 150..=now + 900).contains(&soon), "{soon}");
         let shots = run(&mut sender, &mut entropy, soon, soon + 900);
         let down: u64 = shots.iter().map(|s| u64::from(s.down)).sum();
         assert!(down > 300_000, "{down}");
     }
 
     #[test]
-    fn a_burst_under_way_carries_what_is_left_before_another_is_asked() {
+    fn a_burst_under_way_is_not_followed_before_it_is_over() {
         let (mut sender, mut entropy) = session(11);
         assert!(!sender.between_bursts());
         let (next, asked) = (sender.next_at, sender.asked);
-        sender.more(0, true, &mut entropy);
+        sender.more_up(0, &mut entropy);
+        sender.more_down(0, &mut entropy);
         assert_eq!((sender.next_at, sender.asked), (next, asked));
     }
 
     #[test]
-    fn an_upload_too_large_for_a_scroll_gets_a_post() {
-        let (mut sender, mut entropy) = session(5);
-        assert!(!sender.large(10_870));
-        assert!(sender.large(10_871));
-        let now = idle(&mut sender, &mut entropy, 200_000);
-        sender.more(now, true, &mut entropy);
-        assert_eq!(sender.asked, Some(Burst::Post));
-        let soon = sender.wake();
-        let shots = run(&mut sender, &mut entropy, soon, soon + 3120);
-        let up: usize = shots.iter().map(|s| s.up).sum();
-        assert!(up >= 100_000, "room for an upload: {up}");
-        // A post asked for after a scroll was takes its place.
-        let now = idle(&mut sender, &mut entropy, 400_000);
-        sender.more(now, false, &mut entropy);
-        assert_eq!(sender.asked, Some(Burst::Scroll));
-        let set = sender.wake();
-        sender.more(now, true, &mut entropy);
-        assert_eq!((sender.asked, sender.wake()), (Some(Burst::Post), set));
-    }
-
-    #[test]
-    fn something_large_the_person_writes_leaves_in_a_post_within_the_deadline() {
+    fn a_page_asked_for_by_a_tap_is_not_turned_into_something_else() {
         let (mut sender, mut entropy) = session(5);
         let now = idle(&mut sender, &mut entropy, 200_000);
-        sender.hurry(now, true, &mut entropy);
-        assert_eq!(sender.asked, Some(Burst::Post));
-        let starts = sender.wake();
-        assert!((now..=now + 3000).contains(&starts));
-        let first = sender.due(starts, &mut entropy).unwrap();
-        // While a burst is under way its requests come first.
-        sender.hurry(starts, true, &mut entropy);
-        assert_eq!(sender.asked, None);
-        let rest = run(&mut sender, &mut entropy, starts, starts + 3120);
-        let up: usize = first.up + rest.iter().map(|s| s.up).sum::<usize>();
-        assert!(up >= 100_000, "{up}");
+        sender.tap(now, &mut entropy);
+        let opens = sender.wake();
+        sender.more_up(now, &mut entropy);
+        sender.more_down(now, &mut entropy);
+        assert_eq!((sender.asked, sender.wake()), (Some(Burst::Open), opens));
     }
 
     #[test]
@@ -774,7 +864,7 @@ mod tests {
     }
 
     #[test]
-    fn on_paper_a_large_write_gets_posts_until_it_has_left() {
+    fn on_paper_what_a_page_cannot_carry_gets_posts_until_it_has_left() {
         let quiet = silent(8, 400_000);
         let wrote = simulate(
             None,
@@ -799,21 +889,18 @@ mod tests {
             "it left within the half minute: {}",
             up(&wrote)
         );
-        // What is written without the person (a receipt) changes nothing,
-        // however large it is: it rides the requests that were coming.
-        for bytes in [200, 22_000] {
-            let receipt = simulate(
-                None,
-                8,
-                400_000,
-                &[Write {
-                    at: 300_000,
-                    bytes,
-                    urgent: false,
-                }],
-            );
-            assert_eq!(receipt, quiet, "{bytes} bytes");
-        }
+        // The same tap with a message a page carries asks for no post.
+        let word = simulate(
+            None,
+            8,
+            400_000,
+            &[Write {
+                at: 300_000,
+                bytes: 22_086,
+                urgent: true,
+            }],
+        );
+        assert!(up(&word) < up(&wrote) / 2, "{}", up(&word));
     }
 
     #[test]
@@ -821,7 +908,7 @@ mod tests {
         let (mut sender, opening) = Sender::new(Profile::built_in(), BODY, 0, &mut Broken);
         assert!(opening.up >= OPENING_BYTES);
         assert_eq!((sender.pace, sender.weight), (105, 103));
-        sender.hurry(500_000, false, &mut Broken);
+        sender.tap(500_000, &mut Broken);
         assert!(sender.due(500_000, &mut Broken).is_some());
         let (up, down) = sender.single(&mut Broken);
         assert_eq!((up, down), (2336, 10_984));

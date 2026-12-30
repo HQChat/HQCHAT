@@ -50,9 +50,8 @@ const MAX_IDLE_SECS: u16 = 3600;
 pub(crate) enum Carried {
     /// The opening of the hide link `conn`.
     Opening { conn: u64 },
-    /// The request `name` of the hide link `conn`, whose answer is `want`
-    /// bytes.
-    Request { conn: u64, name: u64, want: u32 },
+    /// The request `name` of the hide link `conn`.
+    Request { conn: u64, name: u64 },
     /// The request that told the gateway a link is over: its answer says
     /// nothing.
     Goodbye,
@@ -87,6 +86,10 @@ pub(crate) struct Link {
     failures: u8,
     /// Something the person wrote has not all left.
     pressing: bool,
+    /// What the answers of the burst under way were asked to be, and the
+    /// stream bytes they brought so far.
+    asked_down: u64,
+    brought_down: u64,
 }
 
 /// Whether no request can leave whatever the rule says: too many are under
@@ -208,6 +211,8 @@ impl Core {
             in_flight: 0,
             failures: 0,
             pressing: false,
+            asked_down: 0,
+            brought_down: 0,
         }));
         self.net.conn = Some(conn);
         self.emit(Effect::Connection(ConnState::Connecting));
@@ -247,8 +252,8 @@ impl Core {
     pub(crate) fn on_carried(&mut self, carried: Carried, status: u16, body: &[u8], now: i64) {
         match carried {
             Carried::Opening { conn } => self.hide_opened(conn, status, body, now),
-            Carried::Request { conn, name, want } => {
-                self.hide_answered(conn, name, want, status, body, now);
+            Carried::Request { conn, name } => {
+                self.hide_answered(conn, name, status, body, now);
             }
             Carried::Goodbye => {}
         }
@@ -273,15 +278,7 @@ impl Core {
         self.hide_read(conn, now);
     }
 
-    fn hide_answered(
-        &mut self,
-        conn: u64,
-        name: u64,
-        want: u32,
-        status: u16,
-        body: &[u8],
-        now: i64,
-    ) {
+    fn hide_answered(&mut self, conn: u64, name: u64, status: u16, body: &[u8], now: i64) {
         let heard = self.hide_link(conn).and_then(|link| {
             link.in_flight = link.in_flight.saturating_sub(1);
             let end = link.end.as_mut()?;
@@ -305,10 +302,9 @@ impl Core {
                     if link.failures >= MAX_FAILURES {
                         Heard::Ended
                     } else {
-                        // What it carried goes again, as soon as anything
-                        // the person writes does.
-                        let large = link.sender.large(end.unsent());
-                        link.sender.hurry(now, large, &mut OsEntropy);
+                        // What it carried goes again soon, and is followed
+                        // up as what the person wrote is.
+                        link.sender.retry(now, &mut OsEntropy);
                         link.pressing = true;
                         Heard::Lost
                     }
@@ -322,9 +318,18 @@ impl Core {
             Some(Heard::Lost) => {}
             Some(Heard::Answered) => {
                 let brought = u64::try_from(self.hide_read(conn, now)).unwrap_or(u64::MAX);
-                let full = brought.saturating_mul(FULL.1) >= u64::from(want).saturating_mul(FULL.0);
-                if let Some(link) = self.hide_link(conn).filter(|_| full) {
-                    link.sender.more(now, false, &mut OsEntropy);
+                if let Some(link) = self.hide_link(conn) {
+                    link.brought_down = link.brought_down.saturating_add(brought);
+                    // Every answer of the burst is in: when together they
+                    // came back nearly full, there is more to bring.
+                    let over = link.in_flight == 0 && link.sender.between_bursts();
+                    let full = link.asked_down > 0
+                        && link.brought_down.saturating_mul(FULL.1)
+                            >= link.asked_down.saturating_mul(FULL.0);
+                    if over && full {
+                        link.asked_down = 0;
+                        link.sender.more_down(now, &mut OsEntropy);
+                    }
                 }
             }
         }
@@ -355,16 +360,16 @@ impl Core {
     }
 
     /// Writes stream bytes to the hide link. What the person wrote
-    /// (`urgent`) leaves within the deadline; the rest rides the next
-    /// request, whenever that is. False when the link has no session yet.
+    /// (`urgent`) is a tap: a page opens within the deadline and carries
+    /// it. The rest rides the next request, whenever that is. False when
+    /// the link has no session yet.
     pub(crate) fn hide_send(&mut self, bytes: &[u8], urgent: bool, now: i64) -> bool {
         let sent = self.net.conn.as_mut().and_then(|c| {
             let link = c.hide.as_mut()?;
             let end = link.end.as_mut()?;
             end.send(bytes);
             if urgent {
-                let large = link.sender.large(end.unsent());
-                link.sender.hurry(now, large, &mut OsEntropy);
+                link.sender.tap(now, &mut OsEntropy);
                 link.pressing = true;
             }
             c.last_write = now;
@@ -377,12 +382,16 @@ impl Core {
     }
 
     /// The person came back to the app, or left it: the rule scrolls for
-    /// someone who is there and only fetches for someone who is not.
+    /// someone who is there and only fetches for someone who is not. Coming
+    /// back is a tap, as writing is; for someone who never left it only
+    /// makes the stay longer.
     pub(crate) fn hide_there(&mut self, there: bool, now: i64) {
         let link = self.net.conn.as_mut().and_then(|c| c.hide.as_mut());
         if let Some(link) = link {
-            if there {
+            if there && link.sender.is_there(now) {
                 link.sender.act(now, &mut OsEntropy);
+            } else if there {
+                link.sender.tap(now, &mut OsEntropy);
             } else {
                 link.sender.left(now);
             }
@@ -412,28 +421,34 @@ impl Core {
         };
         let mut out = Vec::new();
         while !held_back(link.in_flight, link.failures) {
+            let fresh = link.sender.between_bursts();
             let Some(shot) = link.sender.due(now, &mut OsEntropy) else {
                 break;
             };
+            if fresh {
+                // The first request of a burst: its answers are counted
+                // from here.
+                link.asked_down = 0;
+                link.brought_down = 0;
+            }
+            link.asked_down = link.asked_down.saturating_add(u64::from(shot.down));
             // A request the carrier cannot make is one the burst goes
             // without.
             if let Ok((name, body)) = end.request(shot.down, 0, shot.up, &mut OsEntropy) {
                 link.in_flight = link.in_flight.saturating_add(1);
-                out.push((name, body, shot.down));
+                out.push((name, body));
             }
         }
-        // What the person wrote and the burst could not take follows in
-        // another, at once. What nobody waits for causes no burst: it rides
-        // the ones that come.
-        let left = end.unsent();
-        link.pressing = link.pressing && left > 0;
+        // What the person wrote and the burst could not take follows in a
+        // post, at once. What nobody waits for causes no burst: it rides the
+        // ones that come.
+        link.pressing = link.pressing && end.unsent() > 0;
         if !out.is_empty() && link.pressing && link.sender.between_bursts() {
-            let large = link.sender.large(left);
-            link.sender.more(now, large, &mut OsEntropy);
+            link.sender.more_up(now, &mut OsEntropy);
         }
         let path = info.path.clone();
-        for (name, body, want) in out {
-            let carried = Carried::Request { conn, name, want };
+        for (name, body) in out {
+            let carried = Carried::Request { conn, name };
             self.carry(path.clone(), carried, body, ANSWER_WAIT_MS);
         }
         self.schedule(now);

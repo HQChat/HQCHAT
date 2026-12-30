@@ -472,7 +472,17 @@ impl Core {
         self.schedule(now);
     }
 
+    /// One packet from the broker. What the engine writes in answer to it
+    /// (an acknowledgement, a receipt, what was queued while offline) is
+    /// nothing the person did: on a hide link it rides the requests that
+    /// come. A handshake's next step is the exception (`publish_now`).
     fn on_packet(&mut self, conn: u64, packet: Packet, now: i64) {
+        let slow = std::mem::replace(&mut self.net.slow, true);
+        self.answer_packet(conn, packet, now);
+        self.net.slow = slow;
+    }
+
+    fn answer_packet(&mut self, conn: u64, packet: Packet, now: i64) {
         match packet {
             Packet::Connack {
                 code: 0,
@@ -634,9 +644,9 @@ impl Core {
             return false;
         };
         if c.hide.is_some() {
-            // Only what the person does is worth a request of its own: a
-            // message, an invitation, a subscription. A keep-alive, an
-            // acknowledgement, a receipt and presence ride the next one.
+            // Only what the person does is a tap: a message, an invitation.
+            // A keep-alive, an acknowledgement, a receipt, presence and
+            // every answer to a packet that arrived ride the next request.
             let urgent = !self.net.slow
                 && matches!(
                     packet,
@@ -716,9 +726,20 @@ impl Core {
         retain: bool,
         now: i64,
     ) -> bool {
-        self.net.slow = true;
+        let slow = std::mem::replace(&mut self.net.slow, true);
         let sent = self.publish(topic, payload, retain, InFlight::Other, now);
-        self.net.slow = false;
+        self.net.slow = slow;
+        sent
+    }
+
+    /// Publishes a handshake's next step. It answers a packet that arrived,
+    /// yet it cannot ride whatever comes: the other side waits a minute for
+    /// it and no longer. On a hide link it leaves as what the person writes
+    /// does, in a page that opens.
+    pub(crate) fn publish_now(&mut self, topic: String, payload: Vec<u8>, now: i64) -> bool {
+        let slow = std::mem::replace(&mut self.net.slow, false);
+        let sent = self.publish(topic, payload, false, InFlight::Other, now);
+        self.net.slow = slow;
         sent
     }
 
