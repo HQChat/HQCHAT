@@ -39,6 +39,7 @@ const ROUTES = [
   "/post-quantum-messaging",
   "/donate",
   "/support",
+  "/assurance",
   "/about",
   "/changelog",
   "/press",
