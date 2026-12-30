@@ -1020,6 +1020,21 @@ mod tests {
     }
 
     #[test]
+    fn what_does_not_fit_the_room_waits_for_the_next() {
+        let mut client = ClientFiles::new();
+        client.download(2, &format!("{BASE}/ff"), 100);
+        assert!(client.fill(10).is_empty());
+        assert_eq!(publishes(&client.fill(1000)).len(), 1);
+
+        // The gateway's refusal of a request is a word of its own.
+        let mut gateway = GatewayFiles::new(BASE);
+        let asked = ask(1, "https://elsewhere.example/ff", 0, 100);
+        assert_eq!(gateway.take(&asked, FREE), None);
+        assert!(gateway.fill(5).is_empty());
+        assert_eq!(said(&mut gateway), [word("get", 1, "head", "0 0 0")]);
+    }
+
+    #[test]
     fn a_gateway_asks_only_under_its_base() {
         let mut gateway = GatewayFiles::new(BASE);
         let long = format!("{BASE}/{}", "a".repeat(URL_MOST));

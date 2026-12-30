@@ -989,9 +989,13 @@ fn a_device_clock_that_steps_back_does_not_stall_the_link() {
     a.tick(a.now - 3_600_000);
     let before = carried(&a).len();
     send(&mut a, &b, "after the step");
+    // A page opens within 3 s, and its requests are all out 3.1 s after
+    // that: a message to a friend who has not answered yet still carries
+    // the keys, and takes more than the page's first request.
     pass(&mut [&mut a, &mut b], 3_050);
-    assert_eq!(texts(&b, &a), ["first", "after the step"]);
     assert!(carried(&a).len() > before);
+    pass(&mut [&mut a, &mut b], 3_120);
+    assert_eq!(texts(&b, &a), ["first", "after the step"]);
     assert!(connected(&a));
 }
 
