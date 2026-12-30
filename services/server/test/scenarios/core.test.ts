@@ -12,7 +12,17 @@ import * as path from "node:path";
 import { after, test } from "node:test";
 import type { CoreEffect, CoreMessage } from "@hqchat/common/core";
 import { CoreClient, type CoreClientOptions } from "@hqchat/common/core-client";
-import { BASE_URL, BOT_USERNAME, HIDE_URL, HQN_WS_URL, MQTT_URL, signedUp, stackUp, tag } from "./stack";
+import {
+  BASE_URL,
+  BOT_USERNAME,
+  HIDE_URL,
+  HQN_WS_URL,
+  MQTT_URL,
+  signedUp,
+  stackUp,
+  tag,
+  WELCOME_AT_ONCE,
+} from "./stack";
 
 const dirs: string[] = [];
 const clients: CoreClient[] = [];
@@ -277,12 +287,24 @@ test("three core users hold a group, and two who are not friends read each other
   assert.ok(!ben.groupMessages.some((m) => m.text === unseen), "ben is shown nothing cy writes");
 });
 
+/** The helper bot's id: the server makes it a friend of every new account. */
+async function helperOf(user: CoreUser): Promise<string> {
+  const helper = () => user.client.engine.friends().find((f) => f.username === BOT_USERNAME);
+  await until(() => helper() !== undefined, "the bot as a friend");
+  return helper()!.id;
+}
+
 test("the helper bot, on the core, welcomes a new user who is on the core", async (t) => {
   if (!(await stackUp(t))) return;
   const core = await coreUser();
-  await until(() => core.messages.some((m) => m.text.startsWith("welcome to frncaa")), "the bot's welcome", 60_000);
-  const bot = core.messages.find((m) => m.text.startsWith("welcome to frncaa"))!.peer;
+  const welcomed = () => core.messages.some((m) => m.text.startsWith("welcome to frncaa"));
+  // Where the bot welcomes at once, the welcome comes unasked. A deployed bot
+  // holds it back for minutes, or until the account writes: there the first
+  // message brings it.
+  if (WELCOME_AT_ONCE) await until(welcomed, "the bot's welcome", 60_000);
+  const bot = await helperOf(core);
   core.client.send(bot, "/help");
+  await until(welcomed, "the bot's welcome", 60_000);
   await until(() => core.messages.filter((m) => m.peer === bot).length >= 2, "the bot's answer");
 });
 
@@ -295,8 +317,7 @@ test("after /ai on, the helper answers free text with AI, and /ai off stops it",
   }
   if (!(await stackUp(t))) return;
   const core = await coreUser();
-  await until(() => core.messages.some((m) => m.text.startsWith("welcome to frncaa")), "the bot's welcome", 60_000);
-  const bot = core.messages.find((m) => m.text.startsWith("welcome to frncaa"))!.peer;
+  const bot = await helperOf(core);
   const from = (prefix: string) => () => core.messages.some((m) => m.peer === bot && m.text.startsWith(prefix));
 
   core.client.send(bot, "what is frncaa?");
