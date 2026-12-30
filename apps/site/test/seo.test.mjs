@@ -221,13 +221,13 @@ test("the card image, the icon and the touch icon are real images", async () => 
   assert.match(csp, /img-src 'self' data:(;|$)/);
 });
 
-test("the logo is in every header: the app's icon and the wordmark, linking home", async () => {
+test("the logo is in every header: the mark, with no tile behind it, and the wordmark, linking home", async () => {
   for (const path of PAGES) {
     const body = await text(path);
     const bar = body.slice(body.indexOf('<header class="bar">'), body.indexOf("</header>"));
     assert.match(
       bar,
-      /<a class="logo" href="\/" aria-label="Frncaa home"><img src="\/apple-touch-icon\.png" width="38" height="38" alt=""><span class="word"><b>frncaa<\/b><\/span><\/a>/,
+      /<a class="logo" href="\/" aria-label="Frncaa home"><svg class="mark" [^>]*aria-hidden="true"[^>]*>(<rect [^>]*\/>){26}<\/svg><span class="word"><b>frncaa<\/b><\/span><\/a>/,
       `${path}: the header lost the logo`,
     );
   }

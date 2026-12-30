@@ -659,8 +659,12 @@ test("the pages wear the site's look: its fonts and icon from this host, no scri
   assert.match(CSP, /img-src 'self'(;|$)/);
   assert.doesNotMatch(CSP, /script-src|https?:\/\/(?!checkout\.stripe\.com)/);
   assert.match(out.body, /src:url\(\/fonts\/inter\.woff2\)/);
-  assert.match(out.body, /<a class="logo" href="\/"/);
-  assert.ok(!/<script|gradient/.test(out.body));
+  // The logo is the site's: its mark drawn in the page, with no tile behind it and no image to fetch.
+  assert.match(
+    out.body,
+    /<a class="logo" href="\/" aria-label="Frncaa home"><svg class="mark" [^>]*aria-hidden="true"[^>]*>(<rect [^>]*\/>){26}<\/svg><span><b>frncaa<\/b>/,
+  );
+  assert.ok(!/<script|gradient|<img/.test(out.body));
 });
 
 test("an unknown address is a page for a browser and stays JSON for everything else", () => {

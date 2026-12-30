@@ -886,7 +886,7 @@ test("the files the server's pages are drawn with are still served on the server
   const src = readFileSync(join(REPO, "services/server/src/server/donate.ts"), "utf8");
   const loaded = new Set([...src.matchAll(/(?:src="|url\(|rel="icon" href=")(\/[^")]+)/g)].map((m) => m[1]));
   assert.ok(
-    loaded.has("/fonts/inter.woff2") && loaded.has("/apple-touch-icon.png"),
+    loaded.has("/fonts/inter.woff2") && loaded.has("/favicon.ico"),
     "could not read what the server's pages load",
   );
   for (const path of loaded) {
