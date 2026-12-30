@@ -1141,6 +1141,7 @@ const SITEMAP = [
   ["/post-quantum-messaging", "2026-12-30"],
   ["/donate", "2026-12-30"],
   ["/support", "2026-12-29"],
+  ["/assurance", "2026-12-30"],
   ["/about", "2026-12-30"],
   ["/changelog", "2026-12-30"],
   ["/press", "2026-12-30"],
@@ -1857,7 +1858,7 @@ const FOOTER = `<footer>
   <nav aria-label="site">
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number. Called ${FORMER_NAME} until December 2026.</p></div>
     <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
-    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/protocol">the protocol</a></div>
+    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/protocol">the protocol</a><a href="/assurance">what has been checked</a></div>
     <div><b>the project</b><a href="/about">about</a><a href="/changelog">changelog</a><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/press">press</a><a href="/support">support</a></div>
   </nav>
   <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a><a href="/legal">legal notice</a><a href="/law-enforcement">requests from authorities</a></p>
@@ -2795,7 +2796,7 @@ ${block(
       </ul>
       <div class="card warn"><span class="lbl">what you should know first</span>
         <ul class="bare">
-          <li>There has been no independent audit yet.</li>
+          <li>There has been <a href="/assurance">no independent audit</a> yet.</li>
           <li>The encryption is HQC-256 alone, not a hybrid with an older algorithm.</li>
           <li>Lose your phone and the account is gone: there is no recovery.</li>
         </ul>
@@ -2986,7 +2987,8 @@ ${block(
   `
   <p>Everything above describes code you can read. <a href="/protocol">The protocol</a> has
   the handshake, the ratchet and the wire format in detail, and the
-  <a href="${ORG_URL}">repository</a> has the code itself.</p>
+  <a href="${ORG_URL}">repository</a> has the code itself. <a href="/assurance">What has been
+  checked, and by whom</a> lists the machine-checked models and the testing.</p>
   <p>Found a security problem? Report it privately through a
   <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>, or by email to
   <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. Research done in good faith is
@@ -3585,6 +3587,7 @@ const LLMS_TXT = `# Frncaa
 - [Donate](${SITE_ORIGIN}/donate): what it costs to run, and who pays
 - [Privacy policy](${SITE_ORIGIN}/privacy)
 - [Support](${SITE_ORIGIN}/support)
+- [Assurance](${SITE_ORIGIN}/assurance): what has been checked and by whom: machine-checked models, what they found, what is open; no independent audit yet
 - [About](${SITE_ORIGIN}/about): who builds and runs Frncaa, who pays, and what stands if the developer stops
 - [Changelog and roadmap](${SITE_ORIGIN}/changelog): what changed since the first release, and what comes next
 - [Press](${SITE_ORIGIN}/press): the name, a description to quote, the facts, the logo and screenshots
@@ -3956,6 +3959,131 @@ ${block(
     "happen, with the protocol's real names and sizes.",
 )}
 ${PROTOCOL}${getBand()}
+`,
+);
+
+/* ── /assurance ──────────────────────────────────────────────────────────────
+ * What has been checked, and by whom. Nobody outside the project has audited
+ * it, so this page is the list of what stands in for that: the machine-checked
+ * models in formal/, what they found, what they do not cover, and the testing.
+ *
+ * ⚠️ Every row restates formal/README.md. A row that says "proved" must be one
+ * that file marks as proved; the counts are the files in formal/<tool>/expected
+ * and test/copy.test.mjs holds them to the repository. No price is given for an
+ * audit: nobody has quoted one.
+ */
+const FORMAL_URL = `${ORG_URL}/blob/main/formal/README.md`;
+const PROVERIF_MODELS = 11;
+const CRYPTOVERIF_MODELS = 14;
+
+const PROVED_TABLE = scroll(`<table>
+<thead><tr><th>part of the protocol</th><th>what the model proves</th></tr></thead>
+<tbody>
+<tr><td>Signing in</td><td>Only the holder of an identity key can sign in as it.</td></tr>
+<tr><td>First contact</td><td>With a verified key, the first secret is known to the two phones alone, and it stays closed if keys leak later, once the week's key has been deleted.</td></tr>
+<tr><td>The handshake</td><td>Each side knows it is talking to the key it expected, and the two agree on what was exchanged.</td></tr>
+<tr><td>The ratchet</td><td>Earlier messages stay closed after a key is stolen, and the conversation recovers at the next exchange. Proved for three steps.</td></tr>
+<tr><td>Photos and videos</td><td>A file opens to one content only, whoever stores it. A leaked pointer reveals its file and cannot change it.</td></tr>
+<tr><td>Group chats, not released yet</td><td>No member writes as another, no message crosses groups, and a dishonest member adds nobody.</td></tr>
+<tr><td>What is stored on the phone</td><td>A copy of the disk does not open messages while the device's protected storage is intact.</td></tr>
+<tr><td>Sessions and topics</td><td>A stranger cannot read or write a conversation's topic, and nobody on the network can open a session as you.</td></tr>
+</tbody></table>`);
+
+const assurancePage = shell(
+  {
+    title: "What has been checked in Frncaa, and by whom",
+    path: "assurance",
+    desc:
+      "No independent party has audited Frncaa. What has been checked instead: machine-checked " +
+      "models of the protocol, what they found, what is open, and the tests.",
+  },
+  `<div class="doc">
+  <h1>What has been checked, and by whom</h1>
+  <p class="lede">No independent party has audited Frncaa. This page lists what stands in for
+  that today, so you can weigh it: models of the protocol that a machine checks, what those
+  models found, what they leave open, and the testing. All of it is in the repository, and you
+  can run it.</p>
+
+  ${block(
+    "models",
+    "Machine-checked models of the protocol",
+    `
+  <p>The protocol is written a second time, as models that a prover checks against an attacker
+  who controls the server and the network. The repository holds ${PROVERIF_MODELS} ProVerif models,
+  which reason about the protocol's logic, and ${CRYPTOVERIF_MODELS} CryptoVerif models, which bound an
+  attacker's chances under stated assumptions about HQC and the key derivation. Each has its
+  expected result beside it, and a workflow fails when a result moves.</p>
+  ${PROVED_TABLE}
+  <p>These are proofs with limits. A model idealises the cryptography, and a proof about a
+  model is not a proof about the code: the review that ties each model to the code it describes
+  is not finished.</p>
+  <p class="more"><a href="${FORMAL_URL}">the map of proofs: every part, every attacker</a></p>`,
+  )}
+
+  ${block(
+    "found",
+    "What the models found",
+    `
+  <p>A model that finds nothing has usually not been asked enough. These attacks were found by
+  the models, and are documented instead of hidden:</p>
+  <ul>
+    <li><strong>First contact trusts the server once.</strong> Until you compare a safety
+    number, a server could hand out a key of its own at the first contact. This is why the app
+    asks you to <a href="/security#identity">verify a contact</a>.</li>
+    <li><strong>The transport's first message.</strong> The first message of the connection to
+    the server can be replayed and has no forward secrecy. It carries no chat content: messages
+    are sealed end to end before they reach it.</li>
+    <li><strong>A dishonest TLS edge.</strong> The provider that terminates TLS in front of the
+    server could open a session as you. It would see what the server sees, and it holds no key
+    that opens a message.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "open",
+    "What is still open",
+    `
+  <ul>
+    <li>The ratchet is proved for three steps. The proof for any number of steps is in
+    progress.</li>
+    <li>Proofs that the byte parsers cannot crash and read one message one way are in
+    progress.</li>
+    <li>The review that ties each model to the code is in progress.</li>
+    <li>Nothing here covers who talks to whom, message sizes or timing: the
+    <a href="/security#server">server sees those</a>, and no claim is made.</li>
+    <li>Nothing here covers a phone that someone holds unlocked.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "testing",
+    "Testing",
+    `
+  <p>Every change runs the test suites of the core, the server and the apps before it can be
+  merged. The two parsers that read the network before anything is authenticated are fuzzed
+  against each other, and one command runs a whole conversation, with real HQC and the real
+  ratchet, through the compiled app code. The project also assesses itself against OWASP ASVS
+  and MASVS.</p>
+  <p>That is the project testing itself. <strong>No penetration test and no external review
+  have been done.</strong></p>`,
+  )}
+
+  ${block(
+    "audit",
+    "An independent audit",
+    `
+  <p>An audit by people outside the project is the goal, and none has been commissioned yet: it
+  depends on funding. Two documents are ready for whoever does it: the
+  <a href="${ORG_URL}/blob/main/docs/pentest-scope.md">scope for a tester</a>, which lists every
+  reachable surface, and the <a href="${ORG_URL}/blob/main/SECURITY.md">security policy</a>,
+  which says what counts as a finding.</p>
+  <p>Found a problem? Report it privately through a
+  <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>. Research done in
+  good faith is welcome, and there is no bounty.</p>
+  <p class="more"><a href="/security#limits">the limits you should know</a> ·
+  <a href="/protocol">the protocol, byte by byte</a> · <a href="/donate">what donations pay for</a></p>`,
+  )}
+</div>${getBand()}
 `,
 );
 
@@ -5683,6 +5811,7 @@ const PAGES = new Set([
   "/legal",
   "/law-enforcement",
   "/support",
+  "/assurance",
   "/about",
   "/changelog",
   "/press",
@@ -5768,6 +5897,8 @@ export default {
         return page(legalPage);
       case "/law-enforcement":
         return page(lawPage);
+      case "/assurance":
+        return page(assurancePage);
       case "/about":
         return page(aboutPage);
       case "/changelog":

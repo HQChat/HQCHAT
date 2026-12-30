@@ -239,3 +239,39 @@ test("the association is not named before it exists", async () => {
     assert.doesNotMatch(await text(path), /Ligne libre/i, path);
   }
 });
+
+test("the assurance page says what was checked, by what, and that no outsider has audited it", async () => {
+  const { readdirSync, existsSync } = await import("node:fs");
+  const repo = (path) => new URL(`../../../${path}`, import.meta.url);
+  const page = await text("/assurance");
+  const said = main(page);
+  assert.match(page, /<h1>What has been checked, and by whom<\/h1>/);
+  assert.match(said, /No independent party has audited Frncaa/);
+  assert.match(said, /No penetration test/);
+
+  // The counts are the repository's: one expected result for each model.
+  for (const [tool, name] of [
+    ["proverif", "ProVerif"],
+    ["cryptoverif", "CryptoVerif"],
+  ]) {
+    const models = readdirSync(repo(`formal/${tool}/expected`)).filter((file) => file.endsWith(".txt")).length;
+    assert.match(said, new RegExp(`${models} ${name} models`), `${name}: the repository holds ${models}`);
+  }
+  // What it points at is there to be read.
+  for (const file of ["formal/README.md", "docs/pentest-scope.md", "SECURITY.md"]) {
+    assert.ok(existsSync(repo(file)), file);
+    assert.ok(page.includes(`href="${REPO_URL}/blob/main/${file}"`), `no link to ${file}`);
+  }
+  // The proofs' own limits, and what they found, are on the page.
+  assert.ok(h2s(page).includes("What the models found"));
+  assert.ok(h2s(page).includes("What is still open"));
+  assert.match(said, /a proof about a model is not a proof about the code/);
+  assert.match(said, /none has been commissioned/i);
+  // No figure is given for an audit that nobody has quoted.
+  assert.doesNotMatch(said, /[$€£]\s?\d|\d\s?(?:k\b|EUR|USD|euros|dollars)/, "an audit's price is not known");
+
+  assert.match(await text("/sitemap.xml"), /<loc>https:\/\/frncaa\.com\/assurance<\/loc>/);
+  assert.ok(footer(page).includes('href="/assurance"'));
+  assert.match(await text("/security"), /href="\/assurance"/);
+  assert.match(await text("/"), /href="\/assurance"/);
+});
