@@ -292,3 +292,68 @@ test("the numbers page gives the figures there are, and names the ones that are 
   // The privacy policy says where the count is shown.
   assert.match(main(await text("/privacy")), /The "people online" line on the numbers page/);
 });
+
+const QUESTION_PAGES = {
+  "/messenger-without-phone-number": "A messenger without a phone number",
+  "/signal-alternative": "Frncaa as a Signal alternative",
+  "/hqc": "HQC, explained",
+  "/harvest-now-decrypt-later": "Harvest now, decrypt later",
+};
+const ldOf = (body) =>
+  [...body.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+
+test("four pages each answer one question a person searches for", async () => {
+  const sitemap = await text("/sitemap.xml");
+  for (const [path, heading] of Object.entries(QUESTION_PAGES)) {
+    const res = await worker.fetch(new Request(`${ORIGIN}${path}`));
+    assert.equal(res.status, 200, path);
+    const page = await res.text();
+    assert.ok(page.includes(`<h1>${heading}</h1>`), `${path}: its heading`);
+    assert.ok(sitemap.includes(`<loc>${ORIGIN}${path}</loc>`), `${path} is not in the sitemap`);
+    assert.ok(footer(page).includes(`href="${path}"`), `the footer does not link ${path}`);
+    const count = words(page);
+    assert.ok(count >= 300 && count <= 900, `${path} runs to ${count} words: one question, answered, and no more`);
+    // Its short answers are marked up as questions, and every marked-up answer is on the page.
+    const faq = ldOf(page).find((block) => block["@type"] === "FAQPage");
+    assert.ok(faq?.mainEntity.length >= 2, `${path}: its questions`);
+    const shown = [...page.matchAll(/<h3>([^<]+)<\/h3>/g)].map((m) => m[1]);
+    for (const item of faq.mainEntity) assert.ok(shown.includes(item.name), `${path}: "${item.name}" is not in view`);
+    // It ends where a reader can act: the download.
+    assert.ok(
+      page.includes('class="group get"') || page.includes('href="/download"'),
+      `${path}: no way to get the app`,
+    );
+  }
+});
+
+test("the question pages keep the site's candour", async () => {
+  const signal = main(await text("/signal-alternative"));
+  assert.match(signal, /Signal is the messenger most people should use/);
+  assert.match(signal, /no independent audit/);
+  assert.match(signal, /as we understand each product in December 2026/);
+  const number = main(await text("/messenger-without-phone-number"));
+  assert.match(number, /as we understand each product in December 2026/);
+  assert.match(number, /if you lose the phone,? the account is gone/i);
+
+  // HQC's sizes are the specification's.
+  const { readFileSync } = await import("node:fs");
+  const spec = readFileSync(new URL("../../../docs/architecture/e2ee-protocol.md", import.meta.url), "utf8");
+  const hqc = main(await text("/hqc"));
+  for (const size of ["7,237", "14,421"]) {
+    assert.ok(hqc.includes(size), `/hqc does not state ${size}`);
+    assert.ok(spec.includes(size), `the spec does not state ${size}`);
+  }
+  assert.match(hqc, /not a hybrid/);
+  assert.match(hqc, /selected (?:it )?for standardisation in March 2025/);
+
+  const harvest = main(await text("/harvest-now-decrypt-later"));
+  assert.match(harvest, /does nothing for what was recorded before/);
+  assert.match(harvest, /Who talks to whom, and when, is not hidden/);
+});
+
+test("the pages that explain a subject send a reader to the page that answers its question", async () => {
+  assert.match(await text("/post-quantum-messaging"), /href="\/harvest-now-decrypt-later"/);
+  assert.match(await text("/post-quantum-messaging"), /href="\/hqc"/);
+  assert.match(await text("/compare"), /href="\/signal-alternative"/);
+  assert.match(await text("/compare"), /href="\/messenger-without-phone-number"/);
+});
