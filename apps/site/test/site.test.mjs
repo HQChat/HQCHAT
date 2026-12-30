@@ -153,7 +153,7 @@ test("the Stripe origin matches the server's CHECKOUT_ORIGIN", async () => {
 });
 
 test("the donate form posts to the origin and asks for nothing", async () => {
-  for (const path of ["/", "/donate"]) {
+  for (const path of ["/donate"]) {
     const body = await (await get(path)).text();
     assert.equal(
       body.match(/<form method="POST" action="([^"]+)">/)?.[1],

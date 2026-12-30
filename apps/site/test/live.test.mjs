@@ -86,9 +86,9 @@ test("the script is on the two pages with something for it to move, and on no ot
 
 test("the page says everything without the script", async () => {
   const home = await text("/");
-  // The hero's claim, download link and facts are plain HTML over an empty canvas.
+  // The hero's claim and download link are plain HTML over an empty canvas.
   assert.match(home, /<canvas id="field" aria-hidden="true"><\/canvas>/);
-  assert.match(home, /<dl class="hud">/);
+  assert.match(home, /<a class="cap go" href="\/download"/);
   // Every frame of the wire view is printed in full; the script only paces them.
   const protocol = await text("/protocol");
   const view = protocol.slice(protocol.indexOf('id="trace"'), protocol.indexOf("what it is built from"));

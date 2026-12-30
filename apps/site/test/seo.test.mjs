@@ -94,16 +94,14 @@ test("every page has an outline: one h1, then sections, with no skipped level", 
   }
 });
 
-test("the home page explains the project, the app, the promises and the code", async () => {
+test("the home page explains the app, the protection and the promises, and answers the first questions", async () => {
   const found = headings(await text("/"))
     .filter((h) => h.level === 2)
     .map((h) => h.text);
   for (const section of [
-    "What Frncaa is",
     "What the app does",
-    "Three promises",
     "How it protects you",
-    "Open source, on GitHub",
+    "Three promises",
     "Common questions",
     "Get Frncaa",
   ]) {
@@ -113,7 +111,7 @@ test("the home page explains the project, the app, the promises and the code", a
 
 test("the three promises are the three that were made", async () => {
   const body = await text("/");
-  const section = body.slice(body.indexOf('id="promises"'), body.indexOf('id="protection"'));
+  const section = body.slice(body.indexOf('id="promises"'), body.indexOf('id="questions"'));
   const vows = headings(section)
     .filter((h) => h.level === 3)
     .map((h) => h.text);
@@ -141,10 +139,10 @@ test("open source is said with its limit: the apps are readable, not redistribut
   // LICENSING.md: the server, core and infrastructure are AGPL-3.0; the apps are
   // PolyForm Strict. Wherever a page calls the project open source, it says
   // what that covers.
+  // The home page says it in the promise that the code stays public.
   const home = await text("/");
-  const section = home.slice(home.indexOf('id="open-source"'), home.indexOf('id="questions"'));
-  assert.match(section, /AGPL-3\.0/);
-  assert.match(section, /does not allow redistributing the apps/i);
+  const section = home.slice(home.indexOf('id="promises"'), home.indexOf('id="questions"'));
+  assert.match(section, /The apps' source stays published, and the server stays open source under AGPL-3\.0/);
 
   const page = await text("/open-source");
   assert.match(page, /AGPL-3\.0/);

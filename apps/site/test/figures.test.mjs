@@ -21,7 +21,7 @@ const HQC = repo("native/hqc/upstream/src/ref/hqc-5/parameters.h");
 
 /** How many figures each page carries. A page that loses its pictures fails here. */
 /** /protocol carries the write-up, with its ten figures. */
-const FIGURES = { "/": 3, "/security": 3, "/protocol": 11, "/open-source": 3, "/compare": 3 };
+const FIGURES = { "/security": 3, "/protocol": 11, "/open-source": 3, "/compare": 3 };
 
 const figuresOf = (body) => body.match(/<svg class="pv[\s\S]*?<\/svg>/g) ?? [];
 const param = (name) => Number(HQC.match(new RegExp(`#define ${name}\\s+(\\d+)`))[1]);
@@ -125,7 +125,7 @@ test("the comparison's pictures say what its table says", async () => {
 });
 
 test("the bill is drawn as it adds up, under the providers' marks", async () => {
-  for (const path of ["/", "/donate"]) {
+  for (const path of ["/donate"]) {
     const body = await text(path);
     const zones = [...body.matchAll(/<div class="zone" style="--n:(\d)">([\s\S]*?)<\/p>\s*<\/div>/g)];
     const named = zones.map((m) =>
@@ -174,8 +174,8 @@ test("the bill is drawn as it adds up, under the providers' marks", async () => 
 
 test("a colour means the same thing in every figure", async () => {
   const security = await text("/protocol");
-  // The legend names the five, once on the front page and once above the protocol.
-  for (const body of [security, await text("/")]) {
+  // The legend names the five, above the protocol.
+  for (const body of [security]) {
     const legend = body.match(/<p class="hues">([\s\S]*?)<\/p>/)[1];
     assert.deepEqual(
       [...legend.matchAll(/<span class="c-([a-z]+)"><i><\/i>([^<]+)<\/span>/g)].map((m) => `${m[1]}: ${m[2]}`),
