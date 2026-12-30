@@ -77,8 +77,8 @@ test("the field is drawn off the page's thread, by this same script and no other
   assert.match(body, /function here\(\)/);
 });
 
-test("the script is on the front page and on no other", async () => {
-  assert.match(await text("/"), /<script src="\/live\.js" defer><\/script>/);
+test("the script is on the two pages with something for it to move, and on no other", async () => {
+  for (const path of ["/", "/protocol"]) assert.match(await text(path), /<script src="\/live\.js" defer><\/script>/);
   for (const path of ["/security", "/faq", "/privacy", "/donate", "/report-abuse", "/android", "/nope"]) {
     assert.doesNotMatch(await text(path), /<script src=/, path);
   }
@@ -86,11 +86,12 @@ test("the script is on the front page and on no other", async () => {
 
 test("the page says everything without the script", async () => {
   const home = await text("/");
-  // The hero's claim, download link and facts are plain HTML over an empty canvas.
+  // The hero's claim and download link are plain HTML over an empty canvas.
   assert.match(home, /<canvas id="field" aria-hidden="true"><\/canvas>/);
-  assert.match(home, /<dl class="hud">/);
+  assert.match(home, /<a class="cap go" href="\/download"/);
   // Every frame of the wire view is printed in full; the script only paces them.
-  const view = home.slice(home.indexOf('id="trace"'), home.indexOf('id="about"'));
+  const protocol = await text("/protocol");
+  const view = protocol.slice(protocol.indexOf('id="trace"'), protocol.indexOf("what it is built from"));
   const frames = [
     ...view.matchAll(
       /<li class="c-(pub|id|enc)" data-fly="(?:out|in) s[1-5] c-\1(?: k-(?:id|root|msg))?">\s*<div class="fl">.*?<b>([^<]+)<\/b>/g,
@@ -107,8 +108,8 @@ test("the page says everything without the script", async () => {
     ["-1", "0", "1"],
   );
   assert.equal((view.match(/<span class="dots">(?:<i><\/i>){7}<\/span>/g) ?? []).length, 1);
-  assert.match(home, /\.ctl\{display:none;/);
-  assert.match(home, /\.trace\.run \.ctl\{display:flex\}/);
+  assert.match(protocol, /\.ctl\{display:none;/);
+  assert.match(protocol, /\.trace\.run \.ctl\{display:flex\}/);
   assert.doesNotMatch(view, / hidden\b/);
   // The three machines, and which of them holds keys.
   for (const who of ["your phone", "server", "their phone"]) assert.ok(view.includes(`<b>${who}</b>`), who);
@@ -118,7 +119,7 @@ test("the page says everything without the script", async () => {
 });
 
 test("the wire view uses the protocol's own names and numbers", async () => {
-  const home = await text("/");
+  const home = await text("/protocol");
   // Derivation labels, quoted from the spec.
   for (const label of ["hqchat/v2/msg", "hqchat/v2/root"]) {
     assert.ok(home.includes(`"${label}"`), `the page does not show ${label}`);
@@ -147,7 +148,7 @@ test("the wire view uses the protocol's own names and numbers", async () => {
   assert.match(home, /512 weekly keys/);
   // HQC-256's sizes are the spec's.
   for (const size of ["7,237 B", "14,421 B"]) {
-    assert.ok(home.includes(size), `the front page does not state ${size}`);
+    assert.ok(home.includes(size), `the protocol page does not state ${size}`);
     assert.ok(SPEC.includes(size), `the spec does not state ${size}`);
   }
 });

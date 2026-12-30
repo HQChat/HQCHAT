@@ -32,12 +32,30 @@ const get = (path) => worker.fetch(new Request(`${ORIGIN}${path}`));
 const ROUTES = [
   "/",
   "/security",
+  "/protocol",
   "/open-source",
   "/compare",
   "/faq",
   "/post-quantum-messaging",
+  "/messenger-without-phone-number",
+  "/signal-alternative",
+  "/hqc",
+  "/harvest-now-decrypt-later",
   "/donate",
   "/support",
+  "/assurance",
+  "/numbers",
+  "/about",
+  "/changelog",
+  "/press",
+  "/fr",
+  "/fr/securite",
+  "/fr/open-source",
+  "/fr/comparer",
+  "/fr/faq",
+  "/fr/messagerie-post-quantique",
+  "/fr/messagerie-sans-numero-de-telephone",
+  "/fr/don",
   "/privacy",
   "/terms",
   "/eula",
@@ -46,7 +64,7 @@ const ROUTES = [
 ];
 // Pages that became part of another page: the old address answers 301 to the
 // new one, so it stays routed to the Worker and out of every list of documents.
-const MOVED = { "/crypto": "/security#protocol" };
+const MOVED = { "/crypto": "/protocol" };
 // "Download": a redirect chosen by the visitor's device, so not a document either.
 const DOWNLOAD = ["/download"];
 // Routed to the Worker, and answered by it, but NOT HTML — so every assertion
@@ -152,7 +170,7 @@ test("the Stripe origin matches the server's CHECKOUT_ORIGIN", async () => {
 });
 
 test("the donate form posts to the origin and asks for nothing", async () => {
-  for (const path of ["/", "/donate"]) {
+  for (const path of ["/donate"]) {
     const body = await (await get(path)).text();
     assert.equal(
       body.match(/<form method="POST" action="([^"]+)">/)?.[1],
@@ -267,12 +285,12 @@ test("nothing on the page needs a network fetch the CSP would block", async () =
     // Two script elements are permitted. A `type="application/ld+json"` block
     // is a data block: the parser never hands it to an engine, CSP does not
     // gate it, and it is the only machine-readable way to state that this page
-    // is about a free iOS app. The other is the front page's drawing script,
-    // /live.js, on the front page alone. Every OTHER script tag is forbidden.
+    // is about a free iOS app. The other is the drawing script, /live.js, on
+    // the two pages with something for it to move. Every OTHER script tag is forbidden.
     for (const tag of body.match(/<script\b[^>]*>/gi) ?? []) {
       const allowed = [
         '<script type="application/ld+json">',
-        ...(path === "/" ? ['<script src="/live.js" defer>'] : []),
+        ...(["/", "/fr", "/protocol"].includes(path) ? ['<script src="/live.js" defer>'] : []),
       ];
       assert.ok(allowed.includes(tag), `${path}: ${tag} is not a permitted script element`);
     }
@@ -309,6 +327,9 @@ test("the copy does not re-introduce claims that are not true", async () => {
   assert.match(home, /not a hybrid/i, "the pure-HQC caveat must stay on the front page");
   assert.match(home, /no independent audit/i, "the front page must say the app is unaudited");
 });
+
+/** A page of the French version, whose frame is in French. */
+const isFrench = (path) => path === "/fr" || path.startsWith("/fr/");
 
 /** The exact paths Terraform routes to the Worker (infra/terraform/cloudflare.tf). */
 function workerPaths() {
@@ -437,7 +458,7 @@ test("legal pages carry the corrections that brought them back in line", async (
  * page whose entire argument is that you can go and check the claims.
  */
 test("the crypto copy describes v2, not the protocol it replaced", async () => {
-  const body = await (await get("/security")).text();
+  const body = await (await get("/protocol")).text();
 
   assert.match(body, /prekey/i, "v2 is prekey-based — say so");
   assert.match(
@@ -475,7 +496,7 @@ test("the ratchet numbers on the page are the ones in the code", async () => {
   const intervalMin = num("RATCHET_MIN_STEP_INTERVAL_MS") / 60_000;
   assert.ok(maxMessages > 0 && intervalMin > 0, "could not read the RATCHET_* constants");
 
-  for (const path of ["/security"]) {
+  for (const path of ["/protocol"]) {
     const body = await (await get(path)).text();
     assert.match(
       body,
@@ -501,9 +522,9 @@ test("the page does not still promise a one-flight first contact", async () => {
   const info = src.match(/INFO_PREFIX: &\[u8\] = b"([^"]+)"/)?.[1];
   assert.ok(info, "could not read the handshake info prefix");
 
-  const crypto = await (await get("/security")).text();
-  assert.ok(crypto.includes(info), `/security must quote the handshake info string (${info}) it binds the proof with`);
-  for (const path of ["/", "/security"]) {
+  const crypto = await (await get("/protocol")).text();
+  assert.ok(crypto.includes(info), `/protocol must quote the handshake info string (${info}) it binds the proof with`);
+  for (const path of ["/protocol"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -514,7 +535,7 @@ test("the page does not still promise a one-flight first contact", async () => {
 });
 
 test("the crypto page says v2 is gone, not merely superseded", async () => {
-  const body = await (await get("/security")).text();
+  const body = await (await get("/protocol")).text();
 
   // ⚠️ A bare /deleted/i match here is VACUOUS: the frame diagram on the same
   // page carries the word too, so the prose could say "superseded" and this
@@ -528,7 +549,7 @@ test("the crypto page says v2 is gone, not merely superseded", async () => {
   assert.match(
     prose.slice(0, 600),
     /deleted — nothing reads it/i,
-    "/security must say v2 is deleted, not merely superseded",
+    "/protocol must say v2 is deleted, not merely superseded",
   );
   assert.match(
     body,
@@ -538,14 +559,14 @@ test("the crypto page says v2 is gone, not merely superseded", async () => {
 
   // The frame layout is the thing a reader checks the claims against, so it has
   // to still be on the page.
-  assert.match(body, /HQCE/, "/security must still show the frame's magic");
+  assert.match(body, /HQCE/, "/protocol must still show the frame's magic");
   assert.match(body, /the header ends here/i, "…and where the AAD stops");
 });
 
 /** The identifier stopped being a public key in #108. */
 test("the copy names client ids where the server stores ids", async () => {
   // SERVER_TABLE is shared by both pages, so this claim has to be right twice.
-  for (const path of ["/", "/security"]) {
+  for (const path of ["/protocol"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -553,9 +574,9 @@ test("the copy names client ids where the server stores ids", async () => {
       `${path}: friendships store client ids (sha256 of the key), not the keys`,
     );
   }
-  // How topics come to be is spelled out on /security only: the server mints
+  // How topics come to be is spelled out on /protocol only: the server mints
   // them at random (001_baseline.sql), and the broker's ACL is a static file.
-  const crypto = await (await get("/security")).text();
+  const crypto = await (await get("/protocol")).text();
   assert.match(crypto, /244\s+random bits/i, "conversation topics are random ids, with their real entropy");
   assert.doesNotMatch(crypto, /sorted client ids/i, "topics are not derived from the two ids");
   assert.doesNotMatch(crypto, /ACL in Postgres/i, "the broker's ACL is a static file, not a database lookup");
@@ -563,7 +584,7 @@ test("the copy names client ids where the server stores ids", async () => {
 
 /** The broker keeps an offline session seven days and 1000 messages (infra/emqx/emqx.conf). */
 test("the copy states how long the broker holds undelivered messages", async () => {
-  for (const path of ["/security", "/privacy"]) {
+  for (const path of ["/protocol", "/privacy"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -793,7 +814,8 @@ test("the structured data is on the home page, parses, and overstates nothing", 
 
   // Every block on every page parses (`blocks` throws otherwise), and only the
   // home page describes the application, or the site describes eleven apps.
-  for (const path of ROUTES.filter((p) => p !== "/")) {
+  // The two front pages, one per language, sit under nothing.
+  for (const path of ROUTES.filter((p) => p !== "/" && p !== "/fr")) {
     const body = await (await get(path)).text();
     const found = blocks(body);
     assert.ok(
@@ -886,7 +908,7 @@ test("the files the server's pages are drawn with are still served on the server
   const src = readFileSync(join(REPO, "services/server/src/server/donate.ts"), "utf8");
   const loaded = new Set([...src.matchAll(/(?:src="|url\(|rel="icon" href=")(\/[^")]+)/g)].map((m) => m[1]));
   assert.ok(
-    loaded.has("/fonts/inter.woff2") && loaded.has("/apple-touch-icon.png"),
+    loaded.has("/fonts/inter.woff2") && loaded.has("/favicon.ico"),
     "could not read what the server's pages load",
   );
   for (const path of loaded) {
@@ -1148,7 +1170,7 @@ test("a page that moved forwards to where it went, for good", async () => {
     const [page, part] = to.split("#");
     const target = await get(page);
     assert.equal(target.status, 200);
-    assert.ok((await target.text()).includes(`id="${part}"`), `${page} has no part named ${part}`);
+    if (part) assert.ok((await target.text()).includes(`id="${part}"`), `${page} has no part named ${part}`);
     // Nothing on the site still sends a visitor through the redirect.
     for (const path of ROUTES) {
       const body = await (await get(path)).text();
@@ -1237,12 +1259,13 @@ test("the licence, the privacy policy and the abuse report are in sight on every
     const row = body.slice(body.indexOf("<footer>")).match(/<p class="legal">([\s\S]*?)<\/p>/);
     assert.ok(row, `${path}: the footer's legal row`);
     for (const href of [...owed, "/terms"]) assert.ok(row[1].includes(`href="${href}"`), `${path}: ${href}`);
-    // Named in full, so a visitor need not know what "eula" stands for.
-    assert.match(row[1], />privacy policy</);
-    assert.match(row[1], />end-user licence agreement \(EULA\)</);
-    assert.match(row[1], />report abuse</);
+    // Named in full, so a visitor need not know what "eula" stands for; in French on a French page.
+    const names = isFrench(path)
+      ? [/>politique de confidentialité</, />contrat de licence \(EULA\)</, />signaler un abus</]
+      : [/>privacy policy</, />end-user licence agreement \(EULA\)</, />report abuse</];
+    for (const name of names) assert.match(row[1], name);
     // And wherever a page offers the app, the three are beside the offer.
-    const offers = body.includes('href="/download"') || body.includes('class="group get"');
+    const offers = /href="\/download[?"]/.test(body) || body.includes('class="group get"');
     const line = body.match(/<p class="note legal">([\s\S]*?)<\/p>/);
     assert.equal(Boolean(line), offers, `${path}: the line beside a download`);
     if (line)
@@ -1339,6 +1362,15 @@ test("the terms say who provides the service, how to contest a removal, and whic
 test("every page's footer links the legal notice and the page for authorities", async () => {
   for (const path of ROUTES) {
     const body = await (await get(path)).text();
+    if (isFrench(path)) {
+      assert.match(body, /<a href="\/legal" hreflang="en">mentions légales<\/a>/, `${path}: legal notice`);
+      assert.match(
+        body,
+        /<a href="\/law-enforcement" hreflang="en">demandes des autorités<\/a>/,
+        `${path}: authorities`,
+      );
+      continue;
+    }
     assert.match(body, /<a href="\/legal">legal notice<\/a>/, `${path}: legal notice`);
     assert.match(body, /<a href="\/law-enforcement">requests from authorities<\/a>/, `${path}: authorities`);
   }

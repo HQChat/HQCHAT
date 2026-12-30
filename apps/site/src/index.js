@@ -14,7 +14,7 @@
  * One Cloudflare Worker, no build step, no external assets. Styles are inlined
  * because the CSP is `default-src 'none'`, and nothing is fetched from another
  * host: a page whose entire argument is "we took the careful option" does not
- * call a font service. One script runs, on the front page only: /live.js
+ * call a font service. One script runs, on the front page and on /protocol: /live.js
  * (LIVE_JS below), which draws and requests nothing. Every other <script>
  * element is a
  * `type="application/ld+json"` DATA BLOCK: the HTML parser hands them to
@@ -37,7 +37,8 @@
  *   /open-source  the repository, the licences, building and self-hosting
  *   /compare      Frncaa beside the messengers people already use
  *   /faq          questions and answers, with FAQPage structured data
- *   /crypto       forwards to /security#protocol, where the protocol write-up lives
+ *   /protocol     the protocol write-up: handshake, ratchet, wire format
+ *   /crypto       forwards to /protocol
  *   /donate       what it costs, and the ask
  *   /download     forwards to the store for the visitor's device
  *   /privacy      privacy policy   (App Store requires a public privacy URL)
@@ -53,7 +54,7 @@
  *   /llms.txt     the site summarised for a language model
  *   /favicon.svg, /apple-touch-icon.png, /og.png   the icon and the social card
  *   /fonts/inter.woff2, /fonts/mono.woff2          the two typefaces
- *   /live.js                                       the front page's drawing script
+ *   /live.js                                       the drawing script of the front page and /protocol
  *   /shots/{chats,conversation,contact}.webp       the app's screens
  *
  * The visual system is a port of the apps' design tokens
@@ -225,7 +226,7 @@ const CLIENT_REPO = `${ORG_URL}/tree/main/apps/apple`;
 const SERVER_REPO = `${ORG_URL}/tree/main/services/server`;
 const LAST_UPDATED = "December 19, 2026";
 /** The privacy policy changes on its own: it is the page that lists what is collected. */
-const PRIVACY_UPDATED = "December 26, 2026";
+const PRIVACY_UPDATED = "December 30, 2026";
 /** The terms, the legal notice and the page for authorities: who runs the service and under which law. */
 const LEGAL_UPDATED = "December 26, 2026";
 
@@ -236,6 +237,7 @@ const LEGAL_UPDATED = "December 26, 2026";
  */
 const OG_IMAGE_URL = `${SITE_ORIGIN}/og.png`;
 const OG_IMAGE_ALT = "Frncaa: the open-source messenger with post-quantum encryption and no phone number";
+const OG_IMAGE_ALT_FR = "Frncaa : la messagerie open source au chiffrement post-quantique, sans numéro de téléphone";
 
 /* ── What it costs to run ──────────────────────────────────────────────────
  * Published because the whole argument of this site is that it takes the
@@ -433,13 +435,11 @@ body{
   font-family:var(--ui); font-size:17px; line-height:1.65; min-height:100vh;
   -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; overflow-x:hidden;
 }
-/* The artwork's ground, behind the top of the page: two glows over a faint
-   grid, fading out before the first section that is only text. */
+/* The ground behind the top of the page: a faint grid and nothing else, fading
+   out before the first section that is only text. */
 body::before{
   content:""; position:absolute; z-index:0; top:0; left:0; right:0; height:760px; pointer-events:none;
   background:
-    radial-gradient(ellipse 52% 70% at 6% 0%, rgba(22,196,110,.22), transparent 62%),
-    radial-gradient(ellipse 50% 80% at 100% 62%, rgba(123,47,247,.24), transparent 64%),
     linear-gradient(rgba(255,255,255,.028) 1px, transparent 1px) 0 0 / 64px 64px,
     linear-gradient(90deg, rgba(255,255,255,.028) 1px, transparent 1px) 0 0 / 64px 64px;
   -webkit-mask-image:linear-gradient(#000 55%, transparent);
@@ -462,7 +462,7 @@ body > *{position:relative; z-index:1}
 .bar{max-width:var(--page); margin:0 auto; padding:18px var(--gut); display:flex;
   align-items:center; gap:10px 28px; flex-wrap:wrap}
 .logo{display:flex; align-items:center; gap:12px; text-decoration:none; color:#fff}
-.logo img{width:38px; height:38px; border-radius:22.5%; border:1px solid rgba(255,255,255,.16)}
+.logo .mark{display:block; flex:none; width:34px; height:34px}
 .word{font-size:25px; font-weight:400; letter-spacing:-.025em; line-height:1; color:#fff}
 .word b{font-weight:700; color:#fff}
 .bar nav{margin-left:auto; display:flex; align-items:center; flex-wrap:wrap; gap:0 4px}
@@ -472,6 +472,14 @@ body > *{position:relative; z-index:1}
 .bar nav a[aria-current]{color:var(--green-bright)}
 .bar nav a.cap{color:var(--text-primary); min-height:40px; padding:0 14px; margin-left:10px;
   font-size:14px}
+/* On a narrow screen the same links sit behind one button: a disclosure, so it opens with no script. */
+.menu{display:none; margin-left:auto}
+.menu summary{min-height:40px; padding:0 16px; font-size:14px; list-style:none}
+.menu summary::-webkit-details-marker{display:none}
+.menu[open] summary{color:var(--green-bright); border-color:var(--green)}
+.menu nav{position:absolute; left:0; right:0; top:100%; margin:0; display:grid; padding:0 var(--gut) 10px;
+  background:var(--bg); border-bottom:1px solid var(--surface-border)}
+.menu nav a{padding:14px 0; font-size:16.5px; color:var(--text-primary); border-top:1px solid var(--hairline)}
 
 /* ── type ───────────────────────────────────────────────────────────────── */
 /* A bare URL in mono will push a 320px viewport sideways. 'anywhere' is the
@@ -491,7 +499,7 @@ h2{font-size:clamp(28px,3.4vw,38px); font-weight:800; letter-spacing:-.025em; li
 h3{font-size:19px; font-weight:700; letter-spacing:-.01em; line-height:1.3}
 /* One phrase of a headline in green (what is protected) or violet (who you are). */
 h1 em,h2 em{font-style:normal; color:var(--green-bright)}
-h1 i,h2 i{font-style:normal; color:var(--purple-light)}
+h1 i,h2 i{font-style:normal; color:var(--green-bright)}
 p{margin:0 0 18px; max-width:64ch}
 ul,ol{margin:0 0 18px; padding-left:22px; max-width:64ch}
 li{margin:8px 0}
@@ -502,7 +510,7 @@ hr{border:0; border-top:1px solid var(--hairline); margin:56px 0}
 .lede{font-size:20px; line-height:1.55; color:var(--text-second); max-width:56ch; margin:0}
 .note{font-family:var(--mono); color:var(--text-faint); font-size:13px; line-height:1.7;
   font-variant-ligatures:none}
-.lbl{display:block; font-family:var(--mono); font-size:12.5px; font-weight:700; letter-spacing:.08em;
+.lbl{display:block; font-family:var(--mono); font-size:13px; font-weight:700; letter-spacing:.08em;
   text-transform:uppercase; color:var(--text-second); margin:0 0 12px}
 .updated{font-family:var(--mono); color:var(--text-faint); font-size:13px; margin:14px 0 30px}
 .stamp{font-family:var(--mono); color:var(--text-faint); font-size:13px; margin:64px 0 0}
@@ -513,7 +521,7 @@ hr{border:0; border-top:1px solid var(--hairline); margin:56px 0}
   font-variant-ligatures:none}
 .kicker b{color:var(--green-bright); font-weight:700}
 .kicker .p{color:var(--text-faint)}
-.kicker .seg{color:var(--purple-light)}
+.kicker .seg{color:var(--text-primary)}
 .cursor{display:inline-block; width:.6em; height:1.05em; margin-left:.4em; vertical-align:-.16em;
   background:var(--green-bright); animation:blink 1.1s steps(1) infinite}
 
@@ -528,7 +536,7 @@ hr{border:0; border-top:1px solid var(--hairline); margin:56px 0}
 .cmd{font-family:var(--mono); font-size:13px; color:var(--text-faint); margin:0 0 18px;
   font-variant-ligatures:none}
 .cmd::before{content:"$ "; color:var(--green); font-weight:700}
-.cmd em{color:var(--purple-light); font-style:normal}
+.cmd em{color:var(--text-second); font-style:normal}
 
 /* ── controls are key caps: a fill and an outline, never bare text ──────── */
 .cap,.btn,button{
@@ -557,7 +565,7 @@ form button{min-width:132px; flex:1 1 auto}
   padding:24px 26px; margin:0 0 18px}
 .card > :last-child{margin-bottom:0}
 .card.acc{border-color:rgba(22,196,110,.45); border-left:2px solid var(--green)}
-.card.vio{border-color:rgba(123,47,247,.55); border-left:2px solid var(--purple)}
+.card.vio{border-color:rgba(255,255,255,.3); border-left:2px solid var(--text-primary)}
 .card.warn{border-color:rgba(255,178,59,.38); border-left:2px solid var(--warning)}
 .block .card{margin-top:22px}
 .lede + .card{margin-top:30px}
@@ -582,12 +590,12 @@ form button{min-width:132px; flex:1 1 auto}
   background:rgba(22,196,110,.12); border:1px solid rgba(22,196,110,.5);
   font-family:var(--mono); font-size:14px; font-weight:800; color:var(--green-bright);
   font-variant-ligatures:none}
-.feats li:nth-child(4n+3) .tile,.feats li:nth-child(4n) .tile{background:rgba(123,47,247,.16);
-  border-color:rgba(160,107,255,.6); color:var(--purple-pale)}
 .feats h3{font-size:17.5px; margin:0 0 8px; text-transform:none}
 .feats p{margin:0; font-size:15.5px; line-height:1.55; color:var(--text-second); max-width:none}
 .aside{font-family:var(--mono); font-size:13.5px; color:var(--text-faint); margin:26px 0 0;
   max-width:none; font-variant-ligatures:none}
+/* Who is behind the promises: a sentence under them, set as text, wider than a caption. */
+.who{margin:34px 0 0; max-width:68ch; color:var(--text-second)}
 
 /* ── a group of rows, as in the app's settings and contact screens ──────── */
 .group{list-style:none; padding:0; max-width:none; background:var(--surface);
@@ -598,15 +606,16 @@ form button{min-width:132px; flex:1 1 auto}
 .group h3{grid-column:1; text-transform:none}
 .group p{grid-column:1; margin:0; font-size:16px; color:var(--text-second); max-width:none}
 .group .cap{grid-column:2; grid-row:1 / span 2; min-width:260px}
+/* A changelog: the day in the margin, then what changed. */
+.log{list-style:none; padding:0; margin:0; max-width:820px}
+.log > li{display:grid; grid-template-columns:168px minmax(0,1fr); gap:6px 28px; margin:0; padding:22px 0;
+  border-top:1px solid var(--hairline)}
+.log > li:first-child{border-top:0}
+.log time{font-family:var(--mono); font-size:13.5px; line-height:1.9; color:var(--text-faint)}
+.log h3{margin:0 0 6px; text-transform:none}
+.log p{margin:0; color:var(--text-second)}
 
 /* Facts, as label and value: the app's info rows. */
-.facts{margin:0; background:var(--surface); border:1px solid var(--surface-border)}
-.facts div{display:grid; grid-template-columns:118px minmax(0,1fr); gap:16px; padding:15px 22px;
-  border-top:1px solid var(--hairline)}
-.facts div:first-child{border-top:0}
-.facts dt{font-family:var(--mono); font-size:13px; font-weight:600; color:var(--text-faint);
-  padding-top:2px}
-.facts dd{margin:0; font-size:16px; color:var(--text-primary)}
 
 /* The promises: three statements, side by side, each under a green rule. */
 .vows{list-style:none; padding:0; max-width:none; margin:0; display:grid; gap:18px;
@@ -632,10 +641,10 @@ form button{min-width:132px; flex:1 1 auto}
 /* ── wide things scroll inside themselves, never the page ───────────────── */
 .scroll{overflow-x:auto; -webkit-overflow-scrolling:touch; margin:0 0 18px;
   border:1px solid var(--surface-border); background:var(--panel)}
-pre{margin:0; padding:20px 22px; font-family:var(--mono); font-size:12.5px; line-height:1.6;
+pre{margin:0; padding:20px 22px; font-family:var(--mono); font-size:13px; line-height:1.6;
   color:var(--text-second); white-space:pre; font-variant-ligatures:none}
 pre b{color:var(--green-bright); font-weight:600}
-pre u{color:var(--purple-light); text-decoration:none}
+pre u{color:var(--text-primary); text-decoration:none}
 pre s{color:var(--text-faint); text-decoration:none}
 .scroll.code pre{font-size:14px; line-height:1.75; color:var(--text-on-card)}
 .term{background:var(--screen)}
@@ -674,6 +683,12 @@ ul.bare li::before{content:"—"; position:absolute; left:0; color:var(--green)}
 .hero .cap{padding:0 18px; font-size:14.5px}
 .hero .note{margin:20px 0 0}
 .online{margin:14px 0 0}
+/* Figures, one to a row: what it counts, then the figure. */
+.nums{margin:18px 0 0; max-width:820px}
+.nums div{display:grid; grid-template-columns:200px minmax(0,1fr); gap:6px 28px; padding:16px 0;
+  border-top:1px solid var(--hairline)}
+.nums dt{font-family:var(--mono); font-size:13.5px; line-height:1.9; color:var(--text-faint)}
+.nums dd{margin:0; color:var(--text-primary)}
 .online i{display:inline-block; width:7px; height:7px; border-radius:50%; margin:0 8px 1px 0;
   background:var(--green-bright); box-shadow:0 0 8px rgba(27,214,118,.9); animation:beat 2.4s ease-in-out infinite}
 @keyframes beat{50%{opacity:.35}}
@@ -681,11 +696,10 @@ ul.bare li::before{content:"—"; position:absolute; left:0; color:var(--green)}
   background:rgba(7,8,9,.78); border:1px solid var(--surface-border)}
 .hud div{padding:11px 18px 12px; border-left:1px solid var(--hairline)}
 .hud div:first-child{border-left:0}
-.hud dt{font-family:var(--mono); font-size:11.5px; font-weight:600; color:var(--text-faint)}
+.hud dt{font-family:var(--mono); font-size:13px; font-weight:600; color:var(--text-faint)}
 .hud dd{margin:3px 0 0; font-family:var(--mono); font-size:14px; font-weight:700; color:#fff}
-/* The front page carries its colour in the field, so its ground is nearly black. */
+/* The front page carries its colour in the field, so its grid is fainter still. */
 body.home::before{background:
-  radial-gradient(ellipse 46% 60% at 4% 0%, rgba(22,196,110,.09), transparent 62%),
   linear-gradient(rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px,
   linear-gradient(90deg, rgba(255,255,255,.024) 1px, transparent 1px) 0 0 / 64px 64px}
 
@@ -693,7 +707,7 @@ body.home::before{background:
 .c-id{--c:var(--amber)} .c-pub{--c:var(--purple-light)} .c-root{--c:var(--sky)}
 .c-msg,.c-enc{--c:var(--green-bright)} .c-bad{--c:var(--rose)}
 .hues{display:flex; flex-wrap:wrap; gap:8px 20px; margin:0 0 18px; max-width:none; font-family:var(--mono);
-  font-size:12.5px; color:var(--text-second)}
+  font-size:13px; color:var(--text-second)}
 .hues span{display:flex; align-items:center; gap:8px}
 .hues i{width:9px; height:9px; background:var(--c)}
 
@@ -704,10 +718,10 @@ body.home::before{background:
 .trace-bar,.trace-wire,.fleg{display:flex; gap:16px; margin:0; max-width:none; padding:12px 20px;
   font-size:12.5px; color:var(--text-faint); white-space:nowrap; overflow:hidden}
 .trace-bar{justify-content:space-between; border-bottom:1px solid var(--hairline)}
-.trace-bar b{color:var(--green-bright)} .trace-bar i{font-style:normal; color:var(--purple-light)}
+.trace-bar b{color:var(--green-bright)} .trace-bar i{font-style:normal; color:var(--text-primary)}
 .trace-wire{border-top:1px solid var(--hairline)}
 .trace-wire span{flex:none}
-.trace-wire code{flex:1 1 0; min-width:0; color:var(--purple-pale); font-size:12.5px; overflow:hidden}
+.trace-wire code{flex:1 1 0; min-width:0; color:var(--text-second); font-size:12.5px; overflow:hidden}
 /* The lane: the three machines on a rail of cells, and one packet of cells crossing it a cell at a time. */
 .lane{position:relative; display:grid; grid-template-columns:repeat(3,1fr); padding:24px 0 18px;
   border-bottom:1px solid var(--hairline); text-align:center}
@@ -894,7 +908,7 @@ body.home::before{background:
 
 footer{border-top:1px solid var(--hairline); margin-top:104px; padding:56px 0 64px;
   font-size:15px; color:var(--text-faint)}
-footer nav{display:grid; grid-template-columns:1.4fr repeat(3,minmax(0,1fr)); gap:28px; margin:0 0 36px}
+footer nav{display:grid; grid-template-columns:1.4fr repeat(4,minmax(0,1fr)); gap:28px; margin:0 0 36px}
 footer nav > div > b{display:block; font-family:var(--mono); font-size:13px; color:var(--text-second);
   font-weight:700; margin:0 0 12px}
 footer nav a{display:block; color:var(--text-body); text-decoration:none; padding:6px 0}
@@ -917,7 +931,7 @@ footer .legal a{padding:6px 0; color:#fff; font-weight:700}
 .doc > h3{margin:30px 0 8px}
 .doc .lede{max-width:60ch}
 .doc .block{padding-top:76px}
-.doc .card,.doc .scroll.code,.doc .facts{max-width:820px}
+.doc .card,.doc .scroll.code{max-width:820px}
 .doc .grid .card{max-width:none}
 .announcement{white-space:normal; margin:0 0 26px}
 .doc textarea,.doc input{width:100%; max-width:820px; font:inherit; color:var(--text-on-card);
@@ -956,9 +970,9 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
 /* One scale of corners for the whole site: nothing cut square, and only a tag is a pill. */
 .cap,button,.btn,.tile,.doc textarea,.doc input,.field input[type=text],.field input[type=email],
 .field textarea{border-radius:var(--r-s)}
-.card,.feats > li,.vows > li,.facts,.group,.scroll,.hud{border-radius:var(--r-m)}
+.card,.feats > li,.vows > li,.group,.scroll,.hud{border-radius:var(--r-m)}
 .card.brk{border-radius:0}
-.hud,.facts,.group{overflow:hidden}
+.hud,.group{overflow:hidden}
 .scroll table{border-style:hidden}
 .final{border-radius:var(--r-l)}
 
@@ -978,8 +992,12 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
 @media (max-width:760px){
   :root{--gut:20px}
   body{font-size:16.5px}
-  .bar{padding:14px var(--gut)}
-  .bar nav{margin-left:-11px; width:100%}
+  .bar{padding:14px var(--gut); flex-wrap:nowrap}
+  .bar > nav{display:none}
+  .menu{display:block}
+  #field.on{opacity:.3}
+  .note a,.more a,.aside a,.legal a,.who a,footer p a{padding:9px 0}
+  .note.legal,.more,footer .legal,footer p{line-height:2.4}
   .block{padding-top:68px}
   .lede{font-size:18.5px}
   .phones{gap:12px}
@@ -1001,11 +1019,11 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
   .trace.run .frames{min-height:470px}
   .grid,.grid.flip,.grid.even,.qa{grid-template-columns:1fr}
   .qa{gap:30px}
+  .log > li,.nums div{grid-template-columns:1fr; padding:18px 0}
   .group > li{grid-template-columns:1fr; padding:22px 20px}
   .group .cap{grid-column:1; grid-row:auto; justify-self:stretch; margin-top:14px; min-width:0;
     padding:0 14px; font-size:14px}
   .caps .cap{flex:1 1 100%}
-  .facts div{grid-template-columns:96px minmax(0,1fr); padding:14px 18px}
   .indent{margin-left:0}
   .final{margin-top:76px; padding:32px 16px}
   .final .group > li{padding:20px 16px}
@@ -1023,13 +1041,14 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
 /* ── components ──────────────────────────────────────────────────────────── */
 
 /**
- * The logo: the app's icon and the two-weight wordmark, as on the App Store
- * artwork. It is the way home from every page. The icon is decorative here
- * (empty alt): the wordmark beside it carries the name.
+ * The logo: the app icon's mark, with no tile behind it, and the wordmark. It
+ * is the way home from every page. The mark is decorative here (hidden from a
+ * screen reader): the link's label carries the name.
  */
-const LOGO =
-  `<a class="logo" href="/" aria-label="Frncaa home"><img src="/apple-touch-icon.png" width="38" height="38" alt="">` +
-  `<span class="word"><b>frncaa</b></span></a>`;
+// The mark's drawing. Written by scripts/app-icon.mjs.
+const LOGO_MARK =
+  '<svg class="mark" viewBox="9 9 42 42" width="34" height="34" aria-hidden="true" focusable="false"><rect x="29" y="12" width="5" height="5" fill="#0f7d49"/><rect x="37" y="14" width="5" height="5" fill="#0f7d49"/><rect x="44" y="21" width="5" height="5" fill="#0f7d49"/><rect x="46" y="29" width="5" height="5" fill="#0f7d49"/><rect x="44" y="37" width="5" height="5" fill="#0f7d49"/><rect x="37" y="44" width="5" height="5" fill="#0f7d49"/><rect x="29" y="46" width="5" height="5" fill="#0f7d49"/><rect x="21" y="44" width="5" height="5" fill="#0f7d49"/><rect x="14" y="37" width="5" height="5" fill="#0f7d49"/><rect x="12" y="29" width="5" height="5" fill="#0f7d49"/><rect x="14" y="21" width="5" height="5" fill="#0f7d49"/><rect x="21" y="14" width="5" height="5" fill="#0f7d49"/><rect x="25.5" y="25.5" width="12" height="12" fill="#0f7d49"/><rect x="27.5" y="10.5" width="5" height="5" fill="#eef0f3"/><rect x="35.5" y="12.5" width="5" height="5" fill="#eef0f3"/><rect x="42.5" y="19.5" width="5" height="5" fill="#eef0f3"/><rect x="44.5" y="27.5" width="5" height="5" fill="#eef0f3"/><rect x="42.5" y="35.5" width="5" height="5" fill="#eef0f3"/><rect x="35.5" y="42.5" width="5" height="5" fill="#eef0f3"/><rect x="27.5" y="44.5" width="5" height="5" fill="#eef0f3"/><rect x="19.5" y="42.5" width="5" height="5" fill="#eef0f3"/><rect x="12.5" y="35.5" width="5" height="5" fill="#eef0f3"/><rect x="10.5" y="27.5" width="5" height="5" fill="#eef0f3"/><rect x="12.5" y="19.5" width="5" height="5" fill="#eef0f3"/><rect x="19.5" y="12.5" width="5" height="5" fill="#eef0f3"/><rect x="24" y="24" width="12" height="12" fill="#1bd676"/></svg>';
+const LOGO = `<a class="logo" href="/" aria-label="Frncaa home">${LOGO_MARK}<span class="word"><b>frncaa</b></span></a>`;
 
 /** frncaa:~/<path>$ █, the prompt every screen in the app wears, over a page's heading. */
 const kicker = (path) =>
@@ -1057,10 +1076,73 @@ const NAV = [
   ["donate", "donate"],
 ];
 
-const bar = (path) => `<header class="bar">${LOGO}
-  <nav aria-label="main">${NAV.map(
-    ([to, label]) => `<a href="/${to}"${to === path ? ' aria-current="page"' : ""}>${label}</a>`,
-  ).join("")}<a class="cap" href="${ORG_URL}">github</a></nav>
+/* ── two languages ───────────────────────────────────────────────────────────
+ * Some pages exist in French, under /fr. A pair is one page in two languages:
+ * each names both in its head (hreflang), so a search engine shows a reader
+ * theirs, and each links the other in its footer. A page whose path starts
+ * with "fr" is French: its frame (header, footer, date line) is French too.
+ *
+ * ⚠️ A French page states what its English twin states. test/french.test.mjs
+ * compares the tables, the questions and the figures of each pair.
+ */
+const TWINS = [
+  ["", "fr"],
+  ["security", "fr/securite"],
+  ["open-source", "fr/open-source"],
+  ["compare", "fr/comparer"],
+  ["faq", "fr/faq"],
+  ["post-quantum-messaging", "fr/messagerie-post-quantique"],
+  ["messenger-without-phone-number", "fr/messagerie-sans-numero-de-telephone"],
+  ["donate", "fr/don"],
+];
+const langOf = (path) => (path === "fr" || path.startsWith("fr/") ? "fr" : "en");
+const pairOf = (path) => TWINS.find((pair) => pair.includes(path));
+/** Both languages of a page, for its head. English is the one for everyone else. */
+const alternates = (path) => {
+  const pair = pairOf(path);
+  if (!pair) return "";
+  const [en, fr] = pair.map((to) => `${SITE_ORIGIN}/${to}`);
+  return `<link rel="alternate" hreflang="en" href="${en}">
+<link rel="alternate" hreflang="fr" href="${fr}">
+<link rel="alternate" hreflang="x-default" href="${en}">
+`;
+};
+/** The same page in the other language, or that language's front page when there is no such page. */
+const otherLanguage = (path) => {
+  const pair = pairOf(path);
+  return langOf(path) === "fr"
+    ? `<a href="/${pair ? pair[0] : ""}" hreflang="en" lang="en">english</a>`
+    : `<a href="/${pair ? pair[1] : "fr"}" hreflang="fr" lang="fr">français</a>`;
+};
+const LANG_SLOT = "<!--lang-->";
+/**
+ * French punctuation: a no-break space before ; : ? ! » and after «, so a line
+ * never starts or ends with one alone. Applied to what is read: tags, code and
+ * data blocks are left as they are.
+ */
+const frenchSpaces = (html) =>
+  html.replace(/(<(script|style|pre|code)\b[\s\S]*?<\/\2>|<[^>]+>)|([^<]+)/g, (_, tag, _name, words) =>
+    tag ? tag : words.replace(/\s+([;:?!»])/g, "\u00a0$1").replace(/«\s+/g, "«\u00a0"),
+  );
+
+const NAV_FR = [
+  ["fr/securite", "sécurité"],
+  ["fr/open-source", "open source"],
+  ["fr/comparer", "comparer"],
+  ["fr/faq", "faq"],
+  ["fr/don", "don"],
+];
+const LOGO_FR = LOGO.replace('href="/"', 'href="/fr"').replace("Frncaa home", "Accueil de Frncaa");
+
+const navLinks = (path) =>
+  (langOf(path) === "fr" ? NAV_FR : NAV)
+    .map(([to, label]) => `<a href="/${to}"${to === path ? ' aria-current="page"' : ""}>${label}</a>`)
+    .join("");
+
+/** The header. Its links are written twice: in the row for a wide screen, behind "menu" for a narrow one. */
+const bar = (path) => `<header class="bar">${langOf(path) === "fr" ? LOGO_FR : LOGO}
+  <nav aria-label="main">${navLinks(path)}<a class="cap" href="${ORG_URL}">github</a></nav>
+  <details class="menu"><summary class="cap">menu</summary><nav aria-label="menu">${navLinks(path)}<a href="${ORG_URL}">github</a></nav></details>
 </header>`;
 
 /** A section of a long write-up: the command that would print it, then the output. */
@@ -1110,21 +1192,40 @@ const ld = (data) =>
  * Every indexable page, and the day what it says last changed. The sitemap
  * prints both, each page prints its own (in view and as dateModified), so a
  * date here is a claim: change it when the page's content changes, and only
- * then.
+ * then. test/pages.lock.json records what each page said on its date, and
+ * test/copy.test.mjs fails when the words move and the date does not.
  *
  * /supporters is NOT here, and must not be: it needs the database and is served
  * from the origin, so it is not this Worker's to list. /android is unlisted.
  */
 const SITEMAP = [
-  ["/", "2026-12-22"],
-  ["/security", "2026-12-26"],
-  ["/open-source", "2026-12-22"],
-  ["/compare", "2026-12-22"],
-  ["/faq", "2026-12-22"],
-  ["/post-quantum-messaging", "2026-12-22"],
-  ["/donate", "2026-12-22"],
-  ["/support", "2026-12-21"],
-  ["/privacy", "2026-12-26"],
+  ["/", "2026-12-30"],
+  ["/security", "2026-12-30"],
+  ["/protocol", "2026-12-30"],
+  ["/open-source", "2026-12-30"],
+  ["/compare", "2026-12-30"],
+  ["/faq", "2026-12-30"],
+  ["/post-quantum-messaging", "2026-12-30"],
+  ["/messenger-without-phone-number", "2026-12-30"],
+  ["/signal-alternative", "2026-12-30"],
+  ["/hqc", "2026-12-30"],
+  ["/harvest-now-decrypt-later", "2026-12-30"],
+  ["/donate", "2026-12-30"],
+  ["/support", "2026-12-29"],
+  ["/assurance", "2026-12-30"],
+  ["/numbers", "2026-12-30"],
+  ["/about", "2026-12-30"],
+  ["/changelog", "2026-12-30"],
+  ["/press", "2026-12-30"],
+  ["/fr", "2026-12-30"],
+  ["/fr/securite", "2026-12-30"],
+  ["/fr/open-source", "2026-12-30"],
+  ["/fr/comparer", "2026-12-30"],
+  ["/fr/faq", "2026-12-30"],
+  ["/fr/messagerie-post-quantique", "2026-12-30"],
+  ["/fr/messagerie-sans-numero-de-telephone", "2026-12-30"],
+  ["/fr/don", "2026-12-30"],
+  ["/privacy", "2026-12-30"],
   ["/terms", "2026-12-26"],
   ["/eula", "2026-12-19"],
   ["/legal", "2026-12-26"],
@@ -1152,7 +1253,28 @@ const longDate = (day) => {
   return `${date} ${MONTHS[month - 1]} ${year}`;
 };
 /** The line at the foot of a page that says when it last changed. */
-const stamp = (day) => `<p class="stamp">this page last changed on <time datetime="${day}">${longDate(day)}</time></p>`;
+const MOIS = [
+  "janvier",
+  "février",
+  "mars",
+  "avril",
+  "mai",
+  "juin",
+  "juillet",
+  "août",
+  "septembre",
+  "octobre",
+  "novembre",
+  "décembre",
+];
+const longDateFr = (day) => {
+  const [year, month, date] = day.split("-").map(Number);
+  return `${date === 1 ? "1er" : date} ${MOIS[month - 1]} ${year}`;
+};
+const stamp = (day, lang = "en") =>
+  lang === "fr"
+    ? `<p class="stamp">page modifiée pour la dernière fois le <time datetime="${day}">${longDateFr(day)}</time></p>`
+    : `<p class="stamp">this page last changed on <time datetime="${day}">${longDate(day)}</time></p>`;
 
 const AUTHOR_ID = `${SITE_ORIGIN}/#author`;
 const WEBSITE_ID = `${SITE_ORIGIN}/#website`;
@@ -1332,12 +1454,6 @@ function tree(levels, lit, { x0 = 20, x1 = 300, y0 = 26, y1 = 146, leaf = 10, do
   }
   return edges + nodes;
 }
-
-const FIG_TREE = fig(
-  "A hash tree: one weekly key, its path to the root inside your id, and the hashes that prove it",
-  `${tree(3, 5, { y0: 32, y1: 138 })}<text class="c-id" x="176" y="30">root, inside your id</text>
-<text x="20" y="174">one key a week, 512 weeks</text>`,
-);
 
 const FIG_TREE_PROOF = fig(
   "The prekey tree: 512 weekly keys under one root, with one key's nine-hash proof marked",
@@ -1754,11 +1870,11 @@ const HOME_LD = ld({
 });
 
 /** Where a page sits under the home page, for a search result's breadcrumb. */
-const crumbsLd = (name, url) =>
+const crumbsLd = (name, url, lang = "en") =>
   ld({
     "@type": "BreadcrumbList",
     itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Frncaa", item: `${SITE_ORIGIN}/` },
+      { "@type": "ListItem", position: 1, name: "Frncaa", item: `${SITE_ORIGIN}/${lang === "fr" ? "fr" : ""}` },
       { "@type": "ListItem", position: 2, name, item: url },
     ],
   });
@@ -1767,14 +1883,14 @@ const crumbsLd = (name, url) =>
  * The page itself, for a search engine or a language model that weighs how
  * fresh a page is: what it is called, what it says, and the day it last changed.
  */
-const pageLd = (name, url, desc, day) =>
+const pageLd = (name, url, desc, day, lang = "en") =>
   ld({
     "@type": "WebPage",
     "@id": `${url}#page`,
     url,
     name,
     description: desc,
-    inLanguage: "en",
+    inLanguage: lang,
     dateModified: day,
     isPartOf: { "@type": "WebSite", "@id": WEBSITE_ID, name: "Frncaa", url: `${SITE_ORIGIN}/` },
     author: { "@type": "Person", "@id": AUTHOR_ID, name: "Martin Rougeron", url: `${SITE_ORIGIN}/` },
@@ -1796,13 +1912,20 @@ const pageLd = (name, url, desc, day) =>
  */
 const shell = ({ title, path, desc, indexable = true, data = "" }, inner) => {
   const url = `${SITE_ORIGIN}/${path}`;
+  const lang = langOf(path);
+  const fr = lang === "fr";
+  const front = path === "" || path === "fr";
   const full = title.includes("Frncaa") ? title : `${title} · Frncaa`;
   const day = CHANGED.get(`/${path}`);
   const structured =
-    path === "" ? HOME_LD : indexable ? crumbsLd(title, url) + (day ? pageLd(full, url, desc, day) : "") + data : "";
+    path === ""
+      ? HOME_LD
+      : indexable
+        ? (front ? "" : crumbsLd(title, url, lang)) + (day ? pageLd(full, url, desc, day, lang) : "") + data
+        : "";
   // The legal pages already say when they were last updated, under their heading.
-  const dated = day && !inner.includes(">last updated:") ? stamp(day) : "";
-  return `<!doctype html><html lang="en"><head>
+  const dated = day && !inner.includes(">last updated:") ? stamp(day, lang) : "";
+  const html = `<!doctype html><html lang="${lang}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${full}</title>
 <meta name="description" content="${attr(desc)}">
@@ -1810,7 +1933,7 @@ const shell = ({ title, path, desc, indexable = true, data = "" }, inner) => {
 ${
   indexable
     ? `<link rel="canonical" href="${url}">
-`
+${alternates(path)}`
     : ""
 }<link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -1820,12 +1943,12 @@ ${
 <meta name="apple-itunes-app" content="app-id=${APP_STORE_ID}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Frncaa">
-<meta property="og:locale" content="en_US">
+<meta property="og:locale" content="${fr ? "fr_FR" : "en_US"}">
 <meta property="og:title" content="${attr(full)}">
 <meta property="og:description" content="${attr(desc)}">
 <meta property="og:image" content="${OG_IMAGE_URL}">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="${attr(OG_IMAGE_ALT)}">
+<meta property="og:image:alt" content="${attr(fr ? OG_IMAGE_ALT_FR : OG_IMAGE_ALT)}">
 ${
   indexable
     ? `<meta property="og:url" content="${url}">
@@ -1836,20 +1959,39 @@ ${
 <meta name="twitter:description" content="${attr(desc)}">
 <meta name="twitter:image" content="${OG_IMAGE_URL}">
 ${structured ? `${structured}\n` : ""}<style>${CSS}</style>
-</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${dated}${FOOTER}${path === "" ? LIVE_TAG : ""}</main></body></html>`;
+</head><body${front ? ' class="home"' : ""}><a class="skip" href="#main">${fr ? "aller au contenu" : "skip to the page"}</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${dated}${(fr ? FOOTER_FR : FOOTER).replace(LANG_SLOT, otherLanguage(path))}${LIVE_PAGES.has(path) ? LIVE_TAG : ""}</main></body></html>`;
+  if (!fr) return html;
+  const at = html.indexOf("<body");
+  return html.slice(0, at) + frenchSpaces(html.slice(at));
 };
 
 const FOOTER = `<footer>
   <nav aria-label="site">
-    <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number.</p></div>
-    <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
-    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
-    <div><b>the project</b><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/support">support</a></div>
+    <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number. Called ${FORMER_NAME} until December 2026.</p></div>
+    <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
+    <div><b>explained</b><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/hqc">HQC</a><a href="/harvest-now-decrypt-later">harvest now, decrypt later</a><a href="/messenger-without-phone-number">no phone number</a><a href="/signal-alternative">Signal alternative</a></div>
+    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/protocol">the protocol</a><a href="/assurance">what has been checked</a></div>
+    <div><b>the project</b><a href="/about">about</a><a href="/numbers">numbers</a><a href="/changelog">changelog</a><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/press">press</a><a href="/support">support</a></div>
   </nav>
   <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a><a href="/legal">legal notice</a><a href="/law-enforcement">requests from authorities</a></p>
   <p>The server and the cryptographic core are open source under AGPL-3.0; the apps' source is
   published to be read and built.</p>
-  <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
+  <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> · ${LANG_SLOT}</p>
+</footer>`;
+
+/** The French pages' footer: the French pages first, then what exists in English only, marked as such. */
+const FOOTER_FR = `<footer>
+  <nav aria-label="site">
+    <div>${LOGO_FR}<p>Une messagerie libre et indépendante. Chiffrée de bout en bout, post-quantique, sans numéro de téléphone. Elle s'appelait ${FORMER_NAME} jusqu'en décembre 2026.</p></div>
+    <div><b>frncaa</b><a href="/fr/securite">sécurité</a><a href="/fr/comparer">comparer</a><a href="/fr/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
+    <div><b>expliqué</b><a href="/fr/messagerie-post-quantique">messagerie post-quantique</a><a href="/fr/messagerie-sans-numero-de-telephone">sans numéro de téléphone</a></div>
+    <div><b>le code</b><a href="${ORG_URL}">github</a><a href="/fr/open-source">open source</a><a href="/protocol" hreflang="en">le protocole (en anglais)</a><a href="/assurance" hreflang="en">ce qui a été vérifié (en anglais)</a></div>
+    <div><b>le projet</b><a href="/fr/don">faire un don</a><a href="/about" hreflang="en">à propos (en anglais)</a><a href="/changelog" hreflang="en">nouveautés (en anglais)</a><a href="/support" hreflang="en">aide (en anglais)</a></div>
+  </nav>
+  <p class="legal"><a href="/privacy" hreflang="en">politique de confidentialité</a><a href="/terms" hreflang="en">conditions d'utilisation</a><a href="/eula" hreflang="en">contrat de licence (EULA)</a><a href="${REPORT_PATH}" hreflang="en">signaler un abus</a><a href="/legal" hreflang="en">mentions légales</a><a href="/law-enforcement" hreflang="en">demandes des autorités</a></p>
+  <p>Les pages juridiques sont en anglais. Le serveur et le cœur cryptographique sont open source
+  sous AGPL-3.0 ; le code source des applications est publié pour être lu et compilé.</p>
+  <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> · ${LANG_SLOT}</p>
 </footer>`;
 
 /**
@@ -1866,10 +2008,6 @@ const DONATE_FORM = `<form method="POST" action="${CHECKOUT_URL}">
   ${TIERS.map((t, i) => `<button type="submit" name="choice" value="tier${i}">${t.label}</button>`).join("")}
   <button type="submit" name="choice" value="once">${ONE_TIME.label}</button>
 </form>`;
-
-const donateNote = () =>
-  `<p class="note">a donation buys nothing: everyone has the whole app either way.
-   stripe takes it from here; there is nothing to fill in on this site.</p>`;
 
 /**
  * Where to get the app, one row per platform.
@@ -2144,8 +2282,8 @@ const LIMITS = `
   is now some dynamic testing too: the
   two parsers that read the network before anything authenticates it are fuzzed against each
   other, and one command runs a whole conversation — real HQC, real ratchet, both wire
-  versions — through the compiled Swift. That has found real bugs, and the wire section above
-  names four of them. But it is our own testing. <strong>No penetration test, no load test,
+  versions — through the compiled Swift. That has found real bugs, and
+  <a href="/protocol">the protocol page</a> describes some of them. But it is our own testing. <strong>No penetration test, no load test,
   no external review, no third-party audit.</strong> Treat "audited" as a word we have not
   earned.</p>
   <p class="ui note">the Apple fuzzer's default driver is also coverage-blind — Apple's
@@ -2172,7 +2310,7 @@ const LIMITS = `
 /* ── people online ───────────────────────────────────────────────────────── */
 
 /**
- * The front page's "people online" line, read from the server's
+ * The "people online" line on /numbers, read from the server's
  * GET /usage/online (services/server/src/server/online.ts) at ONLINE_URL, a
  * plain binding Terraform sets. The server publishes the most people online at
  * once in the last quarter hour, changed once per quarter hour; this only
@@ -2181,14 +2319,16 @@ const LIMITS = `
  * without the line rather than late or wrong.
  */
 /**
- * The front page's one script. It draws the field behind the hero (WebGL: rings
+ * The site's one script. It draws the field behind the front page's hero (WebGL: rings
  * of bits that shift like the rows of a quasi-cyclic code) and plays the trace
- * in the "wire" section line by line. It requests nothing and stores nothing:
+ * at the head of /protocol line by line. It requests nothing and stores nothing:
  * the policy lets a page reach this host only, and test/live.test.mjs reads the
  * script for anything that would request at all. Without it the page is whole: the ground stays as it is
  * and the trace is printed in full.
  */
 const LIVE_TAG = '<script src="/live.js" defer></script>';
+/** The pages with something for the script to move: the field on the two front pages, the replay on /protocol. */
+const LIVE_PAGES = new Set(["", "fr", "protocol"]);
 const LIVE_JS = String.raw`/* frncaa.com /live.js: the moving parts of the front page. It draws; it
    requests nothing, stores nothing and reads nothing about the visitor. */
 (function () {
@@ -2508,7 +2648,8 @@ async function onlineNow(env) {
 /* ── the pages ───────────────────────────────────────────────────────────── */
 
 /** The day the promises on the home page were made; they are dated so they can be held. */
-const PROMISED = "21 December 2026";
+const PROMISED_DAY = "2026-12-21";
+const PROMISED = longDate(PROMISED_DAY);
 
 /**
  * Questions and answers, written once: /faq prints all of them and builds its
@@ -2536,7 +2677,8 @@ const FAQ = [
       {
         q: "Who makes Frncaa?",
         a: `Frncaa is built and run by one independent developer, Martin Rougeron. There is no company,
-        no investor and no advertiser behind it.`,
+        no investor and no advertiser behind it. <a href="/about">Who is behind Frncaa</a> says more,
+        including what stands if the developer stops.`,
       },
       {
         q: "Which devices does Frncaa run on?",
@@ -2717,55 +2859,8 @@ const homePage = shell(
     <p class="note">free, for iPhone and iPad with iOS ${APP_MIN_IOS} or later. android is coming to
     google play.</p>
     ${LEGAL_LINE}
-    ${ONLINE_SLOT}
-    ${HUD}
   </div>
 </section>
-
-${block(
-  "wire",
-  "What leaves your phone",
-  `
-  <div class="wire">
-    ${shot("conversation", "A Frncaa conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
-    ${WIRE_VIEW}
-  </div>
-  <p class="more"><a href="/security#protocol">the whole protocol, byte by byte</a></p>`,
-  "On the left, what you see. On the right, every frame that crosses between the two phones to make it " +
-    "happen, with the protocol's real names and sizes.",
-)}
-
-${block(
-  "about",
-  "What Frncaa is",
-  `
-  <div class="grid">
-    <div>
-      <p>Frncaa is a messenger for conversations that should stay between two people. There is
-      no phone number to hand over, no address book to upload and no profile to fill in: you
-      pick a username, your phone makes a key pair, and that key is your identity. In the words
-      people search with, it is a secure, end-to-end encrypted chat app for private messaging
-      without a phone number or an email address.</p>
-      <p>It is built and run by one independent developer, Martin Rougeron, with no company, no
-      investor and no advertiser behind it. It started as a question: can a whole messenger,
-      from the key exchange up to the apps, be built on post-quantum cryptography alone and be
-      published for anyone to check? This is the answer so far, and it is a working app that
-      people use.</p>
-      <p>It is small on purpose. Frncaa does one-to-one conversations and tries to do them
-      carefully. If you need group chats or calls today, it is not the right app yet, and
-      <a href="/compare">the comparison</a> says so.</p>
-    </div>
-    <dl class="facts">
-      <div><dt>price</dt><dd>Free. No ads, nothing to buy.</dd></div>
-      <div><dt>sign-up</dt><dd>A username. No phone number, no email.</dd></div>
-      <div><dt>encryption</dt><dd>End to end, with HQC-256 and AES-256-GCM.</dd></div>
-      <div><dt>code</dt><dd>Public, <a href="${ORG_URL}">on GitHub</a>.</dd></div>
-      <div><dt>runs on</dt><dd>iPhone and iPad. Android is coming.</dd></div>
-      <div><dt>made by</dt><dd>Martin Rougeron, independent.</dd></div>
-    </dl>
-  </div>`,
-  "A private messenger you can check, from one independent developer.",
-)}
 
 ${block(
   "features",
@@ -2799,30 +2894,8 @@ ${block(
   </ul>
   <p class="aside">not in the app: no group chats, no calls and no voice notes. no web version.
   notifications say only "new message".</p>`,
-  "One-to-one conversations, done carefully.",
-)}
-
-${block(
-  "promises",
-  "Three promises",
-  `
-  <ul class="vows">
-    <li><h3>Frncaa stays free</h3>
-      <p>Every feature, for everyone. No ads, no in-app purchases and no paid tier, now or
-      later. Donations pay the server bill and unlock nothing.</p></li>
-    <li><h3>No phone number, no email, no tracking</h3>
-      <p>We will never ask for a phone number or an email address to use Frncaa. The app and
-      this site carry no analytics and no advertising trackers, and we will never sell your
-      data or pass it to advertisers. Two things reach another company only when you switch
-      them on yourself: crash reports, and your chat with @helper once you turn on its AI
-      replies.</p></li>
-    <li><h3>The code stays public</h3>
-      <p>The apps' source stays published, and the server stays open source under AGPL-3.0. If
-      we ever let you down, you can read exactly what changed and run your own server
-      instead.</p></li>
-  </ul>
-  <p class="aside">promised on ${PROMISED}.</p>`,
-  "Features change. These do not, and they are written down so you can hold us to them.",
+  "Frncaa is an end-to-end encrypted chat app you can use without a phone number or an email address. " +
+    "It does one-to-one conversations, and tries to do them carefully.",
 )}
 
 ${block(
@@ -2849,70 +2922,44 @@ ${block(
       </ul>
       <div class="card warn"><span class="lbl">what you should know first</span>
         <ul class="bare">
-          <li>There has been no independent audit yet.</li>
+          <li>There has been <a href="/assurance">no independent audit</a> yet.</li>
           <li>The encryption is HQC-256 alone, not a hybrid with an older algorithm.</li>
           <li>Lose your phone and the account is gone: there is no recovery.</li>
         </ul>
       </div>
       <p class="more"><a href="/security">how Frncaa protects your messages</a> ·
-      <a href="/security#limits">all the limits</a></p>
+      <a href="/security#limits">all the limits</a> ·
+      <a href="/protocol">the protocol, byte by byte</a></p>
     </div>
   </div>`,
   "Encrypted on your phone, opened on theirs, and nowhere in between.",
 )}
 
 ${block(
-  "protocol",
-  "How a conversation is keyed",
+  "promises",
+  "Three promises",
   `
-  ${HUES}
-  ${figs(
-    figure(
-      FIG_THREE,
-      "Three keys open a conversation",
-      "Your phone encapsulates to their identity key, to this week's key and to a one-time key when the server has one left. The secrets are hashed into the first one you share.",
-    ),
-    figure(
-      FIG_TURNS,
-      "New keys at every turn",
-      "As the conversation goes back and forth, each side makes a new HQC key pair and the keys move on. Earlier messages stay closed, and a stolen key stops working after the next exchange.",
-    ),
-    figure(
-      FIG_TREE,
-      "512 weekly keys, fixed on day one",
-      "HQC cannot sign, so nothing could vouch for a key later. Your id commits to ten years of weekly keys up front. A key comes with the hashes that tie it to that root, so the server can only hand out the one that was promised.",
-    ),
-  )}
-  <p class="more"><a href="/security#hqc">how HQC works, in pictures</a> · <a href="/security#protocol">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
-  "In a conversation, every key agreement is an HQC-256 encapsulation. There is no Diffie-Hellman to fall back on, " +
-    "so each of these had to be built another way.",
-)}
-
-${block(
-  "open-source",
-  "Open source, on GitHub",
-  `
-  <div class="grid even">
-    <div>
-      <p>The server and the Rust core that does the encryption are open source under AGPL-3.0:
-      use them, change them, run your own.</p>
-      <p>The apps' source is published so anyone can read it, build it and compare it with what
-      we say; its licence does not allow redistributing the apps.</p>
-      <p>For an encrypted messenger that is the point of open source: the end-to-end encryption
-      is code you can read, and the server is one you can self-host.</p>
-      <div class="caps"><a class="cap" href="${ORG_URL}">LigneLibre/Frncaa on github</a></div>
-      <p class="more"><a href="/open-source">what is in the repository, and its licences</a></p>
-    </div>
-    <div class="scroll term"><pre><b>$</b> git clone ${ORG_URL}
-<b>$</b> ls HQCHAT
-<u>apps/</u>      <s>the iPhone, iPad, Mac and Android apps</s>
-<u>core/</u>      <s>the Rust core that does the encryption</s>
-<u>services/</u>  <s>the server</s>
-<u>infra/</u>     <s>what it runs on</s>
-<u>formal/</u>    <s>machine-checked models of the protocol</s>
-<u>docs/</u>      <s>how it is built, and why</s></pre></div>
-  </div>`,
-  "All of Frncaa is in one public repository, so a claim on this page is a claim you can check against the code.",
+  <ul class="vows">
+    <li><h3>Frncaa stays free</h3>
+      <p>Every feature, for everyone. No ads, no in-app purchases and no paid tier, now or
+      later. Donations pay the server bill and unlock nothing.</p></li>
+    <li><h3>No phone number, no email, no tracking</h3>
+      <p>We will never ask for a phone number or an email address to use Frncaa. The app and
+      this site carry no analytics and no advertising trackers, and we will never sell your
+      data or pass it to advertisers. Two things reach another company only when you switch
+      them on yourself: crash reports, and your chat with @helper once you turn on its AI
+      replies.</p></li>
+    <li><h3>The code stays public</h3>
+      <p>The apps' source stays published, and the server stays open source under AGPL-3.0. If
+      we ever let you down, you can read exactly what changed and run your own server
+      instead. <a href="/open-source">What is in the repository, and its licences</a>.</p></li>
+  </ul>
+  <p class="aside">promised on ${PROMISED}.</p>
+  <p class="who">Frncaa is built and run by <a href="/about">one independent developer, Martin Rougeron</a>, with no
+  company, no investor and no advertiser behind it. It runs on donations, and
+  <a href="/donate">the bill is published line by line</a>. If you need group chats or calls
+  today, it is not the right app yet, and <a href="/compare">the comparison</a> says so.</p>`,
+  "Features change. These do not, and they are written down so you can hold us to them.",
 )}
 
 ${block(
@@ -2925,27 +2972,6 @@ ${block(
   <p class="more"><a href="/faq">all the questions</a></p>`,
 )}
 
-${block(
-  "costs",
-  "What it costs, and who pays",
-  `
-  <div class="grid">
-    <div>
-      <p><strong>A donation unlocks nothing.</strong> Give only if you want Frncaa to exist; the
-      bill it pays is listed here, line by line.</p>
-      ${DONATE_FORM}
-      ${donateNote()}
-      <p class="more"><a href="/donate">why Frncaa asks for donations</a></p>
-    </div>
-    <div class="card">
-      <span class="lbl">the monthly bill</span>
-      ${COST_MAP}
-      <p class="note">${COSTS_TOTAL}, and roughly fixed: more people cost capacity, not money.</p>
-    </div>
-  </div>`,
-  "Frncaa has no revenue, because everything that could earn it would cost you your privacy. It runs on donations.",
-)}
-
 <section class="final" id="get">
   <h2>Get Frncaa</h2>
   <p class="lede">On the App Store today. Android is next.</p>
@@ -2956,24 +2982,23 @@ ${block(
 
 /* ── /security ───────────────────────────────────────────────────────────────
  * The plain-language account of what protects a message, for someone deciding
- * whether to trust the app, and then the same subject for someone who wants the
- * byte layout: the protocol write-up is the page's last part. The table of what
- * the server holds and the list of limits are in the first part, once.
+ * whether to trust the app. The same subject for someone who wants the byte
+ * layout is /protocol. The table of what the server holds and the list of
+ * limits are here, once.
  */
-const securityPageOf = (protocol) =>
-  shell(
-    {
-      title: "Frncaa security: post-quantum end-to-end encryption",
-      path: "security",
-      desc:
-        "What Frncaa encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
-        "AES-256-GCM, what the server can see, and the limits you should know.",
-    },
-    `<div class="doc">
+const securityPage = shell(
+  {
+    title: "Frncaa security: post-quantum end-to-end encryption",
+    path: "security",
+    desc:
+      "What Frncaa encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
+      "AES-256-GCM, what the server can see, and the limits you should know.",
+  },
+  `<div class="doc">
   <h1>How Frncaa protects your messages</h1>
   <p class="lede">The short version: only you and the person you are talking to can read what
   you send. This page says how, what the server can still see, and where the protection stops.
-  It ends with <a href="#protocol">the protocol in full</a>, byte by byte.</p>
+  <a href="/protocol">The protocol, byte by byte</a>, is a page of its own.</p>
 </div>
 
 ${figs(
@@ -3083,20 +3108,21 @@ ${block(
 )}
 
 ${block(
-  "more",
+  "protocol",
   "Check it yourself",
   `
-  <p>Everything above describes code you can read. <a href="#protocol">The protocol in full</a>,
-  just below, has the handshake, the ratchet and the wire format in detail, and the
-  <a href="${ORG_URL}">repository</a> has the code itself.</p>
+  <p>Everything above describes code you can read. <a href="/protocol">The protocol</a> has
+  the handshake, the ratchet and the wire format in detail, and the
+  <a href="${ORG_URL}">repository</a> has the code itself. <a href="/assurance">What has been
+  checked, and by whom</a> lists the machine-checked models and the testing.</p>
   <p>Found a security problem? Report it privately through a
   <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>, or by email to
   <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. Research done in good faith is
   welcome.</p>`,
 )}
-${protocol}${getBand()}
+${getBand()}
 `,
-  );
+);
 
 /* ── /open-source ────────────────────────────────────────────────────────────
  * The page for the repository: what is in it, under which licence, and how to
@@ -3209,7 +3235,7 @@ ${block(
   build is not reproducible yet. If that matters to you, build it from the repository and run
   that instead. Everything runs inside <code>nix develop</code>, which pins every tool.</p>
   ${code(`git clone ${ORG_URL}
-cd Frncaa
+cd ${ORG_URL.split("/").pop()}
 nix develop
 open apps/apple/HQChat.xcodeproj     # schemes: HQChat (macOS), HQChat iOS
 bash apps/apple/verify.sh            # the whole Apple gate: builds, suites, UI tests`)}`,
@@ -3235,7 +3261,7 @@ ${block(
   `
   <ul>
     <li><strong>Read it.</strong> A second pair of eyes on the protocol is the most useful thing
-    this project can receive. The <a href="/security#protocol">protocol write-up</a> is the place to start.</li>
+    this project can receive. The <a href="/protocol">protocol write-up</a> is the place to start.</li>
     <li><strong>Report what you find.</strong> Bugs go to
     <a href="${ORG_URL}/issues">GitHub issues</a>; security problems go to a private
     <a href="${ORG_URL}/security/advisories/new">security advisory</a>.</li>
@@ -3334,7 +3360,8 @@ ${block(
 </tbody></table>`)}
   <p class="note">as we understand each product in ${COMPARED}, from what its own publisher
   says. if something here is wrong or out of date, write to
-  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and it will be corrected.</p>`,
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and it will be corrected.</p>
+  <p class="more"><a href="/signal-alternative">Frncaa and Signal, one against the other</a></p>`,
 )}
 
 ${block(
@@ -3362,7 +3389,8 @@ ${block(
   `
   <ul>
     <li><strong>You do not want to give a phone number.</strong> A username is all it takes, and
-    there is no address book upload.</li>
+    there is no address book upload. <a href="/messenger-without-phone-number">What a messenger
+    without a phone number changes</a>.</li>
     <li><strong>You care about “harvest now, decrypt later”.</strong> Every key exchange is
     post-quantum, from the first message.</li>
     <li><strong>You want an exit.</strong> The server is open source and the app can join one you
@@ -3520,8 +3548,8 @@ ${block(
   on, and recover the keys.</p>
   <p>No such computer has been shown in public, and nobody can say when one will be. But
   encrypted traffic can be copied today and kept. Whoever holds a copy only has to wait, which
-  is why this is called “harvest now, decrypt later”: the attack starts before the computer
-  exists.</p>
+  is why this is called <a href="/harvest-now-decrypt-later">“harvest now, decrypt later”</a>:
+  the attack starts before the computer exists.</p>
   <p>So the question is not whether a quantum computer exists today. It is whether what you
   write this year should still be private on the day one does.</p>
   <p>The cipher that encrypts the messages themselves is not the weak part. Against a symmetric
@@ -3571,7 +3599,7 @@ ${block(
   <ul>
     <li><strong>ML-KEM</strong>, once called Kyber, was published as the standard FIPS 203 in
     August 2024. It is built on lattices, and it is what most deployed systems use.</li>
-    <li><strong>HQC</strong> was selected in March 2025 as a second mechanism. It is built on
+    <li><strong><a href="/hqc">HQC</a></strong> was selected in March 2025 as a second mechanism. It is built on
     error-correcting codes: different mathematics, so that a discovery against lattices would
     not leave nothing standing.</li>
   </ul>
@@ -3634,7 +3662,7 @@ ${block(
     checked.</li>
   </ul>
   <p>The <a href="/security#limits">security page</a> lists Frncaa's limits in full, and
-  <a href="/security#protocol">the protocol</a> is written out byte by byte.</p>`,
+  <a href="/protocol">the protocol</a> is written out byte by byte.</p>`,
 )}
 
 ${block(
@@ -3679,14 +3707,24 @@ const LLMS_TXT = `# Frncaa
 
 - [Home](${SITE_ORIGIN}/): what Frncaa is, what the app does, and the project's three promises
 - [Security](${SITE_ORIGIN}/security): how messages are protected, what the server sees, and the limits
-- [The protocol](${SITE_ORIGIN}/security#protocol): the handshake, the ratchet and the wire format in detail
+- [The protocol](${SITE_ORIGIN}/protocol): the handshake, the ratchet and the wire format in detail
 - [Open source](${SITE_ORIGIN}/open-source): the repository, the licences, building the app, running a server
 - [Comparison](${SITE_ORIGIN}/compare): Frncaa beside Signal, WhatsApp, Telegram, iMessage and SimpleX
 - [Post-quantum messaging](${SITE_ORIGIN}/post-quantum-messaging): what post-quantum cryptography (PQC) changes in a messenger, the algorithms, hybrid or not, and which messengers use it
+- [A messenger without a phone number](${SITE_ORIGIN}/messenger-without-phone-number): why messengers ask for a number, what it gives away, and what Frncaa does instead
+- [Frncaa as a Signal alternative](${SITE_ORIGIN}/signal-alternative): where Signal is ahead and where Frncaa differs
+- [HQC, explained](${SITE_ORIGIN}/hqc): the code-based post-quantum KEM, its sizes, and how it differs from ML-KEM
+- [Harvest now, decrypt later](${SITE_ORIGIN}/harvest-now-decrypt-later): what the attack is, what stops it, and what it does not fix
 - [Questions and answers](${SITE_ORIGIN}/faq)
 - [Donate](${SITE_ORIGIN}/donate): what it costs to run, and who pays
 - [Privacy policy](${SITE_ORIGIN}/privacy)
 - [Support](${SITE_ORIGIN}/support)
+- [Assurance](${SITE_ORIGIN}/assurance): what has been checked and by whom: machine-checked models, what they found, what is open; no independent audit yet
+- [Numbers](${SITE_ORIGIN}/numbers): the project's size as far as it is published, and the figures that are not published yet
+- [En français](${SITE_ORIGIN}/fr): the front page, security, the comparison, the questions, post-quantum messaging, no phone number, open source and donations, in French
+- [About](${SITE_ORIGIN}/about): who builds and runs Frncaa, who pays, and what stands if the developer stops
+- [Changelog and roadmap](${SITE_ORIGIN}/changelog): what changed since the first release, and what comes next
+- [Press](${SITE_ORIGIN}/press): the name, a description to quote, the facts, the logo and screenshots
 - [Report abuse](${SITE_ORIGIN}${REPORT_PATH}): a form to report an account, for people who cannot report from the app
 
 ## Source and downloads
@@ -3733,17 +3771,8 @@ const AUTH_FLOW = `<pre>  app                                                   
   possession instead: the client never returns ss or any decrypted bytes, only a
   derived value, so there is nothing here that works as a decryption oracle.</pre>`;
 
-/* The long version, as the last part of /security: the same subject without the shortening. */
+/* The long version, on /protocol: the same subject as /security without the shortening. */
 const PROTOCOL = `
-${sec(
-  "cat crypto/README <em># the long version</em>",
-  `
-  <h2 id="protocol">The protocol in full</h2>
-  <p class="lede ui">Everything above, without the shortening: what it is built from, the
-  handshake, the ratchet and the wire format, including the parts that are unresolved.</p>
-  ${HUES}`,
-)}
-
 ${sec(
   "cat crypto/primitives",
   `
@@ -4030,7 +4059,2323 @@ ${sec(
 )}
 `;
 
-const securityPage = securityPageOf(PROTOCOL);
+/* ── /protocol ───────────────────────────────────────────────────────────────
+ * The write-up for someone who wants the byte layout: a replay of the frames
+ * two phones exchange, then what the protocol is built from, the handshake,
+ * the ratchet and the wire format. /security is the plain-language account and
+ * points here.
+ */
+const protocolPage = shell(
+  {
+    title: "The Frncaa protocol: handshake, ratchet and wire format",
+    path: "protocol",
+    desc:
+      "The Frncaa protocol in full: HQC-256 key agreement, the three-key handshake, the ratchet " +
+      "and the wire format, byte by byte, with what is unresolved.",
+  },
+  `<div class="doc">
+  <h1>The Frncaa protocol, byte by byte</h1>
+  <p class="lede">What the protocol is built from, the handshake, the ratchet and the wire
+  format, including the parts that are unresolved. <a href="/security">How Frncaa protects
+  your messages</a> is the same subject in plain language.</p>
+  ${HUES}
+</div>
+
+${block(
+  "wire",
+  "What leaves your phone",
+  `
+  <div class="wire">
+    ${shot("conversation", "A Frncaa conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
+    ${WIRE_VIEW}
+  </div>`,
+  "On the left, what you see. On the right, every frame that crosses between the two phones to make it " +
+    "happen, with the protocol's real names and sizes.",
+)}
+${PROTOCOL}${getBand()}
+`,
+);
+
+/* ── the question pages ──────────────────────────────────────────────────────
+ * Four pages, each for one question a person types into a search box. A page
+ * answers its question, says where Frncaa stands on it with the limits, and
+ * sends the reader on to the page that holds the detail.
+ *
+ * ⚠️ What these say of other products is what /compare's table says, under the
+ * same date (COMPARED). HQC's sizes are the specification's, and
+ * test/copy.test.mjs reads them there.
+ */
+const faqLd = (items) =>
+  ld({
+    "@type": "FAQPage",
+    mainEntity: items.map((item) => ({
+      "@type": "Question",
+      name: item.q,
+      acceptedAnswer: { "@type": "Answer", text: plain(item.a) },
+    })),
+  });
+const shortAnswers = (items) =>
+  block("answers", "Short answers", items.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  "));
+const AS_OF = `<p class="note">as we understand each product in ${COMPARED}, from what its own publisher
+  says. if something here is wrong or out of date, write to
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and it will be corrected.</p>`;
+
+const NO_NUMBER_QA = [
+  {
+    q: "Can I use Frncaa without a SIM card?",
+    a: `Yes. Frncaa needs an internet connection and nothing from the phone network, so it works
+    on Wi-Fi alone and on an iPad with no SIM.`,
+  },
+  {
+    q: "Does Frncaa ask for an email address instead?",
+    a: `No. The sign-up is a username. There is no email, no password and no profile to fill in.`,
+  },
+  {
+    q: "Can someone find me on Frncaa with my phone number?",
+    a: `No. Frncaa never learns your number and does not read your address book. A person finds you
+    by typing your exact username, and you accept or refuse the request.`,
+  },
+];
+
+const noNumberPage = shell(
+  {
+    title: "A messenger without a phone number",
+    path: "messenger-without-phone-number",
+    desc:
+      "Why most messengers ask for a phone number, what a number gives away, how Frncaa works " +
+      "with a username alone, and what you give up without one.",
+    data: faqLd(NO_NUMBER_QA),
+  },
+  `<div class="doc">
+  <h1>A messenger without a phone number</h1>
+  <p class="lede">Most messaging apps ask for a phone number before anything else. Frncaa does
+  not: you pick a username, and that is the whole sign-up. This page says why the others ask,
+  what a number gives away, and what you give up without one.</p>
+
+  ${block(
+    "why",
+    "Why messengers ask for a number",
+    `
+  <p>A phone number does three jobs for a messaging service. It shows that an account belongs
+  to someone who holds a SIM, which slows down spam. It lets the app find the people you know
+  by matching address books. And it is a way back into your account when you change phones.</p>`,
+  )}
+
+  ${block(
+    "cost",
+    "What a number gives away",
+    `
+  <ul>
+    <li><strong>A link to your name.</strong> In many countries a SIM is registered to an
+    identity document, so an account opened with a number points back to a person.</li>
+    <li><strong>Whether you use the app.</strong> Anyone who has your number can usually check
+    that you have an account.</li>
+    <li><strong>Your address book.</strong> Finding friends by number means sending your
+    contacts, or something computed from them, to the service.</li>
+    <li><strong>A way in for someone else.</strong> Whoever takes over your number, by a SIM
+    swap for instance, can try to take over the account.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "how",
+    "How Frncaa works without one",
+    `
+  <p>You choose a username. Your phone makes a key pair, and that key is your identity: the
+  server holds a username and a public key. There is no phone number, no email and no address
+  book upload. A friend finds you by typing your exact username, there is no directory to
+  browse, and nobody is added until you accept.</p>
+  <p class="more"><a href="/security#identity">your identity is a key, not an account</a> ·
+  <a href="/security#server">what the server sees</a></p>`,
+  )}
+
+  ${block(
+    "lose",
+    "What you give up",
+    `
+  <ul>
+    <li><strong>Nobody finds you by accident.</strong> You have to tell people your username.</li>
+    <li><strong>No way back in.</strong> The key lives on your phone only. If you lose the
+    phone, the account is gone: there is no recovery.</li>
+    <li><strong>A smaller network.</strong> A messenger is useful where your people are, and
+    most of them are on an app that asked for their number.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "others",
+    "What other messengers ask for",
+    `
+  <p>Signal, WhatsApp and Telegram ask for a phone number. iMessage asks for an Apple Account.
+  SimpleX asks for nothing. Frncaa asks for a username.</p>
+  ${AS_OF}
+  <p class="more"><a href="/compare">Frncaa beside the messengers people already use</a></p>`,
+  )}
+
+  ${shortAnswers(NO_NUMBER_QA)}
+</div>${getBand()}
+`,
+);
+
+const SIGNAL_QA = [
+  {
+    q: "Is Frncaa safer than Signal?",
+    a: `Nobody can say that. Signal's protocol is the most studied in the field, and Frncaa has had
+    no independent audit. Frncaa asks for less about you at sign-up; that is a different thing
+    from being safer.`,
+  },
+  {
+    q: "Can Frncaa and Signal users write to each other?",
+    a: `No. They are separate networks. To talk on Frncaa, both people need Frncaa.`,
+  },
+  {
+    q: "Is Frncaa free, like Signal?",
+    a: `Yes. Every feature is free, with no ads and nothing to buy. Like Signal, it is paid for by
+    donations.`,
+  },
+];
+
+const signalPage = shell(
+  {
+    title: "A Signal alternative with no phone number",
+    path: "signal-alternative",
+    desc:
+      "Signal is the messenger most people should use. Where Frncaa differs: no phone number, a " +
+      "server you can run, post-quantum keys. And where Signal is ahead.",
+    data: faqLd(SIGNAL_QA),
+  },
+  `<div class="doc">
+  <h1>Frncaa as a Signal alternative</h1>
+  <p class="lede">Signal is the messenger most people should use, and this page does not
+  pretend otherwise. Frncaa is an alternative for someone who wants one of a few specific
+  things Signal does not offer. Here is where each one is ahead.</p>
+
+  ${block(
+    "signal",
+    "Where Signal is ahead",
+    `
+  <ul>
+    <li><strong>It has been examined.</strong> Signal has had independent audits and years of
+    academic study. Frncaa has had no independent audit.</li>
+    <li><strong>It does more.</strong> Group chats, voice and video calls, and apps for phones
+    and desktops. Frncaa has one-to-one conversations on iPhone and iPad.</li>
+    <li><strong>Its post-quantum design is a hybrid.</strong> Signal pairs a post-quantum
+    algorithm with a classical one, so both would have to fail. Frncaa relies on HQC-256
+    alone, which is a deliberate bet and a real risk.</li>
+    <li><strong>Your people are there.</strong> Signal's network is large and Frncaa's is
+    small.</li>
+    <li><strong>A foundation runs it.</strong> Frncaa is run by one independent developer.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "frncaa",
+    "Where Frncaa differs",
+    `
+  <ul>
+    <li><strong>No phone number.</strong> Signal asks for one to sign up. Frncaa asks for a
+    username, and never sees a number or an address book.
+    <a href="/messenger-without-phone-number">What that changes</a>.</li>
+    <li><strong>A server you can run.</strong> Frncaa's server is open source and the app can
+    join one you run yourself. Signal's code is open source too, and its app talks to Signal's
+    own servers.</li>
+    <li><strong>Post-quantum alone.</strong> Every key agreement is HQC-256, with no classical
+    exchange beside it. <a href="/hqc">What HQC is</a>.</li>
+  </ul>
+  ${AS_OF}`,
+  )}
+
+  ${block(
+    "pick",
+    "Which one to pick",
+    `
+  <p>If you want the safest choice most people can make today, pick Signal. If giving a phone
+  number is the thing you will not do, or you want a server of your own, Frncaa may suit you,
+  with its limits in view.</p>
+  <p class="more"><a href="/compare">the full comparison, with four other messengers</a> ·
+  <a href="/security#limits">Frncaa's limits</a></p>`,
+  )}
+
+  ${shortAnswers(SIGNAL_QA)}
+</div>${getBand()}
+`,
+);
+
+const HQC_QA = [
+  {
+    q: "What does HQC stand for?",
+    a: `Hamming Quasi-Cyclic. Hamming is the measure of how many positions two strings of bits
+    differ in, and quasi-cyclic describes the structure of the codes it uses, which keeps the
+    keys from being far larger still.`,
+  },
+  {
+    q: "Is HQC approved by NIST?",
+    a: `NIST selected HQC for standardisation in March 2025, as a second key-encapsulation
+    mechanism beside ML-KEM. Selection is a judgement by reviewers, not a proof: no algorithm of
+    this kind has one.`,
+  },
+  {
+    q: "Is HQC slower or heavier than ML-KEM?",
+    a: `Heavier. An HQC-256 public key is 7,237 bytes and a ciphertext is 14,421 bytes, several
+    times the size of ML-KEM's. That cost is paid when keys are agreed, not on every message.`,
+  },
+];
+
+const hqcPage = shell(
+  {
+    title: "HQC explained: the code-based post-quantum KEM",
+    path: "hqc",
+    desc:
+      "What HQC (Hamming Quasi-Cyclic) is, how a code-based key-encapsulation mechanism works, " +
+      "its key sizes, how it differs from ML-KEM, and how Frncaa uses it.",
+    data: faqLd(HQC_QA),
+  },
+  `<div class="doc">
+  <h1>HQC, explained</h1>
+  <p class="lede">HQC is a post-quantum way for two devices to agree on a secret key. NIST
+  selected it for standardisation in March 2025, and it is the only key agreement Frncaa uses.
+  This page says what it is, what it costs, and where its limits are.</p>
+
+  ${block(
+    "what",
+    "What HQC is",
+    `
+  <p>HQC stands for Hamming Quasi-Cyclic. It is a key-encapsulation mechanism, or KEM: one side
+  publishes a public key, the other uses it to wrap a fresh secret, and only the holder of the
+  private key can unwrap it. Anyone may watch the exchange.</p>
+  <p>It is code-based. Its security rests on how hard it is to correct errors in a code whose
+  structure you do not know: the sender adds errors on purpose, and only the private key
+  describes a code that can remove them. That problem has been studied since the 1970s, and no
+  quantum algorithm is known that solves it quickly.</p>
+  <p class="more"><a href="/protocol#hqc">HQC-256 in three pictures</a></p>`,
+  )}
+
+  ${block(
+    "cost",
+    "What it costs",
+    `
+  <p>Size. With HQC-256, the strongest parameter set, a public key is 7,237 bytes and a
+  ciphertext is 14,421 bytes. In Frncaa that makes the first message of a conversation about
+  58 kB and a message that renews the keys about 22 kB. An ordinary message is 390 bytes,
+  because the keys are already agreed.</p>`,
+  )}
+
+  ${block(
+    "mlkem",
+    "HQC and ML-KEM",
+    `
+  <p>ML-KEM, once called Kyber, is the post-quantum KEM most systems use. It is built on
+  lattices, and its keys are several times smaller. HQC is built on error-correcting codes. The
+  point of having both is that they do not share a foundation: a discovery against lattices
+  would leave codes standing, and the other way round.</p>
+  <p class="more"><a href="/post-quantum-messaging#algorithms">the algorithms, side by side</a></p>`,
+  )}
+
+  ${block(
+    "frncaa",
+    "How Frncaa uses it",
+    `
+  <p>Every key agreement in a Frncaa conversation is an HQC-256 encapsulation: the first
+  contact, the handshake, and each turn of the ratchet. The code is the reference
+  implementation, pinned to one upstream commit.</p>
+  <p>It is not a hybrid. Most post-quantum messengers pair their new algorithm with a classical
+  one, so that both would have to fail. Frncaa relies on HQC-256 alone, which is a deliberate
+  bet and a real risk, and there has been no independent audit.</p>
+  <p class="more"><a href="/protocol">the protocol, byte by byte</a> ·
+  <a href="/assurance">what has been checked, and by whom</a></p>`,
+  )}
+
+  ${shortAnswers(HQC_QA)}
+</div>${getBand()}
+`,
+);
+
+const HARVEST_QA = [
+  {
+    q: "Is harvest now, decrypt later really happening?",
+    a: `It cannot be seen from outside: copying traffic leaves no trace. Storage is cheap, and
+    standards bodies give this attack as the reason to change key exchanges before a quantum
+    computer exists.`,
+  },
+  {
+    q: "Does forward secrecy protect against it?",
+    a: `Not when the key exchange is classical. Forward secrecy protects past messages from a key
+    stolen later. An attacker who recorded the exchange itself and can break its mathematics
+    recomputes the keys.`,
+  },
+  {
+    q: "Does AES have to be replaced too?",
+    a: `No. Against a symmetric cipher a quantum computer gains far less, which is why AES-256
+    stays in post-quantum designs.`,
+  },
+];
+
+const harvestPage = shell(
+  {
+    title: "Harvest now, decrypt later, explained",
+    path: "harvest-now-decrypt-later",
+    desc:
+      "Harvest now, decrypt later: encrypted traffic is copied today and opened when a quantum " +
+      "computer exists. Who should care, what stops it, and what does not.",
+    data: faqLd(HARVEST_QA),
+  },
+  `<div class="doc">
+  <h1>Harvest now, decrypt later</h1>
+  <p class="lede">Encrypted traffic can be copied today and kept. If the key exchange that
+  protects it can be broken one day, whoever holds the copy opens it then. The attack starts
+  before the computer that finishes it exists.</p>
+
+  ${block(
+    "how",
+    "How it works",
+    `
+  <p>Almost every secure connection begins with a key exchange built on elliptic curves or RSA.
+  A large quantum computer would solve the problems those rest on. Nobody has shown one in
+  public, and nobody can say when one will exist.</p>
+  <p>The attacker does not need it today. Recording is enough: the exchange and everything
+  encrypted after it sit in storage until the mathematics gives way.</p>`,
+  )}
+
+  ${block(
+    "who",
+    "Who should care",
+    `
+  <p>The question is how long what you write must stay private. A message about dinner does not
+  need to outlive the decade. A source's name, a medical history, a legal strategy or the
+  details of someone's identity may.</p>`,
+  )}
+
+  ${block(
+    "stops",
+    "What stops it",
+    `
+  <p>A key exchange that a quantum computer does not shorten, used from the first message. That
+  is post-quantum key agreement. In Frncaa every key agreement is HQC-256, so a recording of
+  today's traffic holds nothing a quantum computer is known to open.</p>
+  <p class="more"><a href="/hqc">what HQC is</a> ·
+  <a href="/post-quantum-messaging">post-quantum messaging, explained</a></p>`,
+  )}
+
+  ${block(
+    "limits",
+    "What it does not fix",
+    `
+  <ul>
+    <li><strong>What was already recorded.</strong> Changing today protects what you send from
+    today. It does nothing for what was recorded before.</li>
+    <li><strong>Metadata.</strong> Who talks to whom, and when, is not hidden by any key
+    exchange. <a href="/security#server">What Frncaa's server sees</a>.</li>
+    <li><strong>The phone.</strong> Someone who holds your unlocked device reads what is on
+    it.</li>
+    <li><strong>An unproven algorithm.</strong> Post-quantum algorithms are newer than the ones
+    they replace. Frncaa relies on HQC-256 alone and has had no independent audit.</li>
+  </ul>`,
+  )}
+
+  ${shortAnswers(HARVEST_QA)}
+</div>${getBand()}
+`,
+);
+
+/* ── /assurance ──────────────────────────────────────────────────────────────
+ * What has been checked, and by whom. Nobody outside the project has audited
+ * it, so this page is the list of what stands in for that: the machine-checked
+ * models in formal/, what they found, what they do not cover, and the testing.
+ *
+ * ⚠️ Every row restates formal/README.md. A row that says "proved" must be one
+ * that file marks as proved; the counts are the files in formal/<tool>/expected
+ * and test/copy.test.mjs holds them to the repository. No price is given for an
+ * audit: nobody has quoted one.
+ */
+const FORMAL_URL = `${ORG_URL}/blob/main/formal/README.md`;
+const PROVERIF_MODELS = 11;
+const CRYPTOVERIF_MODELS = 14;
+
+const PROVED_TABLE = scroll(`<table>
+<thead><tr><th>part of the protocol</th><th>what the model proves</th></tr></thead>
+<tbody>
+<tr><td>Signing in</td><td>Only the holder of an identity key can sign in as it.</td></tr>
+<tr><td>First contact</td><td>With a verified key, the first secret is known to the two phones alone, and it stays closed if keys leak later, once the week's key has been deleted.</td></tr>
+<tr><td>The handshake</td><td>Each side knows it is talking to the key it expected, and the two agree on what was exchanged.</td></tr>
+<tr><td>The ratchet</td><td>Earlier messages stay closed after a key is stolen, and the conversation recovers at the next exchange. Proved for three steps.</td></tr>
+<tr><td>Photos and videos</td><td>A file opens to one content only, whoever stores it. A leaked pointer reveals its file and cannot change it.</td></tr>
+<tr><td>Group chats, not released yet</td><td>No member writes as another, no message crosses groups, and a dishonest member adds nobody.</td></tr>
+<tr><td>What is stored on the phone</td><td>A copy of the disk does not open messages while the device's protected storage is intact.</td></tr>
+<tr><td>Sessions and topics</td><td>A stranger cannot read or write a conversation's topic, and nobody on the network can open a session as you.</td></tr>
+</tbody></table>`);
+
+const assurancePage = shell(
+  {
+    title: "What has been checked in Frncaa, and by whom",
+    path: "assurance",
+    desc:
+      "No independent party has audited Frncaa. What has been checked instead: machine-checked " +
+      "models of the protocol, what they found, what is open, and the tests.",
+  },
+  `<div class="doc">
+  <h1>What has been checked, and by whom</h1>
+  <p class="lede">No independent party has audited Frncaa. This page lists what stands in for
+  that today, so you can weigh it: models of the protocol that a machine checks, what those
+  models found, what they leave open, and the testing. All of it is in the repository, and you
+  can run it.</p>
+
+  ${block(
+    "models",
+    "Machine-checked models of the protocol",
+    `
+  <p>The protocol is written a second time, as models that a prover checks against an attacker
+  who controls the server and the network. The repository holds ${PROVERIF_MODELS} ProVerif models,
+  which reason about the protocol's logic, and ${CRYPTOVERIF_MODELS} CryptoVerif models, which bound an
+  attacker's chances under stated assumptions about HQC and the key derivation. Each has its
+  expected result beside it, and a workflow fails when a result moves.</p>
+  ${PROVED_TABLE}
+  <p>These are proofs with limits. A model idealises the cryptography, and a proof about a
+  model is not a proof about the code: the review that ties each model to the code it describes
+  is not finished.</p>
+  <p class="more"><a href="${FORMAL_URL}">the map of proofs: every part, every attacker</a></p>`,
+  )}
+
+  ${block(
+    "found",
+    "What the models found",
+    `
+  <p>A model that finds nothing has usually not been asked enough. These attacks were found by
+  the models, and are documented instead of hidden:</p>
+  <ul>
+    <li><strong>First contact trusts the server once.</strong> Until you compare a safety
+    number, a server could hand out a key of its own at the first contact. This is why the app
+    asks you to <a href="/security#identity">verify a contact</a>.</li>
+    <li><strong>The transport's first message.</strong> The first message of the connection to
+    the server can be replayed and has no forward secrecy. It carries no chat content: messages
+    are sealed end to end before they reach it.</li>
+    <li><strong>A dishonest TLS edge.</strong> The provider that terminates TLS in front of the
+    server could open a session as you. It would see what the server sees, and it holds no key
+    that opens a message.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "open",
+    "What is still open",
+    `
+  <ul>
+    <li>The ratchet is proved for three steps. The proof for any number of steps is in
+    progress.</li>
+    <li>Proofs that the byte parsers cannot crash and read one message one way are in
+    progress.</li>
+    <li>The review that ties each model to the code is in progress.</li>
+    <li>Nothing here covers who talks to whom, message sizes or timing: the
+    <a href="/security#server">server sees those</a>, and no claim is made.</li>
+    <li>Nothing here covers a phone that someone holds unlocked.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "testing",
+    "Testing",
+    `
+  <p>Every change runs the test suites of the core, the server and the apps before it can be
+  merged. The two parsers that read the network before anything is authenticated are fuzzed
+  against each other, and one command runs a whole conversation, with real HQC and the real
+  ratchet, through the compiled app code. The project also assesses itself against OWASP ASVS
+  and MASVS.</p>
+  <p>That is the project testing itself. <strong>No penetration test and no external review
+  have been done.</strong></p>`,
+  )}
+
+  ${block(
+    "audit",
+    "An independent audit",
+    `
+  <p>An audit by people outside the project is the goal, and none has been commissioned yet: it
+  depends on funding. Two documents are ready for whoever does it: the
+  <a href="${ORG_URL}/blob/main/docs/pentest-scope.md">scope for a tester</a>, which lists every
+  reachable surface, and the <a href="${ORG_URL}/blob/main/SECURITY.md">security policy</a>,
+  which says what counts as a finding.</p>
+  <p>Found a problem? Report it privately through a
+  <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>. Research done in
+  good faith is welcome, and there is no bounty.</p>
+  <p class="more"><a href="/security#limits">the limits you should know</a> ·
+  <a href="/protocol">the protocol, byte by byte</a> · <a href="/donate">what donations pay for</a></p>`,
+  )}
+</div>${getBand()}
+`,
+);
+
+/* ── /about, /changelog, /press ──────────────────────────────────────────────
+ * The project's own pages: who runs it and what stands if that person stops,
+ * what changed and what comes next, and what someone writing about it needs.
+ *
+ * ⚠️ Every line here is a claim about a person or a date. The about page says
+ * only what the legal notice, the licences and the code already say. The
+ * changelog's entries are the releases on GitHub and the App Store. The
+ * roadmap carries no date: a date there is a promise.
+ */
+const FIRST_RELEASE = "2026-09-16";
+
+const aboutPage = shell(
+  {
+    title: "Who is behind Frncaa",
+    path: "about",
+    desc:
+      "Frncaa is built and run by one person, Martin Rougeron, in France. Who that is, who pays, " +
+      "and what stands if the developer stops.",
+  },
+  `<div class="doc">
+  <h1>Who is behind Frncaa</h1>
+  <p class="lede">Frncaa is built and run by one person, ${PUBLISHER}, an independent developer
+  in France. There is no company, no investor and no advertiser behind it.</p>
+
+  ${block(
+    "who",
+    "The developer",
+    `
+  <p>${PUBLISHER} writes the code, runs the servers, answers support and reads the abuse
+  reports. The app is published on the App Store under that name, which is also the publisher
+  named in the <a href="/legal">legal notice</a>. The work is public
+  <a href="${AUTHOR_URL}">on GitHub</a>.</p>
+  <p>Frncaa started as a question: can a whole messenger, from the key exchange up to the apps,
+  be built on post-quantum cryptography alone and be published for anyone to check? The first
+  version reached the App Store on ${longDate(FIRST_RELEASE)}. <a href="/changelog">What has
+  changed since</a> is written down.</p>`,
+  )}
+
+  ${block(
+    "stops",
+    "If the developer stops",
+    `
+  <p>Today Frncaa depends on one person. That is a risk, and it is better said than hidden.
+  This is what does not depend on that person:</p>
+  <ul>
+    <li><strong>The server and the cryptographic core are open source</strong> under AGPL-3.0.
+    Anyone can run a server, and a licence already granted on published code cannot be taken
+    back.</li>
+    <li><strong>The app can join another server</strong> from a setting, with no rebuild.</li>
+    <li><strong>The apps' source is published</strong>, so the app can be read and built from
+    <a href="${ORG_URL}">the repository</a>. Its licence does not allow redistributing it.</li>
+    <li><strong>The server holds no key</strong>, so nothing it stores can be read by whoever
+    runs it.</li>
+  </ul>
+  <p>And this is what would be lost: the hosted service, and the accounts and contact lists on
+  it. A server run by someone else is a separate network.</p>
+  <p class="more"><a href="/open-source">how to run your own server</a></p>`,
+  )}
+
+  ${block(
+    "money",
+    "Who pays",
+    `
+  <p>The servers cost ${COSTS_TOTAL}. Donations pay for them, and the developer pays what
+  donations do not cover. A donation unlocks nothing: every feature is free for everyone.</p>
+  <p class="more"><a href="/donate">the bill, line by line</a> ·
+  <a href="${SUPPORTERS_URL}">the people who chose to be named</a></p>`,
+  )}
+
+  ${block(
+    "contact",
+    "Contact",
+    `
+  <p>By email at <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. A security problem is
+  better reported privately through a
+  <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>.</p>`,
+  )}
+</div>${getBand()}
+`,
+);
+
+/**
+ * What changed, newest first: [day, title, what it was]. The days are those of
+ * the releases on GitHub and of the App Store's record.
+ */
+const CHANGES = [
+  [
+    "2026-12-30",
+    "The site moves to frncaa.com",
+    "hqchat.app forwards to it. The apps still talk to the server at hqchat.app.",
+  ],
+  [
+    "2026-12-29",
+    `${FORMER_NAME} becomes Frncaa`,
+    "A new name, said “Franca”, and a new icon. The App Store listing keeps the former name until the next version.",
+  ],
+  [
+    "2026-12-22",
+    "Photos and videos",
+    "Version 3.10.6. Photos and videos are end-to-end encrypted like messages. Nothing a contact sends is downloaded until you allow it for that contact, and a check on your device blurs what it rates sensitive.",
+  ],
+  [
+    PROMISED_DAY,
+    "Three promises, written down",
+    'Frncaa stays free, asks for no phone number or email and carries no tracking, and its code stays public. They are <a href="/#promises">on the home page</a>, dated.',
+  ],
+  [
+    "2026-12-15",
+    "A first Android build for testers",
+    `A preview for a few people, ahead of Google Play. It talks to the same server as the iPhone app.`,
+  ],
+  ["2026-12-10", "Version 3.2", "A stable release with all the basic features, and the base for the Android app."],
+  [
+    "2026-10-25",
+    "One cryptographic core, in Rust",
+    "The encryption moves into a single Rust core that every platform shares, so the iPhone and Android apps run the same code.",
+  ],
+  ["2026-10-19", "Version 3.0.1", "A fix for notifications."],
+  [
+    FIRST_RELEASE,
+    "First release on the App Store",
+    `The app is published under the name ${FORMER_NAME}, for iPhone and iPad.`,
+  ],
+];
+
+const changelogPage = shell(
+  {
+    title: "Frncaa changelog and roadmap",
+    path: "changelog",
+    desc:
+      "What changed in Frncaa since its first release, version by version, and what comes next: " +
+      "group chats, Android, desktop apps and an independent audit.",
+  },
+  `<div class="doc">
+  <h1>What changed, and what is next</h1>
+  <p class="lede">The releases since the first, newest first, and before them what is being
+  worked on. The roadmap carries no dates: a date here would be a promise, and the three
+  promises are <a href="/#promises">on the home page</a>.</p>
+
+  ${block(
+    "next",
+    "What is next",
+    `
+  <ul class="group road">
+    <li><h3>Built, waiting for release</h3>
+      <p><strong>Group chats</strong>, for up to 32 people, end-to-end encrypted like
+      one-to-one conversations. <strong>Android</strong>, on Google Play. The App Store listing
+      under the name Frncaa.</p></li>
+    <li><h3>After that</h3>
+      <p><strong>Windows and Linux</strong> apps, then a released Mac app. An <strong>independent
+      security audit</strong> of the protocol and the code: none has been commissioned yet, and
+      it depends on funding.</p></li>
+    <li><h3>Not planned</h3>
+      <p>No advertising, no paid tier, no in-app purchases, and no signing up with a phone
+      number or an email address.</p></li>
+  </ul>`,
+  )}
+
+  ${block(
+    "changed",
+    "What changed",
+    `
+  <ol class="log">
+  ${CHANGES.map(
+    ([day, title, what]) =>
+      `<li><time datetime="${day}">${longDate(day)}</time><div><h3>${title}</h3><p>${what}</p></div></li>`,
+  ).join("\n  ")}
+  </ol>
+  <p class="more"><a href="${ORG_URL}/releases">the releases on GitHub</a> ·
+  <a href="${ORG_URL}/commits/main">every change, commit by commit</a></p>`,
+  )}
+</div>${getBand()}
+`,
+);
+
+const pressPage = shell(
+  {
+    title: "Frncaa for the press",
+    path: "press",
+    desc:
+      "Frncaa in one sentence and one paragraph, the facts, how to say the name, the logo and " +
+      "screenshots to use, and who to write to.",
+  },
+  `<div class="doc">
+  <h1>Frncaa for the press</h1>
+  <p class="lede">What someone writing about Frncaa needs: the name, a description to quote, the
+  facts, files to use, and an address.</p>
+
+  ${block(
+    "name",
+    "The name",
+    `
+  <p>Frncaa, said “Franca”. In a sentence it takes a capital F; the logo sets it in lower
+  case. The app was called ${FORMER_NAME} until December 2026${
+    APP_STORE_NAME === "Frncaa" ? "" : `, and the App Store listing carries that name until the next version`
+  }.</p>`,
+  )}
+
+  ${block(
+    "words",
+    "In one sentence, and in one paragraph",
+    `
+  <p>Frncaa is a free, open-source messenger with post-quantum end-to-end encryption and no
+  phone number.</p>
+  <p>Frncaa is a free messaging app for private conversations. Messages, photos and videos are
+  end-to-end encrypted with HQC-256, a post-quantum algorithm NIST selected for standardisation,
+  and AES-256-GCM. You sign up with a username and nothing else: no phone number, no email, no
+  address book. The server and the cryptographic core are open source under AGPL-3.0, and the
+  apps' source is published. It is built and run by one independent developer in France and
+  paid for by donations.</p>`,
+  )}
+
+  ${block(
+    "facts",
+    "Facts",
+    `
+  <ul>
+    <li><strong>First release:</strong> ${longDate(FIRST_RELEASE)}, on the App Store.</li>
+    <li><strong>Runs on:</strong> iPhone and iPad, with iOS ${APP_MIN_IOS} or later. Android is
+    coming to Google Play.</li>
+    <li><strong>Price:</strong> free, with no ads, no purchases and no paid tier.</li>
+    <li><strong>Encryption:</strong> end to end, HQC-256 for key agreement and AES-256-GCM for
+    messages. It is HQC-256 alone, not a hybrid with an older algorithm.</li>
+    <li><strong>Audit:</strong> there has been no independent security audit yet.</li>
+    <li><strong>Made by:</strong> ${PUBLISHER}, an individual, in France.
+    <a href="/about">Who is behind Frncaa</a>.</li>
+    <li><strong>Code:</strong> <a href="${ORG_URL}">${ORG_URL.replace("https://", "")}</a>.</li>
+  </ul>
+  <p class="more"><a href="/security">how it protects messages, and its limits</a> ·
+  <a href="/compare">Frncaa beside other messengers</a> ·
+  <a href="/changelog">what changed, and what is next</a></p>`,
+  )}
+
+  ${block(
+    "files",
+    "Logo and screens",
+    `
+  <p>These may be used to write about Frncaa. Please keep the mark's colours and proportions.</p>
+  <ul>
+    <li><a href="/favicon.svg">the mark</a>, as an SVG with no background</li>
+    <li><a href="/apple-touch-icon.png">the app icon</a>, on its tile, 180 px</li>
+    <li><a href="/og.png">the card</a>, 1200 by 630 px</li>
+    <li>screens of the app: <a href="/shots/chats.webp">the list of chats</a>,
+    <a href="/shots/conversation.webp">a conversation</a>,
+    <a href="/shots/contact.webp">a contact's screen</a></li>
+  </ul>`,
+  )}
+
+  ${block(
+    "contact",
+    "Contact",
+    `
+  <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`,
+  )}
+</div>
+`,
+);
+
+/* ── /numbers ────────────────────────────────────────────────────────────────
+ * The project's size, as far as it is published: the figures there are, and
+ * the ones a reader would ask for that are not published yet. The "people
+ * online" line is here, beside figures that give it context.
+ *
+ * ⚠️ A figure on this page is either a constant this file already holds or the
+ * server's count. Nothing is estimated.
+ */
+const numbersPage = shell(
+  {
+    title: "Frncaa in numbers",
+    path: "numbers",
+    desc:
+      "The size of Frncaa, as far as it is published: people online, the first release, the " +
+      "monthly bill, the proofs, and the figures that are not published yet.",
+  },
+  `<div class="doc">
+  <h1>Frncaa in numbers</h1>
+  <p class="lede">Frncaa is small, and this page shows how small. These are the figures there
+  are today, and below them the ones that are not published yet.</p>
+
+  ${block(
+    "figures",
+    "The figures there are",
+    `
+  ${ONLINE_SLOT}
+  <dl class="nums">
+    <div><dt>first release</dt><dd>${longDate(FIRST_RELEASE)}, on the App Store</dd></div>
+    <div><dt>released for</dt><dd>iPhone and iPad. Android is built and waiting for Google Play.</dd></div>
+    <div><dt>people working on it</dt><dd>One. <a href="/about">Who is behind Frncaa</a>.</dd></div>
+    <div><dt>cost of the servers</dt><dd>${COSTS_TOTAL[0].toUpperCase()}${COSTS_TOTAL.slice(1)}. <a href="/donate">The bill, line by line</a>.</dd></div>
+    <div><dt>proofs</dt><dd>${PROVERIF_MODELS + CRYPTOVERIF_MODELS} machine-checked models of the protocol. <a href="/assurance">What they prove</a>.</dd></div>
+    <div><dt>audits</dt><dd>No independent audit yet.</dd></div>
+    <div><dt>revenue</dt><dd>None. No ads, nothing sold, no paid tier.</dd></div>
+  </dl>
+  <p class="note">when a count of people online shows above, it is the most accounts connected at
+  once during the last quarter hour, as the server counted them. it is a number and nothing
+  else: who is online is not published.</p>`,
+  )}
+
+  ${block(
+    "missing",
+    "Not published yet",
+    `
+  <p>Three figures a careful reader would ask for are not on this page: the number of
+  accounts, the donations received, and the server's uptime. They exist, and nothing publishes
+  them yet. Until they are here, do not take their absence for a large number.</p>
+  <p class="more"><a href="/changelog">what changed, and what is next</a> ·
+  <a href="${SUPPORTERS_URL}">the people who chose to be named</a></p>`,
+  )}
+</div>
+`,
+);
+
+/* ── the French pages ────────────────────────────────────────────────────────
+ * Eight pages in French, each the twin of an English page (TWINS). They state
+ * what the English pages state, in the same order, so a change to one is a
+ * change to both; test/french.test.mjs compares the tables, the questions and
+ * the figures of each pair.
+ *
+ * ⚠️ The app itself is in English. These pages say so where a reader decides
+ * to install, and they quote the app's own labels in English.
+ * ⚠️ A link to a page that exists only in English carries hreflang="en" and
+ * says "(en anglais)" in view.
+ */
+const COMPARED_FR = "décembre 2026";
+const COSTS_TOTAL_FR = `environ ${COSTS_SUM} $ par mois`;
+
+/**
+ * A figure in French: `label` is what a screen reader is told, and `words`
+ * gives the French for each English label drawn in it.
+ */
+const figFr = (svg, label, words = {}) =>
+  svg
+    .replace(/aria-label="[^"]*"/, `aria-label="${label}"`)
+    .replace(/>([^<>]+)<\/text>/g, (_, drawn) => `>${words[drawn] ?? drawn}</text>`);
+const FIG_RELAY_FR = figFr(
+  FIG_RELAY,
+  "Un message scellé va de votre téléphone au sien en passant par le serveur ; seuls les téléphones ont une clé",
+  {
+    you: "vous",
+    server: "serveur",
+    them: "eux",
+    key: "clé",
+    "no key": "pas de clé",
+    "it passes on what it cannot open": "il transmet sans pouvoir ouvrir",
+  },
+);
+const FIG_HARVEST_FR = figFr(
+  FIG_HARVEST,
+  "Un trafic enregistré aujourd'hui et attaqué plus tard : un échange de clés classique s'ouvre, HQC-256 est conçu pour rester fermé",
+  {
+    "recorded today": "enregistré",
+    "a quantum computer, later": "un ordinateur quantique",
+    "classical exchange": "échange classique",
+    opened: "ouvert",
+    "built to stay closed": "reste fermé",
+  },
+);
+const FIG_TURNS_FR = figFr(FIG_TURNS, "Des clés remplacées à chaque tour de la conversation", {
+  you: "vous",
+  them: "eux",
+});
+const FIG_SIGNUP_FR = figFr(
+  FIG_SIGNUP,
+  "Ce que chaque messagerie demande à l'inscription ; Frncaa demande un nom d'utilisateur",
+  {
+    "a username": "un nom d'utilisateur",
+    nothing: "rien",
+    "an Apple Account": "un compte Apple",
+    "a phone number": "un numéro de téléphone",
+  },
+);
+const FIG_PQ_FR = figFr(
+  FIG_PQ,
+  "L'échange de clés post-quantique dans chaque messagerie ; Frncaa utilise HQC-256 seul",
+  { "HQC-256 alone": "HQC-256 seul", hybrid: "hybride", "not announced": "non annoncé", no: "non" },
+);
+const FIG_HAS_FR = figFr(
+  FIG_HAS,
+  "Ce que Frncaa a et n'a pas : conversations à deux, photos et votre propre serveur ; ni groupes, ni appels, ni audit",
+  {
+    "it has": "il a",
+    "it does not": "il n'a pas",
+    "one-to-one chats": "discussions à deux",
+    "group chats": "groupes",
+    "photos, videos": "photos, vidéos",
+    calls: "appels",
+    "your own server": "votre serveur",
+    "an outside audit": "un audit externe",
+  },
+);
+const FIG_REPO_FR = figFr(
+  FIG_REPO,
+  "Les dossiers du dépôt, colorés par licence : six sous AGPL-3.0, les deux dossiers d'applications sous PolyForm Strict",
+  {
+    "AGPL-3.0: open source": "AGPL-3.0 : open source",
+    "PolyForm Strict: read and build": "PolyForm Strict : lire et compiler",
+  },
+);
+const FIG_CORE_FR = figFr(
+  FIG_CORE,
+  "Un seul cœur Rust alimente l'application iPhone, l'application Android et le serveur",
+  {
+    server: "serveur",
+  },
+);
+const FIG_BUILD_FR = figFr(
+  FIG_BUILD,
+  "Un terminal : cloner le dépôt, entrer dans l'environnement fixé, lancer la compilation et ses tests",
+  {
+    "builds, suites, UI tests: passed": "compilations, tests : réussis",
+    "then run the app you built": "puis lancez votre version",
+  },
+);
+
+const LEGAL_LINE_FR = `<p class="note legal">avant d'installer (pages en anglais) : le <a href="/eula" hreflang="en">contrat de licence (EULA)</a>, la <a href="/privacy" hreflang="en">politique de confidentialité</a>, et comment <a href="${REPORT_PATH}" hreflang="en">signaler un abus</a>.</p>`;
+
+const FIRST_CAPS_FR = `<a class="cap go" href="/download?lang=fr" rel="nofollow" aria-label="télécharger Frncaa pour cet appareil">${OS_SLOT}télécharger</a>
+      <a class="cap" href="${ORG_URL}">${brand("github")}code source</a>`;
+
+const HUD_FR = `<dl class="hud">
+      <div><dt>échange de clés</dt><dd>HQC-256</dd></div>
+      <div><dt>messages</dt><dd>AES-256-GCM</dd></div>
+      <div><dt>inscription</dt><dd>un nom d'utilisateur</dd></div>
+      <div><dt>prix</dt><dd>gratuit</dd></div>
+    </dl>`;
+
+const downloadBlockFr = () => `<ul class="group get">
+  <li><h3>iPhone et iPad</h3><p>Gratuite sur l'App Store, pour iOS ${APP_MIN_IOS} ou plus récent. Toutes les fonctions y sont et
+    il n'y a rien à acheter dedans. L'application est en anglais.</p>
+    <a class="cap go" href="${DOWNLOAD_URL}">obtenir Frncaa sur l'app store</a></li>
+  <li><h3>Android</h3><p>Bientôt sur Google Play, pour Android ${ANDROID_MIN} ou plus récent. Elle parle aux mêmes
+    personnes que l'application iPhone.</p>
+    <span class="cap off">bientôt</span></li>
+  <li><h3>Mac, Windows et Linux</h3><p>Pas de version publiée. L'application Mac est dans le dépôt et se compile depuis
+    les sources ; il n'y a pas de version web.</p>
+    <a class="cap" href="/fr/open-source">la compiler depuis les sources</a></li>
+</ul>
+${LEGAL_LINE_FR}`;
+
+const getBandFr = () => `
+<section class="final" id="get">
+  <h2>Obtenir Frncaa</h2>
+  <p class="lede">Sur l'App Store aujourd'hui. Android ensuite.</p>
+  ${downloadBlockFr()}
+</section>`;
+
+const AS_OF_FR = `<p class="note">tel que nous comprenons chaque produit en ${COMPARED_FR}, d'après ce qu'en dit son
+  éditeur. si quelque chose ici est faux ou dépassé, écrivez à
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> et ce sera corrigé.</p>`;
+
+const NOT_HYBRID_FR = `<div class="card vio">
+  <span class="lbl">ce que la plupart des produits n'écriraient pas</span>
+  <p><strong>Ce n'est pas un hybride.</strong> La couche de messages est du HQC pur : il n'y a ni
+  X25519, ni ML-KEM, ni échange à courbes elliptiques mêlé au secret partagé. La plupart des
+  déploiements post-quantiques livrent un hybride précisément pour qu'une faille dans le nouvel
+  algorithme, moins étudié, laisse un algorithme classique debout. frncaa n'a pas ce filet.</p>
+  <p>TLS se trouve en dessous, mais c'est une couche séparée et non composée, et il se termine en
+  périphérie du réseau plutôt que de bout en bout : il protège le trajet, pas le message. Si HQC
+  tombe, la couche de messages tombe. Voilà le compromis tel qu'il est, et il faut le peser avant
+  de confier à Frncaa quoi que ce soit d'important.</p>
+</div>`;
+
+const SERVER_TABLE_FR = scroll(`<table>
+<thead><tr><th>ce que le serveur détient</th><th>et ce que cela veut dire</th></tr></thead>
+<tbody>
+<tr><td class="no">✗ vos messages</td>
+    <td>Le contenu est chiffré en AES-256-GCM sous des clés dérivées sur les deux appareils ; aucun
+        composant du serveur ne détient ces clés ni ne les a jamais détenues. Rien n'est stocké côté
+        serveur : un texte chiffré non remis attend dans la session du broker, en mémoire : 1000
+        messages au plus, gardés tant que vous êtes hors ligne depuis moins de sept jours. Au-delà
+        de l'une ou l'autre limite, le broker les supprime, les plus anciens d'abord.
+        <b>Une exception, et elle dépend de vous :</b> si vous signalez un message, votre copie de
+        ce seul message est envoyée avec le signalement, puis supprimée après 90 jours.
+        L'application le dit sur l'écran d'envoi. Rien d'autre ne fait sortir le contenu d'un
+        message de votre appareil, et rien ne peut le faire sans vous.</td></tr>
+<tr><td class="no">✗ l'échange de clés</td>
+    <td>Les encapsulations HQC voyagent à l'intérieur du canal de la conversation, que le serveur
+        achemine mais ne peut pas ouvrir.</td></tr>
+<tr><td class="no">✗ votre adresse e-mail</td>
+    <td>Sous aucune forme. Cette ligne indiquait autrefois que la base contenait
+        <code>sha256(e-mail en minuscules)</code> pour identifier les abonnés ; le paywall qu'elle
+        servait a disparu, et plus aucune adresse n'atteint ce serveur, hachée ou non. Stripe
+        détient ce qu'il lui faut pour encaisser un don, et il est le seul.</td></tr>
+<tr><td class="no">✗ vos clés privées</td>
+    <td>Créées sur l'appareil, gardées dans le trousseau derrière la biométrie, jamais transmises.</td></tr>
+<tr><td class="no">✗ le contenu de vos notifications</td>
+    <td>La passerelle de notification voit le hachage d'un canal et envoie un « New message »
+        générique. Elle ne pourrait pas en déchiffrer un, même si elle le voulait.</td></tr>
+<tr><td class="yes">✓ votre clé publique et votre nom d'utilisateur</td>
+    <td>Le serveur <b>est</b> l'annuaire : c'est ainsi qu'on vous trouve. La recherche ne se fait
+        que sur le nom exact : il n'y a rien à parcourir ni à énumérer.</td></tr>
+<tr><td class="yes">✓ votre réseau de contacts</td>
+    <td>Stocké sous forme de lignes qui nomment les deux identifiants. Un identifiant est le
+        <code>sha256</code> d'une clé publique : c'est un engagement, pas une anonymisation, et
+        quiconque détient la clé peut le recalculer. Nous n'allons pas enjoliver : ces lignes
+        <b>sont</b> la relation, et une compromission du serveur les expose.</td></tr>
+<tr><td class="yes">✓ les noms de canaux, les tailles et les horaires</td>
+    <td>Cloudflare termine TLS et voit la même chose. « Chiffré de bout en bout » ne veut pas dire
+        « inobservé », et nous ne prétendons pas le second.</td></tr>
+</tbody></table>`);
+
+const LIMITS_FR = `
+<div class="card warn"><span class="lbl">le premier contact repose sur la confiance</span>
+  <p class="ui">La première fois que vous ajoutez quelqu'un, sa clé est acceptée telle quelle. Les
+  numéros de sécurité et un QR code permettent de comparer les clés par un autre canal, et un
+  changement de clé affiche un bandeau ; mais la vérification est facultative et la plupart des
+  gens la sautent. Une substitution au premier contact est <b>visible pour qui vérifie</b>, pas
+  <b>empêchée</b>. Nous ne prétendons pas protéger contre une attaque de l'homme du milieu.</p></div>
+
+<div class="card warn"><span class="lbl">un appareil compromis l'emporte sur tout cela</span>
+  <p class="ui">Si quelqu'un a votre appareil déverrouillé, la cryptographie n'y change rien. Le
+  modèle de menace du projet arrive à la même conclusion : compromettre le serveur coûte des
+  métadonnées et du texte chiffré, et tout le reste se joue sur l'appareil et au premier
+  contact.</p></div>
+
+<div class="card warn"><span class="lbl">aucun audit par un tiers</span>
+  <p class="ui">Il existe des auto-évaluations suivies selon OWASP ASVS et MASVS. Il y a désormais
+  aussi des tests dynamiques : les deux analyseurs qui lisent le réseau avant toute
+  authentification sont testés par fuzzing l'un contre l'autre, et une commande fait passer une
+  conversation entière (vrai HQC, vrai ratchet, les deux versions du format) dans le Swift
+  compilé. Cela a trouvé de vrais bugs, et <a href="/protocol" hreflang="en">la page du
+  protocole</a> (en anglais) en décrit certains. Mais ce sont nos propres tests.
+  <strong>Aucun test d'intrusion, aucun test de charge, aucune revue externe, aucun audit par un
+  tiers.</strong> Tenez « audité » pour un mot que nous n'avons pas mérité.</p>
+  <p class="ui note">le pilote par défaut du fuzzer côté Apple est aussi aveugle à la couverture
+  (la chaîne d'outils d'Apple ne fournit pas le runtime libFuzzer) : tel quel, c'est une marche
+  aléatoire autour d'un corpus de départ plutôt qu'une recherche guidée. c'est une vraie limite,
+  et elle est écrite.</p></div>
+
+<div class="card warn"><span class="lbl">aucune récupération, et cela joue dans les deux sens</span>
+  <p class="ui">Votre identité est une paire de clés gardée sur un seul appareil, derrière la
+  biométrie. Il n'y a pas de réinitialisation de mot de passe, puisqu'il n'y a pas de mot de
+  passe, ni de séquestre de clé d'où la refaire. Perdez l'appareil, et l'identité et son
+  historique sont perdus. Réenregistrer Face ID les détruit aussi pour l'instant : un défaut
+  connu, suivi comme condition de publication, pas encore corrigé.</p></div>
+
+<div class="card warn"><span class="lbl">un code source publié n'est pas un binaire vérifié</span>
+  <p class="ui">Le code source de l'application est publié ; la version sur votre téléphone vient
+  de l'App Store. <b>Rien ne relie les deux.</b> La compilation n'est pas reproductible : lire le
+  code vous dit ce que ce projet a écrit, pas ce qui vous a été livré. C'est le même écart que
+  pour toute application distribuée par un store, nommé ici plutôt que laissé à votre découverte.
+  Si cela compte, compilez-la depuis le dépôt et utilisez cette version.</p></div>
+
+<div class="card warn"><span class="lbl">l'épinglage TLS n'est pas actif</span>
+  <p class="ui">L'application contient le code d'épinglage, mais elle est livrée sans aucune
+  empreinte configurée : elle utilise donc aujourd'hui la confiance ordinaire du système. Ne
+  comptez pas sur l'épinglage tant que cette ligne n'a pas changé.</p></div>`;
+
+const FAQ_FR = [
+  {
+    title: "Les bases",
+    items: [
+      {
+        q: "Qu'est-ce que Frncaa ?",
+        a: `Frncaa, qui se prononce « Franca » et s'appelait ${FORMER_NAME} jusqu'en décembre 2026, est une
+        application de messagerie gratuite pour des conversations privées à deux. Les messages, les
+        photos et les vidéos sont chiffrés de bout en bout, les clés sont échangées avec HQC-256, un
+        algorithme post-quantique, et l'on s'inscrit avec un nom d'utilisateur plutôt qu'un numéro
+        de téléphone. Le serveur et le cœur cryptographique sont open source.`,
+      },
+      {
+        q: "Frncaa est-il gratuit ?",
+        home: true,
+        a: `Oui. Toutes les fonctions sont gratuites pour tout le monde : pas de publicité, pas d'achats
+        intégrés, pas d'offre payante. Les serveurs coûtent ${COSTS_TOTAL_FR} et sont payés par des
+        <a href="/fr/don">dons</a> volontaires, qui ne débloquent rien.`,
+      },
+      {
+        q: "Qui fait Frncaa ?",
+        a: `Frncaa est conçu et exploité par une seule personne, Martin Rougeron, en toute
+        indépendance. Il n'y a ni entreprise, ni investisseur, ni annonceur derrière le projet.
+        <a href="/about" hreflang="en">Qui est derrière Frncaa</a> (en anglais) en dit plus, y compris
+        ce qui reste si le développement s'arrête.`,
+      },
+      {
+        q: "Sur quels appareils fonctionne Frncaa ?",
+        a: `Sur iPhone et iPad aujourd'hui, gratuitement sur l'<a href="${DOWNLOAD_URL}">App Store</a>,
+        avec iOS ${APP_MIN_IOS} ou plus récent. Une application Android arrive sur Google Play.
+        L'application Mac se compile depuis les sources mais n'est pas publiée, et il n'y a pas de
+        version web. L'application est en anglais.`,
+      },
+      {
+        q: "Faut-il un numéro de téléphone ou une adresse e-mail ?",
+        home: true,
+        a: `Non. Vous choisissez un nom d'utilisateur et votre téléphone crée une paire de clés ; c'est
+        tout le compte. Frncaa ne demande jamais de numéro de téléphone, d'adresse e-mail ni votre
+        carnet de contacts.`,
+      },
+      {
+        q: "Comment ajouter quelqu'un ?",
+        a: `Tapez son nom d'utilisateur exact dans les contacts (« contacts », puis « add contact ») et
+        envoyez une invitation. Il n'y a pas d'annuaire à parcourir : seules les personnes qui
+        connaissent votre nom d'utilisateur peuvent vous trouver. Dès que l'invitation est acceptée,
+        vous pouvez vous écrire.`,
+      },
+    ],
+  },
+  {
+    title: "Confidentialité et sécurité",
+    items: [
+      {
+        q: "Que veut dire chiffrement post-quantique ?",
+        home: true,
+        a: `La plupart des messageries échangent leurs clés avec des mathématiques qu'un ordinateur
+        quantique assez grand pourrait casser. Quelqu'un peut enregistrer aujourd'hui un trafic
+        chiffré et le déchiffrer plus tard, quand un tel ordinateur existera ; on parle souvent de
+        « récolter maintenant, déchiffrer plus tard » (harvest now, decrypt later). Les algorithmes
+        post-quantiques sont conçus pour y résister. Frncaa en utilise un, HQC-256, pour chaque
+        échange de clés. La page sur la
+        <a href="/fr/messagerie-post-quantique">messagerie post-quantique</a> l'explique en détail.`,
+      },
+      {
+        q: "Qu'est-ce que HQC-256 ?",
+        a: `HQC est un mécanisme d'encapsulation de clé construit sur des codes correcteurs d'erreurs.
+        Le NIST l'a retenu pour normalisation en mars 2025, comme second mécanisme post-quantique
+        d'encapsulation de clé aux côtés de ML-KEM. Frncaa utilise son jeu de paramètres le plus
+        fort, HQC-256 (niveau de sécurité 5 du NIST), pour échanger les clés, et AES-256-GCM pour
+        chiffrer les messages eux-mêmes.`,
+      },
+      {
+        q: "Le chiffrement de Frncaa est-il un hybride d'algorithmes classiques et post-quantiques ?",
+        a: `Non, ce n'est pas un hybride. Beaucoup de produits combinent un algorithme post-quantique
+        avec un algorithme classique, pour qu'une faille dans le plus récent laisse le plus ancien
+        debout. La couche de messages de Frncaa utilise HQC-256 seul : si HQC était cassé, elle le
+        serait aussi. Nous le disons clairement pour que vous puissiez en juger.`,
+      },
+      {
+        q: "Frncaa peut-il lire mes messages ?",
+        home: true,
+        a: `Non. Les messages sont chiffrés sur votre appareil et seul l'appareil de l'autre personne
+        détient la clé qui les ouvre ; le serveur transmet un texte chiffré qu'il ne peut pas lire.
+        La seule exception dépend de vous : quand vous signalez un message, votre copie de ce seul
+        message est envoyée avec le signalement.`,
+      },
+      {
+        q: "Que voit le serveur de Frncaa ?",
+        a: `Votre nom d'utilisateur et votre clé publique, qui sont vos contacts, et quand et combien de
+        données circulent. Il ne voit ni ce que vous écrivez, ni vos clés privées, ni numéro de
+        téléphone, ni adresse e-mail. La <a href="/fr/securite#server">page sécurité</a> donne la
+        liste complète.`,
+      },
+      {
+        q: "Frncaa a-t-il été audité par un tiers ?",
+        a: `Pas encore. Le code est public et le projet le teste et le relit, mais il n'y a eu ni audit
+        par un tiers ni test d'intrusion. Tenez-en compte avant de lui confier quoi que ce soit
+        d'important.`,
+      },
+      {
+        q: "Que se passe-t-il si je perds mon téléphone ?",
+        a: `Votre identité est une clé qui n'existe que sur votre appareil, et il n'y a aucune
+        récupération : pas de mot de passe à réinitialiser, pas de sauvegarde chez nous. Un nouveau
+        téléphone, c'est une nouvelle identité, et vos contacts vous ajoutent à nouveau.`,
+      },
+      {
+        q: "Puis-je utiliser un compte sur plusieurs appareils ?",
+        a: `Pas encore. Une identité vit sur un seul appareil.`,
+      },
+      {
+        q: "Comment savoir si je parle à la bonne personne ?",
+        a: `Ouvrez le contact et comparez le numéro de sécurité (« safety number »), ou scannez son QR
+        code, en personne ou par un autre canal. L'en-tête de la conversation indique alors que le
+        contact est vérifié, et un contact dont la clé change est signalé.`,
+      },
+    ],
+  },
+  {
+    title: "Open source",
+    items: [
+      {
+        q: "Frncaa est-il open source ?",
+        a: `Le serveur, le cœur cryptographique et l'infrastructure sont open source sous AGPL-3.0, et
+        tout se trouve dans <a href="${ORG_URL}">un seul dépôt GitHub public</a>. Le code source des
+        applications y est publié aussi, sous une licence (PolyForm Strict) qui permet à chacun de
+        les lire, de les compiler et de les vérifier, mais pas de les redistribuer. La
+        <a href="/fr/open-source">page open source</a> donne les détails.`,
+      },
+      {
+        q: "Puis-je héberger mon propre serveur Frncaa ?",
+        a: `Oui. Le serveur est sous AGPL-3.0, et l'application peut rejoindre un serveur que vous
+        hébergez : indiquez son adresse comme serveur d'attache (« home server ») en créant un
+        profil. Il n'y a pas besoin de recompiler l'application.`,
+      },
+    ],
+  },
+  {
+    title: "Fonctions",
+    items: [
+      {
+        q: "Frncaa a-t-il des conversations de groupe ou des appels ?",
+        a: `Non. Frncaa fait du texte, des photos et des vidéos, à deux. Il n'y a pas de conversations
+        de groupe, pas d'appels audio ou vidéo, pas de messages vocaux. Si vous en avez besoin
+        aujourd'hui, une autre messagerie conviendra mieux ; le
+        <a href="/fr/comparer">comparatif</a> dit laquelle.`,
+      },
+      {
+        q: "Comment fonctionnent les photos et les vidéos dans Frncaa ?",
+        a: `Elles sont chiffrées sur votre appareil avant d'être envoyées. Rien de ce qu'un contact
+        envoie n'est téléchargé tant que vous n'avez pas activé les photos ou les vidéos pour ce
+        contact, chaque fichier est ouvert dans un bac à sable, et une vérification qui ne tourne
+        que sur votre appareil floute ce qu'elle juge sensible.`,
+      },
+      {
+        q: "Qu'est-ce que @helper, et Frncaa utilise-t-il de l'IA ?",
+        a: `Chaque nouveau compte commence avec un contact, @helper, un compte tenu par le projet qui
+        répond aux questions sur l'application. Il ne répond par IA (Claude Haiku, d'Anthropic)
+        qu'après que vous lui avez envoyé <code>/ai on</code> ; à partir de là, le texte que vous
+        envoyez dans cette seule conversation part chez Anthropic pour rédiger la réponse. Vos
+        autres conversations, vos contacts et vos clés ne l'atteignent jamais, et
+        <code>/ai off</code> l'arrête.`,
+      },
+      {
+        q: "Frncaa affiche-t-il des accusés de lecture ou un indicateur de saisie ?",
+        a: `Non. Vous voyez si un message a été envoyé et remis. Personne ne voit si vous avez lu le
+        sien ni si vous êtes en train d'écrire.`,
+      },
+    ],
+  },
+  {
+    title: "Votre compte et le projet",
+    items: [
+      {
+        q: "Comment supprimer mon compte Frncaa ?",
+        a: `Dans l'application : « settings », puis « account », puis « delete my account ». Le compte
+        est supprimé du serveur et de votre appareil, et c'est irréversible.`,
+      },
+      {
+        q: "Comment Frncaa est-il financé ?",
+        a: `Par des <a href="/fr/don">dons</a> faits sur ce site. Un don ne débloque rien ; il aide à
+        payer une facture de serveurs publiée ligne par ligne.`,
+      },
+      {
+        q: "Que vaut Frncaa face à Signal ?",
+        a: `Signal a des conversations de groupe, des appels, des années d'examen indépendant et un
+        protocole post-quantique hybride, et il faut un numéro de téléphone pour s'y inscrire.
+        Frncaa ne demande qu'un nom d'utilisateur et vous laisse héberger votre serveur, mais il est
+        plus jeune, bien plus petit, non audité et limité aux conversations à deux. La
+        <a href="/fr/comparer">page de comparaison</a> donne le tableau complet.`,
+      },
+    ],
+  },
+];
+const HOME_FAQ_FR = FAQ_FR.flatMap((group) => group.items).filter((item) => item.home);
+
+const homePageFr = shell(
+  {
+    title: "Frncaa · messagerie open source, sans numéro de téléphone",
+    path: "fr",
+    desc:
+      "Frncaa est une messagerie gratuite et open source pour iPhone et iPad : chiffrement de " +
+      "bout en bout post-quantique (HQC-256), sans numéro de téléphone.",
+    data: faqLd(HOME_FAQ_FR),
+  },
+  `
+<section class="hero">
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div class="hero-copy">
+    <h1>La messagerie open source au <em>chiffrement post-quantique</em>, <em>sans numéro de téléphone</em></h1>
+    <p class="lede">Frncaa est une application gratuite pour des conversations privées à deux. Les
+    messages, les photos et les vidéos sont chiffrés de bout en bout, vous vous inscrivez avec un
+    nom d'utilisateur et rien d'autre, et tout le code est sur GitHub.</p>
+    <div class="caps">
+      ${FIRST_CAPS_FR}
+    </div>
+    <p class="note">gratuite, pour iPhone et iPad avec iOS ${APP_MIN_IOS} ou plus récent. android
+    arrive sur google play. l'application est en anglais.</p>
+    ${LEGAL_LINE_FR}
+  </div>
+</section>
+
+${block(
+  "features",
+  "Ce que fait l'application",
+  `
+  <ul class="feats">
+    <li><span class="tile" aria-hidden="true">&gt;_</span><h3>Des messages entre deux personnes</h3>
+      <p>Chiffrés sur votre appareil avant de le quitter. Chaque message indique s'il est envoyé
+      et remis ; il n'y a ni accusé de lecture ni indicateur de saisie.</p></li>
+    <li><span class="tile" aria-hidden="true">[]</span><h3>Des photos et des vidéos</h3>
+      <p>Chiffrées avant l'envoi. Rien de ce qu'un contact envoie n'est téléchargé tant que vous
+      ne l'avez pas autorisé pour ce contact, et chaque fichier est ouvert dans un bac à
+      sable.</p></li>
+    <li><span class="tile" aria-hidden="true">@</span><h3>Un nom d'utilisateur, pas un numéro</h3>
+      <p>Vos amis vous trouvent en tapant votre nom d'utilisateur exact. Il n'y a pas d'annuaire
+      à parcourir ni de carnet d'adresses à envoyer.</p></li>
+    <li><span class="tile" aria-hidden="true">##</span><h3>La preuve de qui vous parle</h3>
+      <p>Comparez un numéro de sécurité ou scannez un QR code. La conversation indique si un
+      contact est vérifié, et signale une clé qui change.</p></li>
+    <li><span class="tile" aria-hidden="true">**</span><h3>Verrouillée par Face ID ou votre code</h3>
+      <p>Vos clés restent dans le stockage protégé de l'appareil. L'application se verrouille
+      quand elle quitte l'écran et se masque dans le sélecteur d'applications.</p></li>
+    <li><span class="tile" aria-hidden="true">!</span><h3>Bloquer et signaler, au même endroit</h3>
+      <p>Chaque contact a un seul écran pour vérifier, bloquer, signaler et supprimer. Un
+      signalement n'envoie que le message que vous choisissez.</p></li>
+    <li><span class="tile" aria-hidden="true">ai</span><h3>@helper, avec de l'IA si vous le demandez</h3>
+      <p>Un premier contact qui répond aux questions sur l'application. Ses réponses par IA sont
+      désactivées tant que vous n'envoyez pas <code>/ai on</code>, et seule cette conversation
+      est partagée.</p></li>
+    <li><span class="tile" aria-hidden="true">~/</span><h3>Votre propre serveur, si vous le voulez</h3>
+      <p>Le serveur est open source. Hébergez le vôtre, et l'application le rejoint depuis un
+      réglage, sans recompilation.</p></li>
+  </ul>
+  <p class="aside">ce que l'application n'a pas : pas de conversations de groupe, pas d'appels,
+  pas de messages vocaux. pas de version web. les notifications disent seulement « new
+  message ».</p>`,
+  "Frncaa est une application de discussion chiffrée de bout en bout, utilisable sans numéro de téléphone ni adresse e-mail. " +
+    "Elle fait des conversations à deux, et s'efforce de bien les faire.",
+)}
+
+${block(
+  "protection",
+  "Comment elle vous protège",
+  `
+  <div class="grid shot">
+    <div class="solo">
+      ${shot("contact", "L'écran d'un contact dans Frncaa : vérifier un numéro de sécurité, renouveler les clés, réinitialiser une session, autoriser ou refuser les photos de cette personne.")}
+    </div>
+    <div>
+      <ul class="points">
+        <li><h3>Vous seuls détenez les clés</h3>
+          <p>Les messages sont chiffrés sur votre appareil avec AES-256-GCM et ouverts sur celui
+          de l'autre personne. Le serveur transmet un texte chiffré dont il n'a pas la clé.</p></li>
+        <li><h3>Post-quantique dès le premier message</h3>
+          <p>Les clés sont échangées avec HQC-256, un algorithme retenu par le NIST pour
+          normalisation : un enregistrement du trafic d'aujourd'hui n'est donc pas quelque chose
+          qu'un futur ordinateur quantique pourra ouvrir. C'est le chiffrement post-quantique,
+          dit aussi résistant au quantique. Les clés changent au fil de la conversation, ce qui
+          limite ce qu'une clé volée peut révéler.</p></li>
+        <li><h3>Le serveur en sait peu, et nous disons quoi</h3>
+          <p>Il voit votre nom d'utilisateur, qui sont vos contacts, et quand des données
+          circulent. Il ne voit jamais ce que vous écrivez.</p></li>
+      </ul>
+      <div class="card warn"><span class="lbl">à savoir avant tout</span>
+        <ul class="bare">
+          <li>Il n'y a eu <a href="/assurance" hreflang="en">aucun audit indépendant</a> à ce jour.</li>
+          <li>Le chiffrement repose sur HQC-256 seul : ce n'est pas un hybride avec un algorithme plus ancien.</li>
+          <li>Téléphone perdu, compte perdu : il n'y a aucune récupération.</li>
+        </ul>
+      </div>
+      <p class="more"><a href="/fr/securite">comment Frncaa protège vos messages</a> ·
+      <a href="/fr/securite#limits">toutes les limites</a> ·
+      <a href="/protocol" hreflang="en">le protocole, octet par octet (en anglais)</a></p>
+    </div>
+  </div>`,
+  "Chiffré sur votre téléphone, ouvert sur le sien, et nulle part entre les deux.",
+)}
+
+${block(
+  "promises",
+  "Trois promesses",
+  `
+  <ul class="vows">
+    <li><h3>Frncaa reste gratuit</h3>
+      <p>Toutes les fonctions, pour tout le monde. Pas de publicité, pas d'achats intégrés, pas
+      d'offre payante, ni maintenant ni plus tard. Les dons paient la facture des serveurs et ne
+      débloquent rien.</p></li>
+    <li><h3>Pas de numéro de téléphone, pas d'e-mail, pas de pistage</h3>
+      <p>Nous ne demanderons jamais de numéro de téléphone ni d'adresse e-mail pour utiliser
+      Frncaa. L'application et ce site ne contiennent ni mesure d'audience ni traceur
+      publicitaire, et nous ne vendrons jamais vos données ni ne les transmettrons à des
+      annonceurs. Deux choses n'atteignent une autre entreprise que si vous les activez
+      vous-même : les rapports de plantage, et votre conversation avec @helper une fois ses
+      réponses par IA activées.</p></li>
+    <li><h3>Le code reste public</h3>
+      <p>Le code source des applications reste publié, et le serveur reste open source sous
+      AGPL-3.0. Si nous vous décevons un jour, vous pourrez lire exactement ce qui a changé et
+      héberger votre propre serveur à la place.
+      <a href="/fr/open-source">Ce que contient le dépôt, et ses licences</a>.</p></li>
+  </ul>
+  <p class="aside">promis le ${longDateFr(PROMISED_DAY)}.</p>
+  <p class="who">Frncaa est conçu et exploité par
+  <a href="/about" hreflang="en">une seule personne, Martin Rougeron</a>, sans entreprise, sans
+  investisseur et sans annonceur derrière le projet. Il vit de dons, et
+  <a href="/fr/don">la facture est publiée ligne par ligne</a>. Si vous avez besoin de
+  conversations de groupe ou d'appels aujourd'hui, ce n'est pas encore la bonne application, et
+  <a href="/fr/comparer">le comparatif</a> le dit.</p>`,
+  "Les fonctions changent. Celles-ci non, et elles sont écrites pour que vous puissiez nous y tenir.",
+)}
+
+${block(
+  "questions",
+  "Questions fréquentes",
+  `
+  <div class="qa">
+  ${HOME_FAQ_FR.map((item) => `<div><h3>${item.q}</h3><p>${item.a}</p></div>`).join("\n  ")}
+  </div>
+  <p class="more"><a href="/fr/faq">toutes les questions</a></p>`,
+)}
+
+<section class="final" id="get">
+  <h2>Obtenir Frncaa</h2>
+  <p class="lede">Sur l'App Store aujourd'hui. Android ensuite.</p>
+  ${downloadBlockFr()}
+</section>
+`,
+);
+
+const securityPageFr = shell(
+  {
+    title: "Sécurité de Frncaa : chiffrement post-quantique",
+    path: "fr/securite",
+    desc:
+      "Ce que Frncaa chiffre et comment : chiffrement de bout en bout avec HQC-256 post-quantique " +
+      "et AES-256-GCM, ce que le serveur voit, et les limites à connaître.",
+  },
+  `<div class="doc">
+  <h1>Comment Frncaa protège vos messages</h1>
+  <p class="lede">En bref : seuls vous et la personne à qui vous parlez pouvez lire ce que vous
+  envoyez. Cette page dit comment, ce que le serveur voit malgré tout, et où la protection
+  s'arrête. <a href="/protocol" hreflang="en">Le protocole, octet par octet</a>, a sa propre
+  page, en anglais.</p>
+</div>
+
+${figs(
+  figure(
+    FIG_RELAY_FR,
+    "Scellé sur votre téléphone, ouvert sur le sien",
+    `Le serveur au milieu transmet un message et ne détient aucune clé qui l'ouvre. <a href="#server">Ce qu'il voit malgré tout</a> est listé plus bas.`,
+  ),
+  figure(
+    FIG_HARVEST_FR,
+    "Enregistré aujourd'hui, attaqué plus tard",
+    "Un trafic enregistré maintenant peut attendre un ordinateur quantique, et un échange de clés classique s'ouvre alors. Ici, chaque échange de clés d'une conversation est HQC-256, conçu pour que ce ne soit pas le cas.",
+  ),
+  figure(
+    FIG_TURNS_FR,
+    "Des clés qui ne restent pas",
+    "Chaque côté remplace ses clés au fil des échanges : une clé prise sur un téléphone cesse de servir après l'échange suivant.",
+  ),
+)}
+
+${block(
+  "end-to-end",
+  "Chiffré sur votre appareil, ouvert sur le sien",
+  `
+  <p>Frncaa est chiffré de bout en bout (E2EE) par défaut, dans chaque conversation, sans rien à
+  activer. Chaque message, photo et vidéo est chiffré sur votre appareil avec AES-256-GCM, sous
+  une clé qui n'existe que sur votre appareil et sur celui de votre contact. Le serveur au milieu
+  relaie un texte chiffré. Il ne détient aucune clé qui l'ouvre, et n'en a jamais détenu.</p>
+  <p>Les notifications ne portent aucun contenu non plus : le service de notification apprend
+  seulement que quelque chose est arrivé, et votre téléphone affiche « New message ».</p>`,
+)}
+
+${block(
+  "post-quantum",
+  "Conçu pour tenir face aux ordinateurs quantiques",
+  `
+  <p>Deux appareils doivent s'accorder sur une clé avant de chiffrer quoi que ce soit. La plupart
+  des messageries le font avec des mathématiques à base de courbes elliptiques, qu'un ordinateur
+  quantique assez grand casserait. Aucun ordinateur de ce genre n'existe aujourd'hui, mais un
+  trafic chiffré peut être enregistré maintenant et déchiffré quand il y en aura un. C'est le
+  problème « récolter maintenant, déchiffrer plus tard », et il compte pour tout ce qui doit
+  rester privé dans dix ou vingt ans.</p>
+  <p>La cryptographie post-quantique, dite aussi résistante au quantique, est la réponse : des
+  mathématiques que ni les ordinateurs d'aujourd'hui ni un ordinateur quantique ne savent casser,
+  en l'état des connaissances. Frncaa échange chaque clé avec <strong>HQC-256</strong>, un
+  mécanisme d'encapsulation de clé (KEM) post-quantique issu de la cryptographie à base de
+  codes, construit sur des codes correcteurs d'erreurs. Le NIST a retenu HQC pour normalisation
+  en mars 2025, et Frncaa utilise son jeu de paramètres le plus fort.</p>
+  ${NOT_HYBRID_FR}`,
+)}
+
+${block(
+  "ratchet",
+  "Des clés qui changent sans cesse",
+  `
+  <p>Avec une seule clé durable, un seul vol révélerait tout, le passé comme l'avenir. La
+  première clé n'est donc qu'un point de départ. Chaque message est chiffré sous sa propre clé,
+  dérivée un cran plus loin le long d'une chaîne puis détruite, ce qui donne la
+  <strong>confidentialité persistante</strong> (forward secrecy) : une clé volée aujourd'hui
+  n'ouvre pas les messages d'hier.</p>
+  <p>Les deux appareils refont aussi un échange HQC-256 au fil de la conversation, ce qui donne
+  la <strong>sécurité après compromission</strong> (post-compromise security) : une conversation
+  se rétablit après la fuite d'une clé. Les cryptographes appellent cette construction un double
+  ratchet ; celui de Frncaa est post-quantique, entraîné par HQC-256 là où d'autres utilisent
+  Diffie-Hellman.</p>`,
+)}
+
+${block(
+  "identity",
+  "Votre identité est une clé, pas un compte",
+  `
+  <p>Il n'y a ni mot de passe, ni numéro de téléphone, ni adresse e-mail derrière un compte
+  Frncaa. Votre identité est une paire de clés créée sur votre téléphone et gardée dans son
+  stockage protégé, derrière Face ID ou votre code. Elle n'est jamais envoyée nulle part.</p>
+  <p>Cela a un coût, et il est voulu : personne ne peut réinitialiser votre compte, nous compris,
+  donc personne ne peut être amené à le remettre à quelqu'un d'autre. Si vous perdez l'appareil,
+  l'identité est perdue.</p>
+  <p>Pour être sûr qu'un contact est bien la personne qu'il dit être, comparez le
+  <strong>numéro de sécurité</strong> (« safety number ») affiché sur son écran avec celui du
+  vôtre, ou scannez son QR code. L'application indique si chaque contact est vérifié, et signale
+  un contact dont la clé change.</p>`,
+)}
+
+${block(
+  "media",
+  "Photos et vidéos",
+  `
+  <p>Les photos et les vidéos sont chiffrées sur votre appareil avant d'être envoyées, et la clé
+  voyage à l'intérieur de la conversation chiffrée. Les recevoir est votre choix, contact par
+  contact : rien de ce qu'un contact envoie n'est téléchargé tant que vous n'avez pas activé les
+  photos ou les vidéos venant de cette personne.</p>
+  <p>Les fichiers image et vidéo sont un moyen classique d'attaquer un téléphone : chaque fichier
+  est donc ouvert dans un bac à sable, à l'écart de vos clés et de vos messages. Une vérification
+  qui ne tourne que sur votre appareil floute ce qu'elle juge sensible, et n'en informe
+  personne.</p>`,
+)}
+
+${block(
+  "server",
+  "Ce que le serveur voit, et ce qu'il ne voit pas",
+  `
+  <p>Le serveur est un relais et un annuaire. « Il ne peut pas lire vos messages » est vrai, et
+  plus étroit que « il ne sait rien de vous » : voici donc la liste complète.</p>
+  ${SERVER_TABLE_FR}`,
+)}
+
+${block(
+  "limits",
+  "Les limites à connaître",
+  `
+  <p>Tout ce qui prétend vous protéger devrait dire où il s'arrête. Ces limites viennent du
+  modèle de menace du projet lui-même.</p>
+  ${LIMITS_FR}`,
+)}
+
+${block(
+  "protocol",
+  "Vérifiez par vous-même",
+  `
+  <p>Tout ce qui précède décrit du code que vous pouvez lire.
+  <a href="/protocol" hreflang="en">Le protocole</a> (en anglais) détaille la poignée de main, le
+  ratchet et le format des messages, et le <a href="${ORG_URL}">dépôt</a> contient le code
+  lui-même. <a href="/assurance" hreflang="en">Ce qui a été vérifié, et par qui</a> (en anglais)
+  liste les modèles vérifiés par machine et les tests.</p>
+  <p>Vous avez trouvé un problème de sécurité ? Signalez-le en privé par un
+  <a href="${ORG_URL}/security/advisories/new">avis de sécurité GitHub</a>, ou par e-mail à
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. La recherche menée de bonne foi est
+  bienvenue.</p>`,
+)}
+${getBandFr()}
+`,
+);
+
+const comparePageFr = shell(
+  {
+    title: "Frncaa face à Signal, WhatsApp, Telegram et iMessage",
+    path: "fr/comparer",
+    desc:
+      "Frncaa à côté de Signal, WhatsApp, Telegram, iMessage et SimpleX : inscription, " +
+      "chiffrement, post-quantique, open source, et là où Frncaa est plus faible.",
+  },
+  `<div class="doc">
+  <h1>Frncaa comparé aux autres messageries</h1>
+  <p class="lede">Cette page est là pour vous aider à choisir, y compris quand le bon choix n'est
+  pas Frncaa. Pour beaucoup, ce ne sera pas lui : il est jeune, petit, et limité aux
+  conversations à deux.</p>
+  <p class="lede">Si vous cherchez une alternative à Signal ou une alternative à WhatsApp, voici
+  ce qu'il vaut la peine de peser dans toute messagerie sécurisée : l'inscription sans numéro de
+  téléphone, le chiffrement de bout en bout par défaut, l'échange de clés post-quantique, et un
+  code open source.</p>
+</div>
+
+${figs(
+  figure(
+    FIG_SIGNUP_FR,
+    "Ce que vous donnez pour commencer",
+    "Frncaa demande un nom d'utilisateur et rien d'autre : ni numéro de téléphone, ni e-mail, ni carnet d'adresses.",
+  ),
+  figure(
+    FIG_PQ_FR,
+    "Post-quantique, et pas un hybride",
+    `Frncaa utilise HQC-256 seul. Signal, iMessage et SimpleX associent un algorithme post-quantique à un algorithme classique, ce qui est la conception la plus prudente. <a href="/fr/messagerie-post-quantique">Ce que post-quantique veut dire dans une messagerie</a>.`,
+  ),
+  figure(
+    FIG_HAS_FR,
+    "Ce qui manque",
+    "Pas de conversations de groupe, pas d'appels, pas d'audit indépendant. Si l'un d'eux vous est nécessaire, une autre messagerie de cette page est le meilleur choix.",
+  ),
+)}
+
+${block(
+  "table",
+  "Côte à côte",
+  `${scroll(`<table class="cmp">
+<thead><tr><th></th><th>Frncaa</th><th>Signal</th><th>WhatsApp</th><th>Telegram</th><th>iMessage</th><th>SimpleX</th></tr></thead>
+<tbody>
+<tr><th scope="row">Pour s'inscrire, vous donnez</th>
+  <td>un nom d'utilisateur</td><td>un numéro de téléphone</td><td>un numéro de téléphone</td><td>un numéro de téléphone</td>
+  <td>un compte Apple</td><td>rien</td></tr>
+<tr><th scope="row">Chiffré de bout en bout par défaut</th>
+  <td class="yes">oui</td><td class="yes">oui</td><td class="yes">oui</td>
+  <td class="no">non, seulement dans les échanges secrets</td><td class="yes">oui</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Échange de clés post-quantique</th>
+  <td>oui, HQC-256 seul</td><td>oui, hybride</td><td>non annoncé</td><td class="no">non</td>
+  <td>oui, hybride</td><td>oui, hybride</td></tr>
+<tr><th scope="row">Code source</th>
+  <td>tout est public ; serveur et cœur open source, applications lisibles</td>
+  <td>open source, applications et serveur</td><td class="no">fermé</td>
+  <td>applications open source, serveur fermé</td><td class="no">fermé</td><td>open source</td></tr>
+<tr><th scope="row">Héberger son propre serveur</th>
+  <td class="yes">oui</td><td class="no">non</td><td class="no">non</td><td class="no">non</td>
+  <td class="no">non</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Conversations de groupe</th>
+  <td class="no">non</td><td class="yes">oui</td><td class="yes">oui</td><td class="yes">oui</td>
+  <td class="yes">oui</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Appels audio et vidéo</th>
+  <td class="no">non</td><td class="yes">oui</td><td class="yes">oui</td><td class="yes">oui</td>
+  <td>via FaceTime</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Audit de sécurité indépendant</th>
+  <td class="no">non</td><td class="yes">oui, et des années d'études universitaires</td>
+  <td>du protocole ; les applications sont fermées</td><td>études universitaires de son protocole</td>
+  <td>analyse universitaire publiée par Apple</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Fonctionne sur</th>
+  <td>iPhone et iPad ; Android à venir</td><td>téléphones et ordinateurs</td><td>téléphones, ordinateurs, web</td>
+  <td>téléphones, ordinateurs, web</td><td>appareils Apple</td><td>téléphones et ordinateurs</td></tr>
+<tr><th scope="row">Qui l'exploite</th>
+  <td>une seule personne, indépendante</td><td>une fondation à but non lucratif</td><td>Meta</td>
+  <td>une entreprise privée</td><td>Apple</td><td>une petite entreprise</td></tr>
+<tr><th scope="row">Comment il est financé</th>
+  <td>des dons</td><td>des dons</td><td>l'activité de Meta</td><td>publicité et abonnements</td>
+  <td>les appareils d'Apple</td><td>dons et investissement</td></tr>
+</tbody></table>`)}
+  ${AS_OF_FR}
+  <p class="more"><a href="/signal-alternative" hreflang="en">Frncaa et Signal, l'un face à l'autre (en anglais)</a></p>`,
+)}
+
+${block(
+  "elsewhere",
+  "Quand une autre messagerie est le meilleur choix",
+  `
+  <ul>
+    <li><strong>Il vous faut des conversations de groupe, des appels ou des messages
+    vocaux.</strong> Frncaa n'en a aucun. Signal et SimpleX ont les trois et sont open source.</li>
+    <li><strong>Il vous faut un logiciel examiné par des experts extérieurs.</strong> Frncaa n'a
+    eu aucun audit indépendant. Le protocole de Signal est le plus étudié du domaine.</li>
+    <li><strong>Vous voulez un hybride d'ancienne et de nouvelle cryptographie.</strong> Signal,
+    iMessage et SimpleX associent un algorithme post-quantique à un algorithme classique. Frncaa
+    repose sur HQC-256 seul : un pari délibéré et un risque réel.</li>
+    <li><strong>Vos contacts n'installeront pas une application de plus.</strong> Une messagerie
+    n'est utile que là où sont vos proches, et le réseau de Frncaa est petit.</li>
+    <li><strong>Il vous faut plusieurs appareils ou une application pour ordinateur.</strong> Une
+    identité Frncaa vit sur un seul téléphone.</li>
+  </ul>`,
+)}
+
+${block(
+  "here",
+  "Quand Frncaa peut vous convenir",
+  `
+  <ul>
+    <li><strong>Vous ne voulez pas donner de numéro de téléphone.</strong> Un nom d'utilisateur
+    suffit, et aucun carnet d'adresses n'est envoyé.
+    <a href="/fr/messagerie-sans-numero-de-telephone">Ce que change une messagerie sans numéro
+    de téléphone</a>.</li>
+    <li><strong>« Récolter maintenant, déchiffrer plus tard » vous préoccupe.</strong> Chaque
+    échange de clés est post-quantique, dès le premier message.</li>
+    <li><strong>Vous voulez une porte de sortie.</strong> Le serveur est open source et
+    l'application peut rejoindre celui que vous hébergez.</li>
+    <li><strong>Vous voulez quelque chose de petit et de simple.</strong> Des conversations à
+    deux, sans publicité, sans fil d'actualité, sans rien à acheter.</li>
+  </ul>
+  <div class="caps">
+    <a class="cap go" href="${DOWNLOAD_URL}">obtenir Frncaa sur l'app store</a>
+    <a class="cap" href="/fr/securite">comment elle vous protège</a>
+  </div>
+  <p class="note">l'application est en anglais.</p>`,
+)}
+`,
+);
+
+const faqPageFr = shell(
+  {
+    title: "FAQ Frncaa : confidentialité, chiffrement et open source",
+    path: "fr/faq",
+    desc:
+      "Réponses sur Frncaa : est-ce gratuit, faut-il un numéro de téléphone, que veut dire " +
+      "post-quantique, que voit le serveur, open source, groupes, photos et IA.",
+    data: faqLd(FAQ_FR.flatMap((group) => group.items)),
+  },
+  `<div class="doc faq">
+  <h1>Questions et réponses sur Frncaa</h1>
+  <p class="lede">Des réponses courtes sur Frncaa, la messagerie chiffrée post-quantique :
+  confidentialité, chiffrement de bout en bout, code open source, et ce que l'application fait et
+  ne fait pas. Quand un sujet a sa propre page, la réponse y renvoie.</p>
+  ${HUD_FR}
+  ${FAQ_FR.map(
+    (group) =>
+      `<h2>${group.title}</h2>\n  ${group.items.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  ")}`,
+  ).join("\n  ")}
+  <h2>Autre chose ?</h2>
+  <p>Écrivez à <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>, ou voyez
+  l'<a href="/support" hreflang="en">aide</a> (en anglais).</p>
+  <div class="caps">
+    ${FIRST_CAPS_FR}
+  </div>
+  ${LEGAL_LINE_FR}
+</div>`,
+);
+
+const PQ_QA_FR = [
+  {
+    q: "Qu'est-ce qu'une messagerie post-quantique ?",
+    a: `Une messagerie dont l'échange de clés utilise la cryptographie post-quantique (PQC) : des
+    algorithmes choisis pour qu'un ordinateur quantique n'offre aucun raccourci à un attaquant. Les
+    messages eux-mêmes restent chiffrés avec un chiffrement symétrique comme AES-256, qu'un
+    ordinateur quantique ne casse pas.`,
+  },
+  {
+    q: "Que signifie PQC ?",
+    a: `Post-quantum cryptography, cryptographie post-quantique. C'est du logiciel ordinaire qui tourne
+    sur les téléphones et les serveurs d'aujourd'hui. Le nom dit ce à quoi elle est conçue pour
+    résister, pas ce sur quoi elle tourne.`,
+  },
+  {
+    q: "Le chiffrement post-quantique est-il la même chose que le chiffrement quantique ?",
+    a: `Non. La distribution quantique de clés envoie des clés avec du matériel quantique sur des
+    liaisons dédiées. La cryptographie post-quantique ne demande aucun matériel particulier : elle
+    remplace les mathématiques de l'échange de clés, et une mise à jour de l'application la livre.`,
+  },
+  {
+    q: "Ai-je besoin d'une messagerie post-quantique aujourd'hui ?",
+    a: `Cela dépend du temps pendant lequel ce que vous écrivez doit rester privé. Personne n'a montré
+    d'ordinateur quantique qui casse les échanges de clés actuels, et personne ne peut dire quand il
+    en existera un. Un trafic chiffré enregistré maintenant peut être gardé jusque-là : la question
+    est de savoir si un message de cette année compterait encore ce jour-là.`,
+  },
+  {
+    q: "Frncaa est-il résistant au quantique ?",
+    a: `Chaque échange de clés dans Frncaa est HQC-256, un algorithme post-quantique que le NIST a
+    retenu pour normalisation en mars 2025. « Résistant au quantique » et « quantum-safe » désignent
+    cet objectif de conception. Ce n'est pas une preuve, et aucun algorithme de ce genre n'en a.
+    Frncaa n'a pas non plus eu d'audit de sécurité indépendant.`,
+  },
+  {
+    q: "Le chiffrement post-quantique alourdit-il une messagerie ?",
+    a: `Oui, surtout au début. Dans Frncaa, le premier message d'une conversation pèse environ 58 ko,
+    parce qu'il transporte des clés et des textes chiffrés post-quantiques. Un message ordinaire
+    fait ensuite 390 octets, et un message qui renouvelle aussi les clés environ 22 ko.`,
+  },
+];
+
+const pqPageFr = shell(
+  {
+    title: "La messagerie post-quantique (PQC) expliquée",
+    path: "fr/messagerie-post-quantique",
+    desc:
+      "Ce que la cryptographie post-quantique (PQC) change dans une messagerie : récolter " +
+      "maintenant, déchiffrer plus tard, ML-KEM et HQC, hybride ou non.",
+    data: faqLd(PQ_QA_FR),
+  },
+  `<div class="doc">
+  <h1>La messagerie post-quantique, expliquée</h1>
+  <p class="lede">Une messagerie post-quantique échange ses clés avec de la cryptographie
+  post-quantique (PQC) : des mathématiques choisies pour qu'un ordinateur quantique n'offre aucun
+  raccourci à un attaquant. Cette page explique pourquoi cela compte pour les messages envoyés
+  aujourd'hui, ce qui change dans l'application, et quelles messageries en disposent.</p>
+  <p class="lede">Elle est écrite par la personne qui développe Frncaa, une messagerie
+  post-quantique : elle dit donc aussi où Frncaa se situe parmi les autres, y compris là où il
+  est le choix le moins prudent. On cherche ce sujet sous plusieurs noms : messagerie PQC,
+  messagerie résistante au quantique, chiffrement post-quantique. Ils désignent la même
+  chose.</p>
+</div>
+${figs(
+  figure(
+    FIG_HARVEST_FR,
+    "Enregistré aujourd'hui, attaqué plus tard",
+    "Un trafic enregistré maintenant peut attendre un ordinateur quantique. Un échange de clés classique s'ouvre alors ; un échange post-quantique est conçu pour que ce ne soit pas le cas.",
+  ),
+  figure(
+    FIG_PQ_FR,
+    "Qui l'a",
+    "Frncaa utilise HQC-256 seul. Signal, iMessage et SimpleX associent un algorithme post-quantique à un algorithme classique.",
+  ),
+  figure(
+    FIG_TURNS_FR,
+    "Pas seulement le premier message",
+    "Une conversation convient de nouvelles clés en cours de route. Dans Frncaa, chacun de ces échanges est aussi du HQC-256.",
+  ),
+)}
+${block(
+  "why",
+  "Pourquoi cela compte avant que les ordinateurs quantiques existent",
+  `
+  <p>Presque toutes les messageries ouvrent une conversation par un échange de clés fondé sur les
+  courbes elliptiques ou sur RSA. Un grand ordinateur quantique exécutant l'algorithme de Shor
+  résoudrait les problèmes sur lesquels ils reposent, et retrouverait les clés.</p>
+  <p>Aucun ordinateur de ce genre n'a été montré publiquement, et personne ne peut dire quand il
+  y en aura un. Mais un trafic chiffré peut être copié aujourd'hui et conservé. Celui qui en
+  détient une copie n'a qu'à attendre : c'est pourquoi l'on parle de « récolter maintenant,
+  déchiffrer plus tard »
+  (<a href="/harvest-now-decrypt-later" hreflang="en">harvest now, decrypt later</a>, page en
+  anglais). L'attaque commence avant que l'ordinateur existe.</p>
+  <p>La question n'est donc pas de savoir si un ordinateur quantique existe aujourd'hui. C'est de
+  savoir si ce que vous écrivez cette année devra encore être privé le jour où il y en aura
+  un.</p>
+  <p>Le chiffre qui protège les messages eux-mêmes n'est pas le point faible. Face à un
+  chiffrement symétrique, un ordinateur quantique gagne bien moins, et c'est pourquoi AES-256
+  reste dans les conceptions post-quantiques, celle de Frncaa comprise.</p>`,
+)}
+${block(
+  "how",
+  "Ce qui change dans une messagerie",
+  `
+  <p>Une partie change : la façon dont les deux téléphones conviennent d'un secret. La manière
+  classique est un échange Diffie-Hellman. La manière post-quantique est un mécanisme
+  d'encapsulation de clé, ou KEM. Un côté publie une clé publique ; l'autre s'en sert pour
+  produire un texte chiffré et un secret partagé ; seul le détenteur de la clé privée peut
+  retrouver le même secret à partir du texte chiffré.</p>
+  <p>Tout ce qui suit fonctionne comme avant. Le secret partagé alimente une dérivation de clés,
+  et les messages sont chiffrés avec un chiffrement symétrique.</p>
+  <p>Trois conséquences pour la conception.</p>
+  <ul>
+    <li><strong>Les clés et les textes chiffrés sont plus gros.</strong> Le tableau ci-dessous
+    donne les tailles. Une messagerie les transporte dans son premier message et les stocke sur
+    son serveur.</li>
+    <li><strong>Un KEM ne signe pas.</strong> Montrer à qui appartient une clé demande autre
+    chose : une signature post-quantique ou, comme dans Frncaa, un identifiant qui est un
+    hachage des clés elles-mêmes, de sorte qu'une clé substituée donne un autre identifiant.</li>
+    <li><strong>Le premier message ne suffit pas.</strong> Une bonne messagerie convient de
+    nouvelles clés tout au long d'une conversation, pour qu'une clé volée cesse d'être utile. Si
+    ces échanges ultérieurs sont classiques, la protection qu'ils donnent l'est aussi. Une
+    messagerie post-quantique renouvelle aussi ses clés avec de la cryptographie
+    post-quantique.</li>
+  </ul>
+  ${scroll(`<table>
+<thead><tr><th></th><th>Un côté publie</th><th>L'autre renvoie</th><th>Fondé sur</th></tr></thead>
+<tbody>
+<tr><th scope="row">X25519, classique</th><td>32 octets</td><td>32 octets</td><td>courbes elliptiques</td></tr>
+<tr><th scope="row">ML-KEM-768</th><td>1&nbsp;184 octets</td><td>1&nbsp;088 octets</td><td>réseaux euclidiens</td></tr>
+<tr><th scope="row">ML-KEM-1024</th><td>1&nbsp;568 octets</td><td>1&nbsp;568 octets</td><td>réseaux euclidiens</td></tr>
+<tr><th scope="row">HQC-256, dans Frncaa</th><td>7&nbsp;237 octets</td><td>14&nbsp;421 octets</td><td>codes correcteurs d'erreurs</td></tr>
+</tbody></table>`)}
+  <p class="note">tailles tirées de la spécification de chaque algorithme.</p>`,
+)}
+${block(
+  "algorithms",
+  "Les algorithmes : ML-KEM et HQC",
+  `
+  <p>Le NIST, l'organisme de normalisation des États-Unis, mène depuis 2016 un processus public
+  pour choisir des algorithmes post-quantiques. Deux mécanismes d'encapsulation de clé en sont
+  sortis.</p>
+  <ul>
+    <li><strong>ML-KEM</strong>, d'abord appelé Kyber, a été publié comme norme FIPS 203 en août
+    2024. Il est fondé sur les réseaux euclidiens, et c'est ce qu'utilisent la plupart des
+    systèmes déployés.</li>
+    <li><strong><a href="/hqc" hreflang="en">HQC</a></strong> a été retenu en mars 2025 comme
+    second mécanisme. Il est fondé sur les codes correcteurs d'erreurs : des mathématiques
+    différentes, pour qu'une découverte contre les réseaux euclidiens ne laisse pas tout à
+    terre.</li>
+  </ul>
+  <p>Frncaa utilise HQC avec son jeu de paramètres le plus fort, HQC-256 (niveau de sécurité 5
+  du NIST), pour chaque échange de clés. HQC a été moins utilisé sur le terrain que ML-KEM, et
+  ses clés sont plus grosses. Aucun des deux algorithmes n'est prouvé incassable ; chacun repose
+  sur un type de problème étudié depuis des décennies.</p>`,
+)}
+${block(
+  "hybrid",
+  "Hybride, ou post-quantique seul",
+  `
+  <p>La plupart des messageries qui ont ajouté de la cryptographie post-quantique la font
+  tourner à côté d'un échange classique et mélangent les deux secrets, de sorte qu'un attaquant
+  doit casser les deux. C'est la conception prudente tant que les nouveaux algorithmes sont
+  jeunes. Signal, iMessage et SimpleX l'utilisent.</p>
+  <p>Frncaa est post-quantique seul, par choix. Son échange de clés est HQC-256, sans algorithme
+  classique à côté : un seul mécanisme à implémenter d'après sa spécification, à tester et à
+  expliquer, au lieu de deux.</p>
+  <p>Le coût est clair. Il n'y a rien en dessous : si HQC était cassé, la couche de messages de
+  Frncaa le serait aussi. Si vous voulez la conception hybride, Signal l'a, et il a été bien
+  plus étudié que Frncaa.</p>`,
+)}
+${block(
+  "who",
+  "Quelles messageries sont post-quantiques",
+  `
+  ${scroll(`<table>
+<thead><tr><th></th><th>Échange de clés post-quantique</th></tr></thead>
+<tbody>
+<tr><th scope="row">Frncaa</th><td>oui, HQC-256 seul</td></tr>
+<tr><th scope="row">Signal</th><td>oui, hybride</td></tr>
+<tr><th scope="row">iMessage</th><td>oui, hybride</td></tr>
+<tr><th scope="row">SimpleX</th><td>oui, hybride</td></tr>
+<tr><th scope="row">WhatsApp</th><td>non annoncé</td></tr>
+<tr><th scope="row">Telegram</th><td>non</td></tr>
+</tbody></table>`)}
+  <p class="note">tel que nous comprenons chaque produit en ${COMPARED_FR}, d'après ce qu'en dit
+  son éditeur. <a href="/fr/comparer">le comparatif complet</a> couvre l'inscription, le code
+  source, les groupes, les appels et les audits. une correction est bienvenue à
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>`,
+)}
+${block(
+  "limits",
+  "Ce que le post-quantique ne règle pas",
+  `
+  <p>« Post-quantique » décrit une propriété de l'échange de clés. Cela ne dit rien du
+  reste.</p>
+  <ul>
+    <li><strong>À qui vous parlez.</strong> Un échange de clés protège une conversation avec
+    quiconque détient l'autre clé. Dans Frncaa, le premier contact repose sur la confiance, sauf
+    si vous comparez les numéros de sécurité.</li>
+    <li><strong>Ce que voit le serveur.</strong> Le chiffrement cache le contenu. Le serveur de
+    Frncaa voit toujours les noms d'utilisateur, qui parle à qui, et quand et combien.</li>
+    <li><strong>Le téléphone lui-même.</strong> Les messages sont lisibles sur les deux
+    appareils. Un logiciel malveillant, ou quelqu'un qui tient le téléphone déverrouillé, les y
+    lit.</li>
+    <li><strong>La qualité du code.</strong> Un algorithme solide peut être mal implémenté.
+    Frncaa n'a eu aucun audit de sécurité indépendant ; son code est public pour pouvoir être
+    vérifié.</li>
+  </ul>
+  <p>La <a href="/fr/securite#limits">page sécurité</a> liste toutes les limites de Frncaa, et
+  <a href="/protocol" hreflang="en">le protocole</a> est décrit octet par octet (en anglais).</p>`,
+)}
+${block(
+  "questions",
+  "Questions",
+  PQ_QA_FR.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  ") +
+    `
+  <div class="caps">
+    <a class="cap go" href="${DOWNLOAD_URL}">obtenir Frncaa sur l'app store</a>
+    <a class="cap" href="/fr/securite">comment Frncaa vous protège</a>
+    <a class="cap" href="/fr/open-source">lire le code</a>
+  </div>
+  <p class="note">l'application est en anglais.</p>`,
+)}
+`,
+);
+
+const NO_NUMBER_QA_FR = [
+  {
+    q: "Puis-je utiliser Frncaa sans carte SIM ?",
+    a: `Oui. Frncaa a besoin d'une connexion à Internet et de rien qui vienne du réseau téléphonique :
+    il fonctionne donc en Wi-Fi seul, et sur un iPad sans carte SIM.`,
+  },
+  {
+    q: "Frncaa demande-t-il une adresse e-mail à la place ?",
+    a: `Non. L'inscription, c'est un nom d'utilisateur. Pas d'e-mail, pas de mot de passe, pas de
+    profil à remplir.`,
+  },
+  {
+    q: "Peut-on me trouver sur Frncaa avec mon numéro de téléphone ?",
+    a: `Non. Frncaa n'apprend jamais votre numéro et ne lit pas votre carnet d'adresses. Une personne
+    vous trouve en tapant votre nom d'utilisateur exact, et vous acceptez ou refusez la demande.`,
+  },
+];
+
+const noNumberPageFr = shell(
+  {
+    title: "Une messagerie sans numéro de téléphone",
+    path: "fr/messagerie-sans-numero-de-telephone",
+    desc:
+      "Pourquoi les messageries demandent un numéro de téléphone, ce qu'un numéro révèle, comment " +
+      "Frncaa fonctionne avec un nom d'utilisateur, et ce que l'on y perd.",
+    data: faqLd(NO_NUMBER_QA_FR),
+  },
+  `<div class="doc">
+  <h1>Une messagerie sans numéro de téléphone</h1>
+  <p class="lede">La plupart des messageries demandent un numéro de téléphone avant toute chose.
+  Pas Frncaa : vous choisissez un nom d'utilisateur, et l'inscription s'arrête là. Cette page dit
+  pourquoi les autres le demandent, ce qu'un numéro révèle, et ce que l'on perd sans lui.</p>
+
+  ${block(
+    "why",
+    "Pourquoi les messageries demandent un numéro",
+    `
+  <p>Un numéro de téléphone rend trois services à une messagerie. Il montre qu'un compte
+  appartient à quelqu'un qui détient une carte SIM, ce qui freine le spam. Il permet à
+  l'application de retrouver les personnes que vous connaissez en comparant les carnets
+  d'adresses. Et c'est un moyen de retrouver votre compte quand vous changez de téléphone.</p>`,
+  )}
+
+  ${block(
+    "cost",
+    "Ce qu'un numéro révèle",
+    `
+  <ul>
+    <li><strong>Un lien vers votre nom.</strong> Dans de nombreux pays, une carte SIM est
+    enregistrée avec une pièce d'identité : un compte ouvert avec un numéro renvoie donc à une
+    personne.</li>
+    <li><strong>Le fait que vous utilisez l'application.</strong> Quiconque a votre numéro peut
+    en général vérifier que vous avez un compte.</li>
+    <li><strong>Votre carnet d'adresses.</strong> Trouver ses amis par numéro suppose d'envoyer
+    ses contacts, ou quelque chose de calculé à partir d'eux, au service.</li>
+    <li><strong>Une entrée pour quelqu'un d'autre.</strong> Celui qui prend le contrôle de votre
+    numéro, par un échange de carte SIM par exemple, peut tenter de prendre le compte.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "how",
+    "Comment Frncaa s'en passe",
+    `
+  <p>Vous choisissez un nom d'utilisateur. Votre téléphone crée une paire de clés, et cette clé
+  est votre identité : le serveur détient un nom d'utilisateur et une clé publique. Il n'y a ni
+  numéro de téléphone, ni e-mail, ni envoi du carnet d'adresses. Un ami vous trouve en tapant
+  votre nom d'utilisateur exact, il n'y a pas d'annuaire à parcourir, et personne n'est ajouté
+  tant que vous n'avez pas accepté.</p>
+  <p class="more"><a href="/fr/securite#identity">votre identité est une clé, pas un compte</a> ·
+  <a href="/fr/securite#server">ce que voit le serveur</a></p>`,
+  )}
+
+  ${block(
+    "lose",
+    "Ce que l'on y perd",
+    `
+  <ul>
+    <li><strong>Personne ne vous trouve par hasard.</strong> Vous devez donner votre nom
+    d'utilisateur aux gens.</li>
+    <li><strong>Aucun moyen de revenir.</strong> La clé ne vit que sur votre téléphone. Si vous
+    perdez le téléphone, le compte est perdu : il n'y a aucune récupération.</li>
+    <li><strong>Un réseau plus petit.</strong> Une messagerie est utile là où sont vos proches,
+    et la plupart sont sur une application qui a demandé leur numéro.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "others",
+    "Ce que demandent les autres messageries",
+    `
+  <p>Signal, WhatsApp et Telegram demandent un numéro de téléphone. iMessage demande un compte
+  Apple. SimpleX ne demande rien. Frncaa demande un nom d'utilisateur.</p>
+  ${AS_OF_FR}
+  <p class="more"><a href="/fr/comparer">Frncaa à côté des messageries que l'on utilise déjà</a></p>`,
+  )}
+
+  ${block("answers", "Réponses courtes", NO_NUMBER_QA_FR.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  "))}
+</div>${getBandFr()}
+`,
+);
+
+/** The donate buttons with French labels: the same form, the same choices. */
+const DONATE_FORM_FR = `<form method="POST" action="${CHECKOUT_URL}">
+  ${TIERS.map((t, i) => `<button type="submit" name="choice" value="tier${i}">${t.label.replace(/€(\d+) \/ month/, "$1 € / mois")}</button>`).join("")}
+  <button type="submit" name="choice" value="once">${ONE_TIME.label.replace(/€(\d+) once/, "$1 € une fois")}</button>
+</form>`;
+
+const donatePageFr = shell(
+  {
+    title: "Faire un don à Frncaa, messagerie libre et gratuite",
+    path: "fr/don",
+    desc:
+      "frncaa est gratuit pour tous et ne vend rien. Voici la facture d'hébergement détaillée " +
+      "qui le fait vivre, et la liste honnête de ce qu'un don n'achète pas.",
+  },
+  `
+${sec(
+  "cat don/ce-que-c-est",
+  `
+  <h1>pourquoi frncaa demande des dons</h1>
+  <p>Frncaa est une messagerie chiffrée de bout en bout, post-quantique, pour iPhone et iPad.
+  Tout est parti d'une question : une seule personne peut-elle construire toute une pile de
+  messagerie sur la seule cryptographie post-quantique, depuis le KEM jusqu'en haut : la poignée
+  de main, le ratchet, les autorisations du broker, l'infrastructure, les applications ? C'est
+  aujourd'hui un vrai produit que des gens utilisent.</p>
+  <p>Un don maintient en ligne une messagerie privée, gratuite et open source : sans publicité,
+  sans investisseur et sans pistage, avec des serveurs et la facture d'hébergement ci-dessous
+  payés par une seule personne.</p>
+  <div class="grid">
+    <div class="card acc"><i></i>
+      <span class="lbl">ce que la plupart des projets nuanceraient</span>
+      <p>Ce n'est <strong>pas un hybride</strong>. Il n'y a pas de X25519 en dessous ni de
+      ML-KEM mêlé à côté. Presque tous les déploiements post-quantiques sont hybrides, pour que
+      casser le nouvel algorithme laisse un algorithme classique debout. frncaa n'a pas ce
+      filet : l'échange de clés est HQC-256 et rien d'autre.</p>
+      <p class="note">Si HQC tombe, la couche de messages tombe. C'est le pari, dit clairement,
+      parce qu'un projet qui n'imprimerait pas sa pire phrase n'a pas mérité le reste de la
+      page.</p>
+    </div>
+    <div class="card brk"><i></i>
+      <span class="lbl">pourquoi il faut des dons</span>
+      <p>Pas de publicité. Pas de traceurs. Pas de mesure d'audience. Pas d'envoi de contacts.
+      Pas d'investisseurs à qui rendre des comptes un jour. Il n'y a ici aucune donnée à vendre
+      et aucune intention d'en acquérir, ce qui exclut tous les modèles économiques habituels
+      d'une messagerie.</p>
+      <p class="note">C'est toute la raison de cette page. Tout autre moyen de payer la facture
+      compromettrait ce qu'elle sert à payer.</p>
+    </div>
+  </div>`,
+)}
+
+<hr>
+
+${sec(
+  "cat don/ce-que-ca-coute",
+  `
+  <h2>Ce que coûte le fonctionnement</h2>
+  <p>À peu près fixe, chaque mois, que cinq personnes l'utilisent ou cinq mille. Les
+  utilisateurs coûtent de la capacité plutôt que de l'argent : c'est pourquoi le produit est
+  gratuit plutôt que facturé à l'usage, et pourquoi la demande honnête est une aide pour une
+  facture permanente plutôt qu'un prix par personne.</p>
+  ${COST_MAP}
+  <p class="note">${COSTS_TOTAL_FR}. les libellés de la facture sont en anglais. approximatif et
+  arrondi : un chiffre exact serait périmé en un cycle de facturation, et pire pour être faux.
+  il ne compte pas le temps, qui est le coût le plus important et n'est pas à vendre.</p>`,
+)}
+
+<hr>
+
+${sec(
+  "cat don/la-demande",
+  `
+  <h2>La demande</h2>
+  <div class="grid">
+    <div>
+      ${DONATE_FORM_FR}
+      <p class="note">chaque mois à ${TIERS.map((t) => t.label.replace(/€(\d+) \/ month/, "$1 €")).join(", ")},
+      ou ${ONE_TIME.label.replace(/€(\d+) once/, "$1 € en une fois")}. pas de compte, pas de formulaire ici,
+      rien à remplir sur ce site : stripe prend le relais dès le bouton. la page de remerciement
+      est en anglais.</p>
+    </div>
+    <div class="card warn"><i></i>
+      <span class="lbl">ce qu'un don n'est pas</span>
+      <ul>
+        <li>il n'achète <strong>rien</strong> : toutes les fonctions sont gratuites pour tout le monde, toujours</li>
+        <li>il n'est <strong>pas déductible des impôts</strong> ; le projet n'est pas un organisme caritatif enregistré</li>
+        <li>il n'y a pas de fondation : il va à la facture d'hébergement d'une seule personne</li>
+        <li>il ne promet aucune fonction future, ni aucune durée de vie particulière pour le serveur</li>
+      </ul>
+      <p class="note">Si vous préférez avoir le logiciel plutôt que le financer, prenez le
+      logiciel : l'<a href="${CLIENT_REPO}">application</a> et le
+      <a href="${SERVER_REPO}">serveur</a> sont tous deux publiés, et le serveur est sous
+      AGPL-3.0. Hébergez le vôtre.</p>
+    </div>
+  </div>
+  <p class="note">stripe demande un nom facultatif au moment du paiement. laissez-le vide et rien
+  du tout n'est enregistré ici ; remplissez-le et il apparaît sur la page des
+  <a href="${SUPPORTERS_URL}" hreflang="en">soutiens</a> (en anglais), stocké à part, sans rien
+  pour le relier à autre chose.</p>
+
+  <h2>Obtenir Frncaa</h2>
+  ${downloadBlockFr()}`,
+)}
+`,
+);
+
+const openSourcePageFr = shell(
+  {
+    title: "Frncaa : messagerie chiffrée open source sur GitHub",
+    path: "fr/open-source",
+    desc:
+      "Tout le code de Frncaa est dans un dépôt GitHub public : un serveur et un cœur Rust sous " +
+      "AGPL-3.0 à héberger soi-même, et des applications à lire et compiler.",
+    data: ld({
+      "@type": "SoftwareSourceCode",
+      name: "Frncaa",
+      description: "La messagerie Frncaa : applications, serveur, cœur cryptographique et infrastructure.",
+      codeRepository: ORG_URL,
+      url: `${SITE_ORIGIN}/fr/open-source`,
+      license: "https://www.gnu.org/licenses/agpl-3.0.html",
+      programmingLanguage: ["Rust", "Swift", "Kotlin", "TypeScript"],
+      author: { "@type": "Person", name: "Martin Rougeron" },
+    }),
+  },
+  `<div class="doc">
+  <h1>Frncaa est open source, dans un seul dépôt public</h1>
+  <p class="lede">Une messagerie privée demande une confiance que des mots ne suffisent pas à
+  mériter. Tout le code est donc public : les applications, le serveur, la cryptographie et
+  l'infrastructure.</p>
+  <p class="lede">Cela fait de Frncaa une messagerie chiffrée open source au sens simple : le
+  chiffrement de bout en bout post-quantique est du code Rust lisible sur GitHub, les
+  applications se compilent depuis les sources, et le serveur est un logiciel libre que vous
+  pouvez héberger.</p>
+  <div class="caps">
+    <a class="cap go" href="${ORG_URL}">LigneLibre/Frncaa sur github</a>
+    <a class="cap" href="${ORG_URL}/issues">signaler un problème</a>
+  </div>
+</div>
+
+${figs(
+  figure(
+    FIG_REPO_FR,
+    "Un dépôt, deux licences",
+    "Le serveur, le cœur Rust, l'enveloppe HQC, l'infrastructure, ce site et la documentation sont sous AGPL-3.0, qui est open source. Les deux dossiers d'applications sont sous PolyForm Strict : chacun peut les lire et les compiler.",
+  ),
+  figure(
+    FIG_CORE_FR,
+    "Le même cœur partout",
+    "Le protocole et HQC-256 vivent dans un seul cœur Rust. Chaque application et le serveur exécutent ce même code.",
+  ),
+  figure(
+    FIG_BUILD_FR,
+    "Compilez-la et hébergez le vôtre",
+    "Une version de store ne peut pas encore être reliée aux sources. Si cela compte pour vous, compilez l'application depuis le dépôt ; un seul environnement fixe chaque outil.",
+  ),
+)}
+
+${block(
+  "contents",
+  "Ce que contient le dépôt",
+  scroll(`<table>
+<thead><tr><th>chemin</th><th>ce qui s'y trouve</th></tr></thead>
+<tbody>
+<tr><td><code>core/</code></td><td>Le cœur Rust : HQC-256, le protocole de chiffrement et le moteur
+  client, avec des liaisons pour Swift, Kotlin et Node. Chaque application et le serveur exécutent ce même code.</td></tr>
+<tr><td><code>native/hqc/</code></td><td>L'implémentation de HQC-256, compilée depuis un commit amont fixé.</td></tr>
+<tr><td><code>apps/apple/</code></td><td>L'application iPhone, iPad et Mac, en Swift.</td></tr>
+<tr><td><code>apps/kotlin/</code></td><td>L'application Android, en Kotlin.</td></tr>
+<tr><td><code>services/server/</code></td><td>Le serveur : connexion, contacts, distribution des clés et
+  règles de qui peut publier où.</td></tr>
+<tr><td><code>services/bot/</code></td><td>@helper, un compte ordinaire qui tourne à côté du serveur.</td></tr>
+<tr><td><code>infra/</code></td><td>L'infrastructure sous forme de code : Terraform, les hôtes NixOS, la
+  configuration du broker de messages et les étapes de déploiement.</td></tr>
+<tr><td><code>apps/site/</code></td><td>Ce site.</td></tr>
+<tr><td><code>docs/</code></td><td>L'architecture, le protocole, et les procédures d'exploitation.</td></tr>
+</tbody></table>`),
+)}
+
+${block(
+  "licences",
+  "Les licences, en clair",
+  `
+  <p>Deux licences, réparties par dossier.</p>
+  ${scroll(`<table>
+<thead><tr><th>quoi</th><th>licence</th><th>ce que vous pouvez faire</th></tr></thead>
+<tbody>
+<tr><td>Le serveur, le cœur Rust, l'enveloppe HQC, l'infrastructure, ce site et la documentation</td>
+  <td><b>AGPL-3.0</b>, open source</td>
+  <td>L'utiliser, le modifier et l'exploiter, y compris comme service, tant que vos modifications restent sous AGPL.</td></tr>
+<tr><td>Les applications : <code>apps/apple/</code> et <code>apps/kotlin/</code></td>
+  <td><b>PolyForm Strict 1.0.0</b>, sources disponibles</td>
+  <td>Les lire, les compiler et les utiliser à toute fin non commerciale. Pas de version modifiée,
+  pas de redistribution.</td></tr>
+</tbody></table>`)}
+  <p>Le serveur est la partie que chacun doit pouvoir faire tourner : héberger le sien est la
+  vraie réponse à « pourquoi faire confiance à ce serveur ». Les applications sont publiées pour
+  que leur chiffrement puisse être vérifié dans le code, pas pour être clonées sous un autre
+  nom. Le fichier <a href="${ORG_URL}/blob/main/LICENSING.md">LICENSING.md</a> du dépôt, en
+  anglais, fait foi.</p>`,
+)}
+
+${block(
+  "build",
+  "Compiler l'application soi-même",
+  `
+  <p>L'application sur votre téléphone vient d'un store, et rien ne relie une version de store
+  aux sources : la compilation n'est pas encore reproductible. Si cela compte pour vous,
+  compilez-la depuis le dépôt et utilisez cette version. Tout tourne dans
+  <code>nix develop</code>, qui fixe chaque outil.</p>
+  ${code(`git clone ${ORG_URL}
+cd ${ORG_URL.split("/").pop()}
+nix develop
+open apps/apple/HQChat.xcodeproj     # schémas : HQChat (macOS), HQChat iOS
+bash apps/apple/verify.sh            # toute la vérification Apple : compilations, suites, tests d'interface`)}`,
+)}
+
+${block(
+  "self-host",
+  "Héberger son propre serveur",
+  `
+  <p>Un serveur demande un seul fichier d'environnement : son domaine, sa région et ses tailles.
+  Le workflow Deploy le compile, le provisionne à partir d'un compte vide, le publie et le
+  vérifie. Aucun secret n'est enregistré dans le dépôt.</p>
+  <p>L'application rejoint votre serveur depuis le réglage « home server » d'un profil, sans
+  recompilation. Sur un serveur que vous hébergez, l'IA de @helper est désactivée sauf si vous
+  lui donnez votre propre clé.</p>
+  ${code(`core/hqchat-node/build.sh                                 # le cœur, sous la forme du module que charge le serveur
+cd services && npm ci && npm run test:unit --workspaces   # les tests unitaires du serveur`)}
+  <p class="more"><a href="${ORG_URL}/blob/main/docs/runbooks/deploy.md">la procédure de déploiement (en anglais)</a></p>`,
+)}
+
+${block(
+  "contribute",
+  "Participer",
+  `
+  <ul>
+    <li><strong>Lisez-le.</strong> Un second regard sur le protocole est ce que ce projet peut
+    recevoir de plus utile. La <a href="/protocol" hreflang="en">description du protocole</a>
+    (en anglais) est le bon point de départ.</li>
+    <li><strong>Signalez ce que vous trouvez.</strong> Les bugs vont dans les
+    <a href="${ORG_URL}/issues">issues GitHub</a> ; les problèmes de sécurité dans un
+    <a href="${ORG_URL}/security/advisories/new">avis de sécurité</a> privé.</li>
+    <li><strong>Mettez une étoile au dépôt</strong> si vous voulez que d'autres le trouvent.</li>
+  </ul>`,
+)}${getBandFr()}
+`,
+);
 
 /* ── legal pages ─────────────────────────────────────────────────────────────
  * Ported from the previous apps/web Worker, with three statements corrected
@@ -4116,7 +6461,7 @@ const privacyPage = shell(
     <li><strong>A daily count of active accounts</strong> — how many accounts signed in each
         day and how many were connected at once. We keep the numbers, not who: the list
         today's count is made from is deleted when the day ends.</li>
-    <li><strong>The "people online" line on the front page</strong> — a number and nothing
+    <li><strong>The "people online" line on the numbers page</strong> — a number and nothing
         else: the highest count of connected accounts in the previous quarter hour, changed
         only every 15 minutes, so it does not move at the moment one person comes online.
         It is kept in memory, not stored.</li>
@@ -4640,11 +6985,10 @@ ${sec(
   "cat donate/what-this-is",
   `
   <h1>why frncaa asks for donations</h1>
-  <p>frncaa is a post-quantum end-to-end encrypted messenger for iOS and macOS. I built it to
-  find out whether I could — an entire messaging stack, from the KEM up: the handshake, the
-  ratchet, the broker authorization, the infrastructure, the apps. It is a demonstration of
-  what I can build, and it is also a real product that really works, which is the only kind of
-  demonstration worth anything.</p>
+  <p>Frncaa is a post-quantum, end-to-end encrypted messenger for iPhone and iPad. It began as
+  a question: can one person build a whole messaging stack on post-quantum cryptography alone,
+  from the KEM up: the handshake, the ratchet, the broker authorization, the infrastructure,
+  the apps? It is now a real product that people use.</p>
   <p>A donation keeps a free, open-source, private messenger online: no ads, no investors and
   no tracking, with the servers and the hosting bill below paid by one person.</p>
 
@@ -4767,9 +7111,11 @@ const androidPage = shell(
 const ROBOTS_TXT = `User-agent: *
 Allow: /
 
-# Not pages. /donate/checkout is POST-only and mints a Stripe session; the rest
-# is the API on the same host. Crawling any of them costs someone money or
-# produces a 405, and indexes nothing either way.
+# Not pages. Most of these are on hqchat.app, where the apps' server lives; that
+# host answers /robots.txt with this file, so the rules are read for it too.
+# /donate/checkout is POST-only and mints a Stripe session; the rest is the
+# server's API. Crawling any of them costs someone money or produces a 405, and
+# indexes nothing either way.
 Disallow: /download
 Disallow: /donate/checkout
 Disallow: /donate/thanks
@@ -5463,11 +7809,13 @@ function movedTo(path) {
 /**
  * "Download", for the device that asked: an iPhone, iPad or Mac goes to the App
  * Store, an Android phone to the Android page, and anything else to the list of
- * platforms on the front page. Temporary and never cached: the answer
+ * platforms on the front page (the French one for a button on a French page,
+ * which asks with ?lang=fr). Temporary and never cached: the answer
  * depends on who asks, and the Android address changes when the Play listing opens.
  */
 function downloadFor(request) {
-  const to = { apple: DOWNLOAD_URL, android: "/android" }[deviceOf(request)] ?? "/#get";
+  const french = new URL(request.url).searchParams.get("lang") === "fr";
+  const to = { apple: DOWNLOAD_URL, android: "/android" }[deviceOf(request)] ?? (french ? "/fr#get" : "/#get");
   return new Response(null, {
     status: 302,
     headers: { ...HEADERS, location: to, "cache-control": "no-store", vary: "user-agent", "x-robots-tag": "noindex" },
@@ -5484,10 +7832,15 @@ function downloadFor(request) {
 const PAGES = new Set([
   "/",
   "/security",
+  "/protocol",
   "/open-source",
   "/compare",
   "/faq",
   "/post-quantum-messaging",
+  "/messenger-without-phone-number",
+  "/signal-alternative",
+  "/hqc",
+  "/harvest-now-decrypt-later",
   "/crypto",
   "/download",
   "/privacy",
@@ -5496,6 +7849,19 @@ const PAGES = new Set([
   "/legal",
   "/law-enforcement",
   "/support",
+  "/numbers",
+  "/assurance",
+  "/about",
+  "/changelog",
+  "/press",
+  "/fr",
+  "/fr/securite",
+  "/fr/open-source",
+  "/fr/comparer",
+  "/fr/faq",
+  "/fr/messagerie-post-quantique",
+  "/fr/messagerie-sans-numero-de-telephone",
+  "/fr/don",
   "/donate",
   "/android",
   "/announcement",
@@ -5551,9 +7917,11 @@ export default {
 
     switch (url.pathname) {
       case "/":
-        return pageFor(request, homePage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
+        return pageFor(request, homePage);
       case "/security":
         return page(securityPage);
+      case "/protocol":
+        return page(protocolPage);
       case "/open-source":
         return page(openSourcePage);
       case "/compare":
@@ -5563,7 +7931,31 @@ export default {
       case "/post-quantum-messaging":
         return page(pqPage);
       case "/crypto":
-        return movedTo("/security#protocol");
+        return movedTo("/protocol");
+      case "/messenger-without-phone-number":
+        return page(noNumberPage);
+      case "/signal-alternative":
+        return page(signalPage);
+      case "/hqc":
+        return page(hqcPage);
+      case "/harvest-now-decrypt-later":
+        return page(harvestPage);
+      case "/fr":
+        return pageFor(request, homePageFr);
+      case "/fr/securite":
+        return page(securityPageFr);
+      case "/fr/open-source":
+        return page(openSourcePageFr);
+      case "/fr/comparer":
+        return page(comparePageFr);
+      case "/fr/faq":
+        return pageFor(request, faqPageFr);
+      case "/fr/messagerie-post-quantique":
+        return page(pqPageFr);
+      case "/fr/messagerie-sans-numero-de-telephone":
+        return page(noNumberPageFr);
+      case "/fr/don":
+        return page(donatePageFr);
       case "/donate":
         return page(donatePage);
       case "/privacy":
@@ -5576,6 +7968,16 @@ export default {
         return page(legalPage);
       case "/law-enforcement":
         return page(lawPage);
+      case "/numbers":
+        return page(numbersPage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
+      case "/assurance":
+        return page(assurancePage);
+      case "/about":
+        return page(aboutPage);
+      case "/changelog":
+        return page(changelogPage);
+      case "/press":
+        return page(pressPage);
       case "/support":
         return page(supportPage);
       case "/android":
@@ -5636,23 +8038,28 @@ export default {
 
 /* ── images ──────────────────────────────────────────────────────────────────
  * The site's three images, held here because the Worker is one file with no
- * asset store. FAVICON_SVG, FAVICON_ICO and TOUCH_ICON_PNG are the app icon,
- * written here by scripts/app-icon.mjs: change the drawing there, never these.
+ * asset store. FAVICON_SVG, FAVICON_ICO and TOUCH_ICON_PNG are the app icon's
+ * mark, written here by scripts/app-icon.mjs: change the drawing there, never
+ * these. The first two have nothing behind the mark, so a browser tab shows
+ * through; the touch icon keeps the tile, which a phone's home screen needs.
  * OG_PNG is the 1200×630 social card: the home page's headline beside the
  * icon's mark. Draw it again when the headline changes, so a shared link
  * shows what the page says.
  */
-const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60"><rect width="60" height="60" rx="13.5" fill="#070809"/><rect x="29" y="12" width="5" height="5" fill="#0f7d49"/><rect x="37" y="14" width="5" height="5" fill="#0f7d49"/><rect x="44" y="21" width="5" height="5" fill="#0f7d49"/><rect x="46" y="29" width="5" height="5" fill="#0f7d49"/><rect x="44" y="37" width="5" height="5" fill="#0f7d49"/><rect x="37" y="44" width="5" height="5" fill="#0f7d49"/><rect x="29" y="46" width="5" height="5" fill="#0f7d49"/><rect x="21" y="44" width="5" height="5" fill="#0f7d49"/><rect x="14" y="37" width="5" height="5" fill="#0f7d49"/><rect x="12" y="29" width="5" height="5" fill="#0f7d49"/><rect x="14" y="21" width="5" height="5" fill="#0f7d49"/><rect x="21" y="14" width="5" height="5" fill="#0f7d49"/><rect x="25.5" y="25.5" width="12" height="12" fill="#0f7d49"/><rect x="27.5" y="10.5" width="5" height="5" fill="#eef0f3"/><rect x="35.5" y="12.5" width="5" height="5" fill="#eef0f3"/><rect x="42.5" y="19.5" width="5" height="5" fill="#eef0f3"/><rect x="44.5" y="27.5" width="5" height="5" fill="#eef0f3"/><rect x="42.5" y="35.5" width="5" height="5" fill="#eef0f3"/><rect x="35.5" y="42.5" width="5" height="5" fill="#eef0f3"/><rect x="27.5" y="44.5" width="5" height="5" fill="#eef0f3"/><rect x="19.5" y="42.5" width="5" height="5" fill="#eef0f3"/><rect x="12.5" y="35.5" width="5" height="5" fill="#eef0f3"/><rect x="10.5" y="27.5" width="5" height="5" fill="#eef0f3"/><rect x="12.5" y="19.5" width="5" height="5" fill="#eef0f3"/><rect x="19.5" y="12.5" width="5" height="5" fill="#eef0f3"/><rect x="24" y="24" width="12" height="12" fill="#1bd676"/></svg>`;
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="9 9 42 42"><style>@media (prefers-color-scheme:dark){.c{fill:#eef0f3}}</style><rect x="29" y="12" width="5" height="5" fill="#0f7d49"/><rect x="37" y="14" width="5" height="5" fill="#0f7d49"/><rect x="44" y="21" width="5" height="5" fill="#0f7d49"/><rect x="46" y="29" width="5" height="5" fill="#0f7d49"/><rect x="44" y="37" width="5" height="5" fill="#0f7d49"/><rect x="37" y="44" width="5" height="5" fill="#0f7d49"/><rect x="29" y="46" width="5" height="5" fill="#0f7d49"/><rect x="21" y="44" width="5" height="5" fill="#0f7d49"/><rect x="14" y="37" width="5" height="5" fill="#0f7d49"/><rect x="12" y="29" width="5" height="5" fill="#0f7d49"/><rect x="14" y="21" width="5" height="5" fill="#0f7d49"/><rect x="21" y="14" width="5" height="5" fill="#0f7d49"/><rect x="25.5" y="25.5" width="12" height="12" fill="#0f7d49"/><rect x="27.5" y="10.5" width="5" height="5" class="c" fill="#070809"/><rect x="35.5" y="12.5" width="5" height="5" class="c" fill="#070809"/><rect x="42.5" y="19.5" width="5" height="5" class="c" fill="#070809"/><rect x="44.5" y="27.5" width="5" height="5" class="c" fill="#070809"/><rect x="42.5" y="35.5" width="5" height="5" class="c" fill="#070809"/><rect x="35.5" y="42.5" width="5" height="5" class="c" fill="#070809"/><rect x="27.5" y="44.5" width="5" height="5" class="c" fill="#070809"/><rect x="19.5" y="42.5" width="5" height="5" class="c" fill="#070809"/><rect x="12.5" y="35.5" width="5" height="5" class="c" fill="#070809"/><rect x="10.5" y="27.5" width="5" height="5" class="c" fill="#070809"/><rect x="12.5" y="19.5" width="5" height="5" class="c" fill="#070809"/><rect x="19.5" y="12.5" width="5" height="5" class="c" fill="#070809"/><rect x="24" y="24" width="12" height="12" fill="#1bd676"/></svg>`;
 
-/** The same icon as /favicon.svg at 16, 32 and 48 pixels, for what asks for /favicon.ico whatever the page says. */
+/**
+ * The same mark as /favicon.svg at 16, 32 and 48 pixels, for what asks for /favicon.ico whatever the page says.
+ * Its cells are one grey that reads on a light tab and on a dark one: this file cannot ask which it is on.
+ */
 const FAVICON_ICO =
-  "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";
+  "AAABAAMAEBAAAAEAIACfAgAANgAAACAgAAABACAAhAQAANUCAAAwMAAAAQAgAEAEAABZBwAAiVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABmJLR0QA/wD/AP+gvaeTAAACVElEQVQ4jY2QMUhbURiFz725CSpIgiQOXTPUIAUdxEmwuEiEggiigkPbQVHIUpA2+B7qw6SEFhwcpEMLgjgIBTsIQqe0WFOFZBJKEYNoEsRIYuQZX969f4eSkkoTeqefyznff84PNHiaFp3WtOh0I424/xHWox8rkOa6GZ+SDCvEyOnRgi0z6Ou0Idvf332fuIx9KtUFcLBhCUK52XF0QvntLF2PElNeBRpxQbjtpsoygFBdwD7SixkqjDMgt+k4jPmA50X4rKQ8zWRRChFwVqtn1dgcbHgf6cXPS2sLje8S6yOm4nncpLZ4YkgAQAXSlCBkqDAOYOHBjxdeboueWqMS9kHm4dtLwLYspso5KnVJyf0CANbN+FS52XHEgBwAcFv0EKOdWsDdXm4XwKBhhBMefXCCiAUcitJC06LTkmHlhPLbm47DWN3slnxUHWep30+M9GN20cEBgBg5s7ge9QFNjfr/VQnkOmfFSWEYr9Y8WrCFmPIW4bP+x7xsvHzjng86wVWrAIAZ9HUq0EhSnmZ2gVUl7IO7vdxubWx5Zf4EAE2L9EqGnSvcJjd4akwAgA3Z7oJwZ1EKAVj9fW0M/nu/cHGotgKZA0JaAQYA3rknrXZTZZkIZyE8/gbYlmGEE7U2TYv0AsJlGHNfPHrwKUDdxPkKu8+f11+TxezyO/o6MUv9/mrnsB7Jc/C2VcSfFZZ2PvzJcx+Qx00qR6UuIhYgRroCudzzQecVbpMFMgfAqBtAfcAWTwxJyf0OReljdtFxzoqT4Kp1g6fGhLQCxMV5rf4XCT0awcu4beEAAAAASUVORK5CYIKJUE5HDQoaCgAAAA1JSERSAAAAIAAAACAIBgAAAHN6evQAAAAGYktHRAD/AP8A/6C9p5MAAAQ5SURBVFiFxVfPaxtXEP5mJdyALa+cYOxCCSGBBkMhaaEQjEmgF698CaHYf4BPbSGHFoytSLss+hE5+BYfcksOvSUEgy9yiw5ODPEhJWlKSTHBcQhpm0ZtJcWWvJJ23/Swu8pa1g/bkekHCzvz3sx8+/bNm3nA/ww6qGFUu/aAwf22E8omYtPDB/HjbzchoqXG3XeSkEvo4Ywt8UkCBgCgjOpxWVXSBZ9xKYrRERboc22SsfCd9yJAoNvuuymstT5dmcjpS79451jgLoCUfsAPQXMEnHXHgmros3weTzGfLjfyL7Uj4EUe26eFRQ8AgIGiCWGZsFCF1dSGgUe9su94s/G2K9AMydjMqV4ttEKMkYP6APawAsyIPOSX/6zyBp7w73XW4qLpow/dJ6svF4l5/gn++HWVN7DKG20J7CkLZHUsBeYBh7JRiKW/aTk/GvoawOeubPmtmS39xzctCUS01Lh3wzEjkozPXN0LwXaIqLNXiJCs+QZPuNnR9Bf8hJffyepYqhME6pHhteuyOvZVSwImrGO1Ze8wTIhBgI8CniwgCTlTWGt5bJ8GgBIquww/+m3qSwHpQivnEsS9V0Nzd3fq+LUB68UmjBMAUCYTYHusRiChhzN9ujLh5rljaXgdCUgXiPlyy6/Lls4Eo0o1n1hadHXxePhmUFNyzPS9Z2plBwEAcE64nlYB2sHKGeeZUAKw6NXnY0sLjXz7AbuwAHwSsE+4ZGzm1PuQaIaINrtOQLct0fNEbHrYbwflfrewWBBWrxZagSQuvtV/+LeTBJwY3QCwCUPu1UIrDbKAfcQYseDr6mTwelgQR4gxItnMKFuGWSmhiiKqhxaUgb8MVM0Sqth24vgBIBGbHpZVJQ2QcmjRYRcwORp6DHpXrmtZUPAZl/q9sr5cPAwSgWLPcFnO+nYRiGJ0BILmXJnU0fl4PHzTayxB3DOzpTNWzjjfLIB4s7VLp6qpSSbynB885XZWNQIs0OftZH6mP7+Vo6EPCon0DVf3amjubjCqVJ08bwoieriDFGjQ6/u+WI8HNSWQjy0tNG1ISlz+BHZJveHVOyfcYkOjPaLIlXMMGgKwsK+W7DCwoyEJqqFPGXhUUzBuFRLpyU4EkjVlHPyu3wAQKcTTV3f8gnweT3tl38euLPyVQkSdveLKEvh1/cash6qmJgVo0JXdpqZLMtJls6fmm0z+G6hvSufT5bfAM6+KtC9qnYwB60VQU3JOYWkIJrrs3XCypjzrkox0Vl/eQp3v3QTaYBPGCaek9jiFZQCwT7imBYzptvPlu4Lvm4AXTlXrBpybUTT0OFDs2ff1rC0BBk9keO26CTFYJrPhHAH4QThrn3A8dV+sx4tcOdcRAslY+I6sjh0D+KjTRjm9Gj3fhCFbEEe2PQUsoYczQU0JOHluz3Q2XCMc+HYMAPU3oy7fdsDZbHvGfyzSws5G4+ETAAAAAElFTkSuQmCCiVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAABmJLR0QA/wD/AP+gvaeTAAAD9UlEQVRogdVZPWzbVhD+7kFeGoDU4gBJh3gIO2RNs3YLIBoCOmTPkqVLktEqTBKGaCH26i5FkSzePXSRBHSKV7dDhmRwPUgBEqOJEUhGCEOW+a6DpcTmj8gnPTrQNwn3Hu/dgXzfd3cC5hxUhNPVtY2fWOLapYMEgsZabVf3WSXdDgEAEi8EcPuiiSUOAFi6jxK6HabhhIeLZc/eMr3lBzr9Kr8Bx9vgmJGpve6v2JOeO6UzkxmPiRgAdhx3swXiSnTfer2m9FlreQMBBouGZ9vl1eVbs/oyPNs2V5d/zLtfSwJHCO4SoymF/HlWX8RoQkg/7/5CLrFg+Ec4sV7jvTO2DTAs4qhiEvD92rbhVC2i0MnePRvUE2BqBxgsHiG4Ozb9h+PYtuMPhx3j+o0fovbwLOwBAEjugQW6+BS7yCqYSsgMz7aJ0YzaGfz02G9vqfgyXTvOauB2329PZLUxpvqEREhvpJBPY3bwS1VfDI77YXTyPh97A9PyvG7k1YlcNKqT52dFVCdyJaCT52dFVCeurBYqCnOfQJyFcvL8RXz/ZuUvgJfUjqbOuzub99OX8+lELIF1f8VO4/l08BIi9X/mEywXDKdqyTDsfX7W+hiLo/6rB6TpxFck6oBOnk8DB6e3iML90gJ+A/AkdV+GTiQm0Gs0uwCUFLUoZCl7CTjvYSHxIrooGL7v17aLCi4PXHfjoSS4sQWBR4212m4JAFjiWrSHBYAjnFiGU7WOPxx28Mc/xdTDGZCgMoFjsXVl3zKc6uFEGn2N9w5RuG9cv7FUWIRT4hW/fU4U7s+9Dsx9AiXgfOjEEgcnPFw8pTNzvFhUG6gCAe5J4CDA4OYZ5Hdj+5BCgEcJjCZmVtmzt5jx+JtFm4ARC26bbqUFUEyVL+kAg16O5jaX8KUN/KYQfxLxv1HrpQT69eYOgJ0ri0kBfb/5e5I9psSOu9mK7SK5N65NkkEdZrnAwWnuhoc/T75fjvesDhb3ovZoZxgvJRLaOPBksnp3Z/P+aIyyP3GjCljcS4wlglxNfRefKqZr86SpgwzD3qgwU4sTpFQgnlenX6cW2gZbo5I4taosCnMvZHOfQOJkTufkbVZkTe4S7wCF9BFCtqN2lYmZPnAsDiLa+/Jb1d10OpHgJyfPZ0GdhabQiUTk5PksaKHRqE647sZDCSpf3CPAvTztaZTns1DIHxyS4EbbQAkcANDeX18ZjQYY3DTdSst0l3/R6beYP7oTcN6MUCWpJJ4Fygms12ukPrlL8DNim6zJWxamegN6dWIyz2dhqgT6jebfANJZQuBRV/atV/z2+dg0pDDZV062SUMhd6CxVts1nOohXQx6pg8lHf8DAkDCPMuINS0AAAAASUVORK5CYII=";
 
 const TOUCH_ICON_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAAABmJLR0QA/wD/AP+gvaeTAAADqklEQVR4nO3dsU7bUBiG4VBFgu69gFxDN8LSG+oGVwFbb6gLQV06dkbQsQNjB4S6oQjxAS728W/7eSaQkHJ09Cr+7djk4PDo4wqe82HsBVCXOIjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQSQOInEQiYNoPfYCxrHdnhxvt2/846vdbre7HHQ9NS00juPt9vT07I1/fHFxvsw4HFaIxEEkDqKFzhydrLebo7Mvj7/+Pf8+2lLamlgc1c4yqq2nXxOLo9pZRrX19MvMQSQOInEQTWzm6KTaWUa19bzKOweROIjEQTTnmeMFV7vdxcX546/r7eaFP/7x+9fgCyppoXHsdpf716P250QeOawQiYNIHEQLnTmeqH89ahQTi6PaWUa19fTrYNJfANjpLKPB20O19byTmYNIHETiIJr2zMGgWp+tzPuO3K6K70brOOZ9R25XxXfDzEEkDiJxEJW+fD65O3IH1X43vHMQiYNIHETiIBIHkTiIxEEkDqLSF8He49PPr81e68/nb81eq6XWccz7jtyuiu9G6zg8h7iv+G6YOYhmO3O0tD7ZPP78cHP3cHs33lr6JI4e7M8K96trcfRj4Z/CP1FtN8wcROIgEgfRsDNH8ecyCiq1Y8PGUfy5jIJK7ZjDCpE4iMRBVOgKqadUuhp6x7xzEImDSBxE4iASB5E4iMRBJA4icRANe4W0+HMZBZXasWHjKP5cRkGldsxhhUgcROIgavqRvU/huxp3x7xzEImDSBxEvm9lTMV3w/etjKn4bhS6wbhf+/+na32yefk6NM8ycxCJg6j0YcWTLPva70bpOPrycHN3v7pu9lptXqiBZcRxO59/4taSmYNIHETiIBIHkTiIxEEkDiLftzKm4rtxcHj0sfFL7uv0XMbsL59X2w2HFSJxEImDaOSZg8om9qlstTtyq62nXxOLo9odudXW0y8zB5E4iMRBNLGZo5Nq9ydXW8+r5hzHC+Z9ltGXhcYx77OMvpg5iMRBJA6ihc4cnUzuLKMv3jmIxEEkDqKJzRzV7sittp5+TSyOUv83flVvPf1yWCESB5E4iCY2czxR7XpUtfW807Tj+G/zPsvoi0cTVqt6zyEWYeYgEgeROIjMHETeOYjEQSQOInEQiYNIHETiIBIHkTiIxEEkDiJxEImDSBxE4iASB5E4iMRBJA4icRCJg0gcROIgEgeROIjEQfQPXyRu1vnfdtgAAAAASUVORK5CYII=";
 
 const OG_PNG =
-  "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wjdp0uTy8mU1WeEg5MBf/Py2pDbC8GPWS1J3Qqi2c+cf12qX0F5/4oknk3T95q67u3XrkjUnfD5bxumnhUdSG394oF+Suj5973lmyFOZt7nuumtDqz207BcuXLjnnnu2anVYixYtsg6azZs3L68GcEKwCT3TNb8VMPI0uNVR/1SrXRYtWrx1EcJ4TjAAYtOQA+Hy5eVZtznq28eER1IIVq1aOWvmjG8fXRjV5krnzlePHj0q5y3a6urqq66+NskPgwc/latbGWsuNEDv/93//fR//jvJtTBa+0jursWtueHDR4wdOy5rdg2t83btTgyPpMauv/7GJM9MnPhe1sVO2HU9br5l689RnWAARKUhTyrz16/MHVroXhg2pC4GtfLZ2HHj7r3v/iTXfnD5lVs7/utXRUVl1249kvpwxx09P/xwapJT69atO6tT9vuy6siFF11cUVGR5FSI6xMmTkzyzIABAxPq2PgJE157bfS2z8RzggEQlYYcCKur1838aHrSgIQjGvXK8CQyPXv22sVFn7fTr99Db7zxZpIfuve4uR67Lc4597zKysokdy697PIVK7IvkVJHwsDv+RdcmMPpeebNm/eTLt2S/DP0+WGLF5clOyXN6YsKV+h6u+KKH273ZDwnGABRaciBMBj92subNm1Kaq986ZIkL33w/vipUycntbd+ffWy8jw9qKxCbsnVWNaQZ5792W0/T3IqNM13buS2f//Ht5sfNWVr1649/YxOK1euTHZZiLXde9zy5z//f1KvJk2a/MMfdd6wYUOyy8J/1faY4/M2Pl1y6WU7UVt4m/rec28SjYnvvZfUXvjDXnPt9V97EUE8JxgA8WjggXDVqpUDH3+otiMwS5cuefXVEUm+Gjb06XfervUA17PPDFpXXZ0UpqqqqlNOPe3u3/bZlcbT+vXrQ0vuhhtyf7vOmjWrb/3PWt+M16tX71tu/a+kvpWWlh5yaKs333wr2QVLl5Yff8K/Dhz4RJIHRox4uW3b48rKdqn7IwzBnX7GWfl8zfm0adN3Itpdc811pbNKk2g8/fQzU6dOq9UuIeydd975L7740o42iOQEAyAeDTwQBgsWfDqw/4OVNb7xI2w/oH+/PO+1fX3MKyNfHlbDwc8weDX8paGzP56VFLjeve8648xOS5YsTWpvxoyP2hxx1PDhdZXzQxa65977ati8C9G0S9fuffrek+SHcIb8+4XfD+l03bp1SS2FQw5N58NatZ4zJ49WrFr42WeHtz4iFLYTDe6QkE/ucGoITkneC30KN93UpYbHGEaDQ2/IsBdeTCLz3e9dUPNxwjAq2OGUjmPHjcu8WSQnGACRaPiBMJi/4NO+fXqOfm3kqpWZ7m5asWL5gMf69X/0gaqqv1dnG0zbusH6bFtuyDiBZNZftGHD1+/+/nvjf3PnL996c3R1daZG/PTpH/a5+38nT5qYtZJgXXWN8sCabOm6qirT/1OxJsvuGWLJpEmTQ/Y4tePpo0a9WpOZOSsqKgYNGty6zZEnte9QXr4sqUs9e/YKbcQPPpiUYZvKysrf9um7b7P9t1u/fqusl55WVq7N8GrW3desWbOjl/r3f3zvfZr/uPPVU6Z8WJMOkUWLFoeI3qz5AWGXHW1fuTbLDYqZOzUyH2zm3UNJobB99t0vDCzX5K0PZ93YseMuvOjiE9udFAbfktqrl8/F4KeeDukiVJ7hLQuhZcCAgfvt32LIM8+Gf65avTqp2S/alSNatTrLOgqrd1xGdbYvotVrVmct4MsyVq5ctWpVp07nXPT9SzLf3bpg4cJrr73+Xw5uOXNmjfrO6uIEy3o4Ww8cAHKoUXFJga1avqPFQGu8+zePOuroPffaZ4899ti4cVPTpkXly5aWL11SvrQs59PHbfNLd6nmzBo1atTq8Db77X/Afs3337f5fls2bd6wYUNZ2aJFixYu+mz+Th9UndacE+HAL7rowmOPOabV4a0OPfSQAw84YP36DY0aJWVlS+bPnz937icTJkzM2tNfE/0e+P0NN1yfYYPQ5R8aeVv/2bp1606dzmp/0r+1bdu2SZMmoeH4ySefzCotDVlxu0kLk3z9O+++++6XXHLxkUcecVjLlgcffHDz5s1CkeHzsnjx4nnB/PkjR76SV0OCWXXocPLJ7duHI2rZsuVBB7UIGam4uHjZsuXl5eULFix87rmh773/fpJnanVuhLesW9cubY9pe+ghh4QdwzdbOK6p06aFs+7tt9/J0BGQW3n+vdHx1FM7djy1XbsTw5mwbl116FSaM3fu7I9njx4zJvSDJLvgxBNPOOP001M7wfL/+/mr1Fx3ir7Tuslx9bMw/aY5f9s4fGbWzaZNn9Gs2b5JffjFmEeem57lnohNi9dsHFK7eQoyLUx/dv0sTL9lddX6/pm6pH0G01GgNTfkdQi/Vhj9mzJlUtKAhLwxd87H4ZFEJhz4iBEvh8fWZ/LkQzjnn8KAW1KwvhhZ3dGrhfhlN3XqtIkTd2Z+kUIR3rKoZovZOe+OHx8e2z2Zk/M55MldjJQAUF+iC4QAAA3G5mVrkzlfTorbpEmTnZtcfedsKaurS6sK1JbV1Zvm1NMqx3/Pfh8N7IhACABQqDZPKQuPL35uWlJSXWhXcDQkW+au2Di33hbjhZ0WxaQyAAAAfJVACAAAECmXjAIAUFdmf/zx8mV77+jVRo0bbdm8JflW00YlTZNcW11VmQDZCIQAANSVyy67NMOrX8z02/i0Q5t2OCQB6oNLRgEAACIlEAIAAERKIAQAAIiUQAgAABApk8pAFu+8M/ass87MsMGY199IAACgAAmEkMXQ54eFRwIAAA2OS0YBAAAiJRACAABESiAEAACIlEAIAAAQqaKSkpKkoBQXFyeFRs3pUHM61JwONadDzelQczoKt+bNRU2TetK4cePaNoadG+lQczpCzUVVVVVJoVFzOtScDjWnQ83pUHM61JwONafj85onLWj016VJfdiyfmNS+z+acyMdak6HZScAAKhXleu3VK5PgPrgHkIAAIBICYQAAACREggBAAAiJRACAABESiAEAACIlEAIAAAQKYEQAAAgUgIhAABApARCAACASAmEAAAAkRIIAQAAIiUQAgAAREogBAAAiJRACAAAECmBEAAAIFICIQAAQKQEQgAAgEgJhAAAAJESCAEAACIlEAIAAERKIAQAAIiUQAgAABApgRAAACBSAiEAAECkBEIAAIBICYQAAACREggBAAAiJRACAABESiAEAACIlEAIAAAQKYEQAAAgUgIhAABApARCAACASAmEAAAAkRIIAQAAIiUQAgAAREogBAAAiJRACAAAECmBEAAAIFICIQAAQKQEQgAAgEgJhAAAAJESCAHqtI2EAAADBklEQVQAACIlEAIAAERKIAQAAIiUQAgAABApgRAAACBSAiEAAECkBEIAAIBICYQAAACREggBAAAiJRACAABESiAEAACIlEAIAAAQKYEQAAAgUgIhAABApARCAACASBWVlJQkBaW4uDgpNGpOh5rToeZ0qDkdak6HmtOh5nSoOR1qTkeouaiqqiopNGpOh5rToeZ0qDkdak6HmtOh5nSoOR1qTkch1uySUQAAgEgJhAAAAJESCAEAACIlEAIAAERKIAQAAIiUQAgAABApgRAAACBSAiEAAECkBEIAAIBICYQAAACREggBAAAiJRACAABESiAEAACIlEAIAAAQKYEQAAAgUgIhAABApARCAACASAmEAAAAkRIIAQAAIiUQAgAAREogBAAAiJRACAAAECmBEAAAIFICIQAAQKQEQgAAgEgJhAAAAJESCAEAACIlEAIAAERKIAQAAIiUQAgAABApgRAAACBSAiEAAECkBEIAAIBICYQAAACREggBAAAiJRACAABESiAEAACIlEAIAAAQKYEQAAAgUgIhAABApARCAACASAmEAAAAkRIIAQAAIiUQAgAAREogBAAAiJRACAAAECmBEAAAIFICIQAAQKQEQgAAgEgJhAAAAJESCAEAACIlEAIAAERKIAQAAIiUQAgAABApgRAAACBSAiEAAECkBEIAAIBICYQAAACRKiopKUkKSnFxcVJo1JwONadDzelQczrUnA41p0PN6VBzOtScjlBzUVVVVVJo1JwONadDzelQczrUnA41p0PN6VBzOtScjkKs2SWjAAAAkRIIAQAAIiUQAgAAREogBAAAiJRACAAAECmBEAAAIFICIQAAQKQEQgAAgEgJhAAAAJESCAEAACIlEAIAAERKIAQAAIiUQAgAABApgRAAACBSAiEAAECkBEIAAIBICYQAAACREggBAAAiJRACAABESiAEAACIlEAIAAAQKYEQAAAgUgIhAABApARCAACASAmEAAAAkRIIAQAAIiUQAgAAREogBAAAiJRACAAAEKl/AAAA//+HhT01AAAABklEQVQDAIcZ6+zBLflnAAAAAElFTkSuQmCC";
+  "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";
 
 /* ── fonts and screens ───────────────────────────────────────────────────────
  * Inter (© The Inter Project Authors) and JetBrains Mono (© The JetBrains Mono

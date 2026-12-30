@@ -20,12 +20,30 @@ const text = async (path) => (await get(path)).text();
 const PAGES = [
   "/",
   "/security",
+  "/protocol",
   "/open-source",
   "/compare",
   "/faq",
   "/post-quantum-messaging",
+  "/messenger-without-phone-number",
+  "/signal-alternative",
+  "/hqc",
+  "/harvest-now-decrypt-later",
   "/donate",
   "/support",
+  "/assurance",
+  "/numbers",
+  "/about",
+  "/changelog",
+  "/press",
+  "/fr",
+  "/fr/securite",
+  "/fr/open-source",
+  "/fr/comparer",
+  "/fr/faq",
+  "/fr/messagerie-post-quantique",
+  "/fr/messagerie-sans-numero-de-telephone",
+  "/fr/don",
   "/privacy",
   "/terms",
   "/eula",
@@ -93,16 +111,14 @@ test("every page has an outline: one h1, then sections, with no skipped level", 
   }
 });
 
-test("the home page explains the project, the app, the promises and the code", async () => {
+test("the home page explains the app, the protection and the promises, and answers the first questions", async () => {
   const found = headings(await text("/"))
     .filter((h) => h.level === 2)
     .map((h) => h.text);
   for (const section of [
-    "What Frncaa is",
     "What the app does",
-    "Three promises",
     "How it protects you",
-    "Open source, on GitHub",
+    "Three promises",
     "Common questions",
     "Get Frncaa",
   ]) {
@@ -112,7 +128,7 @@ test("the home page explains the project, the app, the promises and the code", a
 
 test("the three promises are the three that were made", async () => {
   const body = await text("/");
-  const section = body.slice(body.indexOf('id="promises"'), body.indexOf('id="protection"'));
+  const section = body.slice(body.indexOf('id="promises"'), body.indexOf('id="questions"'));
   const vows = headings(section)
     .filter((h) => h.level === 3)
     .map((h) => h.text);
@@ -140,10 +156,10 @@ test("open source is said with its limit: the apps are readable, not redistribut
   // LICENSING.md: the server, core and infrastructure are AGPL-3.0; the apps are
   // PolyForm Strict. Wherever a page calls the project open source, it says
   // what that covers.
+  // The home page says it in the promise that the code stays public.
   const home = await text("/");
-  const section = home.slice(home.indexOf('id="open-source"'), home.indexOf('id="questions"'));
-  assert.match(section, /AGPL-3\.0/);
-  assert.match(section, /does not allow redistributing the apps/i);
+  const section = home.slice(home.indexOf('id="promises"'), home.indexOf('id="questions"'));
+  assert.match(section, /The apps' source stays published, and the server stays open source under AGPL-3\.0/);
 
   const page = await text("/open-source");
   assert.match(page, /AGPL-3\.0/);
@@ -221,13 +237,20 @@ test("the card image, the icon and the touch icon are real images", async () => 
   assert.match(csp, /img-src 'self' data:(;|$)/);
 });
 
-test("the logo is in every header: the app's icon and the wordmark, linking home", async () => {
+test("the logo is in every header: the mark, with no tile behind it, and the wordmark, linking home", async () => {
   for (const path of PAGES) {
     const body = await text(path);
     const bar = body.slice(body.indexOf('<header class="bar">'), body.indexOf("</header>"));
+    // A French page's logo leads to the French front page.
+    const home =
+      path === "/fr" || path.startsWith("/fr/")
+        ? 'href="\\/fr" aria-label="Accueil de Frncaa"'
+        : 'href="\\/" aria-label="Frncaa home"';
     assert.match(
       bar,
-      /<a class="logo" href="\/" aria-label="Frncaa home"><img src="\/apple-touch-icon\.png" width="38" height="38" alt=""><span class="word"><b>frncaa<\/b><\/span><\/a>/,
+      new RegExp(
+        `<a class="logo" ${home}><svg class="mark" [^>]*aria-hidden="true"[^>]*>(<rect [^>]*\\/>){26}<\\/svg><span class="word"><b>frncaa<\\/b><\\/span><\\/a>`,
+      ),
       `${path}: the header lost the logo`,
     );
   }
@@ -263,15 +286,17 @@ test("the app's screens are real images, sized, described, and not all loaded at
     assert.deepEqual([tag(0), tag(8)], ["RIFF", "WEBP"], `${name} is not a WebP image`);
     assert.ok(bytes.length < 60_000, `${name} is ${bytes.length} bytes: a phone on mobile data pays for it`);
   }
-  const home = await text("/");
-  const shots = [...home.matchAll(/<img src="\/shots\/[a-z]+\.webp"[^>]*>/g)].map((m) => m[0]);
+  const shots = [];
+  for (const path of ["/", "/protocol"]) {
+    shots.push(...[...(await text(path)).matchAll(/<img src="\/shots\/[a-z]+\.webp"[^>]*>/g)].map((m) => m[0]));
+  }
   assert.equal(shots.length, 2);
   for (const img of shots) {
     // Width and height keep the page from jumping when the image arrives.
     assert.match(img, /width="570" height="1240"/);
     assert.match(img, /alt="[^"]{30,}"/, "a screen needs a description");
   }
-  // Both sit below the first screen, so neither is fetched until it is near.
+  // Each sits below its page's first screen, so neither is fetched until it is near.
   assert.equal(shots.filter((img) => img.includes('loading="lazy"')).length, 2);
 });
 
@@ -316,7 +341,7 @@ test("pages may be cached briefly; the announcement editor and the 404 never", a
 test("pages link each other: nothing indexable is reachable only from the sitemap", async () => {
   const linked = new Set();
   for (const path of PAGES) {
-    for (const m of (await text(path)).matchAll(/href="(\/[a-z-]*)"/g)) linked.add(m[1]);
+    for (const m of (await text(path)).matchAll(/href="(\/[a-z/-]*)"/g)) linked.add(m[1]);
   }
   for (const path of PAGES) assert.ok(linked.has(path), `no page links to ${path}`);
   // The Android preview is for invited testers until the Play listing exists.

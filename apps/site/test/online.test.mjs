@@ -1,6 +1,7 @@
 /**
- * The front page's "people online" line: printed from the server's
- * /usage/online count, and left out whenever that cannot be trusted.
+ * The "people online" line on /numbers: printed from the server's
+ * /usage/online count, and left out whenever that cannot be trusted. The
+ * front page does not carry it and does not ask the server.
  */
 
 import assert from "node:assert/strict";
@@ -16,15 +17,15 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-/** The front page, with the server answering `answer` (a body, or a function). */
-async function home(answer, env = { ONLINE_URL }) {
+/** A page (the numbers page unless told otherwise), with the server answering `answer` (a body, or a function). */
+async function home(answer, env = { ONLINE_URL }, path = "/numbers") {
   const asked = [];
   globalThis.fetch = async (url, init) => {
     asked.push(String(url));
     if (typeof answer === "function") return answer(url, init);
     return new Response(JSON.stringify(answer), { headers: { "content-type": "application/json" } });
   };
-  const res = await worker.fetch(new Request(`${ORIGIN}/`), env);
+  const res = await worker.fetch(new Request(`${ORIGIN}${path}`), env);
   assert.equal(res.status, 200);
   return { page: await res.text(), asked };
 }
@@ -74,4 +75,10 @@ test("without the binding the server is not asked", async () => {
   const { page, asked } = await home(feed(20), {});
   assert.deepEqual(asked, []);
   assert.doesNotMatch(page, /online now|<!--online-->/);
+});
+
+test("the front page carries no count, and does not ask the server for one", async () => {
+  const { page, asked } = await home(feed(23), { ONLINE_URL }, "/");
+  assert.deepEqual(asked, []);
+  assert.doesNotMatch(page, /online now/);
 });
