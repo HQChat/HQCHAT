@@ -681,6 +681,11 @@ TypeScript sides, as hqn/1's are.
 8. **A session costs what a feed costs**: with the built-in profile, several
    megabytes a minute while the person is there, whatever is said. The
    pace is the profile's to set.
+9. **An app nobody touches asks for no more because something waits.** Its
+   fetches stay fetches, so an idle app shows nothing of what arrives, and
+   something large arrives slowly: a first message from a new friend takes
+   minutes. The other way is a scroll after a fetch that came back full,
+   which brings it in seconds and shows that it came.
 
 ## What hide mode does not hide
 
