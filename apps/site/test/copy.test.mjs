@@ -25,10 +25,11 @@ function strip(markup) {
 }
 const main = (body) => strip(body.slice(body.indexOf("<main"), body.indexOf("<footer")));
 
-test("the clone example lists the folder git makes, which is named after the repository", async () => {
-  const home = await text("/");
+test("the clone commands enter the folder git makes, which is named after the repository", async () => {
+  const page = await text("/open-source");
   const folder = REPO_URL.split("/").pop();
-  assert.match(home, new RegExp(`git clone ${REPO_URL}\\n<b>\\$</b> ls ${folder}\\n`));
+  assert.match(page, new RegExp(`git clone ${REPO_URL}\\ncd ${folder}\\n`));
+  assert.doesNotMatch(page, /HQCHAT/);
 });
 
 test("the donate page names the platforms the app is released for, and speaks as the rest of the site does", async () => {
@@ -129,4 +130,33 @@ test("the replay of a conversation's frames opens the protocol page, and is not 
   );
   assert.match(protocol, /<script src="\/live\.js" defer><\/script>/);
   assert.ok(!(await text("/")).includes('id="trace"'));
+});
+
+test("the home page is six parts: the claim, the app, the protection, the promises, the questions, the download", async () => {
+  const home = await text("/");
+  assert.deepEqual(h2s(home), [
+    "What the app does",
+    "How it protects you",
+    "Three promises",
+    "Common questions",
+    "Get Frncaa",
+  ]);
+  assert.ok(words(home) < 1100, `the home page runs to ${words(home)} words`);
+  // The detail has pages of its own, and the home page sends a reader to each.
+  for (const to of ["/security", "/protocol", "/open-source", "/donate", "/faq", "/compare"]) {
+    assert.ok(
+      main(home) && home.slice(home.indexOf("<main"), home.indexOf("<footer")).includes(`href="${to}"`),
+      `no link to ${to}`,
+    );
+  }
+});
+
+test("the home page says a thing once", async () => {
+  const home = await text("/");
+  const body = home.slice(home.indexOf("<main"), home.indexOf("<footer"));
+  assert.doesNotMatch(body, /<dl class="hud">/, "the hero carries no strip of algorithm names");
+  assert.doesNotMatch(body, /<dl class="facts">/, "no table repeats what the page says in sentences");
+  assert.doesNotMatch(body, /the monthly bill/, "the bill is on /donate");
+  assert.equal((body.match(/<svg class="pv/g) ?? []).length, 0, "the protocol's figures are on /protocol");
+  assert.match(strip(body), /built and run by one independent developer, Martin Rougeron/);
 });

@@ -589,6 +589,8 @@ form button{min-width:132px; flex:1 1 auto}
 .feats p{margin:0; font-size:15.5px; line-height:1.55; color:var(--text-second); max-width:none}
 .aside{font-family:var(--mono); font-size:13.5px; color:var(--text-faint); margin:26px 0 0;
   max-width:none; font-variant-ligatures:none}
+/* Who is behind the promises: a sentence under them, set as text, wider than a caption. */
+.who{margin:34px 0 0; max-width:68ch; color:var(--text-second)}
 
 /* ── a group of rows, as in the app's settings and contact screens ──────── */
 .group{list-style:none; padding:0; max-width:none; background:var(--surface);
@@ -601,13 +603,6 @@ form button{min-width:132px; flex:1 1 auto}
 .group .cap{grid-column:2; grid-row:1 / span 2; min-width:260px}
 
 /* Facts, as label and value: the app's info rows. */
-.facts{margin:0; background:var(--surface); border:1px solid var(--surface-border)}
-.facts div{display:grid; grid-template-columns:118px minmax(0,1fr); gap:16px; padding:15px 22px;
-  border-top:1px solid var(--hairline)}
-.facts div:first-child{border-top:0}
-.facts dt{font-family:var(--mono); font-size:13px; font-weight:600; color:var(--text-faint);
-  padding-top:2px}
-.facts dd{margin:0; font-size:16px; color:var(--text-primary)}
 
 /* The promises: three statements, side by side, each under a green rule. */
 .vows{list-style:none; padding:0; max-width:none; margin:0; display:grid; gap:18px;
@@ -918,7 +913,7 @@ footer .legal a{padding:6px 0; color:#fff; font-weight:700}
 .doc > h3{margin:30px 0 8px}
 .doc .lede{max-width:60ch}
 .doc .block{padding-top:76px}
-.doc .card,.doc .scroll.code,.doc .facts{max-width:820px}
+.doc .card,.doc .scroll.code{max-width:820px}
 .doc .grid .card{max-width:none}
 .announcement{white-space:normal; margin:0 0 26px}
 .doc textarea,.doc input{width:100%; max-width:820px; font:inherit; color:var(--text-on-card);
@@ -957,9 +952,9 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
 /* One scale of corners for the whole site: nothing cut square, and only a tag is a pill. */
 .cap,button,.btn,.tile,.doc textarea,.doc input,.field input[type=text],.field input[type=email],
 .field textarea{border-radius:var(--r-s)}
-.card,.feats > li,.vows > li,.facts,.group,.scroll,.hud{border-radius:var(--r-m)}
+.card,.feats > li,.vows > li,.group,.scroll,.hud{border-radius:var(--r-m)}
 .card.brk{border-radius:0}
-.hud,.facts,.group{overflow:hidden}
+.hud,.group{overflow:hidden}
 .scroll table{border-style:hidden}
 .final{border-radius:var(--r-l)}
 
@@ -1006,7 +1001,6 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
   .group .cap{grid-column:1; grid-row:auto; justify-self:stretch; margin-top:14px; min-width:0;
     padding:0 14px; font-size:14px}
   .caps .cap{flex:1 1 100%}
-  .facts div{grid-template-columns:96px minmax(0,1fr); padding:14px 18px}
   .indent{margin-left:0}
   .final{margin-top:76px; padding:32px 16px}
   .final .group > li{padding:20px 16px}
@@ -1336,12 +1330,6 @@ function tree(levels, lit, { x0 = 20, x1 = 300, y0 = 26, y1 = 146, leaf = 10, do
   }
   return edges + nodes;
 }
-
-const FIG_TREE = fig(
-  "A hash tree: one weekly key, its path to the root inside your id, and the hashes that prove it",
-  `${tree(3, 5, { y0: 32, y1: 138 })}<text class="c-id" x="176" y="30">root, inside your id</text>
-<text x="20" y="174">one key a week, 512 weeks</text>`,
-);
 
 const FIG_TREE_PROOF = fig(
   "The prekey tree: 512 weekly keys under one root, with one key's nine-hash proof marked",
@@ -1870,10 +1858,6 @@ const DONATE_FORM = `<form method="POST" action="${CHECKOUT_URL}">
   ${TIERS.map((t, i) => `<button type="submit" name="choice" value="tier${i}">${t.label}</button>`).join("")}
   <button type="submit" name="choice" value="once">${ONE_TIME.label}</button>
 </form>`;
-
-const donateNote = () =>
-  `<p class="note">a donation buys nothing: everyone has the whole app either way.
-   stripe takes it from here; there is nothing to fill in on this site.</p>`;
 
 /**
  * Where to get the app, one row per platform.
@@ -2724,40 +2708,8 @@ const homePage = shell(
     google play.</p>
     ${LEGAL_LINE}
     ${ONLINE_SLOT}
-    ${HUD}
   </div>
 </section>
-
-${block(
-  "about",
-  "What Frncaa is",
-  `
-  <div class="grid">
-    <div>
-      <p>Frncaa is a messenger for conversations that should stay between two people. There is
-      no phone number to hand over, no address book to upload and no profile to fill in: you
-      pick a username, your phone makes a key pair, and that key is your identity. It is an
-      end-to-end encrypted chat app you can use without a phone number or an email address.</p>
-      <p>It is built and run by one independent developer, Martin Rougeron, with no company, no
-      investor and no advertiser behind it. It started as a question: can a whole messenger,
-      from the key exchange up to the apps, be built on post-quantum cryptography alone and be
-      published for anyone to check? This is the answer so far, and it is a working app that
-      people use.</p>
-      <p>It is small on purpose. Frncaa does one-to-one conversations and tries to do them
-      carefully. If you need group chats or calls today, it is not the right app yet, and
-      <a href="/compare">the comparison</a> says so.</p>
-    </div>
-    <dl class="facts">
-      <div><dt>price</dt><dd>Free. No ads, nothing to buy.</dd></div>
-      <div><dt>sign-up</dt><dd>A username. No phone number, no email.</dd></div>
-      <div><dt>encryption</dt><dd>End to end, with HQC-256 and AES-256-GCM.</dd></div>
-      <div><dt>code</dt><dd>Public, <a href="${ORG_URL}">on GitHub</a>.</dd></div>
-      <div><dt>runs on</dt><dd>iPhone and iPad. Android is coming.</dd></div>
-      <div><dt>made by</dt><dd>Martin Rougeron, independent.</dd></div>
-    </dl>
-  </div>`,
-  "A private messenger you can check, from one independent developer.",
-)}
 
 ${block(
   "features",
@@ -2791,30 +2743,8 @@ ${block(
   </ul>
   <p class="aside">not in the app: no group chats, no calls and no voice notes. no web version.
   notifications say only "new message".</p>`,
-  "One-to-one conversations, done carefully.",
-)}
-
-${block(
-  "promises",
-  "Three promises",
-  `
-  <ul class="vows">
-    <li><h3>Frncaa stays free</h3>
-      <p>Every feature, for everyone. No ads, no in-app purchases and no paid tier, now or
-      later. Donations pay the server bill and unlock nothing.</p></li>
-    <li><h3>No phone number, no email, no tracking</h3>
-      <p>We will never ask for a phone number or an email address to use Frncaa. The app and
-      this site carry no analytics and no advertising trackers, and we will never sell your
-      data or pass it to advertisers. Two things reach another company only when you switch
-      them on yourself: crash reports, and your chat with @helper once you turn on its AI
-      replies.</p></li>
-    <li><h3>The code stays public</h3>
-      <p>The apps' source stays published, and the server stays open source under AGPL-3.0. If
-      we ever let you down, you can read exactly what changed and run your own server
-      instead.</p></li>
-  </ul>
-  <p class="aside">promised on ${PROMISED}.</p>`,
-  "Features change. These do not, and they are written down so you can hold us to them.",
+  "Frncaa is an end-to-end encrypted chat app you can use without a phone number or an email address. " +
+    "It does one-to-one conversations, and tries to do them carefully.",
 )}
 
 ${block(
@@ -2847,64 +2777,38 @@ ${block(
         </ul>
       </div>
       <p class="more"><a href="/security">how Frncaa protects your messages</a> ·
-      <a href="/security#limits">all the limits</a></p>
+      <a href="/security#limits">all the limits</a> ·
+      <a href="/protocol">the protocol, byte by byte</a></p>
     </div>
   </div>`,
   "Encrypted on your phone, opened on theirs, and nowhere in between.",
 )}
 
 ${block(
-  "protocol",
-  "How a conversation is keyed",
+  "promises",
+  "Three promises",
   `
-  ${HUES}
-  ${figs(
-    figure(
-      FIG_THREE,
-      "Three keys open a conversation",
-      "Your phone encapsulates to their identity key, to this week's key and to a one-time key when the server has one left. The secrets are hashed into the first one you share.",
-    ),
-    figure(
-      FIG_TURNS,
-      "New keys at every turn",
-      "As the conversation goes back and forth, each side makes a new HQC key pair and the keys move on. Earlier messages stay closed, and a stolen key stops working after the next exchange.",
-    ),
-    figure(
-      FIG_TREE,
-      "512 weekly keys, fixed on day one",
-      "HQC cannot sign, so nothing could vouch for a key later. Your id commits to ten years of weekly keys up front. A key comes with the hashes that tie it to that root, so the server can only hand out the one that was promised.",
-    ),
-  )}
-  <p class="more"><a href="/protocol#hqc">how HQC works, in pictures</a> · <a href="/protocol">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
-  "In a conversation, every key agreement is an HQC-256 encapsulation. There is no Diffie-Hellman to fall back on, " +
-    "so each of these had to be built another way.",
-)}
-
-${block(
-  "open-source",
-  "Open source, on GitHub",
-  `
-  <div class="grid even">
-    <div>
-      <p>The server and the Rust core that does the encryption are open source under AGPL-3.0:
-      use them, change them, run your own.</p>
-      <p>The apps' source is published so anyone can read it, build it and compare it with what
-      we say; its licence does not allow redistributing the apps.</p>
-      <p>For an encrypted messenger that is the point of open source: the end-to-end encryption
-      is code you can read, and the server is one you can self-host.</p>
-      <div class="caps"><a class="cap" href="${ORG_URL}">LigneLibre/Frncaa on github</a></div>
-      <p class="more"><a href="/open-source">what is in the repository, and its licences</a></p>
-    </div>
-    <div class="scroll term"><pre><b>$</b> git clone ${ORG_URL}
-<b>$</b> ls ${ORG_URL.split("/").pop()}
-<u>apps/</u>      <s>the iPhone, iPad, Mac and Android apps</s>
-<u>core/</u>      <s>the Rust core that does the encryption</s>
-<u>services/</u>  <s>the server</s>
-<u>infra/</u>     <s>what it runs on</s>
-<u>formal/</u>    <s>machine-checked models of the protocol</s>
-<u>docs/</u>      <s>how it is built, and why</s></pre></div>
-  </div>`,
-  "All of Frncaa is in one public repository, so a claim on this page is a claim you can check against the code.",
+  <ul class="vows">
+    <li><h3>Frncaa stays free</h3>
+      <p>Every feature, for everyone. No ads, no in-app purchases and no paid tier, now or
+      later. Donations pay the server bill and unlock nothing.</p></li>
+    <li><h3>No phone number, no email, no tracking</h3>
+      <p>We will never ask for a phone number or an email address to use Frncaa. The app and
+      this site carry no analytics and no advertising trackers, and we will never sell your
+      data or pass it to advertisers. Two things reach another company only when you switch
+      them on yourself: crash reports, and your chat with @helper once you turn on its AI
+      replies.</p></li>
+    <li><h3>The code stays public</h3>
+      <p>The apps' source stays published, and the server stays open source under AGPL-3.0. If
+      we ever let you down, you can read exactly what changed and run your own server
+      instead. <a href="/open-source">What is in the repository, and its licences</a>.</p></li>
+  </ul>
+  <p class="aside">promised on ${PROMISED}.</p>
+  <p class="who">Frncaa is built and run by one independent developer, Martin Rougeron, with no
+  company, no investor and no advertiser behind it. It runs on donations, and
+  <a href="/donate">the bill is published line by line</a>. If you need group chats or calls
+  today, it is not the right app yet, and <a href="/compare">the comparison</a> says so.</p>`,
+  "Features change. These do not, and they are written down so you can hold us to them.",
 )}
 
 ${block(
@@ -2915,27 +2819,6 @@ ${block(
   ${HOME_FAQ.map((item) => `<div><h3>${item.q}</h3><p>${item.a}</p></div>`).join("\n  ")}
   </div>
   <p class="more"><a href="/faq">all the questions</a></p>`,
-)}
-
-${block(
-  "costs",
-  "What it costs, and who pays",
-  `
-  <div class="grid">
-    <div>
-      <p><strong>A donation unlocks nothing.</strong> Give only if you want Frncaa to exist; the
-      bill it pays is listed here, line by line.</p>
-      ${DONATE_FORM}
-      ${donateNote()}
-      <p class="more"><a href="/donate">why Frncaa asks for donations</a></p>
-    </div>
-    <div class="card">
-      <span class="lbl">the monthly bill</span>
-      ${COST_MAP}
-      <p class="note">${COSTS_TOTAL}, and roughly fixed: more people cost capacity, not money.</p>
-    </div>
-  </div>`,
-  "Frncaa has no revenue, because everything that could earn it would cost you your privacy. It runs on donations.",
 )}
 
 <section class="final" id="get">
@@ -3200,7 +3083,7 @@ ${block(
   build is not reproducible yet. If that matters to you, build it from the repository and run
   that instead. Everything runs inside <code>nix develop</code>, which pins every tool.</p>
   ${code(`git clone ${ORG_URL}
-cd Frncaa
+cd ${ORG_URL.split("/").pop()}
 nix develop
 open apps/apple/HQChat.xcodeproj     # schemes: HQChat (macOS), HQChat iOS
 bash apps/apple/verify.sh            # the whole Apple gate: builds, suites, UI tests`)}`,
