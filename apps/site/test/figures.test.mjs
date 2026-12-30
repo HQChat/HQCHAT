@@ -20,8 +20,8 @@ const SPEC = repo("docs/architecture/e2ee-protocol.md");
 const HQC = repo("native/hqc/upstream/src/ref/hqc-5/parameters.h");
 
 /** How many figures each page carries. A page that loses its pictures fails here. */
-/** /security carries the protocol write-up as its last part, with its ten figures. */
-const FIGURES = { "/": 4, "/security": 13, "/open-source": 3, "/compare": 3 };
+/** /protocol carries the write-up, with its ten figures. */
+const FIGURES = { "/": 3, "/security": 3, "/protocol": 11, "/open-source": 3, "/compare": 3 };
 
 const figuresOf = (body) => body.match(/<svg class="pv[\s\S]*?<\/svg>/g) ?? [];
 const param = (name) => Number(HQC.match(new RegExp(`#define ${name}\\s+(\\d+)`))[1]);
@@ -63,7 +63,7 @@ test("the figures stop for a visitor who asked for less motion", async () => {
 });
 
 test("HQC-256 in the pictures is HQC-256 in the source", async () => {
-  const crypto = await text("/security");
+  const crypto = await text("/protocol");
   const hqc = crypto.slice(crypto.indexOf('id="hqc"'), crypto.indexOf("where HQC comes from"));
   assert.equal(param("PARAM_SECURITY"), 256);
   // The row length, and the ones in each secret and in each of the sender's rows.
@@ -91,7 +91,7 @@ test("HQC-256 in the pictures is HQC-256 in the source", async () => {
 });
 
 test("the tree, the handshake and the ratchet are drawn as the spec has them", async () => {
-  const crypto = await text("/security");
+  const crypto = await text("/protocol");
   // 512 leaves, depth 9, and a proof of nine sibling hashes of 32 bytes.
   assert.match(SPEC, /512 medium-term prekeys/);
   assert.match(SPEC, /depth 9/);
@@ -173,7 +173,7 @@ test("the bill is drawn as it adds up, under the providers' marks", async () => 
 });
 
 test("a colour means the same thing in every figure", async () => {
-  const security = await text("/security");
+  const security = await text("/protocol");
   // The legend names the five, once on the front page and once above the protocol.
   for (const body of [security, await text("/")]) {
     const legend = body.match(/<p class="hues">([\s\S]*?)<\/p>/)[1];
@@ -205,7 +205,7 @@ test("a colour means the same thing in every figure", async () => {
   assert.match(security, /<text class="c-msg"[^>]*>message keys: one each, used once<\/text>/);
   assert.match(security, /<text class="c-bad"[^>]*>noise<\/text>/);
   // The frames on the wire use the same four for their parts.
-  const home = await text("/");
+  const home = security;
   for (const part of [
     '<i class="id">your record 7,277 B</i>',
     '<i class="pub">ctId 14,421 B</i>',

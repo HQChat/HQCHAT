@@ -81,3 +81,52 @@ test("a page's date moves when its words do, and only then", async () => {
     }
   }
 });
+
+const words = (body) => main(body).split(" ").length;
+const h2s = (body) => [...body.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) => strip(m[1]));
+const PROTOCOL_PARTS = [
+  "The handshake: two devices agreeing on a key",
+  "The ratchet: keys that keep changing",
+  "The wire format",
+];
+
+test("the protocol has a page of its own, and the security page stays one a person can read through", async () => {
+  const res = await worker.fetch(new Request(`${ORIGIN}/protocol`));
+  assert.equal(res.status, 200);
+  const protocol = await res.text();
+  assert.match(protocol, /<link rel="canonical" href="https:\/\/frncaa\.com\/protocol">/);
+  assert.match(protocol, /<h1>The Frncaa protocol, byte by byte<\/h1>/);
+  for (const part of PROTOCOL_PARTS) assert.ok(h2s(protocol).includes(part), `/protocol lost "${part}"`);
+  assert.match(await text("/sitemap.xml"), /<loc>https:\/\/frncaa\.com\/protocol<\/loc>/);
+
+  const security = await text("/security");
+  for (const part of PROTOCOL_PARTS) assert.ok(!h2s(security).includes(part), `/security still carries "${part}"`);
+  assert.match(security, /<a href="\/protocol">/);
+  assert.ok(words(security) < 2500, `/security runs to ${words(security)} words`);
+});
+
+test("a link to the protocol goes to its page, and the former addresses still arrive", async () => {
+  const moved = await worker.fetch(new Request(`${ORIGIN}/crypto`), { redirect: "manual" });
+  assert.equal(moved.headers.get("location"), "/protocol");
+  for (const path of [...Object.keys(locked()), "/llms.txt"]) {
+    assert.doesNotMatch(
+      await text(path),
+      /\/security#(?:protocol|hqc)/,
+      `${path} links into the security page for the protocol`,
+    );
+  }
+  // A link someone kept to /security#protocol lands on the lines that point to the new page.
+  assert.match(await text("/security"), /<section class="block" id="protocol">/);
+  assert.match(await text("/protocol"), /<h3 id="hqc">/);
+});
+
+test("the replay of a conversation's frames opens the protocol page, and is not on the home page", async () => {
+  const protocol = await text("/protocol");
+  assert.ok(protocol.includes('id="trace"'));
+  assert.ok(
+    protocol.indexOf('id="trace"') < protocol.indexOf("what it is built from"),
+    "the replay comes before the write-up",
+  );
+  assert.match(protocol, /<script src="\/live\.js" defer><\/script>/);
+  assert.ok(!(await text("/")).includes('id="trace"'));
+});

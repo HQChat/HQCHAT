@@ -14,7 +14,7 @@
  * One Cloudflare Worker, no build step, no external assets. Styles are inlined
  * because the CSP is `default-src 'none'`, and nothing is fetched from another
  * host: a page whose entire argument is "we took the careful option" does not
- * call a font service. One script runs, on the front page only: /live.js
+ * call a font service. One script runs, on the front page and on /protocol: /live.js
  * (LIVE_JS below), which draws and requests nothing. Every other <script>
  * element is a
  * `type="application/ld+json"` DATA BLOCK: the HTML parser hands them to
@@ -37,7 +37,8 @@
  *   /open-source  the repository, the licences, building and self-hosting
  *   /compare      Frncaa beside the messengers people already use
  *   /faq          questions and answers, with FAQPage structured data
- *   /crypto       forwards to /security#protocol, where the protocol write-up lives
+ *   /protocol     the protocol write-up: handshake, ratchet, wire format
+ *   /crypto       forwards to /protocol
  *   /donate       what it costs, and the ask
  *   /download     forwards to the store for the visitor's device
  *   /privacy      privacy policy   (App Store requires a public privacy URL)
@@ -53,7 +54,7 @@
  *   /llms.txt     the site summarised for a language model
  *   /favicon.svg, /apple-touch-icon.png, /og.png   the icon and the social card
  *   /fonts/inter.woff2, /fonts/mono.woff2          the two typefaces
- *   /live.js                                       the front page's drawing script
+ *   /live.js                                       the drawing script of the front page and /protocol
  *   /shots/{chats,conversation,contact}.webp       the app's screens
  *
  * The visual system is a port of the apps' design tokens
@@ -1119,11 +1120,12 @@ const ld = (data) =>
  */
 const SITEMAP = [
   ["/", "2026-12-30"],
-  ["/security", "2026-12-29"],
-  ["/open-source", "2026-12-29"],
+  ["/security", "2026-12-30"],
+  ["/protocol", "2026-12-30"],
+  ["/open-source", "2026-12-30"],
   ["/compare", "2026-12-29"],
   ["/faq", "2026-12-29"],
-  ["/post-quantum-messaging", "2026-12-29"],
+  ["/post-quantum-messaging", "2026-12-30"],
   ["/donate", "2026-12-30"],
   ["/support", "2026-12-29"],
   ["/privacy", "2026-12-26"],
@@ -1838,14 +1840,14 @@ ${
 <meta name="twitter:description" content="${attr(desc)}">
 <meta name="twitter:image" content="${OG_IMAGE_URL}">
 ${structured ? `${structured}\n` : ""}<style>${CSS}</style>
-</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${dated}${FOOTER}${path === "" ? LIVE_TAG : ""}</main></body></html>`;
+</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${dated}${FOOTER}${LIVE_PAGES.has(path) ? LIVE_TAG : ""}</main></body></html>`;
 };
 
 const FOOTER = `<footer>
   <nav aria-label="site">
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number. Called ${FORMER_NAME} until December 2026.</p></div>
     <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
-    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
+    <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/protocol">the protocol</a></div>
     <div><b>the project</b><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/support">support</a></div>
   </nav>
   <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a><a href="/legal">legal notice</a><a href="/law-enforcement">requests from authorities</a></p>
@@ -2183,14 +2185,16 @@ const LIMITS = `
  * without the line rather than late or wrong.
  */
 /**
- * The front page's one script. It draws the field behind the hero (WebGL: rings
+ * The site's one script. It draws the field behind the front page's hero (WebGL: rings
  * of bits that shift like the rows of a quasi-cyclic code) and plays the trace
- * in the "wire" section line by line. It requests nothing and stores nothing:
+ * at the head of /protocol line by line. It requests nothing and stores nothing:
  * the policy lets a page reach this host only, and test/live.test.mjs reads the
  * script for anything that would request at all. Without it the page is whole: the ground stays as it is
  * and the trace is printed in full.
  */
 const LIVE_TAG = '<script src="/live.js" defer></script>';
+/** The pages with something for the script to move: the field on the front page, the replay on /protocol. */
+const LIVE_PAGES = new Set(["", "protocol"]);
 const LIVE_JS = String.raw`/* frncaa.com /live.js: the moving parts of the front page. It draws; it
    requests nothing, stores nothing and reads nothing about the visitor. */
 (function () {
@@ -2725,19 +2729,6 @@ const homePage = shell(
 </section>
 
 ${block(
-  "wire",
-  "What leaves your phone",
-  `
-  <div class="wire">
-    ${shot("conversation", "A Frncaa conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
-    ${WIRE_VIEW}
-  </div>
-  <p class="more"><a href="/security#protocol">the whole protocol, byte by byte</a></p>`,
-  "On the left, what you see. On the right, every frame that crosses between the two phones to make it " +
-    "happen, with the protocol's real names and sizes.",
-)}
-
-${block(
   "about",
   "What Frncaa is",
   `
@@ -2884,7 +2875,7 @@ ${block(
       "HQC cannot sign, so nothing could vouch for a key later. Your id commits to ten years of weekly keys up front. A key comes with the hashes that tie it to that root, so the server can only hand out the one that was promised.",
     ),
   )}
-  <p class="more"><a href="/security#hqc">how HQC works, in pictures</a> · <a href="/security#protocol">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
+  <p class="more"><a href="/protocol#hqc">how HQC works, in pictures</a> · <a href="/protocol">the protocol in full</a> · <a href="${ORG_URL}/tree/main/formal">the formal models</a></p>`,
   "In a conversation, every key agreement is an HQC-256 encapsulation. There is no Diffie-Hellman to fall back on, " +
     "so each of these had to be built another way.",
 )}
@@ -2957,24 +2948,23 @@ ${block(
 
 /* ── /security ───────────────────────────────────────────────────────────────
  * The plain-language account of what protects a message, for someone deciding
- * whether to trust the app, and then the same subject for someone who wants the
- * byte layout: the protocol write-up is the page's last part. The table of what
- * the server holds and the list of limits are in the first part, once.
+ * whether to trust the app. The same subject for someone who wants the byte
+ * layout is /protocol. The table of what the server holds and the list of
+ * limits are here, once.
  */
-const securityPageOf = (protocol) =>
-  shell(
-    {
-      title: "Frncaa security: post-quantum end-to-end encryption",
-      path: "security",
-      desc:
-        "What Frncaa encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
-        "AES-256-GCM, what the server can see, and the limits you should know.",
-    },
-    `<div class="doc">
+const securityPage = shell(
+  {
+    title: "Frncaa security: post-quantum end-to-end encryption",
+    path: "security",
+    desc:
+      "What Frncaa encrypts and how: end-to-end encryption with post-quantum HQC-256 and " +
+      "AES-256-GCM, what the server can see, and the limits you should know.",
+  },
+  `<div class="doc">
   <h1>How Frncaa protects your messages</h1>
   <p class="lede">The short version: only you and the person you are talking to can read what
   you send. This page says how, what the server can still see, and where the protection stops.
-  It ends with <a href="#protocol">the protocol in full</a>, byte by byte.</p>
+  <a href="/protocol">The protocol, byte by byte</a>, is a page of its own.</p>
 </div>
 
 ${figs(
@@ -3084,20 +3074,20 @@ ${block(
 )}
 
 ${block(
-  "more",
+  "protocol",
   "Check it yourself",
   `
-  <p>Everything above describes code you can read. <a href="#protocol">The protocol in full</a>,
-  just below, has the handshake, the ratchet and the wire format in detail, and the
+  <p>Everything above describes code you can read. <a href="/protocol">The protocol</a> has
+  the handshake, the ratchet and the wire format in detail, and the
   <a href="${ORG_URL}">repository</a> has the code itself.</p>
   <p>Found a security problem? Report it privately through a
   <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>, or by email to
   <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. Research done in good faith is
   welcome.</p>`,
 )}
-${protocol}${getBand()}
+${getBand()}
 `,
-  );
+);
 
 /* ── /open-source ────────────────────────────────────────────────────────────
  * The page for the repository: what is in it, under which licence, and how to
@@ -3236,7 +3226,7 @@ ${block(
   `
   <ul>
     <li><strong>Read it.</strong> A second pair of eyes on the protocol is the most useful thing
-    this project can receive. The <a href="/security#protocol">protocol write-up</a> is the place to start.</li>
+    this project can receive. The <a href="/protocol">protocol write-up</a> is the place to start.</li>
     <li><strong>Report what you find.</strong> Bugs go to
     <a href="${ORG_URL}/issues">GitHub issues</a>; security problems go to a private
     <a href="${ORG_URL}/security/advisories/new">security advisory</a>.</li>
@@ -3635,7 +3625,7 @@ ${block(
     checked.</li>
   </ul>
   <p>The <a href="/security#limits">security page</a> lists Frncaa's limits in full, and
-  <a href="/security#protocol">the protocol</a> is written out byte by byte.</p>`,
+  <a href="/protocol">the protocol</a> is written out byte by byte.</p>`,
 )}
 
 ${block(
@@ -3680,7 +3670,7 @@ const LLMS_TXT = `# Frncaa
 
 - [Home](${SITE_ORIGIN}/): what Frncaa is, what the app does, and the project's three promises
 - [Security](${SITE_ORIGIN}/security): how messages are protected, what the server sees, and the limits
-- [The protocol](${SITE_ORIGIN}/security#protocol): the handshake, the ratchet and the wire format in detail
+- [The protocol](${SITE_ORIGIN}/protocol): the handshake, the ratchet and the wire format in detail
 - [Open source](${SITE_ORIGIN}/open-source): the repository, the licences, building the app, running a server
 - [Comparison](${SITE_ORIGIN}/compare): Frncaa beside Signal, WhatsApp, Telegram, iMessage and SimpleX
 - [Post-quantum messaging](${SITE_ORIGIN}/post-quantum-messaging): what post-quantum cryptography (PQC) changes in a messenger, the algorithms, hybrid or not, and which messengers use it
@@ -3734,17 +3724,8 @@ const AUTH_FLOW = `<pre>  app                                                   
   possession instead: the client never returns ss or any decrypted bytes, only a
   derived value, so there is nothing here that works as a decryption oracle.</pre>`;
 
-/* The long version, as the last part of /security: the same subject without the shortening. */
+/* The long version, on /protocol: the same subject as /security without the shortening. */
 const PROTOCOL = `
-${sec(
-  "cat crypto/README <em># the long version</em>",
-  `
-  <h2 id="protocol">The protocol in full</h2>
-  <p class="lede ui">Everything above, without the shortening: what it is built from, the
-  handshake, the ratchet and the wire format, including the parts that are unresolved.</p>
-  ${HUES}`,
-)}
-
 ${sec(
   "cat crypto/primitives",
   `
@@ -4031,7 +4012,42 @@ ${sec(
 )}
 `;
 
-const securityPage = securityPageOf(PROTOCOL);
+/* ── /protocol ───────────────────────────────────────────────────────────────
+ * The write-up for someone who wants the byte layout: a replay of the frames
+ * two phones exchange, then what the protocol is built from, the handshake,
+ * the ratchet and the wire format. /security is the plain-language account and
+ * points here.
+ */
+const protocolPage = shell(
+  {
+    title: "The Frncaa protocol: handshake, ratchet and wire format",
+    path: "protocol",
+    desc:
+      "The Frncaa protocol in full: HQC-256 key agreement, the three-key handshake, the ratchet " +
+      "and the wire format, byte by byte, with what is unresolved.",
+  },
+  `<div class="doc">
+  <h1>The Frncaa protocol, byte by byte</h1>
+  <p class="lede">What the protocol is built from, the handshake, the ratchet and the wire
+  format, including the parts that are unresolved. <a href="/security">How Frncaa protects
+  your messages</a> is the same subject in plain language.</p>
+  ${HUES}
+</div>
+
+${block(
+  "wire",
+  "What leaves your phone",
+  `
+  <div class="wire">
+    ${shot("conversation", "A Frncaa conversation: messages marked delivered, and a notice that a photo is not downloaded until you allow it.")}
+    ${WIRE_VIEW}
+  </div>`,
+  "On the left, what you see. On the right, every frame that crosses between the two phones to make it " +
+    "happen, with the protocol's real names and sizes.",
+)}
+${PROTOCOL}${getBand()}
+`,
+);
 
 /* ── legal pages ─────────────────────────────────────────────────────────────
  * Ported from the previous apps/web Worker, with three statements corrected
@@ -5486,6 +5502,7 @@ function downloadFor(request) {
 const PAGES = new Set([
   "/",
   "/security",
+  "/protocol",
   "/open-source",
   "/compare",
   "/faq",
@@ -5556,6 +5573,8 @@ export default {
         return pageFor(request, homePage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
       case "/security":
         return page(securityPage);
+      case "/protocol":
+        return page(protocolPage);
       case "/open-source":
         return page(openSourcePage);
       case "/compare":
@@ -5565,7 +5584,7 @@ export default {
       case "/post-quantum-messaging":
         return page(pqPage);
       case "/crypto":
-        return movedTo("/security#protocol");
+        return movedTo("/protocol");
       case "/donate":
         return page(donatePage);
       case "/privacy":

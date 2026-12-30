@@ -20,6 +20,7 @@ const text = async (path) => (await get(path)).text();
 const PAGES = [
   "/",
   "/security",
+  "/protocol",
   "/open-source",
   "/compare",
   "/faq",
@@ -263,15 +264,17 @@ test("the app's screens are real images, sized, described, and not all loaded at
     assert.deepEqual([tag(0), tag(8)], ["RIFF", "WEBP"], `${name} is not a WebP image`);
     assert.ok(bytes.length < 60_000, `${name} is ${bytes.length} bytes: a phone on mobile data pays for it`);
   }
-  const home = await text("/");
-  const shots = [...home.matchAll(/<img src="\/shots\/[a-z]+\.webp"[^>]*>/g)].map((m) => m[0]);
+  const shots = [];
+  for (const path of ["/", "/protocol"]) {
+    shots.push(...[...(await text(path)).matchAll(/<img src="\/shots\/[a-z]+\.webp"[^>]*>/g)].map((m) => m[0]));
+  }
   assert.equal(shots.length, 2);
   for (const img of shots) {
     // Width and height keep the page from jumping when the image arrives.
     assert.match(img, /width="570" height="1240"/);
     assert.match(img, /alt="[^"]{30,}"/, "a screen needs a description");
   }
-  // Both sit below the first screen, so neither is fetched until it is near.
+  // Each sits below its page's first screen, so neither is fetched until it is near.
   assert.equal(shots.filter((img) => img.includes('loading="lazy"')).length, 2);
 });
 

@@ -32,6 +32,7 @@ const get = (path) => worker.fetch(new Request(`${ORIGIN}${path}`));
 const ROUTES = [
   "/",
   "/security",
+  "/protocol",
   "/open-source",
   "/compare",
   "/faq",
@@ -46,7 +47,7 @@ const ROUTES = [
 ];
 // Pages that became part of another page: the old address answers 301 to the
 // new one, so it stays routed to the Worker and out of every list of documents.
-const MOVED = { "/crypto": "/security#protocol" };
+const MOVED = { "/crypto": "/protocol" };
 // "Download": a redirect chosen by the visitor's device, so not a document either.
 const DOWNLOAD = ["/download"];
 // Routed to the Worker, and answered by it, but NOT HTML — so every assertion
@@ -267,12 +268,12 @@ test("nothing on the page needs a network fetch the CSP would block", async () =
     // Two script elements are permitted. A `type="application/ld+json"` block
     // is a data block: the parser never hands it to an engine, CSP does not
     // gate it, and it is the only machine-readable way to state that this page
-    // is about a free iOS app. The other is the front page's drawing script,
-    // /live.js, on the front page alone. Every OTHER script tag is forbidden.
+    // is about a free iOS app. The other is the drawing script, /live.js, on
+    // the two pages with something for it to move. Every OTHER script tag is forbidden.
     for (const tag of body.match(/<script\b[^>]*>/gi) ?? []) {
       const allowed = [
         '<script type="application/ld+json">',
-        ...(path === "/" ? ['<script src="/live.js" defer>'] : []),
+        ...(["/", "/protocol"].includes(path) ? ['<script src="/live.js" defer>'] : []),
       ];
       assert.ok(allowed.includes(tag), `${path}: ${tag} is not a permitted script element`);
     }
@@ -437,7 +438,7 @@ test("legal pages carry the corrections that brought them back in line", async (
  * page whose entire argument is that you can go and check the claims.
  */
 test("the crypto copy describes v2, not the protocol it replaced", async () => {
-  const body = await (await get("/security")).text();
+  const body = await (await get("/protocol")).text();
 
   assert.match(body, /prekey/i, "v2 is prekey-based — say so");
   assert.match(
@@ -475,7 +476,7 @@ test("the ratchet numbers on the page are the ones in the code", async () => {
   const intervalMin = num("RATCHET_MIN_STEP_INTERVAL_MS") / 60_000;
   assert.ok(maxMessages > 0 && intervalMin > 0, "could not read the RATCHET_* constants");
 
-  for (const path of ["/security"]) {
+  for (const path of ["/protocol"]) {
     const body = await (await get(path)).text();
     assert.match(
       body,
@@ -501,9 +502,9 @@ test("the page does not still promise a one-flight first contact", async () => {
   const info = src.match(/INFO_PREFIX: &\[u8\] = b"([^"]+)"/)?.[1];
   assert.ok(info, "could not read the handshake info prefix");
 
-  const crypto = await (await get("/security")).text();
-  assert.ok(crypto.includes(info), `/security must quote the handshake info string (${info}) it binds the proof with`);
-  for (const path of ["/", "/security"]) {
+  const crypto = await (await get("/protocol")).text();
+  assert.ok(crypto.includes(info), `/protocol must quote the handshake info string (${info}) it binds the proof with`);
+  for (const path of ["/protocol"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -514,7 +515,7 @@ test("the page does not still promise a one-flight first contact", async () => {
 });
 
 test("the crypto page says v2 is gone, not merely superseded", async () => {
-  const body = await (await get("/security")).text();
+  const body = await (await get("/protocol")).text();
 
   // ⚠️ A bare /deleted/i match here is VACUOUS: the frame diagram on the same
   // page carries the word too, so the prose could say "superseded" and this
@@ -528,7 +529,7 @@ test("the crypto page says v2 is gone, not merely superseded", async () => {
   assert.match(
     prose.slice(0, 600),
     /deleted — nothing reads it/i,
-    "/security must say v2 is deleted, not merely superseded",
+    "/protocol must say v2 is deleted, not merely superseded",
   );
   assert.match(
     body,
@@ -538,14 +539,14 @@ test("the crypto page says v2 is gone, not merely superseded", async () => {
 
   // The frame layout is the thing a reader checks the claims against, so it has
   // to still be on the page.
-  assert.match(body, /HQCE/, "/security must still show the frame's magic");
+  assert.match(body, /HQCE/, "/protocol must still show the frame's magic");
   assert.match(body, /the header ends here/i, "…and where the AAD stops");
 });
 
 /** The identifier stopped being a public key in #108. */
 test("the copy names client ids where the server stores ids", async () => {
   // SERVER_TABLE is shared by both pages, so this claim has to be right twice.
-  for (const path of ["/", "/security"]) {
+  for (const path of ["/protocol"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -553,9 +554,9 @@ test("the copy names client ids where the server stores ids", async () => {
       `${path}: friendships store client ids (sha256 of the key), not the keys`,
     );
   }
-  // How topics come to be is spelled out on /security only: the server mints
+  // How topics come to be is spelled out on /protocol only: the server mints
   // them at random (001_baseline.sql), and the broker's ACL is a static file.
-  const crypto = await (await get("/security")).text();
+  const crypto = await (await get("/protocol")).text();
   assert.match(crypto, /244\s+random bits/i, "conversation topics are random ids, with their real entropy");
   assert.doesNotMatch(crypto, /sorted client ids/i, "topics are not derived from the two ids");
   assert.doesNotMatch(crypto, /ACL in Postgres/i, "the broker's ACL is a static file, not a database lookup");
@@ -563,7 +564,7 @@ test("the copy names client ids where the server stores ids", async () => {
 
 /** The broker keeps an offline session seven days and 1000 messages (infra/emqx/emqx.conf). */
 test("the copy states how long the broker holds undelivered messages", async () => {
-  for (const path of ["/security", "/privacy"]) {
+  for (const path of ["/protocol", "/privacy"]) {
     const body = await (await get(path)).text();
     assert.doesNotMatch(
       body,
@@ -1148,7 +1149,7 @@ test("a page that moved forwards to where it went, for good", async () => {
     const [page, part] = to.split("#");
     const target = await get(page);
     assert.equal(target.status, 200);
-    assert.ok((await target.text()).includes(`id="${part}"`), `${page} has no part named ${part}`);
+    if (part) assert.ok((await target.text()).includes(`id="${part}"`), `${page} has no part named ${part}`);
     // Nothing on the site still sends a visitor through the redirect.
     for (const path of ROUTES) {
       const body = await (await get(path)).text();

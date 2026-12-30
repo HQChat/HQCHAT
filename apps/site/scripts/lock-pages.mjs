@@ -4,7 +4,8 @@
  * page in the sitemap, the day the site gives it and a hash of what it says;
  * test/copy.test.mjs fails when a page's words differ from the record. This
  * script writes the record again, and refuses a page whose words changed while
- * its day did not: set the day in SITEMAP (src/index.js) first.
+ * its day did not, unless that day is today: set the day in SITEMAP
+ * (src/index.js) first.
  *
  *   node apps/site/scripts/lock-pages.mjs          writes test/pages.lock.json
  */
@@ -65,8 +66,11 @@ async function write() {
     // No record yet: every page is recorded as it stands.
   }
   const now = await pages();
+  // A page changed twice on one day keeps that day.
+  const today = new Date().toLocaleDateString("sv-SE");
   const stale = Object.entries(now).filter(
-    ([path, page]) => before[path] && before[path].words !== page.words && before[path].day === page.day,
+    ([path, page]) =>
+      before[path] && before[path].words !== page.words && before[path].day === page.day && page.day !== today,
   );
   if (stale.length) {
     console.error(

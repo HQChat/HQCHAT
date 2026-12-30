@@ -1,14 +1,18 @@
 {
   "/": {
     "day": "2026-12-30",
-    "words": "a86f3c1d7e8896f4"
+    "words": "34417bb5579ba86c"
   },
   "/security": {
-    "day": "2026-12-29",
-    "words": "fc0dc19de1436935"
+    "day": "2026-12-30",
+    "words": "49f4a6725f159fbe"
+  },
+  "/protocol": {
+    "day": "2026-12-30",
+    "words": "cfc94d02db2ac39d"
   },
   "/open-source": {
-    "day": "2026-12-29",
+    "day": "2026-12-30",
     "words": "e9882be41aa16e69"
   },
   "/compare": {
@@ -20,7 +24,7 @@
     "words": "437ee8ff0033034c"
   },
   "/post-quantum-messaging": {
-    "day": "2026-12-29",
+    "day": "2026-12-30",
     "words": "c0f6d3436cbee243"
   },
   "/donate": {
