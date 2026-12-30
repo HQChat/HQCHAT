@@ -708,6 +708,11 @@ TypeScript sides, as hqn/1's are.
   followed by posts until it has left.
 - **How late an idle app is.** Somebody who is not touching the app gets a
   message with the fetches: with the built-in profile, up to a minute after
-  it was sent.
+  it was sent. A first message from a new friend carries keys, several times
+  what a fetch brings, and an app that only fetches asks for no more because
+  something waits: it comes down over several fetches, and with the steps
+  of the handshake after it the message is read one to four minutes after it
+  was sent (measured on paper, twelve runs). Between two people who are in
+  the app it takes a few pauses.
 - **A device that is switched off.** A session that stops making requests
   stopped.

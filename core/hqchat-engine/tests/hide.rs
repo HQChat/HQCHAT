@@ -265,6 +265,54 @@ fn a_handshake_a_friend_starts_is_answered_in_a_page_and_what_follows_opens_none
 }
 
 #[test]
+fn a_first_message_between_two_idle_apps_arrives_at_the_pace_of_their_fetches() {
+    // Both apps are open and untouched: each only fetches, a rest apart, and
+    // an app that only fetches shows nothing of what waits for it. A first
+    // message carries keys, far more than a fetch brings: it comes down over
+    // several, the handshake's steps follow, and the message is read minutes
+    // later, not never.
+    for round in 0..3 {
+        let server = FakeServer::shared();
+        server.borrow_mut().enable_hide();
+        let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+        let mut b = Client::signed_in_with(&server, "b", hidden("b"));
+        Client::befriend(&mut a, &mut b);
+        pass(&mut [&mut a, &mut b], 200_000);
+        let before = b.seen.len();
+        let e = a.engine.send_text(b.id(), "hi".into(), a.now).unwrap();
+        a.pump(e);
+        let read = |b: &Client, a: &Client| {
+            b.engine
+                .history(a.id(), None, 10)
+                .unwrap()
+                .iter()
+                .any(|m| !m.outgoing && m.text == "hi")
+        };
+        // The first fetches after it are fetches still: no larger for what
+        // waits at the gateway.
+        pass(&mut [&mut a, &mut b], 30_000);
+        let most = b.seen[before..]
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Carry { body, .. } => Some(body.len()),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        assert!(most <= 3037, "round {round}: a request of {most} bytes");
+        let mut waited = 30_000;
+        while waited < 900_000 && !read(&b, &a) {
+            pass(&mut [&mut a, &mut b], 1000);
+            waited += 1000;
+        }
+        assert!(
+            read(&b, &a),
+            "round {round}: not read in a quarter of an hour"
+        );
+    }
+}
+
+#[test]
 fn coming_back_to_the_app_opens_a_page_and_staying_in_it_does_not() {
     let server = offering_hide();
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
