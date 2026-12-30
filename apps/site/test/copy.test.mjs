@@ -160,3 +160,82 @@ test("the home page says a thing once", async () => {
   assert.equal((body.match(/<svg class="pv/g) ?? []).length, 0, "the protocol's figures are on /protocol");
   assert.match(strip(body), /built and run by one independent developer, Martin Rougeron/);
 });
+
+const footer = (body) => body.slice(body.indexOf("<footer"), body.indexOf("</footer>"));
+const MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December";
+
+test("the project has pages for who runs it, what changed and what the press needs", async () => {
+  const sitemap = await text("/sitemap.xml");
+  const home = await text("/");
+  for (const [path, heading] of [
+    ["/about", "Who is behind Frncaa"],
+    ["/changelog", "What changed, and what is next"],
+    ["/press", "Frncaa for the press"],
+  ]) {
+    const res = await worker.fetch(new Request(`${ORIGIN}${path}`));
+    assert.equal(res.status, 200, path);
+    assert.match(await res.text(), new RegExp(`<h1>${heading}</h1>`), path);
+    assert.ok(sitemap.includes(`<loc>${ORIGIN}${path}</loc>`), `${path} is not in the sitemap`);
+    assert.ok(footer(home).includes(`href="${path}"`), `the footer does not link ${path}`);
+  }
+});
+
+test("the about page says who, and what stands if that person stops", async () => {
+  const about = await text("/about");
+  const said = main(about);
+  assert.match(said, /Martin Rougeron/);
+  assert.match(said, /one person/);
+  assert.match(said, /in France/);
+  assert.ok(h2s(about).includes("If the developer stops"));
+  const part = about.slice(about.indexOf('id="stops"'), about.indexOf('id="money"'));
+  assert.match(strip(part), /depends on one person/, "the risk is said plainly");
+  assert.match(strip(part), /AGPL-3\.0/);
+  assert.match(strip(part), /run (?:a|your own) server/);
+  // The home page's sentence about who builds the app leads here.
+  assert.match(await text("/"), /<a href="\/about">one independent developer, Martin Rougeron<\/a>/);
+});
+
+test("the changelog is dated, newest first, and the roadmap promises no date", async () => {
+  const page = await text("/changelog");
+  const log = page.slice(page.indexOf('id="changed"'), page.indexOf("</ol>"));
+  const days = [...log.matchAll(/<time datetime="(\d{4}-\d{2}-\d{2})">/g)].map((m) => m[1]);
+  assert.ok(days.length >= 6, "the releases since the first");
+  assert.deepEqual(days, [...days].sort().reverse(), "newest first");
+  assert.equal(days.at(-1), "2026-09-16", "it starts with the first release on the App Store");
+  for (const day of days) assert.ok(!Number.isNaN(Date.parse(day)) && day <= locked()["/changelog"].day, day);
+
+  const next = strip(page.slice(page.indexOf('id="next"'), page.indexOf('id="changed"')));
+  assert.match(next, /Android/);
+  assert.match(next, /[Gg]roup/);
+  assert.match(next, /independent (?:security )?audit/);
+  assert.doesNotMatch(
+    next,
+    new RegExp(`\\b(?:${MONTHS}|20\\d\\d|Q[1-4])\\b`),
+    "a roadmap with dates is a list of promises to break",
+  );
+});
+
+test("the press page gives the name, how to say it, and files to use", async () => {
+  const press = await text("/press");
+  const said = main(press);
+  assert.match(said, /said “Franca”/);
+  assert.match(said, /hqChat until December 2026/);
+  assert.match(said, /16 September 2026/);
+  for (const file of [
+    "/favicon.svg",
+    "/apple-touch-icon.png",
+    "/og.png",
+    "/shots/chats.webp",
+    "/shots/conversation.webp",
+  ]) {
+    assert.ok(press.includes(`href="${file}"`), `no link to ${file}`);
+    assert.equal((await worker.fetch(new Request(`${ORIGIN}${file}`))).status, 200, file);
+  }
+  assert.match(press, /href="mailto:[^"]+"/);
+});
+
+test("the association is not named before it exists", async () => {
+  for (const path of [...Object.keys(locked()), "/llms.txt", "/llms-full.txt"]) {
+    assert.doesNotMatch(await text(path), /Ligne libre/i, path);
+  }
+});
