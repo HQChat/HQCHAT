@@ -6,6 +6,7 @@ import hqchat.app.Deployment
 import hqchat.app.EngineReads
 import hqchat.app.FileStore
 import hqchat.app.KeyProtection
+import hqchat.app.OkHttpCarrier
 import hqchat.app.OkHttpMediaTransfer
 import hqchat.app.OkHttpPerformer
 import hqchat.app.PinPolicy
@@ -39,6 +40,8 @@ class Session(
     notices: ChatStore.Notices,
     /** The user chose never to see a picture the safety engine flags. */
     neverShowSensitive: () -> Boolean = { false },
+    /** The mode the engine starts in: the profile's choice. */
+    hide: Boolean = false,
 ) : AutoCloseable {
     val vault = KeystoreVault(app, profile.id)
     private val engine =
@@ -50,6 +53,7 @@ class Session(
                 hqnPins = Deployment.HQN_KEY_PINS,
                 mediaUrl = Deployment.MEDIA_URL,
                 moderationKey = Deployment.MODERATION_KEY,
+                hide = hide,
             ),
             vault,
             FileStore(AppPaths.profile(app, profile.id)),
@@ -66,6 +70,8 @@ class Session(
             connections = PlatformConnections(client),
             // Its own client: presigned URLs never meet the API's pins or connections.
             media = OkHttpMediaTransfer(mediaClient()),
+            // The API's client, with its pins: hide bodies go to the same host.
+            carrier = OkHttpCarrier(client),
             // The store unlocks the engine itself, so it knows it is unlocked: nothing left for the shell.
             askToUnlock = { reason ->
                 store.unlock(reason)
@@ -106,6 +112,17 @@ class Session(
     }
 
     fun start() = shell.start(network.current())
+
+    /** The mode the engine is in. */
+    @Volatile
+    var hide: Boolean = hide
+        private set
+
+    /** The person's switch: the engine closes the link of the mode it leaves and opens the other's. */
+    fun choose(hide: Boolean) {
+        this.hide = hide
+        scope.launch { shell.perform { engine, now -> engine.setMode(hide, now) } }
+    }
 
     /** The app came to the front: the engine looks at its timers now, then online and the unlock. */
     fun foreground() {

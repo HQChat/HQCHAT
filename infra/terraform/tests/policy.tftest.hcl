@@ -87,9 +87,9 @@ run "production" {
   assert {
     condition = alltrue([
       for r in digitalocean_firewall.mqtt.inbound_rule :
-      !contains(["1883", "1884", "8083", "18083", "4370", "5369", "8081"], coalesce(r.port_range, "-"))
+      !contains(["1883", "1884", "8083", "8084", "8085", "18083", "4370", "5369", "8081"], coalesce(r.port_range, "-"))
     ])
-    error_message = "EMQX's listeners, Erlang distribution and noise-gw's health port must never be published."
+    error_message = "EMQX's listeners, Erlang distribution, and noise-gw's health port, WebSocket and hide carrier must never be published."
   }
   assert {
     condition = alltrue([
@@ -284,6 +284,14 @@ run "rescue_leaves_the_zone_alone" {
     condition     = length(cloudflare_r2_bucket.media) == 0 && !contains(keys(output.bundle.app), "media_r2_access_key_id")
     error_message = "No media bucket, token or bundle entry without a media block."
   }
+  assert {
+    condition = (
+      length(cloudflare_workers_script.media_upload) == 0 &&
+      length(cloudflare_workers_route.media_upload) == 0 &&
+      !contains(keys(output.bundle.app), "media_upload_key")
+    )
+    error_message = "No upload Worker, route or key without a media block."
+  }
 }
 
 run "no_sim_without_its_size" {
@@ -372,5 +380,28 @@ run "media_bucket" {
       contains(keys(output.bundle.app), "database_url")
     )
     error_message = "The app bundle carries the token's S3 key pair beside its other entries."
+  }
+  assert {
+    condition = (
+      cloudflare_workers_route.media_upload[0].pattern == "privatemedia.hqchat.app/up/*" &&
+      cloudflare_workers_route.media_upload[0].script == cloudflare_workers_script.media_upload[0].script_name
+    )
+    error_message = "The upload Worker runs on /up/* of the media domain and nowhere else: downloads stay the bucket's own."
+  }
+  assert {
+    condition = (
+      cloudflare_workers_script.media_upload[0].content == file("../workers/media-upload.mjs") &&
+      cloudflare_workers_script.media_upload[0].main_module == "media-upload.mjs" &&
+      [for b in cloudflare_workers_script.media_upload[0].bindings : b.bucket_name if b.type == "r2_bucket"] == ["hqchat-media"] &&
+      length(cloudflare_workers_script.media_upload[0].bindings) == 2
+    )
+    error_message = "The upload Worker is the tested file, bound to the media bucket and to its key, and to nothing else."
+  }
+  assert {
+    condition = (
+      can(regex("^[0-9a-f]{64}$", nonsensitive(output.bundle.app.media_upload_key))) &&
+      [for b in cloudflare_workers_script.media_upload[0].bindings : nonsensitive(b.text) if b.name == "UPLOAD_KEY"] == [nonsensitive(output.bundle.app.media_upload_key)]
+    )
+    error_message = "The server and the upload Worker hold the same 32-byte key."
   }
 }

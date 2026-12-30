@@ -45,6 +45,9 @@ class AppState: ObservableObject {
     /// The username asked for, which the server would not give; named on the
     /// screen that asks for another.
     @Published var usernameRejected: String?
+    /// The open profile is in hide mode (`TransportMode`): its traffic goes
+    /// through ordinary web requests only.
+    @Published var hideMode = false
     /// The active profile holds no username and none is waiting to be claimed:
     /// the app asks for one before anything else shows.
     @Published private(set) var usernameNeeded = false
@@ -176,7 +179,10 @@ class AppState: ObservableObject {
                 usernameNeeded = ProcessInfo.processInfo.environment["DEMO_USERNAME"] == "needed"
             }
             isAuthenticated = true
-            connectionStatus = .authenticated
+            // DEMO_HIDE=1 opens in hide mode; DEMO_LINK=down with no link.
+            let env = ProcessInfo.processInfo.environment
+            hideMode = Deployment.offersHide && env["DEMO_HIDE"] == "1"
+            connectionStatus = env["DEMO_LINK"] == "down" ? .disconnected : .authenticated
             return
         }
 
@@ -204,6 +210,7 @@ class AppState: ObservableObject {
         // Endpoints shown in the app follow the profile's home server.
         ServerConfig.activeHost = profile.serverHost
         let store = try ChatStore(profile: profile)
+        hideMode = TransportMode.hide(for: profile.id, offered: Deployment.offersHide)
         store.onEffect = { [weak self] effect in
             if case .connection = effect { self?.updateStatus() }
             if case let .actionFailed(action, status, _) = effect, action == .signIn, status == 426 {
@@ -302,9 +309,19 @@ class AppState: ObservableObject {
         }
     }
 
+    /// The person's switch between speed and hide: kept with the profile, and
+    /// the engine changes link at once. The app never changes it by itself.
+    func setHideMode(_ on: Bool) {
+        guard Deployment.offersHide, let chat else { return }
+        TransportMode.set(on, for: chat.profileID)
+        chat.setMode(hide: on)
+        hideMode = on
+    }
+
     private func closeChat() async {
         await chat?.stop()
         chat = nil
+        hideMode = false
         isAuthenticated = false
         wasConnected = false
         connectionStatus = .disconnected

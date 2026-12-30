@@ -65,15 +65,8 @@ class OkHttpMediaTransfer(private val client: OkHttpClient) : MediaTransfer {
         val status = response.code.coerceIn(0, 0xFFFF).toUShort()
         if (!response.isSuccessful) return HttpAnswer(status, ByteArray(0))
         val cap = maxBytes.coerceAtMost(Long.MAX_VALUE.toULong() - 1u).toLong()
-        val declared = response.body.contentLength()
-        if (declared > cap) return FAILED
-        val source = response.body.source()
-        val out = Buffer()
-        // One byte past the cap tells a body that is too long from one that fits.
-        while (out.size <= cap) {
-            if (source.read(out, minOf(CHUNK, cap + 1 - out.size)) == -1L) break
-        }
-        return if (out.size > cap) FAILED else HttpAnswer(status, out.readByteArray())
+        val body = response.bodyUpTo(cap) ?: return FAILED
+        return HttpAnswer(status, body)
     }
 
     private suspend fun <T> call(request: Request, answer: (Response) -> T): T? =
@@ -99,6 +92,23 @@ class OkHttpMediaTransfer(private val client: OkHttpClient) : MediaTransfer {
 
     private companion object {
         val FAILED = HttpAnswer(0u, ByteArray(0))
-        const val CHUNK = 64L * 1024
     }
 }
+
+/**
+ * The body of this response when it is at most [cap] bytes, null when it is
+ * longer: a declared length past the cap is refused unread, and an
+ * undeclared one is read one byte past the cap at most.
+ */
+internal fun Response.bodyUpTo(cap: Long): ByteArray? {
+    if (body.contentLength() > cap) return null
+    val source = body.source()
+    val out = Buffer()
+    // One byte past the cap tells a body that is too long from one that fits.
+    while (out.size <= cap) {
+        if (source.read(out, minOf(READ_CHUNK, cap + 1 - out.size)) == -1L) break
+    }
+    return if (out.size > cap) null else out.readByteArray()
+}
+
+private const val READ_CHUNK = 64L * 1024

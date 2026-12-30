@@ -52,6 +52,18 @@ class PresentationTest {
     }
 
     @Test
+    fun inHideModeTheChipNamesTheModeInEveryState() {
+        assertEquals("HIDDEN", Presentation.statusCode(ConnState.CONNECTED, hide = true))
+        assertEquals("HIDE..", Presentation.statusCode(ConnState.AUTHENTICATING, hide = true))
+        assertEquals("HIDE..", Presentation.statusCode(ConnState.CONNECTING, hide = true))
+        assertEquals("HIDE DOWN", Presentation.statusCode(ConnState.OFFLINE, hide = true))
+        assertEquals("Connected in hide mode · end-to-end encrypted", Presentation.statusLabel(ConnState.CONNECTED, hide = true))
+        assertEquals("Connecting in hide mode…", Presentation.statusLabel(ConnState.AUTHENTICATING, hide = true))
+        assertEquals("Connecting in hide mode…", Presentation.statusLabel(ConnState.CONNECTING, hide = true))
+        assertEquals("Hide mode, disconnected", Presentation.statusLabel(ConnState.OFFLINE, hide = true))
+    }
+
+    @Test
     fun anAvatarShowsUpToTwoInitials() {
         assertEquals("SK", Presentation.initials("sarah_k"))
         assertEquals("JD", Presentation.initials("john.doe.smith"))

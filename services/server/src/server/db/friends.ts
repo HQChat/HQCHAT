@@ -9,6 +9,8 @@ export interface FriendRow {
   convo_id: string;
   handshake_id: string;
   was: string | null;
+  /** Both members' clients follow the lanes: each writes on their own. */
+  split: boolean;
 }
 
 /** The random MQTT topic ids of one friendship. */
@@ -98,15 +100,18 @@ export const friends = {
   },
 
   /**
-   * Every friend of `myId` with the friendship's topic ids, and the id a
-   * friend's account had before it moved to protocol v3 (`was`, else null).
+   * Every friend of `myId` with the friendship's topic ids, the id a
+   * friend's account had before it moved to protocol v3 (`was`, else null),
+   * and whether the two write each on their own lane (`split`).
    */
   async getFriendsList(myId: string): Promise<FriendRow[]> {
     const res = await q<FriendRow>(
-      `SELECT peer.id, u.username::text AS username, f.convo_id, f.handshake_id, u.legacy_id AS was
+      `SELECT peer.id, u.username::text AS username, f.convo_id, f.handshake_id, u.legacy_id AS was,
+              (COALESCE(me.follows_lanes, false) AND COALESCE(u.follows_lanes, false)) AS split
          FROM friendships f
          CROSS JOIN LATERAL (SELECT CASE WHEN f.id_lo = $1 THEN f.id_hi ELSE f.id_lo END AS id) peer
          LEFT JOIN users u ON u.id = peer.id
+         LEFT JOIN users me ON me.id = $1
         WHERE f.id_lo = $1 OR f.id_hi = $1`,
       [myId],
     );

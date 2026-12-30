@@ -515,6 +515,42 @@ test("accepting makes the invitee a member and raises the version by one", async
   assert.deepEqual(revoked(), [], "nobody left: no mailbox is retired");
 });
 
+test("an accept that lands while the admin's groups are read never shows the invitee as neither member nor invited", async () => {
+  // The admin's app takes an invitee who is listed once and then no more as
+  // someone who declined, and never puts them in the roster. So one answer
+  // must hold one moment of the group: here the accept is committed after
+  // the first statement of the read has run.
+  const [a, c] = [await account(), await account()];
+  const gid = await create(a);
+  await DB.createFriendship(a.id, c.id);
+  await call("POST", "/groups/invite", { group: gid, to: c.id, version: 1 }, a.token);
+
+  const { rowsFor } = require("../../src/server/db/groups") as typeof import("../../src/server/db/groups");
+  let statements = 0;
+  const rows = await rowsFor(
+    async (text, params) => {
+      const res = await q(text, params);
+      statements++;
+      if (statements === 1) {
+        const accepted = await call("POST", "/groups/accept", { group: gid }, c.token);
+        assert.equal(accepted.status, 200, accepted.text);
+      }
+      return res as any;
+    },
+    a.id,
+    gid,
+  );
+  const g = rows[0]!;
+  const member = g.members.some((m) => m.id === c.id);
+  const invited = (g.invited ?? []).some((i) => i.id === c.id);
+  assert.equal(
+    Number(member) + Number(invited),
+    1,
+    `the invitee is a member (${member}) or invited (${invited}), not neither and not both`,
+  );
+  assert.equal(member, g.version === 3, "and the version is the one of that moment");
+});
+
 test("an invitation whose inviter is blocked or unfriended since is neither shown nor accepted", async () => {
   const [a, b, c] = [await account(), await account(), await account()];
   const gid = await groupOf(a);
@@ -740,6 +776,41 @@ test("the last member leaving deletes the group and its invitations", async () =
   assert.deepEqual((await listed(b)).invites, []);
   assert.deepEqual(revoked(), [`${a.id} ${mailbox}`]);
   assert.deepEqual(nudged(), ids(a, b), "the invitee is told the invitation is gone");
+});
+
+// --- a member's username changes ---------------------------------------------------------
+
+test("a member's new username is told to the group, friends or not, and to nobody outside", async () => {
+  const [ana, ben, cy, guest, outsider] = [
+    await account(),
+    await account(),
+    await account(),
+    await account(),
+    await account(),
+  ];
+  const gid = await groupOf(ana, ben, cy);
+  // A fourth is invited and has not answered: the members' list shows them.
+  await DB.createFriendship(ana.id, guest.id);
+  const sent = await call(
+    "POST",
+    "/groups/invite",
+    { group: gid, to: guest.id, version: await version(gid) },
+    ana.token,
+  );
+  assert.equal(sent.status, 200, sent.text);
+  emqxCalls.length = 0;
+
+  // Cy is a friend of Ana only: Ben shows Cy's name through the group alone.
+  const renamed = await call("POST", "/username", { username: `n${crypto.randomBytes(6).toString("hex")}` }, cy.token);
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.deepEqual(nudged(), ids(ana, ben), "the members who show Cy's name");
+
+  // The invited one renames: every member shows them as invited.
+  emqxCalls.length = 0;
+  const again = await call("POST", "/username", { username: `n${crypto.randomBytes(6).toString("hex")}` }, guest.token);
+  assert.equal(again.status, 200, again.text);
+  assert.deepEqual(nudged(), ids(ana, ben, cy));
+  assert.ok(!nudged().includes(outsider.id));
 });
 
 // --- handing the admin role over -----------------------------------------------------

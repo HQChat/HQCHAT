@@ -951,6 +951,14 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func setMediaAllowed(peer: String, kind: MediaKind, allowed: Bool, now: Int64) throws  -> [Effect]
     
     /**
+     * The person chose hide mode, or speed. The link is closed and opened
+     * again in the mode chosen; choosing the mode in use does nothing. The
+     * shell keeps the choice and gives it back in `Config.hide` at the next
+     * start.
+     */
+    func setMode(hide: Bool, now: Int64)  -> [Effect]
+    
+    /**
      * Announces presence: offline on going to the background, online back.
      */
     func setPresence(online: Bool, now: Int64)  -> [Effect]
@@ -1816,6 +1824,23 @@ open func setMediaAllowed(peer: String, kind: MediaKind, allowed: Bool, now: Int
         FfiConverterString.lower(peer),
         FfiConverterTypeMediaKind_lower(kind),
         FfiConverterBool.lower(allowed),
+        FfiConverterInt64.lower(now),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The person chose hide mode, or speed. The link is closed and opened
+     * again in the mode chosen; choosing the mode in use does nothing. The
+     * shell keeps the choice and gives it back in `Config.hide` at the next
+     * start.
+     */
+open func setMode(hide: Bool, now: Int64) -> [Effect]  {
+    return try!  FfiConverterSequenceTypeEffect.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_engine_set_mode(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(hide),
         FfiConverterInt64.lower(now),uniffiCallStatus
     )
 })
@@ -2856,6 +2881,12 @@ public struct Config: Equatable, Hashable {
      * none lets this build report text only.
      */
     public var moderationKey: ModerationKey?
+    /**
+     * The mode the person chose: hide (the broker is reached through the
+     * bodies of HTTPS requests, `Effect::Carry`) or, by default, speed. A
+     * shell that carries no such body leaves it off.
+     */
+    public var hide: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2880,13 +2911,19 @@ public struct Config: Equatable, Hashable {
         /**
          * The operator's moderation key, which a reported file is sealed to;
          * none lets this build report text only.
-         */moderationKey: ModerationKey? = nil) {
+         */moderationKey: ModerationKey? = nil, 
+        /**
+         * The mode the person chose: hide (the broker is reached through the
+         * bodies of HTTPS requests, `Effect::Carry`) or, by default, speed. A
+         * shell that carries no such body leaves it off.
+         */hide: Bool = false) {
         self.serverUrl = serverUrl
         self.profileId = profileId
         self.device = device
         self.hqnPins = hqnPins
         self.mediaUrl = mediaUrl
         self.moderationKey = moderationKey
+        self.hide = hide
     }
 
     
@@ -2910,7 +2947,8 @@ public struct FfiConverterTypeConfig: FfiConverterRustBuffer {
                 device: FfiConverterTypeDevice.read(from: &buf), 
                 hqnPins: FfiConverterSequenceString.read(from: &buf), 
                 mediaUrl: FfiConverterOptionString.read(from: &buf), 
-                moderationKey: FfiConverterOptionTypeModerationKey.read(from: &buf)
+                moderationKey: FfiConverterOptionTypeModerationKey.read(from: &buf), 
+                hide: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2921,6 +2959,7 @@ public struct FfiConverterTypeConfig: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.hqnPins, into: &buf)
         FfiConverterOptionString.write(value.mediaUrl, into: &buf)
         FfiConverterOptionTypeModerationKey.write(value.moderationKey, into: &buf)
+        FfiConverterBool.write(value.hide, into: &buf)
     }
 }
 
@@ -7034,6 +7073,26 @@ public enum Effect: Equatable, Hashable {
          */body: Data
     )
     /**
+     * Post one body of the hide carrier to the home server: `POST` to
+     * `path` as `application/octet-stream`, with no authorization and no
+     * cookie; answer with `on_http`, the status 0 when no answer came
+     * within `wait_ms`.
+     */
+    case carry(
+        /**
+         * Correlates the answer.
+         */req: UInt64, 
+        /**
+         * Path on the home server.
+         */path: String, 
+        /**
+         * The body, sent as it is.
+         */body: Data, 
+        /**
+         * How long to wait for the answer, in milliseconds.
+         */waitMs: UInt32
+    )
+    /**
      * Open a connection; answer with `on_opened` or `on_closed`.
      */
     case `open`(
@@ -7322,83 +7381,86 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         case 1: return .http(req: try FfiConverterUInt64.read(from: &buf), method: try FfiConverterTypeMethod.read(from: &buf), path: try FfiConverterString.read(from: &buf), authorization: try FfiConverterOptionString.read(from: &buf), body: try FfiConverterData.read(from: &buf)
         )
         
-        case 2: return .`open`(conn: try FfiConverterUInt64.read(from: &buf), endpoint: try FfiConverterTypeEndpoint.read(from: &buf)
+        case 2: return .carry(req: try FfiConverterUInt64.read(from: &buf), path: try FfiConverterString.read(from: &buf), body: try FfiConverterData.read(from: &buf), waitMs: try FfiConverterUInt32.read(from: &buf)
         )
         
-        case 3: return .write(conn: try FfiConverterUInt64.read(from: &buf), bytes: try FfiConverterData.read(from: &buf)
+        case 3: return .`open`(conn: try FfiConverterUInt64.read(from: &buf), endpoint: try FfiConverterTypeEndpoint.read(from: &buf)
         )
         
-        case 4: return .close(conn: try FfiConverterUInt64.read(from: &buf)
+        case 4: return .write(conn: try FfiConverterUInt64.read(from: &buf), bytes: try FfiConverterData.read(from: &buf)
         )
         
-        case 5: return .timer(at: try FfiConverterInt64.read(from: &buf)
+        case 5: return .close(conn: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 6: return .needUnlock(reason: try FfiConverterTypeUnlockReason.read(from: &buf)
+        case 6: return .timer(at: try FfiConverterInt64.read(from: &buf)
         )
         
-        case 7: return .messageAdded(message: try FfiConverterTypeMessage.read(from: &buf)
+        case 7: return .needUnlock(reason: try FfiConverterTypeUnlockReason.read(from: &buf)
         )
         
-        case 8: return .messageStatus(msgId: try FfiConverterString.read(from: &buf), status: try FfiConverterTypeDelivery.read(from: &buf)
+        case 8: return .messageAdded(message: try FfiConverterTypeMessage.read(from: &buf)
         )
         
-        case 9: return .friendsChanged
-        
-        case 10: return .invitesChanged
-        
-        case 11: return .actionDone(action: try FfiConverterTypeAction.read(from: &buf)
+        case 9: return .messageStatus(msgId: try FfiConverterString.read(from: &buf), status: try FfiConverterTypeDelivery.read(from: &buf)
         )
         
-        case 12: return .presenceChanged(peer: try FfiConverterString.read(from: &buf), online: try FfiConverterBool.read(from: &buf)
+        case 10: return .friendsChanged
+        
+        case 11: return .invitesChanged
+        
+        case 12: return .actionDone(action: try FfiConverterTypeAction.read(from: &buf)
         )
         
-        case 13: return .connection(state: try FfiConverterTypeConnState.read(from: &buf)
+        case 13: return .presenceChanged(peer: try FfiConverterString.read(from: &buf), online: try FfiConverterBool.read(from: &buf)
         )
         
-        case 14: return .tierChanged(tier: try FfiConverterTypeTier.read(from: &buf)
+        case 14: return .connection(state: try FfiConverterTypeConnState.read(from: &buf)
         )
         
-        case 15: return .resetRequested(peer: try FfiConverterString.read(from: &buf)
+        case 15: return .tierChanged(tier: try FfiConverterTypeTier.read(from: &buf)
         )
         
-        case 16: return .clockSkew(peer: try FfiConverterString.read(from: &buf)
+        case 16: return .resetRequested(peer: try FfiConverterString.read(from: &buf)
         )
         
-        case 17: return .notify(peer: try FfiConverterOptionString.read(from: &buf)
+        case 17: return .clockSkew(peer: try FfiConverterString.read(from: &buf)
         )
         
-        case 18: return .actionFailed(action: try FfiConverterTypeAction.read(from: &buf), status: try FfiConverterUInt16.read(from: &buf), code: try FfiConverterString.read(from: &buf)
+        case 18: return .notify(peer: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 19: return .accountDeleted
-        
-        case 20: return .dropped(reason: try FfiConverterString.read(from: &buf)
+        case 19: return .actionFailed(action: try FfiConverterTypeAction.read(from: &buf), status: try FfiConverterUInt16.read(from: &buf), code: try FfiConverterString.read(from: &buf)
         )
         
-        case 21: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
+        case 20: return .accountDeleted
+        
+        case 21: return .dropped(reason: try FfiConverterString.read(from: &buf)
         )
         
-        case 22: return .upload(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeHeader.read(from: &buf), body: try FfiConverterData.read(from: &buf)
+        case 22: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
         )
         
-        case 23: return .download(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
+        case 23: return .upload(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeHeader.read(from: &buf), body: try FfiConverterData.read(from: &buf)
         )
         
-        case 24: return .mediaReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
+        case 24: return .download(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 25: return .mediaFailed(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), reason: try FfiConverterTypeMediaFailure.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
+        case 25: return .mediaReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 26: return .groupsChanged
-        
-        case 27: return .groupInvitesChanged
-        
-        case 28: return .messageReceipts(msgId: try FfiConverterString.read(from: &buf), delivered: try FfiConverterUInt32.read(from: &buf), recipients: try FfiConverterUInt32.read(from: &buf)
+        case 26: return .mediaFailed(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), reason: try FfiConverterTypeMediaFailure.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 29: return .notifyGroup(group: try FfiConverterString.read(from: &buf)
+        case 27: return .groupsChanged
+        
+        case 28: return .groupInvitesChanged
+        
+        case 29: return .messageReceipts(msgId: try FfiConverterString.read(from: &buf), delivered: try FfiConverterUInt32.read(from: &buf), recipients: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 30: return .notifyGroup(group: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -7418,111 +7480,119 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             FfiConverterData.write(body, into: &buf)
             
         
-        case let .`open`(conn,endpoint):
+        case let .carry(req,path,body,waitMs):
             writeInt(&buf, Int32(2))
+            FfiConverterUInt64.write(req, into: &buf)
+            FfiConverterString.write(path, into: &buf)
+            FfiConverterData.write(body, into: &buf)
+            FfiConverterUInt32.write(waitMs, into: &buf)
+            
+        
+        case let .`open`(conn,endpoint):
+            writeInt(&buf, Int32(3))
             FfiConverterUInt64.write(conn, into: &buf)
             FfiConverterTypeEndpoint.write(endpoint, into: &buf)
             
         
         case let .write(conn,bytes):
-            writeInt(&buf, Int32(3))
+            writeInt(&buf, Int32(4))
             FfiConverterUInt64.write(conn, into: &buf)
             FfiConverterData.write(bytes, into: &buf)
             
         
         case let .close(conn):
-            writeInt(&buf, Int32(4))
+            writeInt(&buf, Int32(5))
             FfiConverterUInt64.write(conn, into: &buf)
             
         
         case let .timer(at):
-            writeInt(&buf, Int32(5))
+            writeInt(&buf, Int32(6))
             FfiConverterInt64.write(at, into: &buf)
             
         
         case let .needUnlock(reason):
-            writeInt(&buf, Int32(6))
+            writeInt(&buf, Int32(7))
             FfiConverterTypeUnlockReason.write(reason, into: &buf)
             
         
         case let .messageAdded(message):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(8))
             FfiConverterTypeMessage.write(message, into: &buf)
             
         
         case let .messageStatus(msgId,status):
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(9))
             FfiConverterString.write(msgId, into: &buf)
             FfiConverterTypeDelivery.write(status, into: &buf)
             
         
         case .friendsChanged:
-            writeInt(&buf, Int32(9))
-        
-        
-        case .invitesChanged:
             writeInt(&buf, Int32(10))
         
         
-        case let .actionDone(action):
+        case .invitesChanged:
             writeInt(&buf, Int32(11))
+        
+        
+        case let .actionDone(action):
+            writeInt(&buf, Int32(12))
             FfiConverterTypeAction.write(action, into: &buf)
             
         
         case let .presenceChanged(peer,online):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(13))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterBool.write(online, into: &buf)
             
         
         case let .connection(state):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(14))
             FfiConverterTypeConnState.write(state, into: &buf)
             
         
         case let .tierChanged(tier):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(15))
             FfiConverterTypeTier.write(tier, into: &buf)
             
         
         case let .resetRequested(peer):
-            writeInt(&buf, Int32(15))
-            FfiConverterString.write(peer, into: &buf)
-            
-        
-        case let .clockSkew(peer):
             writeInt(&buf, Int32(16))
             FfiConverterString.write(peer, into: &buf)
             
         
-        case let .notify(peer):
+        case let .clockSkew(peer):
             writeInt(&buf, Int32(17))
+            FfiConverterString.write(peer, into: &buf)
+            
+        
+        case let .notify(peer):
+            writeInt(&buf, Int32(18))
             FfiConverterOptionString.write(peer, into: &buf)
             
         
         case let .actionFailed(action,status,code):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(19))
             FfiConverterTypeAction.write(action, into: &buf)
             FfiConverterUInt16.write(status, into: &buf)
             FfiConverterString.write(code, into: &buf)
             
         
         case .accountDeleted:
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(20))
         
         
         case let .dropped(reason):
-            writeInt(&buf, Int32(20))
-            FfiConverterString.write(reason, into: &buf)
-            
-        
-        case let .storageFailed(reason):
             writeInt(&buf, Int32(21))
             FfiConverterString.write(reason, into: &buf)
             
         
-        case let .upload(job,url,headers,body):
+        case let .storageFailed(reason):
             writeInt(&buf, Int32(22))
+            FfiConverterString.write(reason, into: &buf)
+            
+        
+        case let .upload(job,url,headers,body):
+            writeInt(&buf, Int32(23))
             FfiConverterUInt64.write(job, into: &buf)
             FfiConverterString.write(url, into: &buf)
             FfiConverterSequenceTypeHeader.write(headers, into: &buf)
@@ -7530,21 +7600,21 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             
         
         case let .download(job,url,maxBytes):
-            writeInt(&buf, Int32(23))
+            writeInt(&buf, Int32(24))
             FfiConverterUInt64.write(job, into: &buf)
             FfiConverterString.write(url, into: &buf)
             FfiConverterUInt64.write(maxBytes, into: &buf)
             
         
         case let .mediaReady(peer,msgId,group):
-            writeInt(&buf, Int32(24))
+            writeInt(&buf, Int32(25))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterString.write(msgId, into: &buf)
             FfiConverterOptionString.write(group, into: &buf)
             
         
         case let .mediaFailed(peer,msgId,reason,group):
-            writeInt(&buf, Int32(25))
+            writeInt(&buf, Int32(26))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterString.write(msgId, into: &buf)
             FfiConverterTypeMediaFailure.write(reason, into: &buf)
@@ -7552,22 +7622,22 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             
         
         case .groupsChanged:
-            writeInt(&buf, Int32(26))
-        
-        
-        case .groupInvitesChanged:
             writeInt(&buf, Int32(27))
         
         
-        case let .messageReceipts(msgId,delivered,recipients):
+        case .groupInvitesChanged:
             writeInt(&buf, Int32(28))
+        
+        
+        case let .messageReceipts(msgId,delivered,recipients):
+            writeInt(&buf, Int32(29))
             FfiConverterString.write(msgId, into: &buf)
             FfiConverterUInt32.write(delivered, into: &buf)
             FfiConverterUInt32.write(recipients, into: &buf)
             
         
         case let .notifyGroup(group):
-            writeInt(&buf, Int32(29))
+            writeInt(&buf, Int32(30))
             FfiConverterString.write(group, into: &buf)
             
         }
@@ -10198,6 +10268,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_set_media_allowed() != 23549) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_engine_set_mode() != 49287) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_set_presence() != 17527) {

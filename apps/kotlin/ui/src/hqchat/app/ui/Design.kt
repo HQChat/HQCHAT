@@ -386,23 +386,26 @@ fun IconControl(
     }
 }
 
-/** The link's status as a chip (ConnectionStatus.swift): `SECURE`, `LINK..`, `AUTH..`, `DOWN`. */
+/** The link's status as a chip (ConnectionStatus.swift): `SECURE`, `LINK..`, `AUTH..`, `DOWN`; in hide mode it names the mode in every state. */
 @Composable
-fun StatusChip(state: ConnState) {
+fun StatusChip(
+    state: ConnState,
+    hide: Boolean = false,
+) {
     val color =
         when (state) {
             ConnState.CONNECTED -> HQColor.green
             ConnState.CONNECTING, ConnState.AUTHENTICATING -> HQColor.warning
             ConnState.OFFLINE -> HQColor.textMuted
         }
-    val label = Presentation.statusLabel(state)
+    val label = Presentation.statusLabel(state, hide)
     Row(
         Modifier.border(1.dp, color.copy(alpha = 0.35f)).padding(horizontal = 8.dp, vertical = 4.dp).semantics(mergeDescendants = true) { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(Modifier.size(6.dp).background(color, CircleShape))
-        Text(Presentation.statusCode(state), style = mono(12.sp, FontWeight.Bold, color).copy(letterSpacing = 1.sp), maxLines = 1)
+        Text(Presentation.statusCode(state, hide), style = mono(12.sp, FontWeight.Bold, color).copy(letterSpacing = 1.sp), maxLines = 1)
     }
 }
 

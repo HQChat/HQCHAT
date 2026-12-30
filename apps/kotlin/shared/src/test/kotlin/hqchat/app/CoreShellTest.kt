@@ -5,12 +5,15 @@ package hqchat.app
 
 import hqchat.core.Config
 import hqchat.core.Device
+import hqchat.core.Effect
 import hqchat.core.Engine
 import hqchat.core.Method
 import hqchat.core.NetworkInfo
 import hqchat.core.UnlockReason
+import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -96,5 +99,57 @@ class CoreShellTest {
         now = 10 * 60 * 1000L
         shell.timerFired()
         eventually("a second sign-in") { http.requests.size >= 2 }
+    }
+
+    // ── Hide bodies ─────────────────────────────────────────────────────────
+
+    private fun hideShell(carrier: BodyCarrier?, http: FakeHttp): CoreShell =
+        CoreShell(
+            engine = Engine(config.copy(hide = true), SoftwareVault(), MapStore()),
+            baseUrl = "https://hqchat.test",
+            http = http,
+            connections = NoConnections,
+            carrier = carrier,
+            askToUnlock = { true },
+            onEffect = {},
+        ).also { shells += it }
+
+    @Test
+    fun aBodyTheEngineAsksForGoesToTheCarrierOnTheServersPath() {
+        val carrier = FakeCarrier()
+        val http = FakeHttp()
+        val shell = hideShell(carrier, http)
+        val body = ByteArray(16_384) { 9 }
+        runBlocking { shell.perform { _, _ -> listOf(Effect.Carry(7u, "/sync", body, 75_000u)) } }
+        eventually("the body at the carrier") { carrier.carried.size == 1 }
+        val one = carrier.carried.single()
+        assertEquals("https://hqchat.test/sync", one.url)
+        assertContentEquals(body, one.body)
+        assertEquals(75_000u, one.waitMs)
+        // Never through the API's client, which adds what the API needs.
+        assertTrue(http.requests.isEmpty())
+    }
+
+    @Test
+    fun aShellWithNoCarrierOrAPathThatIsNoUrlPostsNothing() {
+        val http = FakeHttp()
+        val without = hideShell(null, http)
+        runBlocking { without.perform { _, _ -> listOf(Effect.Carry(7u, "/sync", byteArrayOf(1), 1_000u)) } }
+        val carrier = FakeCarrier()
+        val with = hideShell(carrier, http)
+        runBlocking { with.perform { _, _ -> listOf(Effect.Carry(8u, "/a path", byteArrayOf(1), 1_000u)) } }
+        Thread.sleep(50)
+        assertTrue(http.requests.isEmpty())
+        assertTrue(carrier.carried.isEmpty())
+    }
+
+    @Test
+    fun choosingAModeGoesThroughTheShellAndChoosingItAgainDoesNothing() {
+        val shell = hideShell(FakeCarrier(), FakeHttp())
+        runBlocking {
+            assertTrue(shell.perform { engine, now -> engine.setMode(true, now) }.isEmpty())
+            shell.perform { engine, now -> engine.setMode(false, now) }
+            assertTrue(shell.perform { engine, now -> engine.setMode(false, now) }.isEmpty())
+        }
     }
 }

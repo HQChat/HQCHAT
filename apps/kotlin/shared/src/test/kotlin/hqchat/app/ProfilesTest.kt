@@ -3,6 +3,7 @@
 
 package hqchat.app
 
+import kotlin.test.assertFalse
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -63,6 +64,35 @@ class ProfilesTest {
         profiles.remove(a.id)
         assertNull(profiles.current())
         assertEquals(emptyList(), profiles.all())
+    }
+
+    @Test
+    fun theModeAProfileChoseIsKeptWithIt() {
+        val memory = Memory()
+        val profiles = Profiles(memory)
+        val p = profiles.create("alice")
+        assertFalse(p.hide, "a new profile is in speed mode")
+        profiles.update(p.copy(hide = true))
+        assertTrue(Profiles(memory).current()!!.hide)
+        profiles.update(p.copy(hide = false))
+        assertFalse(Profiles(memory).current()!!.hide)
+    }
+
+    @Test
+    fun aProfileStoredBeforeTheModeWasKeptIsInSpeedMode() {
+        val memory = Memory()
+        val id = "123e4567-e89b-42d3-a456-426614174000"
+        memory.values["profiles"] = "$id\talice\t\t"
+        memory.values["current"] = id
+        assertEquals(Profile(id, username = "alice"), Profiles(memory).current())
+    }
+
+    @Test
+    fun aModeThatIsNeitherDropsItsEntry() {
+        val memory = Memory()
+        val id = "123e4567-e89b-42d3-a456-426614174000"
+        memory.values["profiles"] = "$id\talice\t\t\tsecret\n$id\talice\t\t\t\thide"
+        assertEquals(emptyList(), Profiles(memory).all())
     }
 
     @Test

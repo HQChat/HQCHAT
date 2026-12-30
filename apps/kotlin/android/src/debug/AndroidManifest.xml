@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only. The empty activity the screen tests put their content
+     in (declared by Compose's test manifest) takes the keyboard as
+     MainActivity does, so a test sees the screens in the app's own window
+     mode. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>

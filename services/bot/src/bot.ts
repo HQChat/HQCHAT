@@ -30,6 +30,7 @@
  */
 
 import "@hqchat/common/file-env";
+import * as crypto from "node:crypto";
 import * as path from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { CoreClient } from "@hqchat/common/core-client";
@@ -80,6 +81,47 @@ export const RESEND_FIRST_MS = 20_000;
 const RESEND_MAX_MS = 60 * 60_000;
 /** A welcome failed or unconfirmed this long is let go: the account never came online. */
 export const RESEND_GIVE_UP_MS = 2 * 24 * 60 * 60_000;
+/**
+ * How long a new friend's welcome waits: a time drawn for each friend from
+ * `minMs..=maxMs`. The server befriends the bot at sign-up, so a welcome sent
+ * at once puts a key exchange on the wire seconds after an account's first
+ * connect, the same burst at the same moment for every new account: someone
+ * watching the network learns the app from it, and that the account is new.
+ */
+export interface WelcomeDelay {
+  minMs: number;
+  maxMs: number;
+  /** A whole number from `min..=max`; the OS generator when absent. */
+  draw?: (min: number, max: number) => number;
+}
+
+/** No wait: what a bot is given unless it is told otherwise. */
+const NO_WELCOME_DELAY: WelcomeDelay = { minMs: 0, maxMs: 0 };
+
+const WELCOME_MIN_MS = 2 * 60_000;
+const WELCOME_MAX_MS = 10 * 60_000;
+
+/**
+ * The window from BOT_WELCOME_MIN_S and BOT_WELCOME_MAX_S (seconds, zero for
+ * no wait), or 2 to 10 minutes when either is absent, is not a whole number
+ * of seconds, or the window ends before it starts.
+ */
+export function welcomeDelayFrom(env: Record<string, string | undefined>): { minMs: number; maxMs: number } {
+  const seconds = (raw: string | undefined): number | undefined => {
+    const n = raw === undefined || raw.trim() === "" ? Number.NaN : Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : undefined;
+  };
+  const min = seconds(env.BOT_WELCOME_MIN_S);
+  const max = seconds(env.BOT_WELCOME_MAX_S);
+  if (min === undefined || max === undefined || max < min) return { minMs: WELCOME_MIN_MS, maxMs: WELCOME_MAX_MS };
+  return { minMs: min * 1000, maxMs: max * 1000 };
+}
+
+/** The window this deployment's bot uses. */
+export const WELCOME_DELAY: WelcomeDelay = {
+  ...welcomeDelayFrom(process.env),
+  draw: (min, max) => (max > min ? crypto.randomInt(min, max + 1) : min),
+};
 const AI_DAILY_LIMIT = positive(process.env.BOT_AI_DAILY_LIMIT) ?? 2000;
 /** Longer messages are refused, not cut: a cut question gets a wrong answer. */
 export const AI_MAX_INPUT = 4000;
@@ -134,6 +176,8 @@ export class Bot {
   private readonly early = new Map<string, string>();
   /** Welcomes the broker took, by message id, until the friend confirms one. */
   private readonly unconfirmed = new Map<string, { since: number; wait: number; next: number }>();
+  /** When each friend not yet welcomed may be: drawn once, the first time the friend is seen. */
+  private readonly welcomeAt = new Map<string, number>();
   private sending = false;
   private claimed = false;
   /** The conversation with the AI, per friend: memory only, never written to disk. */
@@ -150,9 +194,13 @@ export class Bot {
     retryMs = GREET_RETRY_MS,
     private readonly ai?: BotAi,
     private readonly now: () => number = Date.now,
+    private readonly welcome: WelcomeDelay = NO_WELCOME_DELAY,
   ) {
     setInterval(() => this.retryGreetings(), retryMs).unref();
-    client.onMessage((m) => this.answer(m.peer, m.text));
+    client.onMessage((m) => {
+      this.welcomeNow(m.peer);
+      this.answer(m.peer, m.text);
+    });
     client.onEffect((e) => {
       if (e.kind === "invitesChanged") this.acceptInvites();
       else if (e.kind === "friendsChanged") this.greetFriends();
@@ -263,10 +311,34 @@ export class Bot {
     }
   }
 
+  /**
+   * The friend wrote first: their welcome goes now. Waiting hides nothing
+   * once the person has started the exchange themself.
+   */
+  private welcomeNow(peer: string): void {
+    if (this.greeted.has(peer)) return;
+    this.welcomeAt.set(peer, this.now());
+    this.greetFriends();
+  }
+
+  /** Whether `friend`'s welcome may go at `now`; draws its time the first time it is asked. */
+  private welcomeDue(friend: string, now: number): boolean {
+    let at = this.welcomeAt.get(friend);
+    if (at === undefined) {
+      const { minMs, maxMs, draw } = this.welcome;
+      at = now + (draw ? draw(minMs, maxMs) : minMs);
+      this.welcomeAt.set(friend, at);
+    }
+    return now >= at;
+  }
+
+  /** Welcomes each friend not yet welcomed whose time has come. */
   greetFriends(): void {
     const pending = new Set(this.greeting.values());
+    const now = this.now();
     for (const friend of this.client.engine.friends()) {
       if (this.greeted.has(friend.id) || pending.has(friend.id)) continue;
+      if (!this.welcomeDue(friend.id, now)) continue;
       this.sending = true;
       try {
         const msgId = this.client.send(friend.id, WELCOME(friend.username || "there", !!this.ai));
@@ -377,7 +449,18 @@ function main(): void {
   logger.startup(
     ai ? `[bot] AI replies on for those who opt in (${MODEL}, ${AI_DAILY_LIMIT} a day)` : "[bot] AI replies off",
   );
-  new Bot(client, new Greeted(path.join(STATE_DIR, "greeted.json")), USERNAME, GREET_RETRY_MS, ai);
+  logger.startup(
+    `[bot] a new friend is welcomed after ${WELCOME_DELAY.minMs / 1000} to ${WELCOME_DELAY.maxMs / 1000} s, or when they write`,
+  );
+  new Bot(
+    client,
+    new Greeted(path.join(STATE_DIR, "greeted.json")),
+    USERNAME,
+    GREET_RETRY_MS,
+    ai,
+    Date.now,
+    WELCOME_DELAY,
+  );
   client.onEffect((e) => {
     if (e.kind === "connection") logger.debug(`[bot] ${e.state}`);
     if (e.kind === "connection" && e.state === "connected")

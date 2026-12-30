@@ -236,7 +236,7 @@ fun GroupConversationScreen(
             ?: Contact(m.peer, m.peer.take(8), Contact.Kind.FRIEND)
 
     val list = rememberLazyListState()
-    LaunchedEffect(messages.size) { if (messages.isNotEmpty()) list.animateScrollToItem(messages.size - 1) }
+    FollowEnd(list, messages.size)
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(horizontal = HQMetric.gutter, vertical = 12.dp)) {
             itemsIndexed(messages, key = { _, m -> m.msgId }) { i, m ->

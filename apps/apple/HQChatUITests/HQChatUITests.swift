@@ -63,12 +63,67 @@ final class HQChatUITests: XCTestCase {
 
     /// - Parameter tab: opens straight onto a tab, skipping a tap when the test
     ///   isn't about navigation itself.
-    private func launchDemoApp(tab: String? = nil) -> XCUIApplication {
+    private func launchDemoApp(tab: String? = nil, environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DEMO_MODE"] = "1"
         if let tab { app.launchEnvironment["DEMO_TAB"] = tab }
+        for (key, value) in environment { app.launchEnvironment[key] = value }
         app.launch()
         return app
+    }
+
+    // MARK: - The mode: speed, or hide
+
+    /// A build that does not offer hide mode shows no switch for it, and the
+    /// status reads as it always did.
+    func testABuildThatDoesNotOfferHideShowsNoSwitchForIt() {
+        let app = launchDemoApp(tab: "settings")
+        XCTAssertTrue(app.buttons["connection: Connected · end-to-end encrypted"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.switches["hide-mode"].exists)
+    }
+
+    /// The mode is the person's switch. Speed says what a network can tell;
+    /// once in hide mode the switch says what it costs and the status names
+    /// the mode.
+    func testTheModeIsThePersonsSwitchAndTheStatusNamesIt() {
+        let app = launchDemoApp(tab: "settings", environment: ["OFFER_HIDE": "1"])
+        let mode = app.switches["hide-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 20))
+        XCTAssertEqual(mode.value as? String, "0", "a profile starts in speed mode")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'a network can tell which app this is'")).firstMatch.exists
+                      || (mode.label.contains("a network can tell which app this is")))
+
+        mode.switches.firstMatch.exists ? mode.switches.firstMatch.tap() : mode.tap()
+        XCTAssertTrue(app.buttons["connection: Connected in hide mode · end-to-end encrypted"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.switches["hide-mode"].value as? String, "1")
+
+        app.tabBars.buttons["chats"].tap()
+        XCTAssertTrue(app.buttons["connection: Connected in hide mode · end-to-end encrypted"].waitForExistence(timeout: 10),
+                      "the mode is shown on every tab")
+    }
+
+    /// Hide mode left without a link says there is no private connection on
+    /// this network, after a while and not at once, and leads to the switch
+    /// without changing the mode.
+    func testHideModeWithoutALinkSaysSoAndLeadsToTheSwitch() {
+        let app = launchDemoApp(environment: ["OFFER_HIDE": "1", "DEMO_HIDE": "1", "DEMO_LINK": "down"])
+        XCTAssertTrue(app.buttons["connection: Hide mode, disconnected"].waitForExistence(timeout: 20))
+        let notice = app.staticTexts["no-private-link"]
+        XCTAssertFalse(notice.exists, "a pause is not a verdict on the network")
+        XCTAssertTrue(notice.waitForExistence(timeout: 40))
+
+        app.buttons["no-private-link-mode"].tap()
+        let mode = app.switches["hide-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        XCTAssertEqual(mode.value as? String, "1", "the person changes the mode, never the app")
+    }
+
+    /// Speed mode without a link says nothing about a private connection.
+    func testSpeedModeWithoutALinkSaysNothingAboutAPrivateConnection() {
+        let app = launchDemoApp(environment: ["OFFER_HIDE": "1", "DEMO_LINK": "down"])
+        XCTAssertTrue(app.buttons["connection: Disconnected"].waitForExistence(timeout: 20))
+        sleep(25)
+        XCTAssertFalse(app.staticTexts["no-private-link"].exists)
     }
 
     // MARK: - Chats
@@ -340,6 +395,50 @@ final class HQChatUITests: XCTestCase {
         app.buttons["contact-detail"].tap()
         XCTAssertTrue(app.staticTexts["contacts/sarah_k"].waitForExistence(timeout: 10),
                       "The header should open the contact's screen")
+    }
+
+    // MARK: - The first-run question (no DEMO_MODE: it is asked before a profile exists)
+
+    /// A build that offers hide mode asks whether the network can be trusted
+    /// before it asks for a username; the answer shows on the form and can be
+    /// changed there.
+    func testABuildThatOffersHideAsksAboutTheNetworkBeforeTheUsername() {
+        let app = XCUIApplication()
+        app.launchEnvironment["UITEST_FRESH"] = "1"
+        app.launchEnvironment["OFFER_HIDE"] = "1"
+        app.launch()
+
+        let newProfile = app.buttons["new profile"].firstMatch
+        XCTAssertTrue(newProfile.waitForExistence(timeout: 30))
+        newProfile.tap()
+
+        XCTAssertTrue(app.staticTexts["Can your network be trusted?"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.textFields["handle"].exists, "the username comes after the question")
+        XCTAssertFalse(app.buttons["create"].exists)
+
+        app.buttons["network-untrusted"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["handle"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["network not trusted · hide mode"].exists)
+
+        app.buttons["network-change"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Can your network be trusted?"].waitForExistence(timeout: 10))
+        app.buttons["network-trusted"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["network trusted · speed mode"].waitForExistence(timeout: 10))
+    }
+
+    /// A build that does not offer the mode asks nothing about the network.
+    func testABuildWithoutHideGoesStraightToTheUsername() {
+        let app = XCUIApplication()
+        app.launchEnvironment["UITEST_FRESH"] = "1"
+        app.launch()
+
+        let newProfile = app.buttons["new profile"].firstMatch
+        XCTAssertTrue(newProfile.waitForExistence(timeout: 30))
+        newProfile.tap()
+
+        XCTAssertTrue(app.textFields["handle"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Can your network be trusted?"].exists)
+        XCTAssertFalse(app.buttons["network-change"].exists)
     }
 
     // MARK: - Profile creation (real store, no DEMO_MODE)

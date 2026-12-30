@@ -13,6 +13,18 @@ export interface CoreClientOptions extends EngineOptions {
   /** Where WSS connections go instead of `${serverUrl}/mqtt`: a stack whose
    *  broker listens elsewhere (local runs, the bot's private path). */
   wssUrl?: string;
+  /** Where the gateway's WebSocket is, instead of the path the server names
+   *  on its own domain: a stack with no web server in front of the gateway
+   *  (local runs), or a relay in front of it. */
+  sealedWsUrl?: string;
+  /** Where hqn/1 connections go instead of the gateway the server names: a
+   *  relay in front of it (the shape recorder, test/shape). Noise still checks
+   *  the gateway's key, so a relay can carry the bytes and nothing more. */
+  tcpVia?: { host: string; port: number };
+  /** The origin hide bodies are posted to instead of `serverUrl`: a stack
+   *  with no web server to hand the carrier's path to the gateway (local
+   *  runs). The path stays the one the core names. */
+  hideVia?: string;
   /** Named to the engine as the network, so a failed hqn/1 is remembered per network. */
   network?: string;
   /** Bound on each HTTP request. */
@@ -33,6 +45,43 @@ const NO_BODY = Buffer.alloc(0);
 export function inboxOf(m: CoreMessage): "friend" | "group" | null {
   if (m.outgoing) return null;
   return m.group ? "group" : "friend";
+}
+
+/** Where a link is opened: a TCP address, or a WebSocket URL. */
+export type Dial = { kind: "tcp"; host: string; port: number } | { kind: "ws"; url: string };
+
+/**
+ * Where the link the core asked for is opened. The core's own choice, unless
+ * the stack says otherwise: a relay in front of the gateway, or a stack with
+ * no web server, where the broker's WebSocket (`/mqtt`) and the gateway's
+ * (any other path) each have an address of their own.
+ */
+export function dialOf(
+  e: Pick<CoreEffect, "transport" | "host" | "port" | "url">,
+  o: Pick<CoreClientOptions, "tcpVia" | "wssUrl" | "sealedWsUrl">,
+): Dial {
+  if (e.transport === "tcp") return { kind: "tcp", ...(o.tcpVia ?? { host: e.host!, port: e.port! }) };
+  const brokers = new URL(e.url!).pathname === "/mqtt";
+  return { kind: "ws", url: (brokers ? o.wssUrl : o.sealedWsUrl) ?? e.url! };
+}
+
+/**
+ * Posts one body of the hide carrier and returns what came back; status 0
+ * when nothing did within `waitMs`. Bytes out, bytes back: no authorization,
+ * no cookie, nothing that names the client.
+ */
+export async function postBody(url: string, body: Buffer, waitMs: number): Promise<{ status: number; body: Buffer }> {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: new Uint8Array(body),
+      signal: AbortSignal.timeout(waitMs),
+    });
+    return { status: res.status, body: Buffer.from(await res.arrayBuffer()) };
+  } catch {
+    return { status: 0, body: NO_BODY };
+  }
 }
 
 /** The bytes a command put on the wire: the bodies of its writes. */
@@ -157,6 +206,10 @@ export class CoreClient {
         if (this.unreachable) setImmediate(() => this.run(() => this.engine.onHttp(e.req!, 0, NO_BODY, Date.now())));
         else void this.http(e);
         return;
+      case "carry":
+        if (this.unreachable) setImmediate(() => this.run(() => this.engine.onHttp(e.req!, 0, NO_BODY, Date.now())));
+        else void this.carry(e);
+        return;
       case "open":
         if (this.stopped) return;
         if (this.unreachable) setImmediate(() => this.run(() => this.engine.onClosed(e.conn!, "failed", Date.now())));
@@ -214,6 +267,13 @@ export class CoreClient {
     this.run(() => this.engine.onHttp(e.req!, status, body, Date.now()));
   }
 
+  /** One body of the hide carrier; the engine reads the answer, or status 0 for none. */
+  private async carry(e: CoreEffect): Promise<void> {
+    const wait = e.waitMs ?? this.o.httpTimeoutMs ?? 15_000;
+    const answer = await postBody(`${this.o.hideVia ?? this.o.serverUrl}${e.path}`, e.body ?? NO_BODY, wait);
+    this.run(() => this.engine.onHttp(e.req!, answer.status, answer.body, Date.now()));
+  }
+
   private open(e: CoreEffect): void {
     const id = e.conn!;
     const closed = (reason: string) => {
@@ -221,21 +281,21 @@ export class CoreClient {
       this.conns.delete(id);
       this.run(() => this.engine.onClosed(id, reason, Date.now()));
     };
-    if (e.transport === "tcp") {
-      const sock = net.connect({ host: e.host!, port: e.port!, noDelay: true });
+    const to = dialOf(e, this.o);
+    if (to.kind === "tcp") {
+      const sock = net.connect({ host: to.host, port: to.port, noDelay: true });
       let failed = false;
       sock.on("connect", () => this.run(() => this.engine.onOpened(id, Date.now())));
       sock.on("data", (chunk: Buffer) => this.run(() => this.engine.onBytes(id, chunk, Date.now())));
       sock.on("error", (err) => {
         failed = true;
-        this.o.log?.(`tcp ${e.host}:${e.port}: ${err.message}`);
+        this.o.log?.(`tcp ${to.host}:${to.port}: ${err.message}`);
       });
       sock.on("close", () => closed(failed ? "failed" : "remote"));
       this.conns.set(id, { write: (b) => sock.write(b), close: () => sock.destroy() });
       return;
     }
-    const url = this.o.wssUrl ?? e.url!;
-    const ws = new WebSocket(url, ["mqtt"]);
+    const ws = new WebSocket(to.url, ["mqtt"]);
     ws.binaryType = "arraybuffer";
     let failed = false;
     ws.onopen = () => this.run(() => this.engine.onOpened(id, Date.now()));

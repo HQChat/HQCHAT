@@ -49,7 +49,12 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         let mut core = self.core();
         core.out.clear();
-        let result = catch_unwind(AssertUnwindSafe(|| f(&mut core)));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let done = f(&mut core);
+            // Whatever the call wrote to a hide link leaves in one go.
+            core.hide_flush();
+            done
+        }));
         let effects = std::mem::take(&mut core.out);
         match result {
             Ok(r) => r.map(|()| effects),
@@ -649,6 +654,17 @@ impl Engine {
         .unwrap_or_default()
     }
 
+    /// The person chose speed or hide. The link is closed and opened again in
+    /// the mode chosen; choosing the mode in use does nothing. The shell
+    /// keeps the choice and gives it back in `Config` at the next start.
+    pub fn set_mode(&self, mode: crate::types::Mode, now: i64) -> Vec<Effect> {
+        self.run(|c| {
+            c.set_mode(mode, now);
+            Ok(())
+        })
+        .unwrap_or_default()
+    }
+
     /// The device moved to another network.
     pub fn on_network_changed(&self, network: NetworkInfo, now: i64) -> Vec<Effect> {
         self.run(|c| {
@@ -737,6 +753,7 @@ mod tests {
             profile_id: "legacy".into(),
             device: Device::Headless,
             allow_hqn: true,
+            mode: crate::types::Mode::Speed,
             hqn_pins: vec![],
             media_url: None,
             moderation_key: None,

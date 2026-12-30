@@ -70,6 +70,8 @@ struct SettingsView: View {
 
                     links("you", Self.screens, tint: HQColor.green)
 
+                    if Deployment.offersHide { networkGroup }
+
                     privacyGroup
 
                     HQGroup(title: "help and legal") {
@@ -188,6 +190,17 @@ struct SettingsView: View {
     /// only when asked. Read receipts and typing indicators are a product
     /// decision here, not an unfinished feature — but an absence that isn't
     /// stated reads as a gap, so it is stated.
+    /// The mode, speed or hide: the person's switch, and where each mode says
+    /// what it costs.
+    private var networkGroup: some View {
+        HQGroup(title: "network") {
+            HQSwitchRow(title: "hide from the network",
+                        subtitle: TransportMode.cost(hide: appState.hideMode),
+                        isOn: Binding(get: { appState.hideMode }, set: { appState.setHideMode($0) }))
+                .accessibilityIdentifier("hide-mode")
+        }
+    }
+
     private var privacyGroup: some View {
         HQGroup(title: "privacy", tint: HQColor.purpleLight) {
             VStack(alignment: .leading, spacing: 10) {

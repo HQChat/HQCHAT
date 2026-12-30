@@ -2,7 +2,7 @@
 #
 # The app's ChatStore, live, against the local e2e stack's server, noise-gw and
 # EMQX. Called by services/server/test/scenarios/run-local.sh with the stack's
-# env set (TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST).
+# env set (TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST, TEST_HQN_WS_URL).
 set -euo pipefail
 cd "$(dirname "$0")"
 APP="../../HQChat"

@@ -183,6 +183,11 @@ pub struct Config {
     /// none lets this build report text only.
     #[uniffi(default)]
     pub moderation_key: Option<ModerationKey>,
+    /// The mode the person chose: hide (the broker is reached through the
+    /// bodies of HTTPS requests, `Effect::Carry`) or, by default, speed. A
+    /// shell that carries no such body leaves it off.
+    #[uniffi(default = false)]
+    pub hide: bool,
 }
 
 /// The operator's public moderation key, as the app ships it.
@@ -194,6 +199,15 @@ pub struct ModerationKey {
     pub public: Vec<u8>,
 }
 
+/// The engine's mode for a shell's choice.
+pub(crate) fn mode(hide: bool) -> core::Mode {
+    if hide {
+        core::Mode::Hide
+    } else {
+        core::Mode::Speed
+    }
+}
+
 impl From<Config> for core::Config {
     fn from(c: Config) -> Self {
         core::Config {
@@ -201,6 +215,7 @@ impl From<Config> for core::Config {
             profile_id: c.profile_id,
             // The apps take hqn/1 whenever the server offers it.
             allow_hqn: true,
+            mode: mode(c.hide),
             hqn_pins: c.hqn_pins,
             media_url: c.media_url,
             moderation_key: c.moderation_key.map(|k| core::ModerationKey {
@@ -805,6 +820,20 @@ pub enum Effect {
         /// JSON body.
         body: Vec<u8>,
     },
+    /// Post one body of the hide carrier to the home server: `POST` to
+    /// `path` as `application/octet-stream`, with no authorization and no
+    /// cookie; answer with `on_http`, the status 0 when no answer came
+    /// within `wait_ms`.
+    Carry {
+        /// Correlates the answer.
+        req: u64,
+        /// Path on the home server.
+        path: String,
+        /// The body, sent as it is.
+        body: Vec<u8>,
+        /// How long to wait for the answer, in milliseconds.
+        wait_ms: u32,
+    },
     /// Open a connection; answer with `on_opened` or `on_closed`.
     Open {
         /// The connection.
@@ -1078,6 +1107,17 @@ impl Effect {
                 authorization,
                 body,
             },
+            core::Effect::Carry {
+                req,
+                path,
+                body,
+                wait_ms,
+            } => Effect::Carry {
+                req,
+                path,
+                body,
+                wait_ms,
+            },
             core::Effect::Open { conn, endpoint } => Effect::Open {
                 conn,
                 endpoint: match endpoint {
@@ -1244,6 +1284,25 @@ mod tests {
             (2, 1, 3)
         );
         assert_eq!(message.delivery, Some(Delivery::Sent));
+    }
+
+    #[test]
+    fn a_body_for_the_hide_carrier_reaches_the_shell_whole() {
+        let asked = core::Effect::Carry {
+            req: 9,
+            path: "/sync".into(),
+            body: vec![7; 1024],
+            wait_ms: 75_000,
+        };
+        assert_eq!(
+            Effect::of(asked),
+            Effect::Carry {
+                req: 9,
+                path: "/sync".into(),
+                body: vec![7; 1024],
+                wait_ms: 75_000,
+            }
+        );
     }
 
     #[test]

@@ -1,10 +1,13 @@
-// R2's S3 endpoint and public domain, as far as an upload slot meets them:
-// what the production bucket was seen to answer on 2026-12-22. A presigned
-// request's payload line comes from the query (`X-Amz-Content-Sha256`) or is
-// the literal `UNSIGNED-PAYLOAD`, never from a header; a signed
-// `x-amz-content-sha256` header is then held against the bytes received.
+// The media domain as an upload slot and a download meet it: the upload
+// Worker on `/up/*` (the deployed file, infra/workers/media-upload.mjs) in
+// front of a bucket, and the bucket's public read on every other path. The
+// bucket is a stand-in for R2's Workers binding as its reference describes
+// `put`: `null` when the `onlyIf` condition fails, an error when the bytes do
+// not match the stated SHA-256.
 
 import * as crypto from "node:crypto";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 
 export interface FakeRequest {
   method: string;
@@ -15,78 +18,74 @@ export interface FakeRequest {
 
 export interface FakeAnswer {
   status: number;
-  /** R2's error code, when it refuses. */
+  /** Why the host refused, when it says. */
   code?: string;
   headers: Record<string, string>;
   body: Buffer;
 }
 
-const hmac = (key: crypto.BinaryLike, data: string) => crypto.createHmac("sha256", key).update(data).digest();
-const sha256Hex = (data: crypto.BinaryLike) => crypto.createHash("sha256").update(data).digest("hex");
-const encode = (s: string) =>
-  encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-
-/** The signature R2 computes for a presigned request, from what it receives. */
-export function signatureR2Expects(req: FakeRequest, secretAccessKey: string): string {
-  const url = new URL(req.url);
-  const sent: Record<string, string> = { host: url.host };
-  for (const [name, value] of Object.entries(req.headers)) sent[name.toLowerCase()] = value;
-  const names = (url.searchParams.get("X-Amz-SignedHeaders") ?? "").split(";");
-  const query = [...url.searchParams.entries()]
-    .filter(([k]) => k !== "X-Amz-Signature")
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([k, v]) => `${encode(k)}=${encode(v)}`)
-    .join("&");
-  const payload = url.searchParams.get("X-Amz-Content-Sha256") ?? "UNSIGNED-PAYLOAD";
-  const canonical = [
-    req.method,
-    url.pathname,
-    query,
-    names.map((n) => `${n}:${(sent[n] ?? "").trim()}\n`).join(""),
-    names.join(";"),
-    payload,
-  ].join("\n");
-  const amzDate = url.searchParams.get("X-Amz-Date") ?? "";
-  const scope = (url.searchParams.get("X-Amz-Credential") ?? "").split("/").slice(1);
-  const [day = "", region = "", service = ""] = scope;
-  const toSign = ["AWS4-HMAC-SHA256", amzDate, scope.join("/"), sha256Hex(canonical)].join("\n");
-  const key = hmac(hmac(hmac(hmac(`AWS4${secretAccessKey}`, day), region), service), "aws4_request");
-  return hmac(key, toSign).toString("hex");
+interface PutOptions {
+  onlyIf: Headers;
+  sha256: string;
+  httpMetadata: Record<string, string>;
 }
 
-/** One bucket behind an S3 endpoint and a public domain. */
+interface Worker {
+  default: { fetch(request: Request, env: { BUCKET: unknown; UPLOAD_KEY: string }): Promise<Response> };
+}
+
+const WORKER = pathToFileURL(path.resolve(__dirname, "../../../../infra/workers/media-upload.mjs")).href;
+const sha256Hex = (data: crypto.BinaryLike) => crypto.createHash("sha256").update(data).digest("hex");
+
+/** One bucket behind the media domain. */
 export class FakeR2 {
   readonly objects = new Map<string, Buffer>();
+  readonly metadata = new Map<string, Record<string, string>>();
+  /** The bucket refuses every write, as on an R2 outage. */
+  failWrites = false;
 
   constructor(
-    private readonly secretAccessKey: string,
+    private readonly uploadKey: Buffer,
     private readonly publicBase: string,
   ) {}
 
-  /** Answers a request as R2 would. */
+  private readonly bucket = {
+    put: async (key: string, value: ReadableStream | null, options: PutOptions): Promise<{ key: string } | null> => {
+      if (this.failWrites) throw new Error("put: we encountered an internal error (10001)");
+      const body = Buffer.from(await new Response(value).arrayBuffer());
+      if (options.sha256 !== sha256Hex(body)) throw new Error("put: the SHA-256 checksum did not match");
+      if (options.onlyIf.get("if-none-match") === "*" && this.objects.has(key)) return null;
+      this.objects.set(key, body);
+      this.metadata.set(key, options.httpMetadata);
+      return { key };
+    },
+  };
+
+  /** Answers a request as the media domain would. */
   send = async (req: FakeRequest): Promise<FakeAnswer> => {
     const url = new URL(req.url);
-    const refuse = (status: number, code: string): FakeAnswer => ({ status, code, headers: {}, body: Buffer.alloc(0) });
-    if (url.origin === this.publicBase) return this.read(req, url.pathname.slice(1));
-    if (url.searchParams.get("X-Amz-Signature") !== signatureR2Expects(req, this.secretAccessKey)) {
-      return refuse(403, "SignatureDoesNotMatch");
-    }
-    const key = url.pathname.split("/").slice(2).join("/");
-    if (req.method !== "PUT") return refuse(405, "MethodNotAllowed");
-    const body = req.body ?? Buffer.alloc(0);
-    const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k.toLowerCase(), v]));
-    const stated = headers["x-amz-content-sha256"];
-    if (stated && stated !== "UNSIGNED-PAYLOAD" && stated !== sha256Hex(body)) {
-      return refuse(400, "XAmzContentSHA256Mismatch");
-    }
-    if (headers["if-none-match"] === "*" && this.objects.has(key)) return refuse(412, "PreconditionFailed");
-    this.objects.set(key, body);
-    return { status: 200, headers: { etag: `"${sha256Hex(body).slice(0, 32)}"` }, body: Buffer.alloc(0) };
+    if (url.origin !== this.publicBase) throw new Error(`no such host: ${url.host}`);
+    if (!url.pathname.startsWith("/up/")) return this.read(req, url.pathname.slice(1));
+    const worker = (await import(WORKER)) as Worker;
+    const request = new Request(req.url, {
+      method: req.method,
+      headers: req.headers,
+      ...(req.body && req.method === "PUT" ? { body: new Uint8Array(req.body) } : {}),
+    });
+    const res = await worker.default.fetch(request, {
+      BUCKET: this.bucket,
+      UPLOAD_KEY: this.uploadKey.toString("hex"),
+    });
+    const body = Buffer.from(await res.arrayBuffer());
+    const headers = Object.fromEntries(res.headers.entries());
+    const code = res.status >= 400 && body.length > 0 ? body.toString("utf8") : undefined;
+    return code ? { status: res.status, code, headers, body } : { status: res.status, headers, body };
   };
 
   /** Deletes as the S3 API does: gone whether or not it was there. */
   remove = async (key: string): Promise<boolean> => {
     this.objects.delete(key);
+    this.metadata.delete(key);
     return true;
   };
 

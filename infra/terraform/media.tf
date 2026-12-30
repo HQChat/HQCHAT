@@ -1,6 +1,8 @@
 # Media blobs: an R2 bucket, read publicly through its own domain, written
-# only through URLs the server signs. Nothing here exists until the
-# environment names a media block:
+# only through URLs the server signs: a Worker on the same domain checks the
+# signature and writes the bucket, so an upload and a download go to one host
+# and no storage provider's name is on the wire. Nothing here exists until
+# the environment names a media block:
 #
 #   "media": { "bucket": "hqchat-media", "domain": "privatemedia.hqchat.app", "zone": "hqchat.app" }
 #
@@ -71,7 +73,7 @@ resource "cloudflare_r2_custom_domain" "media" {
 
 # What every blob is served with, whatever its stored metadata says: never
 # sniffed, never a document, never embedded by another origin, no referrer.
-# The upload URL already fixes octet-stream, attachment and a one-hour cache.
+# The upload Worker already stores octet-stream, attachment and no-store.
 resource "cloudflare_ruleset" "media_headers" {
   count   = local.media == null ? 0 : 1
   zone_id = data.cloudflare_zone.media[0].id
@@ -95,8 +97,8 @@ resource "cloudflare_ruleset" "media_headers" {
   }]
 }
 
-# The server's credential: object read and write on this bucket and nothing
-# else. Its S3 key pair is the token's id and the SHA-256 of its value; both
+# The server's credential, for its own deletes: object read and write on this
+# bucket and nothing else (no group is narrower). Its S3 key pair is the token's id and the SHA-256 of its value; both
 # reach the app host in its bundle (outputs.tf). The permission group is
 # "Workers R2 Storage Bucket Item Write", whose id is the same on every
 # account (developers.cloudflare.com/r2/api/tokens).
@@ -113,4 +115,48 @@ resource "cloudflare_account_token" "media" {
     permission_groups = [{ id = local.r2_object_write_group }]
     resources         = jsonencode({ (local.media_bucket_resource) = "*" })
   }]
+}
+
+# Uploads. The server signs a PUT to `/up/{blob id}` on the media domain
+# (services/server/src/server/upload-host.ts); the Worker there checks the
+# signature under the key both hold and writes the bucket through its binding
+# (infra/workers/media-upload.mjs). The route covers `/up/*` only: every other
+# path stays the bucket's own, so downloads never run the Worker. The domain
+# takes a request body of 100 MB at most on this plan, above the server's
+# 64 MB limit on a blob.
+resource "random_bytes" "media_upload_key" {
+  count  = local.media == null ? 0 : 1
+  length = 32
+}
+
+resource "cloudflare_workers_script" "media_upload" {
+  count              = local.media == null ? 0 : 1
+  account_id         = local.env.cloudflare.accountId
+  script_name        = "${local.name}-media-upload"
+  content            = file("${path.module}/../workers/media-upload.mjs")
+  main_module        = "media-upload.mjs"
+  compatibility_date = "2025-01-01"
+
+  bindings = [
+    {
+      type        = "r2_bucket"
+      name        = "BUCKET"
+      bucket_name = cloudflare_r2_bucket.media[0].name
+    },
+    {
+      type = "secret_text"
+      name = "UPLOAD_KEY"
+      text = random_bytes.media_upload_key[0].hex
+    },
+  ]
+}
+
+resource "cloudflare_workers_route" "media_upload" {
+  count   = local.media == null ? 0 : 1
+  zone_id = data.cloudflare_zone.media[0].id
+  pattern = "${local.media.domain}/up/*"
+  script  = cloudflare_workers_script.media_upload[0].script_name
+
+  # A route needs the host's proxied record, which the bucket's domain makes.
+  depends_on = [cloudflare_r2_custom_domain.media]
 }

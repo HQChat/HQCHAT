@@ -39,6 +39,14 @@ struct Session {
     will: Option<Will>,
 }
 
+/// Where a client's shell was asked to connect.
+pub enum Dial {
+    /// Raw TCP to this host.
+    Tcp(String),
+    /// A WebSocket at this path of the server.
+    Ws(String),
+}
+
 #[derive(Default)]
 pub struct Broker {
     conns: HashMap<(String, u64), BConn>,
@@ -46,12 +54,36 @@ pub struct Broker {
     retained: HashMap<String, Vec<u8>>,
     pub outbox: Vec<(String, u64, Out)>,
     next_pid: u16,
+    /// The keep-alive each client declared in its last CONNECT.
+    keep_alives: HashMap<String, u16>,
     /// The gateway's keys, when hqn/1 is enabled.
     pub gateway: Option<ServerStatic>,
     /// Every network refuses raw TCP to the gateway.
     pub block_hqn: bool,
+    /// The addresses `/auth/transport` gives for the gateway: anything JSON
+    /// holds, so a test can serve what is not an address.
+    pub gateway_addrs: Vec<serde_json::Value>,
+    /// Gateway hosts (names or addresses) where nothing answers.
+    pub silent_hosts: Vec<String>,
+    /// The path `/auth/transport` gives for the gateway's WebSocket: anything
+    /// JSON holds, so a test can serve what is not a path.
+    pub sealed_ws: serde_json::Value,
+    /// WebSocket paths where nothing answers.
+    /// The broker's rules are from before the lanes: it refuses them.
+    pub refuse_lanes: bool,
+    /// The broker refuses every subscription (an access rule gone wrong).
+    pub refuse_subscriptions: bool,
+    pub silent_paths: Vec<String>,
     /// Publishes the broker routed: (topic, payload).
     pub routed: Vec<(String, Vec<u8>)>,
+}
+
+impl Broker {
+    /// The keep-alive `client_id` declared in its last CONNECT, in seconds.
+    #[allow(dead_code, reason = "used by some test binaries only")]
+    pub fn keep_alive(&self, client_id: &str) -> Option<u16> {
+        self.keep_alives.get(client_id).copied()
+    }
 }
 
 impl FakeServer {
@@ -65,11 +97,32 @@ impl FakeServer {
             .any(|(_, f)| f.convo == topic_id || f.handshake == topic_id)
     }
 
+    /// The lane `me` writes on in the friendship that holds `topic_id`.
+    fn writes_on(&self, me: &str, topic_id: &str) -> Option<topics::Lane> {
+        let (friend, _) = self
+            .friends_of(me)
+            .into_iter()
+            .find(|(_, f)| f.convo == topic_id || f.handshake == topic_id)?;
+        Some(topics::Lane::of(
+            &PeerId::parse(me).ok()?,
+            &PeerId::parse(&friend).ok()?,
+        ))
+    }
+
     fn may_subscribe(&self, me: &str, topic: &str) -> bool {
+        if self.broker.refuse_subscriptions {
+            return false;
+        }
         match topics::route(topic) {
             Some(Route::Inbox(id) | Route::Graph(id)) => id.as_str() == me,
             Some(Route::Presence(id)) => self.friends(me, id.as_str()),
             Some(Route::Conversation(t) | Route::Handshake(t)) => self.member_of(me, t.as_str()),
+            // Stricter than the broker's rule (the id is the permission):
+            // a member who read their own lane would get back what they
+            // wrote, which is what the lanes are there to end.
+            Some(Route::ConversationLane(t, lane) | Route::HandshakeLane(t, lane)) => {
+                !self.broker.refuse_lanes && self.writes_on(me, t.as_str()) == Some(lane.other())
+            }
             // Knowing a mailbox id is the permission, as for `cv/` and `hs/`.
             Some(Route::Mailbox(t)) => self.mailbox_in_use(t.as_str()),
             None => false,
@@ -99,17 +152,38 @@ impl FakeServer {
                 self.friends(me, id.as_str()) || self.share_group(me, id.as_str())
             }
             Some(Route::Conversation(t) | Route::Handshake(t)) => self.member_of(me, t.as_str()),
+            // Stricter than the broker's rule: each member on their own lane.
+            Some(Route::ConversationLane(t, lane) | Route::HandshakeLane(t, lane)) => {
+                !self.broker.refuse_lanes && self.writes_on(me, t.as_str()) == Some(lane)
+            }
             Some(Route::Mailbox(t)) => self.mailbox_in_use(t.as_str()),
             _ => false,
         }
     }
 
     /// A client's shell opened a connection; false when the network refuses it.
-    pub fn mqtt_open(&mut self, profile: &str, conn: u64, tcp: bool) -> bool {
-        if tcp && (self.broker.block_hqn || self.broker.gateway.is_none()) {
+    pub fn mqtt_open(&mut self, profile: &str, conn: u64, to: &Dial) -> bool {
+        let tcp = matches!(to, Dial::Tcp(_));
+        let silent = match to {
+            Dial::Tcp(h) => self.broker.silent_hosts.iter().any(|s| s == h),
+            Dial::Ws(p) => self.broker.silent_paths.iter().any(|s| s == p),
+        };
+        if silent || (tcp && (self.broker.block_hqn || self.broker.gateway.is_none())) {
             return false;
         }
-        let gateway = tcp.then(|| Gateway {
+        // The gateway answers on raw TCP and on its own WebSocket path; the
+        // broker's WebSocket takes MQTT as it is.
+        let sealed = match to {
+            Dial::Tcp(_) => true,
+            Dial::Ws(p) if p == "/mqtt" => false,
+            Dial::Ws(p) => {
+                if self.broker.gateway.is_none() || self.broker.sealed_ws.as_str() != Some(p) {
+                    return false;
+                }
+                true
+            }
+        };
+        let gateway = sealed.then(|| Gateway {
             opening: Vec::new(),
             frames: FrameReader::default(),
             transport: None,
@@ -213,6 +287,20 @@ impl FakeServer {
         }
     }
 
+    /// Closes the stream of a connected client, as the broker does when it
+    /// restarts or an operator kicks the client.
+    #[allow(dead_code, reason = "used by some test binaries only")]
+    pub fn kick(&mut self, client_id: &str) {
+        let conn = self
+            .broker
+            .sessions
+            .get(client_id)
+            .and_then(|s| s.conn.clone());
+        if let Some(key) = conn {
+            self.mqtt_kill(&key, true);
+        }
+    }
+
     /// Lets a test lose or reorder what the broker holds for an offline
     /// client: its queue as (topic, payload), oldest first.
     #[allow(dead_code, reason = "used by some test binaries only")]
@@ -302,10 +390,14 @@ impl FakeServer {
                     username,
                     password,
                     will,
+                    keep_alive,
                     ..
                 },
                 None,
             ) => {
+                self.broker
+                    .keep_alives
+                    .insert(client_id.clone(), keep_alive);
                 if !self.authorized(&client_id, &username, &password) {
                     self.send(
                         key,
@@ -392,7 +484,10 @@ impl FakeServer {
                     .retain(|(f, _)| !filters.contains(f));
                 self.send(key, &Packet::Unsuback { packet_id });
             }
-            (Packet::Pingreq, Some(_)) => self.send(key, &Packet::Pingresp),
+            (Packet::Pingreq, Some(_)) => {
+                self.pings += 1;
+                self.send(key, &Packet::Pingresp);
+            }
             (Packet::Disconnect, Some(me)) => {
                 if let Some(s) = self.broker.sessions.get_mut(&me) {
                     s.will = None;
@@ -461,9 +556,14 @@ impl FakeServer {
     /// Nudges both users of a friendship change, as the server does.
     pub fn nudge(&mut self, a: &str, b: &str) {
         for id in [a, b] {
-            if let Ok(id) = PeerId::parse(id) {
-                self.route(&topics::graph_topic(&id), b"{}".to_vec(), false);
-            }
+            self.nudge_one(id);
+        }
+    }
+
+    /// Nudges one user to read the directory again.
+    pub fn nudge_one(&mut self, id: &str) {
+        if let Ok(id) = PeerId::parse(id) {
+            self.route(&topics::graph_topic(&id), b"{}".to_vec(), false);
         }
     }
 }

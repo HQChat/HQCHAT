@@ -4,11 +4,13 @@
 // messages and read them; a third, whose raw TCP is refused, falls back to
 // WSS; the three hold a group, two of them not each other's contacts; and
 // each meets the helper bot, which runs the same core in another shell
-// (Node). Only the vault is a software one: the Keystore needs a device.
+// (Node); and one in hide mode, who speaks through request bodies only, then
+// chooses speed. Only the vault is a software one: the Keystore needs a device.
 //
 // Not part of `test`: run by `:shared:liveTest` (apps/kotlin/e2e/run-live.sh),
 // which services/server/test/scenarios/run-local.sh calls with the stack's
-// environment (TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST, TEST_BOT_USERNAME).
+// environment (TEST_BASE_URL, TEST_MQTT_URL, TEST_HQN_HOST, TEST_HQN_WS_URL,
+// TEST_HIDE_URL, TEST_BOT_USERNAME).
 
 package hqchat.app.live
 
@@ -19,6 +21,7 @@ import hqchat.app.CoreShell
 import hqchat.app.EngineReads
 import hqchat.app.FileStore
 import hqchat.app.GroupChat
+import hqchat.app.OkHttpCarrier
 import hqchat.app.OkHttpPerformer
 import hqchat.app.PinPolicy
 import hqchat.app.PlatformConnections
@@ -28,6 +31,7 @@ import hqchat.core.Config
 import hqchat.core.ConnState
 import hqchat.core.Delivery
 import hqchat.core.Device
+import hqchat.core.Effect
 import hqchat.core.Endpoint
 import hqchat.core.Engine
 import hqchat.core.NetworkInfo
@@ -49,8 +53,15 @@ class LiveStackTest {
     private val base = env["TEST_BASE_URL"] ?: "http://127.0.0.1:8090"
     private val mqtt = env["TEST_MQTT_URL"] ?: "ws://127.0.0.1:8083/mqtt"
     private val hqnHost = env["TEST_HQN_HOST"]
+    private val hqnWs = env["TEST_HQN_WS_URL"]
+
+    /** The gateway's hide listener, where no web server fronts it. */
+    private val hideAt = env["TEST_HIDE_URL"]
     private val botName = env["TEST_BOT_USERNAME"] ?: "helper"
     private val root = Files.createTempDirectory("hqchat-live-")
+
+    /** How long a step that failed is watched on, to say whether it was only late. */
+    private val lateWaitSeconds = 60
     private val users = mutableListOf<User>()
 
     private class Opened {
@@ -58,10 +69,13 @@ class LiveStackTest {
         val wss = AtomicInteger()
     }
 
-    private inner class User(val name: String, refuseTcp: Boolean) : AutoCloseable {
+    private inner class User(val name: String, refuseTcp: Boolean, hide: Boolean) : AutoCloseable {
         val opened = Opened()
+
+        /** How many times the engine came online. */
+        val connects = AtomicInteger()
         private val id = UUID.randomUUID().toString()
-        private val engine = Engine(Config(base, id, Device.ANDROID, emptyList()), SoftwareVault(), FileStore(root.resolve(id)))
+        private val engine = Engine(Config(base, id, Device.ANDROID, emptyList(), hide = hide), SoftwareVault(), FileStore(root.resolve(id)))
         private val client = httpClient(PinPolicy.SystemTrust, URI(base).host)
         private val platform = PlatformConnections(client)
         private val shell: CoreShell =
@@ -78,12 +92,18 @@ class LiveStackTest {
                         }
                         is Endpoint.Wss -> {
                             opened.wss.incrementAndGet()
-                            platform.open(Endpoint.Wss(mqtt), events)
+                            // The broker's WebSocket is at /mqtt; any other path is the gateway's.
+                            val brokers = java.net.URI(endpoint.url).path == "/mqtt"
+                            platform.open(Endpoint.Wss(if (brokers) mqtt else hqnWs ?: endpoint.url), events)
                         }
                     }
                 },
+                carrier = OkHttpCarrier(client, hideAt),
                 askToUnlock = { store.unlock(it); false },
-                onEffect = { store.apply(it) },
+                onEffect = {
+                    if (it is Effect.Connection && it.state == ConnState.CONNECTED) connects.incrementAndGet()
+                    store.apply(it)
+                },
             )
         val store = ChatStore(EngineReads(engine), { shell.perform(it.body) }, { true }, Silent)
 
@@ -91,6 +111,11 @@ class LiveStackTest {
             store.username = name
             store.createIdentity()
             shell.start(NetworkInfo(key = "live", expensive = false))
+        }
+
+        /** The person's switch: hide, or speed. */
+        suspend fun choose(hide: Boolean) {
+            shell.perform { engine, now -> engine.setMode(hide, now) }
         }
 
         fun contact(username: String): Contact? = store.state.value.contacts.firstOrNull { it.username == username }
@@ -115,7 +140,8 @@ class LiveStackTest {
     private suspend fun user(
         name: String,
         refuseTcp: Boolean = false,
-    ) = User(name, refuseTcp).also {
+        hide: Boolean = false,
+    ) = User(name, refuseTcp, hide).also {
         users += it
         it.start()
     }
@@ -123,14 +149,24 @@ class LiveStackTest {
     private suspend fun until(
         label: String,
         seconds: Int = 20,
+        /** What each side holds, for the message of a failure. */
+        holds: () -> String = { "" },
         condition: () -> Boolean,
     ) {
         repeat(seconds * 10) {
             if (condition()) return println("  ✓ $label")
             delay(100)
         }
-        if (!condition()) fail("✗ $label")
-        println("  ✓ $label")
+        if (condition()) return println("  ✓ $label")
+        val then = holds()
+        // Whether it comes at all, and when, says which wait was the short one.
+        var extra = 0
+        while (extra < lateWaitSeconds * 10 && !condition()) {
+            delay(100)
+            extra++
+        }
+        val late = if (condition()) "met ${extra / 10} s later" else "not met $lateWaitSeconds s later: ${holds()}"
+        fail("✗ $label\n    after $seconds s: $then\n    $late")
     }
 
     private fun check(
@@ -225,7 +261,14 @@ class LiveStackTest {
         until("the invitation reaches bob and carol") { listOf(bob, carol).all { u -> u.store.state.value.groupInvites.any { it.group == hike } } }
         bob.store.acceptGroup(hike)
         carol.store.acceptGroup(hike)
-        until("all three are members and read its name") { listOf(alice, bob, carol).all { it.group(hike).let { g -> g?.members?.size == 3 && g.name == hikeName } } }
+        val held = {
+            listOf(alice, bob, carol).joinToString("; ") { u ->
+                val g = u.group(hike)
+                val invites = u.store.state.value.groupInvites.count { it.group == hike }
+                "${u.name} ${u.store.state.value.connection}: " + (g?.let { "${it.members.size} members, ${it.invited.size} invited, named '${it.name}'" } ?: "no group") + ", $invites invitation(s)"
+            }
+        }
+        until("all three are members and read its name", holds = held) { listOf(alice, bob, carol).all { it.group(hike).let { g -> g?.members?.size == 3 && g.name == hikeName } } }
         check("an invitation answered is no longer listed", bob.store.state.value.groupInvites.none { it.group == hike })
         alice.store.openGroup(hike)
         bob.store.openGroup(hike)
@@ -253,6 +296,41 @@ class LiveStackTest {
         assertFailsWith<AppError> { alice.store.send("nope", carolId) }
         check("nothing is sent to a blocked friend", true)
         assertEquals(ConnState.CONNECTED, alice.store.state.value.connection)
-        println("\n✅ the Android app's store live over hqn/1 and WSS, and with the helper bot")
+
+        println("\nhide mode, through request bodies only")
+        val daveName = "kt_d$tag"
+        val dave = user(daveName, hide = true)
+        until("a store in hide mode signs in and connects") { dave.store.state.value.connection == ConnState.CONNECTED }
+        dave.store.setUsername(daveName)
+        dave.store.invite(bobName)
+        until("his request reaches bob, who is in speed mode") { bob.contact(daveName)?.kind == Contact.Kind.INVITE_RECEIVED }
+        bob.store.accept(assertNotNull(bob.contact(daveName)).id)
+        until("dave has bob as a friend, his key pinned") { dave.contact(bobName).let { it?.kind == Contact.Kind.FRIEND && it.hasKey } }
+        val bobForDave = assertNotNull(dave.contact(bobName)).id
+        val daveId = assertNotNull(bob.contact(daveName)).id
+        until("bob's greeting arrives in a held request") { dave.contact(bobName)?.lastMessage != null }
+        dave.store.send("from hide", bobForDave)
+        until("dave's message reaches bob") { bob.contact(daveName)?.lastMessage?.text == "from hide" }
+        bob.store.send("to hide", daveId)
+        until("bob's reply reaches dave") { dave.contact(bobName)?.lastMessage?.text == "to hide" }
+        // Longer than the gateway holds a request (60 s): one was held to its
+        // end and another took its place, and the link never dropped.
+        delay(65_000)
+        check("the link outlives a request the gateway held to its end", dave.store.state.value.connection == ConnState.CONNECTED && dave.connects.get() == 1)
+        bob.store.send("after the quiet", daveId)
+        until("and still delivers") { dave.contact(bobName)?.lastMessage?.text == "after the quiet" }
+        check("with no connection of his own, raw or WebSocket", dave.opened.tcp.get() == 0 && dave.opened.wss.get() == 0)
+        dave.choose(hide = false)
+        until("choosing speed opens a connection over hqn/1") {
+            dave.opened.tcp.get() == 1 && dave.store.state.value.connection == ConnState.CONNECTED
+        }
+        bob.store.send("to speed", daveId)
+        until("and messages keep arriving") { dave.contact(bobName)?.lastMessage?.text == "to speed" }
+        dave.choose(hide = true)
+        until("choosing hide again closes it and connects through bodies") { dave.store.state.value.connection == ConnState.CONNECTED }
+        bob.store.send("to hide again", daveId)
+        until("where messages arrive too") { dave.contact(bobName)?.lastMessage?.text == "to hide again" }
+        check("still on the one connection he opened in speed mode", dave.opened.tcp.get() == 1 && dave.opened.wss.get() == 0)
+        println("\n✅ the Android app's store live over hqn/1, WSS and the hide carrier, and with the helper bot")
     }
 }

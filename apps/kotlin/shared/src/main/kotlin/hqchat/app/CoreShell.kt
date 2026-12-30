@@ -31,6 +31,15 @@ fun interface HttpPerformer {
 }
 
 /**
+ * One body of the hide carrier (hqh/1), posted to the home server's domain:
+ * bytes out, bytes back, no authorization and no cookie. Never throws: no
+ * answer within [waitMs] is status 0.
+ */
+fun interface BodyCarrier {
+    suspend fun carry(url: String, body: ByteArray, waitMs: UInt): HttpAnswer
+}
+
+/**
  * Moves sealed media blobs to and from the media domain: never the home
  * server's client, never a cookie or an authorization. Never throws: a
  * failure is status 0.
@@ -88,6 +97,8 @@ class CoreShell(
     private val connections: ConnectionFactory,
     /** Media blobs; none answers every transfer with status 0. */
     private val media: MediaTransfer? = null,
+    /** Posts the bodies an engine in hide mode asks for; none answers each with status 0, and hide mode stays offline. */
+    private val carrier: BodyCarrier? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     private val askToUnlock: suspend (UnlockReason) -> Boolean,
     private val onEffect: (Effect) -> Unit,
@@ -146,6 +157,7 @@ class CoreShell(
     private fun carryOut(effect: Effect) {
         when (effect) {
             is Effect.Http -> request(effect)
+            is Effect.Carry -> carry(effect)
             is Effect.Open -> connect(effect.conn, effect.endpoint)
             is Effect.Write -> open[effect.conn]?.write(effect.bytes)
             // The engine closed it: no onClosed goes back.
@@ -158,15 +170,32 @@ class CoreShell(
         }
     }
 
+    /** [path] on the home server, or null when the two make no URL. */
+    private fun onServer(path: String): String? =
+        try {
+            base?.resolve(path)?.toString()
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: URISyntaxException) {
+            null
+        }
+
+    private fun carry(effect: Effect.Carry) {
+        val via = carrier
+        val url = onServer(effect.path)
+        // No carrier, or a path that makes no URL: no answer came.
+        if (via == null || url == null) {
+            handle(engine.onHttp(effect.req, 0u, ByteArray(0), clock()))
+            return
+        }
+        scope.launch {
+            val answer = via.carry(url, effect.body, effect.waitMs)
+            handle(engine.onHttp(effect.req, answer.status, answer.body, clock()))
+        }
+    }
+
     private fun request(effect: Effect.Http) {
-        val url =
-            try {
-                base?.resolve(effect.path)?.toString()
-            } catch (_: IllegalArgumentException) {
-                null
-            } catch (_: URISyntaxException) {
-                null
-            }
+        val url = onServer(effect.path)
         if (url == null) {
             handle(engine.onHttp(effect.req, 0u, ByteArray(0), clock()))
             return

@@ -1,8 +1,10 @@
 # Transports and the broker
 
-How a client's MQTT session reaches EMQX, and how the broker is set up. Two
-transports carry the same MQTT 3.1.1 stream; the app tries hqn/1 first and
-falls back to WebSocket.
+How a client's MQTT session reaches EMQX, and how the broker is set up. The
+app tries hqn/1 on raw TCP first. Where a network lets no raw TCP through it
+runs the same hqn/1 inside a WebSocket (`/hqn`), and only against a server
+that offers none does it fall back to MQTT over the broker's WebSocket
+(`/mqtt`), which released apps still use.
 
 ## MQTT over WebSocket
 
@@ -15,6 +17,26 @@ system trust and, when a build lists them (`Deployment.pinnedSPKIHashes`),
 pinned SPKI hashes; a malformed pin list refuses every connection rather than
 pinning less. Between Cloudflare and the origin, nginx speaks TLS 1.3 only,
 with the hybrid X25519MLKEM768 group preferred.
+
+## hqn/1 inside a WebSocket
+
+`wss://<domain>/hqn`: the same path through Cloudflare and nginx, proxied over
+WireGuard to `hqcat-noise-gw`'s WebSocket listener (port 8084 on the broker's
+WireGuard address) with the same nginx limits as `/mqtt`. The WebSocket is
+only a carrier: its messages are read as one byte stream and go through the
+gateway's one front door, with the handshake, admission limits and silent
+refusals of raw TCP. The limits count the client address nginx reports
+(`X-Real-IP`), which is believed because nothing but nginx can reach that
+listener.
+
+What it changes: on `/mqtt` the TLS ends at the CDN, which can read topics
+(they hold user ids and conversation ids) and the CONNECT proof. On `/hqn` it
+reads sealed frames. `GET /auth/transport` names the path (`hqn.ws`, from
+`HQN_WS_PATH`); the core takes it only when it is a plain path of this domain,
+uses it when raw TCP failed on the current network, retries it when it fails,
+and never swaps it for `/mqtt`. A client told to keep off hqn/1
+(`Config::allow_hqn` false: the bot and the sims on their private path) keeps
+to the broker's WebSocket.
 
 ## hqn/1: MQTT over a post-quantum Noise channel
 
@@ -43,6 +65,16 @@ that many bytes, a transport frame being ChaCha20-Poly1305 ciphertext.
 host's secret bundle; two during a rotation, distinguished by key id).
 `GET /auth/transport` advertises the gateway host, port and public keys,
 fetched from the gateway's own `/keys` over WireGuard so they always match.
+
+**Addresses:** the answer also carries the gateway's addresses (`addrs`, four
+at most). The server looks the gateway's name up itself, every five minutes,
+unless `HQN_PUBLIC_ADDRS` sets them by hand; an address no client could reach
+(private, loopback, link-local) is not served. The core dials the addresses in
+order and goes to WebSocket when none answers, so a device on hqn/1 never asks
+the network for the gateway's name: a name lookup leaves the device in clear,
+and Noise proves the gateway by its key, not by its name. With no address in
+the answer the core dials the name.
+
 A build can pin the gateway keys it trusts (`Deployment.hqnKeyPins`, passed
 to the core as `Config::hqn_pins`: SHA-256 over `"hqchat/hqn-key/v1"`, the key
 id and both public keys); a served key not in a non-empty list is refused and
@@ -108,5 +140,5 @@ listens on loopback only.
 
 `hqcat-server` connects to the internal listener with a secret generated at
 start, subscribes to every presence topic and, through a shared subscription,
-to every `cv/` topic and every inbox, and wakes offline members through APNs (see
+to every `cv/` topic, its lanes and every inbox, and wakes offline members through APNs (see
 [message-flow.md](message-flow.md#5-presence-and-push)).

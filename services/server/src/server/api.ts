@@ -18,6 +18,7 @@ import {
   HttpError,
   type JsonBody,
   MAX_BODY_BYTES,
+  notFound,
   optionalBase64,
   optionalString,
   readJson,
@@ -25,6 +26,7 @@ import {
   requireString,
   send,
 } from "./http";
+import { setLanes } from "./lanes";
 import { mediaDelete, mediaUpload } from "./media";
 import { StripeService, type SupporterEvent, supporterFromEvent } from "./stripe";
 
@@ -43,7 +45,7 @@ const PREKEY_CLAIMS_PER_HOUR = Number(process.env.PREKEY_CLAIMS_PER_HOUR || 120)
 const ONETIME_CLAIMS_PER_PAIR = 1;
 const ONETIME_CLAIM_WINDOW_SECONDS = 10 * 60;
 const MAX_PEER_IDENTIFIER = 128;
-const FRIEND_CAP = Number(process.env.FRIEND_CAP || 150);
+export const FRIEND_CAP = Number(process.env.FRIEND_CAP || 150);
 const INVITES_PER_DAY = Number(process.env.INVITES_PER_DAY || 20);
 /** Members of a group, pending invitations included. */
 const GROUP_MEMBER_CAP = 32;
@@ -51,7 +53,7 @@ const GROUP_MEMBER_CAP = 32;
  * Groups per user. A client holds one subscription per group beside about
  * three per friend, and the broker allows 512: 150 friends leave room for 50.
  */
-const GROUP_CAP = 50;
+export const GROUP_CAP = 50;
 const REPORTS_PER_DAY = Number(process.env.REPORTS_PER_DAY || 20);
 const MAX_REPORT_NOTE = 2000;
 const MAX_REPORT_EXCERPT = 4000;
@@ -230,18 +232,28 @@ const USERNAME_REFUSALS = new Set(["USERNAME_RESERVED", "INVALID_USERNAME", "UNK
 const authenticated: Record<string, Route> = {
   "POST /username": async ({ req, res, id }) => {
     const username = requireString(await readJson(req), "username", { min: 3, max: 32 });
+    let changed: boolean;
     try {
-      await DB.setUsername(id, username, BOT_ID && (await DB.currentId(BOT_ID)));
+      changed = await DB.setUsername(id, username, BOT_ID && (await DB.currentId(BOT_ID)));
     } catch (e) {
       const code = (e as Error).message;
       if (code === "USERNAME_TAKEN") throw new HttpError(409, code, "That username is taken");
       if (USERNAME_REFUSALS.has(code)) throw new HttpError(400, code, "That username is not allowed");
       throw e; // anything else is a 500 with no detail
     }
+    // Clients read the directory when told to, not on a clock: without this
+    // the new name would wait for each of them to reconnect.
+    const shownTo = changed ? await DB.shownTo(id) : [];
+    if (shownTo.length) await EMQX.notifyGraphChanged(shownTo);
     ok(res, { username });
   },
 
   "GET /friends": async ({ res, id }) => send(res, 200, { friends: await DB.getFriendsList(id) }),
+
+  // The client's word on whether it follows the lanes: yes once the broker
+  // confirmed its subscriptions, no when the broker refused it one.
+  "POST /lanes": async ({ req, res, id }) =>
+    send(res, 200, { lanes: await setLanes(id, (await readJson(req)).follows === true) }),
 
   "POST /media/upload": ({ req, res, id }) => mediaUpload(req, res, id),
 
@@ -572,7 +584,7 @@ const authenticated: Record<string, Route> = {
     await DB.revokeSessionToken(bearer(req));
     await EMQX.kick(id);
     // Former friends are taken off the retired topics and told to refetch,
-    // as for an unfriend, rather than finding out at their next poll.
+    // as for an unfriend: clients read the directory when told to.
     await Promise.all(
       friends.map((f) => EMQX.revokeFriendshipTopics(id, f.id, { convoId: f.convo_id, handshakeId: f.handshake_id })),
     );
@@ -646,7 +658,7 @@ export function createApiHandler(): http.RequestListener {
       const route = authenticated[`${method} ${url}`];
       if (!route) {
         if (notFoundPage(req, res)) return;
-        return send(res, 404, { error: "not found" });
+        return notFound(res);
       }
       const session = await DB.resolveSessionToken(bearer(req));
       if (!session) return send(res, 401, { error: "unauthenticated" });

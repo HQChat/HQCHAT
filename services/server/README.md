@@ -15,7 +15,7 @@ Licensed **AGPL-3.0** ([LICENSE](./LICENSE)).
 |---|---|
 | `test/reference/protocol/` | the wire protocol shared by everything: identity, frames, the KEM double ratchet, the handshake proof, CONNECT proofs, hqn/1 Noise, topics |
 | `src/server/` | the server (`npm run server`): auth and the EMQX authn hooks, the REST API, the push bridge and the broker watch, in one process on one port |
-| `src/gateway/` | noise-gw (`npm run gateway`), the hqn/1 raw-TCP gateway in front of EMQX |
+| `src/gateway/` | noise-gw (`npm run gateway`), the hqn/1 raw-TCP gateway in front of EMQX; `hide.ts` is the gateway's side of the hide carrier ([hqh/1](../../docs/architecture/hide-transport.md)), which no process starts yet |
 | `test/reference/client/` | the reference TypeScript client: sign-in, the typed REST API, conversations, MQTT over WSS or hqn/1 |
 | `src/sim/` | the sim node (`npm run sim`): about ten synthetic users that befriend, talk and echo through the public endpoints, and write an hourly health report to `sim_reports`; each runs the seeded client the bot runs ([`../common/src/seeded-client.ts`](../common/src/seeded-client.ts)) |
 | `src/common/` | the server's configuration and listener; logging, scrubbing, Sentry, the core addon and the health monitor are in [`../common`](../common), shared with the bot |
@@ -32,6 +32,7 @@ npm ci
 npm run typecheck && npm run test:unit
 DATABASE_URL=postgres://… npm run migrate && npm run test:integration
 bash test/scenarios/run-local.sh    # the full stack in Docker, then the functional scenarios
+SCENARIOS=0 SHAPE=1 bash test/scenarios/run-local.sh    # the same stack, then what the wire gives away (test/shape)
 ```
 
 The server needs `DATABASE_URL` pointing at a migrated database and the Rust

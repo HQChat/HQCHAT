@@ -103,13 +103,13 @@ sequenceDiagram
 
 | Step | Before | With the core |
 |---|---|---|
-| Choose the transport | `ServerConfig`, `TransportSelector`, `Reachability` | `Core::connect` → `/auth/transport` → `on_transport` (a gateway key not in `Config::hqn_pins`, when the build pins any, is refused) → `Core::open`: hqn/1 unless it failed on this network, else WSS → `Effect::Open { Tcp \| Wss }` |
+| Choose the transport | `ServerConfig`, `TransportSelector`, `Reachability` | `Core::connect` → `/auth/transport` → `on_transport` (a gateway key not in `Config::hqn_pins`, when the build pins any, is refused) → `Core::open`: hqn/1 on raw TCP, at the addresses served, unless it failed on this network; else hqn/1 inside the gateway's WebSocket when the server names one; else the broker's WebSocket → `Effect::Open { Tcp \| Wss }` |
 | Open the socket | `MQTTTransport` (NWConnection, URLSessionWebSocketTask with `TLSPinningDelegate`) | **the shell**, unchanged in substance: it opens what `Open` names and pins TLS for WSS |
 | CONNECT | `AuthService.mqttConnectPassword` (`MQTTConnectProof`), `MQTTCodec.connect`, `NoiseHQN` msg1 | `Core::on_opened`: `mqtt_proof::sign_connect`, `mqtt::encode(Connect)` with the offline will, `HqnInitiator::write_message1` → `Effect::Write` |
 | Gateway | `gateway.ts` with `protocol/noise.ts` `HqnResponder`; `decap-worker.ts` with `HqcWrapper.decapsulate` | `HqnGatewayHandshake.openMessage1`, `hqcDecapsulate` on the worker, `finishMessage1`, `writeMessage2`, `HqnTransport.open/seal` (napi) |
 | EMQX authenticates | `auth.ts verifyConnect`: `parseProofPassword`, `isFreshTimestamp`, `verifyProofSignature` | `parseConnectProof`, `isFreshTimestamp`, `verifyConnectProof` (napi); the nonce store stays TS |
 | CONNACK, subscriptions, presence | `MQTTService.didConnect`, `subscribeFriend`, `publishPresence` | `Core::on_bytes` (`read_message2`, `Decoder`) → `on_connected`: one SUBSCRIBE (inbox, graph; per friend `cv/`, `hs/` QoS 1, presence QoS 0), presence retained → `on_link_up` flushes the outbox |
-| Keep-alive, reconnect | `MQTTWireClient` keep-alive, `AppState` backoff loop, `ChatSession` directory poll | `Core::tick` with `Effect::Timer`: PINGREQ at 60 s, directory poll at 60 s, backoff 2–30 s, CONNACK deadline 15 s |
+| Keep-alive, reconnect | `MQTTWireClient` keep-alive, `AppState` backoff loop, `ChatSession` directory poll | `Core::tick` with `Effect::Timer`: PINGREQ after a silence drawn from 25–55 s (60 s declared to the broker), no directory poll (read on the nudge, on a new broker session, and once at a random 15–30 min), backoff 2–30 s, CONNACK deadline 15 s |
 
 ### 3. Friends and prekeys
 
@@ -221,7 +221,8 @@ active users to open the app once.
 
 - `core_api_version()`, checked by the shell at startup.
 - `Engine::new(config, vault, store)`, `create_identity`, `start`,
-  `unlock`, `lock`, `tick`, `set_presence`.
+  `unlock`, `lock`, `tick`, `set_presence`, `set_mode` (speed or hide, the
+  person's switch).
 - User actions: `send_text`, `retry`, `invite`, `cancel`, `accept`, `remove`,
   `block`, `unblock`, `forget` (a vanished identity), `mark_read`,
   `set_verified`, `rotate_keys`, `report`, `set_username`, `delete_account`,
@@ -230,7 +231,9 @@ active users to open the app once.
   `vanished_at`), `invites`, `sent_invites`, `fingerprint`.
 - I/O results: `on_http`, `on_opened`, `on_bytes`, `on_closed`,
   `on_network_changed`.
-- Effects: `Http`, `Open`, `Write`, `Close`, `Timer`, `NeedUnlock`,
+- Effects: `Http`, `Carry` (a body of the
+  [hide carrier](hide-transport.md#the-engine-in-hide-mode), answered through
+  `on_http`), `Open`, `Write`, `Close`, `Timer`, `NeedUnlock`,
   `MessageAdded`, `MessageStatus`, `FriendsChanged`, `InvitesChanged`,
   `ActionDone`, `PresenceChanged`, `Connection`, `TierChanged`, `Notify`,
   `ActionFailed`, `AccountDeleted`, `Dropped`, `StorageFailed`.
@@ -271,5 +274,6 @@ active users to open the app once.
 | Differential | `hqchat-verdict` answers the fuzzers in `services/server/test/fuzz` (envelope decode and encode, handshake, hqn/1): Rust and the TS reference agree on every verdict, AAD and field |
 | Server | the unit and integration layers on the addon; the gateway driven by the TS initiator over real sockets |
 | Scenarios | the local stack (`run-local.sh`): the reference client against the server, the bot on the core, an engine user talking to a reference user, and the Apple app's `ChatStore` live (`apps/apple/e2e/hqn-live`: two users over hqn/1, a third falling back to WSS) |
+| Shape | the same stack with `SHAPE=1` (`services/server/test/shape`): two engine users, one on hqn/1 and one on the WebSocket path, each behind a relay that records the size, direction and time of every chunk; the checks say what that record gives away, and `expected-failures.json` lists the ones not fixed yet |
 | Apple | `verify.sh`: the core package's and `CoreShell`'s tests, the move from the Swift app on a session the shipped ratchet wrote, the store and reset, both builds, the UI tests |
 | CI | `scripts/check.sh core` on every pull request; the Apple release workflow builds the core from the commit it ships and refuses bindings that differ from the committed ones |

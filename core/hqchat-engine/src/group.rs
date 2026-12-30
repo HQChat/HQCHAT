@@ -638,6 +638,7 @@ mod tests {
             profile_id: "groups".into(),
             device: Device::Headless,
             allow_hqn: true,
+            mode: crate::types::Mode::Speed,
             hqn_pins: vec![],
             media_url: None,
             moderation_key: None,

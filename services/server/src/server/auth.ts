@@ -5,6 +5,7 @@ import { logger } from "@hqchat/common/logger";
 import { DB, type IdentityRecord } from "./db/api";
 import { EMQX } from "./emqx";
 import { bearer, clientIp, HttpError, type JsonBody, readJson, send, textField } from "./http";
+import { setLanes } from "./lanes";
 import { resolveTransportInfo } from "./transport-config";
 
 /**
@@ -110,7 +111,7 @@ async function befriendBot(id: string): Promise<void> {
     const bot = await DB.currentId(BOT_ID);
     if (!bot || bot === id) return;
     await DB.createFriendship(id, bot);
-    // As for an accepted invite: the bot greets now, not at its next poll.
+    // As for an accepted invite: the bot greets now, on the nudge.
     await EMQX.notifyGraphChanged([bot, id]);
   } catch (e) {
     logger.warn(`[auth] befriending the bot failed for ${id.slice(0, 12)}…: ${(e as Error).message}`);
@@ -227,10 +228,15 @@ async function handleVerify(req: http.IncomingMessage, res: http.ServerResponse)
     await EMQX.notifyGraphChanged([id, ...new Set([...moved.friends, ...moved.groups.notify])]);
   }
   await befriendBot(id);
+  // A client that does not name the lanes is from before them and reads the
+  // shared topics alone: whatever an earlier client said for this account is
+  // void, or its friends would write where it does not listen.
+  const lanes = body.lanes === true ? await DB.followsLanes(id) : await setLanes(id, false);
 
   return send(res, 200, {
     id,
     pk: record.publicKey,
+    lanes,
     username: await DB.getUsername(id),
     sessionToken: await DB.mintSessionToken(id),
     ...(await signingKeyFields(id, signingKey)),

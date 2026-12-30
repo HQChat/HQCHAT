@@ -18,8 +18,10 @@ mod effect;
 mod engine;
 mod fanout;
 mod group;
+mod hide_link;
 mod http;
 mod import;
+mod jitter;
 mod media;
 mod net;
 mod persist;
@@ -41,8 +43,8 @@ pub use ports::{KeyVault, Store, StoreError, Tier, VaultError};
 pub use schedule::{build_tree, seeded_record};
 pub use types::{
     Attachment, Config, CoreError, Delivery, Device, FriendView, GroupInviteView, GroupInviteeView,
-    GroupMemberView, GroupView, InviteView, MediaFailure, MediaSummary, Message, ModerationKey,
-    NetworkInfo, OutgoingFile, PushToken, ReportInput, SentInviteView,
+    GroupMemberView, GroupView, InviteView, MediaFailure, MediaSummary, Message, Mode,
+    ModerationKey, NetworkInfo, OutgoingFile, PushToken, ReportInput, SentInviteView,
 };
 
 /// The version of this API; shells check it at startup against the bindings

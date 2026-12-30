@@ -5,6 +5,8 @@
 
 package hqchat.app.android
 
+import hqchat.core.ConnState
+import hqchat.app.Presentation
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -30,6 +32,7 @@ import hqchat.app.ui.Onboarding
 import hqchat.core.Action
 import hqchat.core.MediaKind
 import hqchat.core.SafetyTier
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,6 +48,11 @@ class ChatScreensTest {
         var deleted = 0
         var erased = 0
         var locked = 0
+        var hide: Boolean? = null
+
+        override fun setHide(on: Boolean) {
+            hide = on
+        }
 
         override fun setKeepConnected(on: Boolean) {
             keepConnected = on
@@ -112,9 +120,12 @@ class ChatScreensTest {
     fun aPickTheServerRefusesSaysWhyAndIsAskedAgain() {
         actions.refusal = AppError.of(Action.SET_USERNAME, 409u, "USERNAME_TAKEN")
         launch(account = nameless)
+        // With the keyboard up, as a person types it: the reason shows above it.
+        rule.raiseKeyboard(rule.onNodeWithTag("username"), mover = rule.onNodeWithText("claim username"))
         rule.onNodeWithTag("username").performTextInput("sarah_k")
         rule.onNodeWithText("claim username").performClick()
         rule.onNodeWithText("That username is already taken. Try another.").assertIsDisplayed()
+        rule.onNodeWithText("choose a username").assertIsDisplayed()
         rule.onNodeWithTag("choose-username").assertIsDisplayed()
         assertTrue(actions.chosen.isEmpty())
     }
@@ -145,6 +156,19 @@ class ChatScreensTest {
         rule.onNodeWithContentDescription("send").performClick()
         rule.onNodeWithText("on it").assertIsDisplayed()
         assertEquals(listOf(DemoChat.SARAH to "on it"), chat.sent)
+    }
+
+    @Test
+    fun theKeyboardTakesItsRoomFromTheListAndTheLastMessageStaysAboveTheComposer() {
+        val chat = launch()
+        // More than a screen of messages, so the end is not also the beginning.
+        runBlocking { repeat(30) { chat.send("line $it", DemoChat.SARAH) } }
+        rule.onNodeWithText("sarah_k").performClick()
+        rule.onNodeWithText("line 29").assertIsDisplayed()
+        rule.raiseKeyboard(rule.onNodeWithTag("composer"))
+        rule.onNodeWithText("line 29").assertIsDisplayed()
+        // The window is not moved up for the keyboard as well: the bar is where it was.
+        rule.onNodeWithContentDescription("back").assertIsDisplayed()
     }
 
     @Test
@@ -439,6 +463,68 @@ class ChatScreensTest {
         assertEquals(true, actions.keepConnected)
     }
 
+    // The mode: speed, or hide
+
+    @Test
+    fun aBuildThatDoesNotOfferHideShowsNoSwitchForIt() {
+        launch()
+        rule.onNodeWithContentDescription("Connected · end-to-end encrypted").assertIsDisplayed()
+        tab("settings")
+        rule.onNodeWithTag("hide-mode").assertDoesNotExist()
+    }
+
+    @Test
+    fun theModeIsTheUsersSwitchAndSpeedSaysWhatANetworkCanTell() {
+        launch(account = account.copy(offersHide = true))
+        tab("settings")
+        rule.onNodeWithTag("hide-mode").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("A network can tell which app this is", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("hide-mode").performClick()
+        assertEquals(true, actions.hide)
+    }
+
+    @Test
+    fun inHideModeTheSwitchSaysWhatItCostsAndTheStatusNamesTheModeOnEveryTab() {
+        launch(account = account.copy(offersHide = true, hide = true))
+        for (name in listOf("chats", "contacts", "settings")) {
+            tab(name)
+            rule.onNodeWithContentDescription("Connected in hide mode · end-to-end encrypted").assertIsDisplayed()
+        }
+        rule.onNodeWithText("megabytes of data a minute", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("hide-mode").performClick()
+        assertEquals(false, actions.hide)
+    }
+
+    @Test
+    fun hideModeLeftWithoutALinkSaysThereIsNoPrivateConnectionAndLeadsToTheSwitch() {
+        val chat = launch(account = account.copy(offersHide = true, hide = true))
+        chat.connection(ConnState.OFFLINE)
+        rule.onNodeWithContentDescription("Hide mode, disconnected").assertIsDisplayed()
+        // A pause between two attempts is not a verdict on the network.
+        rule.mainClock.advanceTimeBy(Presentation.NO_PRIVATE_LINK_AFTER_MS - 1_000)
+        rule.onNodeWithTag("no-private-link").assertDoesNotExist()
+        chat.connection(ConnState.CONNECTING)
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.onNodeWithTag("no-private-link").assertIsDisplayed()
+        rule.onNodeWithText("No private connection on this network", substring = true).assertIsDisplayed()
+
+        rule.onNodeWithTag("no-private-link:mode").performClick()
+        rule.onNodeWithTag("hide-mode").assertIsDisplayed()
+        assertEquals(null, actions.hide, "the person changes the mode, never the app")
+
+        chat.connection(ConnState.CONNECTED)
+        rule.onNodeWithTag("no-private-link").assertDoesNotExist()
+    }
+
+    @Test
+    fun speedModeWithoutALinkSaysNothingAboutAPrivateConnection() {
+        val chat = launch(account = account.copy(offersHide = true))
+        chat.connection(ConnState.OFFLINE)
+        rule.mainClock.advanceTimeBy(Presentation.NO_PRIVATE_LINK_AFTER_MS * 2)
+        rule.onNodeWithContentDescription("Disconnected").assertIsDisplayed()
+        rule.onNodeWithTag("no-private-link").assertDoesNotExist()
+    }
+
     @Test
     fun deletingTheAccountAsksForConfirmation() {
         launch()
@@ -466,13 +552,49 @@ class ChatScreensTest {
 
     @Test
     fun onboardingChecksTheUsernameThenCreates() {
-        var created: String? = null
-        rule.setContent { HQChatTheme { Onboarding(onCreate = { created = it }) } }
+        var created: Pair<String, Boolean>? = null
+        rule.setContent { HQChatTheme { Onboarding(onCreate = { name, hide -> created = name to hide }) } }
+        // A build that does not offer hide asks nothing about the network.
+        rule.onNodeWithTag("network-question").assertDoesNotExist()
+        rule.onNodeWithTag("network-answer").assertDoesNotExist()
         rule.onNodeWithText("new profile").assertIsNotEnabled()
+        // Where the reason sits is said with the keyboard up and at rest, not while it rises.
+        rule.raiseKeyboard(rule.onNodeWithTag("username"), mover = rule.onNodeWithText("new profile"))
         rule.onNodeWithTag("username").performTextInput("admin")
         rule.onNodeWithText("that username is reserved").assertIsDisplayed()
         rule.onNodeWithTag("username").performTextInput("_7")
         rule.onNodeWithText("new profile").performClick()
-        rule.waitUntil { created == "admin_7" }
+        rule.waitUntil { created == ("admin_7" to false) }
+    }
+
+    @Test
+    fun aBuildThatOffersHideAsksWhetherTheNetworkCanBeTrustedBeforeTheUsername() {
+        var created: Pair<String, Boolean>? = null
+        rule.setContent { HQChatTheme { Onboarding(offersHide = true, onCreate = { name, hide -> created = name to hide }) } }
+        rule.onNodeWithText("Can your network be trusted?").assertIsDisplayed()
+        rule.onNodeWithText("megabytes of data a minute", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("username").assertDoesNotExist()
+        rule.onNodeWithText("new profile").assertDoesNotExist()
+
+        rule.onNodeWithTag("network-untrusted").performClick()
+        rule.onNodeWithTag("network-question").assertDoesNotExist()
+        rule.onNodeWithText("network not trusted · hide mode").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("username").performTextInput("quiet_one")
+        rule.onNodeWithText("new profile").performClick()
+        rule.waitUntil { created == ("quiet_one" to true) }
+    }
+
+    @Test
+    fun theAnswerCanBeChangedBeforeTheProfileIsMadeAndTrustIsSpeedMode() {
+        var created: Pair<String, Boolean>? = null
+        rule.setContent { HQChatTheme { Onboarding(offersHide = true, onCreate = { name, hide -> created = name to hide }) } }
+        rule.onNodeWithTag("network-untrusted").performClick()
+        rule.onNodeWithTag("network-change").performScrollTo().performClick()
+        rule.onNodeWithText("Can your network be trusted?").assertIsDisplayed()
+        rule.onNodeWithTag("network-trusted").performClick()
+        rule.onNodeWithText("network trusted · speed mode").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("username").performTextInput("plain_one")
+        rule.onNodeWithText("new profile").performClick()
+        rule.waitUntil { created == ("plain_one" to false) }
     }
 }

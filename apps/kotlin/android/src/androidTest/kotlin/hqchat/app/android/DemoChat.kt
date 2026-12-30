@@ -85,6 +85,9 @@ class DemoChat(
             ),
         )
 
+    /** The link, as the engine would report it. */
+    fun connection(state: ConnState) = _state.update { it.copy(connection = state) }
+
     private val groupHistory =
         mutableMapOf(
             HIKE to

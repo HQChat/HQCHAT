@@ -44,6 +44,9 @@ pub(crate) struct Auth {
     /// Session requests to send once signed in: refused on a lapsed
     /// session, or made while the sign-in was under way.
     pub waiting: Vec<(Pending, Replay)>,
+    /// Whether the server holds that this client follows the lanes, as its
+    /// sign-in answered. `None` from a server that knows no lanes.
+    pub lanes: Option<bool>,
 }
 
 impl Auth {
@@ -155,6 +158,9 @@ impl Core {
             "epoch": u.schedule.epoch,
             "solution": STANDARD.encode(proof),
             "mqttSigningKey": STANDARD.encode(signing.public_key()),
+            // This client knows the lanes. Whether it follows them it says
+            // once the broker confirmed its subscriptions (`tell_lanes`).
+            "lanes": true,
         });
         let _ = now;
         self.request(
@@ -180,6 +186,7 @@ impl Core {
         self.auth.token = Some(token);
         self.auth.session = self.auth.session.wrapping_add(1);
         self.auth.session_at = now;
+        self.auth.lanes = a.body.get("lanes").and_then(|v| v.as_bool());
         self.adopt(&a, signing, now);
     }
 

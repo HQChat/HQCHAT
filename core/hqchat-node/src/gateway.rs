@@ -65,6 +65,13 @@ pub struct GatewayKeyPair {
     server: ServerStatic,
 }
 
+impl GatewayKeyPair {
+    /// The keys, for the other carrier's responder ([`crate::hide`]).
+    pub(crate) fn server(&self) -> &ServerStatic {
+        &self.server
+    }
+}
+
 #[napi]
 impl GatewayKeyPair {
     /// Derives the key pair from the key file's seeds.
@@ -134,6 +141,13 @@ impl Task for Decapsulate {
 #[napi]
 pub struct HqnSecret {
     ss: SharedSecret,
+}
+
+impl HqnSecret {
+    /// The secret, for a handshake that stays in Rust.
+    pub(crate) fn shared(&self) -> &SharedSecret {
+        &self.ss
+    }
 }
 
 #[napi]

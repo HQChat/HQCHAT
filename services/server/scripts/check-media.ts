@@ -1,12 +1,14 @@
-// Whether a file can reach the media bucket and come back, asked of R2 itself.
+// Whether a file can reach the media bucket and come back, asked of the media
+// domain itself.
 //
 //   hqcat-ops check-media        (on the app host)
 //
-// The unit tests check the upload URL against what R2 was seen to accept; only
-// R2 says what it accepts today. This uploads one small blob of random bytes
-// exactly as an app does (a slot from `uploadRequest`, a PUT with the slot's
-// headers), reads it back through the public media domain, checks that the
-// slot takes no second write and no other bytes, then deletes what it wrote.
+// The unit tests run the upload Worker against a stand-in bucket; only the
+// deployed Worker, its route and R2 say what they accept today. This uploads
+// one small blob of random bytes exactly as an app does (a slot from
+// `uploadRequest`, a PUT with the slot's headers), reads it back through the
+// same domain, checks that the slot takes no second write and no other bytes,
+// then deletes what it wrote.
 // Run it after a deployment that touches media, and when sends fail.
 
 import "../src/common/config";
@@ -14,7 +16,8 @@ import * as crypto from "node:crypto";
 import * as https from "node:https";
 import { disconnect } from "../src/server/db/pg";
 import { MEDIA, type MediaConfig } from "../src/server/media";
-import { deleteObject, uploadRequest } from "../src/server/r2";
+import { deleteObject } from "../src/server/r2";
+import { uploadRequest } from "../src/server/upload-host";
 
 export interface Request {
   method: string;
@@ -25,7 +28,7 @@ export interface Request {
 
 export interface Answer {
   status: number;
-  /** R2's error code, when it refuses. */
+  /** Why it was refused: the upload host's word, or R2's error code. */
   code?: string;
   headers: Record<string, string>;
   body: Buffer;
@@ -48,8 +51,11 @@ export async function check(config: MediaConfig, io: Io): Promise<boolean> {
     io.say(`${passed ? "ok  " : "FAIL"}  ${line}`);
     ok &&= passed;
   };
-  const slot = (key: string, body: Buffer) =>
-    uploadRequest(config.r2, { key, size: body.length, sha256: sha256Hex(body), expiresSeconds: 300, now: new Date() });
+  const slot = (blobId: string, body: Buffer) =>
+    uploadRequest(
+      { base: config.publicBase, key: config.uploadKey },
+      { blobId, size: body.length, sha256: sha256Hex(body), expiresSeconds: 300, now: new Date() },
+    );
   const key = crypto.randomBytes(32).toString("hex");
   const other = crypto.randomBytes(32).toString("hex");
   const body = crypto.randomBytes(BLOB_BYTES);
@@ -91,10 +97,21 @@ export async function check(config: MediaConfig, io: Io): Promise<boolean> {
   return ok;
 }
 
-/** One HTTPS request with exactly these headers (a signed URL covers them). */
-function send(req: Request): Promise<Answer> {
+/** What a refusal says of itself: the upload host answers one plain word, R2 an XML error. */
+export function reason(contentType: string | undefined, body: Buffer): string | undefined {
+  const text = body.subarray(0, 512).toString("utf8");
+  if (contentType?.startsWith("text/plain")) return /^[a-z ]{1,32}$/.test(text) ? text : undefined;
+  return /<Code>([^<]*)</.exec(text)?.[1];
+}
+
+/**
+ * One HTTPS request with exactly these headers (the slot's signature covers
+ * the length and the hash). `request` is `https.request` everywhere but in a
+ * test, which has no certificate to serve.
+ */
+export function send(req: Request, request: typeof https.request = https.request): Promise<Answer> {
   return new Promise((resolve, reject) => {
-    const out = https.request(req.url, { method: req.method, headers: req.headers, timeout: 30_000 }, (res) => {
+    const out = request(req.url, { method: req.method, headers: req.headers, timeout: 30_000 }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
       res.on("end", () => {
@@ -102,7 +119,7 @@ function send(req: Request): Promise<Answer> {
         const headers: Record<string, string> = {};
         for (const [name, value] of Object.entries(res.headers)) if (typeof value === "string") headers[name] = value;
         const status = res.statusCode ?? 0;
-        const code = status >= 400 ? /<Code>([^<]*)</.exec(body.toString("utf8"))?.[1] : undefined;
+        const code = status >= 400 ? reason(headers["content-type"], body) : undefined;
         resolve(code ? { status, code, headers, body } : { status, headers, body });
       });
       res.on("error", reject);
@@ -113,10 +130,10 @@ function send(req: Request): Promise<Answer> {
   });
 }
 
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   const config = MEDIA.config;
   if (!config) {
-    console.log("Media is off on this deployment: no MEDIA_R2_* settings.");
+    console.log("Media is off on this deployment: no MEDIA_* settings.");
     process.exitCode = 1;
     return;
   }

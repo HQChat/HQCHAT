@@ -8,6 +8,7 @@ name: CI
 #   - Heavy (lint, infra, scenarios in one job, plus the two-VM stack): on push
 #     to main, on manual dispatch, when deploy.yml calls this, or on a PR
 #     carrying the `functional` label (adding the label triggers that run).
+#     The shape of the wire runs beside it, and only reports.
 # Pushes to other branches run nothing: their PR already covers them, and
 # push + pull_request in different concurrency groups billed every push twice.
 # Nix caches are saved only off-PR: a cache saved by a PR run is scoped to
@@ -253,6 +254,51 @@ jobs:
         run: nix develop --command scripts/check.sh infra
       - name: Functional scenarios on a local stack
         run: scripts/check.sh scenarios
+
+  # What the wire gives away, recorded on a local stack (services/server/test/shape):
+  # two clients behind a relay, about six minutes of which four are idle time.
+  # Checks known to fail are listed in expected-failures.json, so a red run is a
+  # new leak or a fixed one still on the list. It reports and never blocks,
+  # while its timing checks are new to the runners; the report is the job summary.
+  shape:
+    if: (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'functional')) && github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'functional')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@08dcb3a5e62fa31e2da3d490afc4176ef55ecd72 # v30
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = false
+      - uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: nix-devshell-${{ runner.os }}-${{ hashFiles('flake.lock', 'flake.nix') }}
+          restore-prefixes-first-match: nix-devshell-${{ runner.os }}-
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: services/package-lock.json
+      - name: Install services dependencies
+        run: npm ci --prefix services
+      - name: Shape of the wire on a local stack
+        env:
+          SHAPE_OUT: ${{ runner.temp }}/shape
+        run: scripts/check.sh shape
+      - name: Report
+        if: always()
+        env:
+          SHAPE_OUT: ${{ runner.temp }}/shape
+        run: |
+          if [ -f "$SHAPE_OUT/report.md" ]; then
+            cat "$SHAPE_OUT/report.md" >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "The shape run left no report: it stopped before the checks." >>"$GITHUB_STEP_SUMMARY"
+          fi
 
   changes:
     if: (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'functional')) && github.event.pull_request.draft != true && (github.event.action != 'labeled' || github.event.label.name == 'functional')

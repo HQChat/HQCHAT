@@ -474,6 +474,13 @@ impl Engine {
     pub fn on_closed(&self, conn: u64, reason: CloseReason, now: i64) -> Vec<Effect> {
         effects(self.inner.on_closed(conn, reason.into(), now))
     }
+    /// The person chose hide mode, or speed. The link is closed and opened
+    /// again in the mode chosen; choosing the mode in use does nothing. The
+    /// shell keeps the choice and gives it back in `Config.hide` at the next
+    /// start.
+    pub fn set_mode(&self, hide: bool, now: i64) -> Vec<Effect> {
+        effects(self.inner.set_mode(mode(hide), now))
+    }
     /// The device moved to another network.
     pub fn on_network_changed(&self, network: NetworkInfo, now: i64) -> Vec<Effect> {
         effects(self.inner.on_network_changed(network.into(), now))

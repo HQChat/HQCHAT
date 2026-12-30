@@ -25,6 +25,7 @@ const CONFIG: MediaConfig = {
     secretAccessKey: "secret",
   },
   publicBase: "https://media.example",
+  uploadKey: Buffer.alloc(32, 9),
   maxBytes: 1_000_000,
   uploadsPerDay: 5,
   bytesPerDay: 3_000_000,
@@ -84,7 +85,9 @@ test("an upload slot names a fresh random blob, logs it, and keeps only the dele
   assert.match(blobId, /^[0-9a-f]{64}$/);
   assert.match(deleteToken, /^[0-9a-f]{64}$/);
   assert.equal(download, `https://media.example/${blobId}`);
-  assert.equal(new URL(upload.url).pathname, `/hqchat-media/${blobId}`);
+  assert.equal(upload.method, "PUT");
+  assert.equal(new URL(upload.url).origin, "https://media.example");
+  assert.equal(new URL(upload.url).pathname, `/up/${blobId}`);
   assert.equal(upload.headers["content-length"], "4321");
   assert.equal(upload.headers["x-amz-content-sha256"], hash);
   assert.equal(upload.headers["if-none-match"], "*");

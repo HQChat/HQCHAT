@@ -6,6 +6,7 @@
 
 pub mod broker;
 pub mod groups;
+pub mod hide;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -48,6 +49,7 @@ pub fn config(profile: &str) -> Config {
         profile_id: profile.into(),
         device: Device::Headless,
         allow_hqn: true,
+        mode: hqchat_engine::Mode::Speed,
         hqn_pins: vec![],
         media_url: Some("https://media.test".into()),
         moderation_key: Some(hqchat_engine::ModerationKey {
@@ -71,6 +73,9 @@ pub struct User {
     pub blocked: Vec<String>,
     /// The id this account had before it moved to protocol v3.
     pub was: Option<String>,
+    /// Whether this account's client follows the lanes: it said so, after
+    /// the broker confirmed its subscriptions.
+    pub lanes: bool,
 }
 
 /// A user's identity record as the server holds it, in hex.
@@ -116,6 +121,15 @@ pub struct FakeServer {
     pub now_sec: i64,
     /// Every request, for assertions: (method, path).
     pub log: Vec<(Method, String)>,
+    /// A server from before the lanes: no route, no word of them anywhere.
+    pub lanes_unknown: bool,
+    /// Accounts whose word about the lanes this server does not take: to
+    /// their friends they are clients that know none.
+    pub deaf_to_lanes: std::collections::HashSet<String>,
+    /// How many of the next `/lanes` requests fail.
+    pub fail_lanes: u32,
+    /// How many keep-alives the broker was sent.
+    pub pings: usize,
     /// Refuse `/auth/refresh` as if the session lapsed.
     pub expire_sessions: bool,
     /// Refuses every session request, whatever token it carries.
@@ -134,6 +148,12 @@ pub struct FakeServer {
     pub fail_put: Option<u16>,
     /// The groups, by id.
     pub groups: std::collections::BTreeMap<String, groups::FakeGroup>,
+    /// The hide carrier, when the gateway offers it.
+    pub hide: Option<hide::HideGate>,
+    /// `/auth/transport` is answered with this status, its body unchanged.
+    pub transport_status: Option<u16>,
+    /// The sign-in grant names a key id no CONNECT can be signed with.
+    pub bad_key_id: bool,
 }
 
 /// One upload slot and what was PUT to it.
@@ -220,6 +240,20 @@ impl FakeServer {
         }
     }
 
+    /// Records whether `id` follows the lanes and tells them and their
+    /// friends to read their lists, as the server does when that changes:
+    /// every row between them may say something else now.
+    pub fn set_lanes(&mut self, id: &str, lanes: bool) {
+        self.users.get_mut(id).unwrap().lanes = lanes;
+        let friends = self.friends_of(id);
+        if !friends.is_empty() {
+            self.nudge_one(id);
+        }
+        for (friend, _) in friends {
+            self.nudge_one(&friend);
+        }
+    }
+
     pub fn friends_of(&self, id: &str) -> Vec<(String, Friendship)> {
         self.friendships
             .iter()
@@ -264,7 +298,11 @@ impl FakeServer {
             .unwrap()
             .try_into()
             .unwrap();
-        let key_id = self.mint();
+        let key_id = if self.bad_key_id {
+            "k1".to_owned()
+        } else {
+            self.mint()
+        };
         self.users
             .get_mut(id)
             .unwrap()
@@ -325,17 +363,40 @@ impl FakeServer {
                     epoch: record.epoch(),
                     ..Default::default()
                 });
+                // A client that does not name the lanes at sign-in is one
+                // that knows none: whatever an earlier one said is void.
+                let declares = body["lanes"] == json!(true) && !self.deaf_to_lanes.contains(&id);
+                if !declares && self.users[&id].lanes {
+                    self.set_lanes(&id, false);
+                }
                 let token = self.mint();
                 self.tokens.insert(token.clone(), id.clone());
                 let mut grant = self.grant(&id, &body);
                 grant["id"] = json!(id);
                 grant["sessionToken"] = json!(token);
+                if !self.lanes_unknown {
+                    grant["lanes"] = json!(self.users[&id].lanes);
+                }
                 (200, grant)
             }
             (Method::Post, "/auth/refresh") => match self.session(authorization) {
                 Some(id) if !self.expire_sessions => (200, self.grant(&id, &body)),
                 _ => err(401, "session expired"),
             },
+            (Method::Post, "/lanes") if !self.lanes_unknown => {
+                let Some(id) = self.session(authorization) else {
+                    return err(401, "");
+                };
+                if self.fail_lanes > 0 {
+                    self.fail_lanes -= 1;
+                    return err(500, "");
+                }
+                let follows = body["follows"] == json!(true) && !self.deaf_to_lanes.contains(&id);
+                if self.users[&id].lanes != follows {
+                    self.set_lanes(&id, follows);
+                }
+                (200, json!({ "lanes": self.users[&id].lanes }))
+            }
             (Method::Post, "/username") => {
                 let Some(id) = self.session(authorization) else {
                     return err(401, "");
@@ -367,18 +428,27 @@ impl FakeServer {
                 self.leave_all_groups(&id);
                 (200, json!({ "ok": true }))
             }
-            (Method::Get, "/auth/transport") => match &self.broker.gateway {
-                Some(g) => {
-                    let p = g.public();
-                    (
-                        200,
-                        json!({ "hqn": { "enabled": true, "host": "gw.hqchat.test", "port": 443, "keys": [{
-                        "keyId": p.key_id, "x25519": STANDARD.encode(p.x25519), "hqc": STANDARD.encode(p.hqc.as_bytes())
-                    }] } }),
-                    )
-                }
-                None => (200, json!({ "hqn": null })),
-            },
+            (Method::Get, "/auth/transport") => {
+                let hide = match &self.hide {
+                    Some(g) => json!({ "path": g.path, "idle": g.idle, "window": g.window,
+                        "hold": g.hold, "body": g.body }),
+                    None => Value::Null,
+                };
+                let (status, described) = match &self.broker.gateway {
+                    Some(g) => {
+                        let p = g.public();
+                        (
+                            200,
+                            json!({ "hqn": { "enabled": true, "host": "gw.hqchat.test", "port": 443,
+                            "addrs": self.broker.gateway_addrs, "ws": self.broker.sealed_ws, "keys": [{
+                            "keyId": p.key_id, "x25519": STANDARD.encode(p.x25519), "hqc": STANDARD.encode(p.hqc.as_bytes())
+                        }] }, "hide": hide }),
+                        )
+                    }
+                    None => (200, json!({ "hqn": null, "hide": hide })),
+                };
+                (self.transport_status.unwrap_or(status), described)
+            }
             (Method::Get, "/friends") => {
                 let Some(id) = self.session(authorization) else {
                     return err(401, "");
@@ -390,7 +460,12 @@ impl FakeServer {
                         let user = self.users.get(&peer);
                         let username = user.and_then(|u| u.username.clone()).unwrap_or_default();
                         let was = user.and_then(|u| u.was.clone());
-                        json!({ "id": peer, "username": username, "convo_id": f.convo, "handshake_id": f.handshake, "was": was })
+                        let mut row = json!({ "id": peer, "username": username, "convo_id": f.convo, "handshake_id": f.handshake, "was": was });
+                        if !self.lanes_unknown {
+                            let split = self.users[&id].lanes && user.is_some_and(|u| u.lanes);
+                            row["split"] = json!(split);
+                        }
+                        row
                     })
                     .collect();
                 (200, json!({ "friends": friends }))
@@ -442,7 +517,10 @@ impl FakeServer {
                 let Some(to) = self.resolve(body["to"].as_str().unwrap_or("")) else {
                     return err(404, "USER_NOT_FOUND");
                 };
-                self.invites.push((id, to));
+                self.invites.push((id, to.clone()));
+                // The recipient is told, as the server does: an invite is
+                // not something a client finds by asking on a clock.
+                self.nudge_one(&to);
                 (200, json!({ "ok": true }))
             }
             (Method::Post, "/friends/cancel") => {
@@ -851,10 +929,39 @@ impl Client {
                             now,
                         ));
                     }
+                    Effect::Carry {
+                        req,
+                        path,
+                        body,
+                        wait_ms,
+                    } => {
+                        let answer = {
+                            let mut server = self.server.borrow_mut();
+                            server.clock(now);
+                            server.carry(&self.profile, req, &path, &body)
+                        };
+                        self.seen.push(Effect::Carry {
+                            req,
+                            path,
+                            body,
+                            wait_ms,
+                        });
+                        if let Some((status, answer)) = answer {
+                            queue.extend(self.engine.on_http(req, status, answer, now));
+                        }
+                    }
                     Effect::Open { conn, endpoint } => {
-                        let tcp = matches!(endpoint, hqchat_engine::Endpoint::Tcp { .. });
+                        let to = match &endpoint {
+                            hqchat_engine::Endpoint::Tcp { host, .. } => {
+                                broker::Dial::Tcp(host.clone())
+                            }
+                            hqchat_engine::Endpoint::Wss { url } => {
+                                broker::Dial::Ws(ws_path(url).to_owned())
+                            }
+                        };
                         self.seen.push(Effect::Open { conn, endpoint });
-                        if self.server.borrow_mut().mqtt_open(&self.profile, conn, tcp) {
+                        let open = self.server.borrow_mut().mqtt_open(&self.profile, conn, &to);
+                        if open {
                             queue.extend(self.engine.on_opened(conn, now));
                         } else {
                             let reason = hqchat_engine::CloseReason::Failed("refused".into());
@@ -868,6 +975,7 @@ impl Client {
                     }
                     Effect::Close { conn } => {
                         self.server.borrow_mut().mqtt_closed(&self.profile, conn);
+                        self.seen.push(Effect::Close { conn });
                     }
                     Effect::Upload {
                         job,
@@ -918,6 +1026,13 @@ impl Client {
             }
             for (conn, out) in deliveries {
                 let now = self.now;
+                if self.server.borrow().hide_conn(&self.profile, conn) {
+                    // A connection the gateway holds: the bytes ride the
+                    // answers of the requests it was keeping.
+                    let answers = self.server.borrow_mut().hide_down(&self.profile, conn, out);
+                    self.answer_carried(answers);
+                    continue;
+                }
                 match out {
                     broker::Out::Bytes(b) => queue.extend(self.engine.on_bytes(conn, b, now)),
                     broker::Out::Close => {
@@ -927,6 +1042,34 @@ impl Client {
                 }
             }
         }
+    }
+
+    /// Hands answers of the hide carrier to the engine and carries out what
+    /// follows.
+    pub fn answer_carried(&mut self, answers: Vec<hide::Carried>) {
+        for (req, status, body) in answers {
+            let effects = self.engine.on_http(req, status, body, self.now);
+            self.pump(effects);
+        }
+    }
+
+    /// The request this client's engine left at the gateway: the last body
+    /// its shell was told to wait a hold for.
+    pub fn waiting_request(&self) -> u64 {
+        self.seen
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                Effect::Carry { req, wait_ms, .. } if *wait_ms > 15_000 => Some(*req),
+                _ => None,
+            })
+            .expect("a request is waiting")
+    }
+
+    /// The holds of this client's requests run out at the gateway.
+    pub fn release_held(&mut self) {
+        let answers = self.server.borrow_mut().hide_release(&self.profile);
+        self.answer_carried(answers);
     }
 
     /// This client's id, as the server registered it.
@@ -949,4 +1092,10 @@ pub fn settle(clients: &mut [&mut Client]) {
             break;
         }
     }
+}
+
+/// The path of a WebSocket URL: what follows the host.
+pub fn ws_path(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.find('/').map_or("", |i| &rest[i..])
 }

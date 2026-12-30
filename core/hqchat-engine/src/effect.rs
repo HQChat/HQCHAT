@@ -17,15 +17,16 @@ pub enum Method {
 pub enum Endpoint {
     /// Raw TCP for hqn/1: the engine runs Noise and MQTT inside it.
     Tcp {
-        /// Host.
+        /// Host: an address when the server gave the gateway's, else a name.
         host: String,
         /// Port.
         port: u16,
     },
     /// A WebSocket the shell opens with the platform TLS and its SPKI
-    /// pinning; the engine runs MQTT inside it.
+    /// pinning; the engine runs MQTT inside it, sealed by Noise when the
+    /// WebSocket is the gateway's.
     Wss {
-        /// `wss://<domain>/mqtt`.
+        /// `wss://<domain>/mqtt`, or the gateway's path on the same domain.
         url: String,
     },
 }
@@ -126,6 +127,21 @@ pub enum Effect {
         authorization: Option<String>,
         /// JSON body, empty for GET.
         body: Vec<u8>,
+    },
+    /// Post one body of the hide carrier to the home server: `POST` to
+    /// `path` with `content-type: application/octet-stream`, no
+    /// authorization and no cookie. Answer with `Engine::on_http`, the
+    /// status 0 when no answer came within `wait_ms`.
+    Carry {
+        /// Correlates the answer.
+        req: u64,
+        /// Path on the home server.
+        path: String,
+        /// The body: sealed bytes, sent as they are.
+        body: Vec<u8>,
+        /// How long to wait for the answer, in milliseconds: the gateway
+        /// may hold one.
+        wait_ms: u32,
     },
     /// Open a connection; answer with `Engine::on_opened` or `on_closed`.
     Open {

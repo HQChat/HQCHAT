@@ -873,7 +873,9 @@ impl Core {
         // whatever group they are in.
         let friend = self.peers.get(&sender);
         let shut = friend.is_some_and(Peer::is_read_only);
-        let convo = friend.and_then(|p| p.convo.as_ref().map(topics::conversation_topic));
+        // The shared topic or the friend's lane: a friend whose list of
+        // friends is stale writes on the one this user has left.
+        let convo = friend.map(|p| p.convo_in(&me)).unwrap_or_default();
         if shut || (friend.is_none() && !self.shares_group(&sender)) {
             return self.drop_frame(format!(
                 "frame from {}, not a friend",
@@ -888,8 +890,10 @@ impl Core {
         } else if self.mailbox_lists(topic, &sender) {
             // This user's mailbox in a group the server lists the sender in.
             Some(topic.to_owned())
+        } else if convo.iter().any(|t| t == topic) {
+            Some(topic.to_owned())
         } else {
-            convo
+            convo.into_iter().next()
         };
         if expected.as_deref() != Some(topic) {
             return self.drop_frame(format!(
@@ -936,14 +940,7 @@ impl Core {
             let in_group = self.mailbox_lists(topic, &f.header.sender);
             let vouched = match f.header.kind {
                 Kind::Init => topic == topics::inbox_topic(&me),
-                _ => {
-                    in_group
-                        || friend
-                            .and_then(|p| p.convo.as_ref())
-                            .map(topics::conversation_topic)
-                            .as_deref()
-                            == Some(topic)
-                }
+                _ => in_group || friend.is_some_and(|p| p.convo_in(&me).iter().any(|t| t == topic)),
             };
             if f.header.to != me || !vouched {
                 return self.drop_frame(format!(
@@ -1251,8 +1248,8 @@ impl Core {
         let Some(handshake_topic) = self
             .peers
             .get(peer)
-            .and_then(|p| p.handshake.as_ref())
-            .map(topics::handshake_topic)
+            .zip(self.me.as_ref())
+            .and_then(|(p, me)| p.handshake_out(me))
             .or_else(|| self.reach_topic(peer))
         else {
             return self.drop_frame("init without a handshake topic");
@@ -1323,15 +1320,14 @@ impl Core {
         if self.peers.get(&from).is_some_and(Peer::is_read_only) {
             return self.drop_frame("handshake frame from someone blocked");
         }
-        let expected = self
-            .peers
-            .get(&from)
-            .and_then(|p| p.handshake.as_ref())
-            .map(topics::handshake_topic);
-        // The answer goes back where the two share a topic: the handshake
-        // topic itself, or the mailbox the sender has in the same group.
-        let answer_on = if expected.as_deref() == Some(topic) {
-            Some(topic.to_owned())
+        let friend = self.peers.get(&from);
+        let between_friends =
+            friend.is_some_and(|p| p.handshake_in(&me).iter().any(|t| t == topic));
+        // The answer goes back where the sender reads: where this user
+        // writes their side of the handshake, or the mailbox the sender has
+        // in the same group.
+        let answer_on = if between_friends {
+            friend.and_then(|p| p.handshake_out(&me))
         } else if self.mailbox_lists(topic, &from) {
             self.group_of_mailbox(topic)
                 .and_then(|gid| self.frame_topic(&from, Some(&gid)))

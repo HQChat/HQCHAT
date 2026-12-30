@@ -1,7 +1,10 @@
 package hqchat.app.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Badge
@@ -13,11 +16,13 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -27,6 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hqchat.app.Chat
 import hqchat.app.Contact
+import hqchat.app.Presentation
+import hqchat.core.ConnState
+import kotlinx.coroutines.delay
 
 /** What Settings shows of the open profile. */
 data class Account(
@@ -42,6 +50,10 @@ data class Account(
     val needsUsername: Boolean = false,
     /** Pictures the safety engine flags stay blurred, with no "show anyway". */
     val neverShowSensitive: Boolean = false,
+    /** This build shows the switch between speed and hide. */
+    val offersHide: Boolean = false,
+    /** The profile is in hide mode: its traffic goes through ordinary web requests only. */
+    val hide: Boolean = false,
 )
 
 /** What Settings does beyond the conversations. */
@@ -57,8 +69,46 @@ interface AccountActions {
     /** Never show a picture the safety engine flags: no "show anyway". */
     fun setNeverShowSensitive(on: Boolean) {}
 
+    /** The person's mode: hide, or speed. The app never changes it by itself. */
+    fun setHide(on: Boolean) {}
+
     /** Claims [name] for this profile; throws what the server answered when it does not give it. */
     suspend fun chooseUsername(name: String) {}
+}
+
+/**
+ * Hide mode with no link for [Presentation.NO_PRIVATE_LINK_AFTER_MS]: said on
+ * every tab, with the way to the switch. Hide never falls back to a link a
+ * network could recognise, and the app never changes mode by itself.
+ */
+@Composable
+private fun NoPrivateLink(
+    hide: Boolean,
+    connection: ConnState,
+    toSettings: () -> Unit,
+) {
+    val down = hide && connection != ConnState.CONNECTED
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(down) {
+        shown = false
+        if (down) {
+            delay(Presentation.NO_PRIVATE_LINK_AFTER_MS)
+            shown = true
+        }
+    }
+    if (!shown) return
+    Row(
+        Modifier.fillMaxWidth().padding(start = HQMetric.gutter, end = 8.dp, top = 6.dp).testTag("no-private-link"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "No private connection on this network. Hide mode never uses a link the network could recognise.",
+            Modifier.weight(1f),
+            style = ui(13.sp, color = HQColor.warning),
+        )
+        InlineAction("mode", toSettings, Modifier.testTag("no-private-link:mode"), tint = HQColor.warning)
+    }
 }
 
 private sealed interface Route {
@@ -217,7 +267,8 @@ fun ChatApp(
                     },
                 ) { padding ->
                     Column(Modifier.fillMaxSize().padding(padding)) {
-                        PromptHeader(tab.name) { StatusChip(state.connection) }
+                        PromptHeader(tab.name) { StatusChip(state.connection, account.hide) }
+                        NoPrivateLink(account.hide, state.connection, toSettings = { tab = Tab.settings })
                         when (tab) {
                             Tab.chats ->
                                 ChatListScreen(

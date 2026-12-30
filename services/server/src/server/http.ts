@@ -67,6 +67,21 @@ export function send(res: http.ServerResponse, status: number, body: unknown): v
   res.end(JSON.stringify(body));
 }
 
+/** The answer to a path that is not served, whoever asks. */
+export function notFound(res: http.ServerResponse): void {
+  send(res, 404, { error: "not found" });
+}
+
+/**
+ * The whole answer this host gives a path it does not serve, for a listener
+ * beside the API (the hide carrier) whose refusals must be that answer and
+ * nothing else.
+ */
+export function unknownPath(req: http.IncomingMessage, res: http.ServerResponse): void {
+  res.setHeader("x-request-id", requestId(req));
+  notFound(res);
+}
+
 /** The bearer token from the Authorization header, or "". */
 export function bearer(req: http.IncomingMessage): string {
   return (req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();

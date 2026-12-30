@@ -45,7 +45,7 @@ class IosLookTest {
 
     @Test
     fun theWelcomeScreenShowsTheLogoAndTheWordmark() {
-        rule.setContent { HQChatTheme { Onboarding(onCreate = {}) } }
+        rule.setContent { HQChatTheme { Onboarding(onCreate = { _, _ -> }) } }
         rule.onNodeWithTag("logo").assertIsDisplayed()
         rule.onNodeWithTag("wordmark").assertIsDisplayed().assertTextEquals("frncaa")
         rule.onNodeWithText("private, post-quantum messaging").assertIsDisplayed()
@@ -85,7 +85,7 @@ class IosLookTest {
 
     @Test
     fun theWelcomeScreenListsWhatTheAppPromises() {
-        rule.setContent { HQChatTheme { Onboarding(onCreate = {}) } }
+        rule.setContent { HQChatTheme { Onboarding(onCreate = { _, _ -> }) } }
         for (line in listOf("end-to-end encrypted", "keys stay on your device")) {
             rule.onAllNodesWithText(line)[0].assertIsDisplayed()
         }

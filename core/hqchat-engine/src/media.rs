@@ -4,7 +4,7 @@
 //!   sealed under a fresh secret and kept on this device as the sealed blob,
 //!   and the message is stored before anything leaves, with a pointer whose
 //!   blob id is still zero. The server then gives an upload slot (an id, a
-//!   delete token and a presigned PUT); once the PUT is through, the pointer
+//!   delete token and a signed PUT); once the PUT is through, the pointer
 //!   gets its id and joins the outbox like any message. Files waiting for a
 //!   slot or a PUT are listed in `uploads`, so a restart takes them up again.
 //! - **Fetching.** A file is read from the media domain in the config, by
@@ -88,8 +88,8 @@ const KINDS: [MediaKind; 5] = [
     MediaKind::Text,
 ];
 
-/// The headers an upload slot may ask for: what R2 checks and what the media
-/// domain serves back. Anything else in a slot is refused.
+/// The headers an upload slot may ask for: what the upload host checks and
+/// what the media domain serves back. Anything else in a slot is refused.
 const UPLOAD_HEADERS: [&str; 6] = [
     "cache-control",
     "content-disposition",

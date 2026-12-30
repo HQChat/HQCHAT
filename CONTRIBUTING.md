@@ -27,6 +27,7 @@ Pull requests target the branch they were cut from.
 | `core/` or `native/hqc/` | `nix develop --command scripts/check.sh core`; on a Mac, `apps/apple/verify.sh` too, since the apps link the core |
 | `services/` | `scripts/check.sh unit`, `scripts/check.sh integration` (needs `DATABASE_URL`) |
 | the server, the broker config or the hosts | `scripts/check.sh scenarios` (Docker) |
+| what a client puts on the wire, or when (the engine's broker session, the gateway, the bot's first contact) | `scripts/check.sh shape` (Docker, about eight minutes) |
 | `infra/` | `nix develop --command scripts/check.sh infra` |
 | `apps/apple/` | `bash apps/apple/verify.sh`; CI does not build the Apple apps |
 | anything | make sure the docs that describe it are still true |

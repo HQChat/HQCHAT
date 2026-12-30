@@ -146,6 +146,18 @@ xcrun swiftc -O $COV_FLAGS \
 "$BINDIR/pureHelpersTests"
 
 echo ""
+echo "── The mode: speed, or hide ───────────────────"
+# Where a profile's choice is kept, that a build without the switch ignores
+# it, and the words the status and the switch use in hide mode.
+MAIN="$(stage TransportModeTests.swift)"
+xcrun swiftc -O $COV_FLAGS \
+  "$MAIN" TestSupport.swift \
+  "$HELPERS/TransportMode.swift" \
+  "$LOG_SWIFT" \
+  -o "$BINDIR/transportModeTests"
+"$BINDIR/transportModeTests"
+
+echo ""
 echo "── Share inbox (from the share extension) ─────"
 # What another app's share button leaves for this one: never half a share,
 # never kept past a day, never anything but photos and videos.

@@ -147,6 +147,28 @@ test("unfriending drops ONE subscription, and the request fits in a URL", async 
   );
 });
 
+test("an ended friendship is revoked on its shared topics and on both lanes of each, for both members", async () => {
+  const [a, b] = [
+    peerId(crypto.randomBytes(HQC_PUBLIC_KEY_BYTES).toString("hex")),
+    peerId(crypto.randomBytes(HQC_PUBLIC_KEY_BYTES).toString("hex")),
+  ];
+  const [convoId, handshakeId] = [crypto.randomBytes(32).toString("hex"), crypto.randomBytes(32).toString("hex")];
+
+  seen.length = 0;
+  bodies.length = 0;
+  await EMQX.revokeFriendshipTopics(a, b, { convoId, handshakeId });
+
+  // The member taken out still knows the ids, and the id is the permission:
+  // a lane left subscribed would go on delivering.
+  const topics = [`cv/${convoId}`, `hs/${handshakeId}`].flatMap((t) => [t, `${t}/0`, `${t}/1`]);
+  for (const topic of topics) {
+    assert.equal(bodies.filter((body) => body.includes(JSON.stringify(topic))).length, 2, topic);
+  }
+  const unsubscribes = seen.filter((line) => line.startsWith("POST") && line.endsWith("/unsubscribe"));
+  assert.equal(unsubscribes.length, 2 * topics.length);
+  for (const id of [a, b]) assert.equal(unsubscribes.filter((l) => l.includes(id)).length, topics.length);
+});
+
 test("a 404 is success only when the broker says the client is not connected", async () => {
   const id = peerId(crypto.randomBytes(HQC_PUBLIC_KEY_BYTES).toString("hex"));
 

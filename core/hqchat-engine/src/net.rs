@@ -6,35 +6,60 @@
 //! Subscriptions follow MQTTService.swift: the client's own inbox and graph
 //! nudge, and per friend the conversation and handshake topics (QoS 1) and
 //! their presence (QoS 0). Presence is published retained, with a last will
-//! saying offline. Keep-alive 60 s, a directory poll every 60 s while up,
-//! reconnect with backoff (2 s doubling to 30 s), and a failed hqn/1 attempt
+//! saying offline. The broker is told a keep-alive of 60 s; a silent link
+//! sends its PINGREQ after a silence drawn from 25 to 55 s, drawn afresh
+//! for each one, so the keep-alives show a viewer of the network no beat.
+//! Reconnect with backoff (2 s doubling to 30 s), and a failed hqn/1 attempt
 //! falls back to WSS at once and is not retried on that network.
+//!
+//! The directory is not read on a clock. It is read at sign-in and on every
+//! resume, when the server nudges, and once the subscriptions are confirmed
+//! on a link the broker kept no session for (nothing was queued while away,
+//! and the sign-in's read came before the subscriptions). A live link reads
+//! it once more at a random moment 15 to 30 minutes on, drawn afresh each
+//! time: the net under a nudge that was lost.
 
 use std::collections::{HashMap, HashSet};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use hqchat_protocol::group::GroupId;
 use hqchat_protocol::mqtt::{self, Decoder, Packet, QoS, Will};
 use hqchat_protocol::noise::{self, FrameReader, HqnInitiator, ServerStaticPublic, Transport};
 use hqchat_protocol::topics::{self, Route};
 use hqchat_protocol::{OsEntropy, PeerId};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::core::Core;
 use crate::effect::{CloseReason, ConnState, Effect, Endpoint, Method};
+use crate::hide_link::{Carried, HideInfo, Link, parse_hide, parse_key};
 use crate::http::{Answer, Pending};
+use crate::types::Mode;
 
+/// The keep-alive the broker is told: it drops a client silent for one and a
+/// half times this, publishes its last will, and a push follows.
 pub(crate) const KEEP_ALIVE_SECS: u16 = 60;
 /// [`KEEP_ALIVE_SECS`] in milliseconds; a test keeps the two equal.
 const KEEP_ALIVE_MS: i64 = 60_000;
+/// A link that has written nothing sends a PINGREQ after a silence drawn
+/// from this window, afresh for each one. A fixed 60 s is a beat that names
+/// the app and says it is idle. The window ends before the declared
+/// keep-alive, so the broker's view of a dead client is not slowed.
+const PING_AFTER_MIN_MS: i64 = 25_000;
+const PING_AFTER_MAX_MS: i64 = 55_000;
+// Checked when the crate is built: a window that reached the declared
+// keep-alive would let the broker drop a live client.
+const _: () = assert!(PING_AFTER_MIN_MS < PING_AFTER_MAX_MS && PING_AFTER_MAX_MS < KEEP_ALIVE_MS);
 const CONNACK_TIMEOUT_MS: i64 = 15_000;
 /// No byte for this long on a live connection means it is dead.
 const READ_TIMEOUT_MS: i64 = 2 * KEEP_ALIVE_MS;
 const BACKOFF_START_MS: i64 = 2_000;
 const BACKOFF_MAX_MS: i64 = 30_000;
-pub(crate) const DIRECTORY_POLL_MS: i64 = 60_000;
+/// A live link reads the directory again at a moment drawn from this window:
+/// the net under a nudge that was lost (the server's publish failed, the
+/// broker restarted). Drawn afresh each time, so it shows a viewer of the
+/// network no beat.
+const DIRECTORY_REREAD_MIN_MS: i64 = 15 * 60_000;
+const DIRECTORY_REREAD_MAX_MS: i64 = 30 * 60_000;
 /// QoS 1 publishes awaiting a PUBACK at once. Past it, messages wait in the
 /// outbox for the next PUBACK, so a broker that stops acknowledging (or a
 /// flood of challenges to answer) cannot exhaust the 16-bit packet ids.
@@ -56,12 +81,32 @@ pub(crate) enum InFlight {
     Other,
 }
 
+/// The most gateway addresses taken from one answer: two of each family.
+const HQN_ADDRS_MAX: usize = 4;
+
 /// The gateway, as `/auth/transport` advertises it.
 #[derive(Debug, Clone)]
 pub(crate) struct HqnInfo {
     host: String,
+    /// The gateway's addresses in the server's order; empty when it gave
+    /// none. Dialling one of them keeps the gateway's name off the network:
+    /// the Noise handshake proves the gateway by its key, not by its name.
+    addrs: Vec<String>,
     port: u16,
+    /// The path of the gateway's own WebSocket on the server, when it has
+    /// one: hqn/1 inside a WebSocket, for a network that lets no raw TCP
+    /// through. Whoever ends that WebSocket's TLS then sees sealed frames
+    /// where the broker's WebSocket would show it topics and the CONNECT.
+    ws: Option<String>,
     server: ServerStaticPublic,
+}
+
+impl HqnInfo {
+    /// Where the `nth` attempt on a network goes: that address of the book,
+    /// or the name when the server gave no address.
+    fn dial(&self, nth: usize) -> &str {
+        self.addrs.get(nth).map_or(&self.host, String::as_str)
+    }
 }
 
 enum Noise {
@@ -74,17 +119,48 @@ enum Noise {
 
 pub(crate) struct Conn {
     pub id: u64,
+    /// hqn/1 runs on this link: Noise, then MQTT inside it.
     hqn: bool,
+    /// The link is raw TCP to the gateway, not a WebSocket.
+    raw: bool,
     noise: Noise,
     frames: FrameReader,
-    mqtt: Decoder,
-    opened: bool,
+    pub(crate) mqtt: Decoder,
+    pub(crate) opened: bool,
     pub up: bool,
     opened_at: i64,
-    last_write: i64,
-    last_read: i64,
+    pub(crate) last_write: i64,
+    pub(crate) last_read: i64,
+    /// The silence after `last_write` that the next keep-alive ends.
+    ping_after: i64,
     next_packet_id: u16,
     pub inflight: HashMap<u16, InFlight>,
+    /// The link is a hide one: no connection of the shell's, the stream
+    /// crosses request bodies (`hide_link.rs`).
+    pub(crate) hide: Option<Box<Link>>,
+}
+
+impl Conn {
+    /// A link not opened yet, over the broker's WebSocket until said otherwise.
+    pub(crate) fn new(id: u64, now: i64) -> Self {
+        Self {
+            id,
+            hqn: false,
+            raw: false,
+            noise: Noise::None,
+            frames: FrameReader::default(),
+            mqtt: Decoder::default(),
+            opened: false,
+            up: false,
+            opened_at: now,
+            last_write: now,
+            last_read: now,
+            ping_after: ping_after(),
+            next_packet_id: 0,
+            inflight: HashMap::new(),
+            hide: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -92,15 +168,49 @@ pub(crate) struct Net {
     pub conn: Option<Conn>,
     next_conn: u64,
     hqn: Option<HqnInfo>,
-    transport_fetched: bool,
+    /// The hide carrier, as the server describes it.
+    pub(crate) hide: Option<HideInfo>,
+    /// Bodies of the hide carrier whose answer has not come, by request id.
+    pub(crate) carried: HashMap<u64, Carried>,
+    /// The hide link has requests to make when this call into the engine
+    /// ends, as of this moment.
+    pub(crate) hide_flush: Option<i64>,
+    pub(crate) transport_fetched: bool,
     hqn_failed: HashSet<String>,
+    /// Per network, which address of the gateway's book is dialled.
+    hqn_addr: HashMap<String, usize>,
     backoff_ms: i64,
     retry_at: Option<i64>,
-    next_poll: Option<i64>,
+    /// When a live link next reads the directory unasked.
+    next_reread: Option<i64>,
+    /// The SUBSCRIBE whose confirmation is followed by a read of the
+    /// directory: the one sent on a link the broker kept no session for.
+    reread_on_suback: Option<u16>,
+    /// The SUBSCRIBEs under way that ask for a lane, and at which places.
+    lane_subscribes: Vec<(u16, Vec<bool>)>,
+    /// The broker refused a lane on this run: its rules are from before
+    /// the lanes, and a friend who wrote on theirs would not be heard.
+    lanes_refused: bool,
+    /// A word about the lanes is on its way to the server.
+    telling_lanes: bool,
     scheduled: Option<i64>,
     /// The app went to the background: presence says offline, so the push
     /// bridge wakes this device for what arrives.
     away: bool,
+}
+
+/// The silence that the next keep-alive of a link ends.
+fn ping_after() -> i64 {
+    crate::jitter::between(PING_AFTER_MIN_MS, PING_AFTER_MAX_MS, &mut OsEntropy)
+}
+
+/// When a link that is up at `now` next reads the directory unasked.
+fn reread_at(now: i64) -> i64 {
+    now.saturating_add(crate::jitter::between(
+        DIRECTORY_REREAD_MIN_MS,
+        DIRECTORY_REREAD_MAX_MS,
+        &mut OsEntropy,
+    ))
 }
 
 fn presence_payload(online: bool) -> Vec<u8> {
@@ -109,13 +219,33 @@ fn presence_payload(online: bool) -> Vec<u8> {
         .into_bytes()
 }
 
-fn wss_url(server_url: &str) -> String {
+/// The WebSocket at `path` of the server.
+fn ws_url(server_url: &str, path: &str) -> String {
     let base = server_url.trim_end_matches('/');
     let base = base.strip_prefix("https://").map_or_else(
         || base.replacen("http://", "ws://", 1),
         |r| format!("wss://{r}"),
     );
-    format!("{base}/mqtt")
+    format!("{base}{path}")
+}
+
+/// The longest path taken for the gateway's WebSocket.
+const HQN_WS_PATH_MAX: usize = 64;
+
+/// A path of the server and nothing else: one or more segments of letters,
+/// digits, `-` and `_`. No host, no query, no way up, and not the broker's
+/// own path, which takes no handshake.
+pub(crate) fn plain_path(path: &str) -> bool {
+    let segment = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    path.len() <= HQN_WS_PATH_MAX
+        && path != "/mqtt"
+        && path
+            .strip_prefix('/')
+            .is_some_and(|rest| rest.split('/').all(segment))
 }
 
 impl Core {
@@ -149,14 +279,15 @@ impl Core {
 
     pub fn on_transport(&mut self, a: Answer, now: i64) {
         self.net.hqn = parse_hqn(&a);
-        if let Some(h) = &self.net.hqn
+        self.net.hide = parse_hide(&a);
+        // One key serves both carriers, and the pins hold it on both.
+        let served = parse_key(&a);
+        if let Some(key) = &served
             && !self.config.hqn_pins.is_empty()
-            && !self
-                .config
-                .hqn_pins
-                .contains(&hqn_key_fingerprint(&h.server))
+            && !self.config.hqn_pins.contains(&hqn_key_fingerprint(key))
         {
             self.net.hqn = None;
+            self.net.hide = None;
             self.emit(Effect::Dropped {
                 reason: "the gateway key served is not one this build trusts".into(),
             });
@@ -171,31 +302,53 @@ impl Core {
         self.net.retry_at = None;
         self.net.next_conn = self.net.next_conn.wrapping_add(1);
         let id = self.net.next_conn;
-        let use_hqn = self.config.allow_hqn
+        if self.config.mode == Mode::Hide {
+            // Nothing below is reached: no connection, and no fallback.
+            return self.hide_open(id, now);
+        }
+        let raw = self.config.allow_hqn
             && self.net.hqn.is_some()
             && !self.net.hqn_failed.contains(&self.network_key());
-        let endpoint = match (&self.net.hqn, use_hqn) {
-            (Some(h), true) => Endpoint::Tcp {
-                host: h.host.clone(),
-                port: h.port,
-            },
-            _ => Endpoint::Wss {
-                url: wss_url(&self.config.server_url),
-            },
+        let nth = self
+            .net
+            .hqn_addr
+            .get(&self.network_key())
+            .copied()
+            .unwrap_or(0);
+        // Raw TCP first. Where a network lets none through, the gateway's
+        // own WebSocket when the server has one, and only without one the
+        // broker's WebSocket, which carries MQTT as it is.
+        let sealed_ws = self
+            .net
+            .hqn
+            .as_ref()
+            .filter(|_| self.config.allow_hqn)
+            .and_then(|h| h.ws.as_deref());
+        let (endpoint, hqn) = match (&self.net.hqn, raw, sealed_ws) {
+            (Some(h), true, _) => (
+                Endpoint::Tcp {
+                    host: h.dial(nth).to_owned(),
+                    port: h.port,
+                },
+                true,
+            ),
+            (_, _, Some(path)) => (
+                Endpoint::Wss {
+                    url: ws_url(&self.config.server_url, path),
+                },
+                true,
+            ),
+            _ => (
+                Endpoint::Wss {
+                    url: ws_url(&self.config.server_url, "/mqtt"),
+                },
+                false,
+            ),
         };
         self.net.conn = Some(Conn {
-            id,
-            hqn: use_hqn,
-            noise: Noise::None,
-            frames: FrameReader::default(),
-            mqtt: Decoder::default(),
-            opened: false,
-            up: false,
-            opened_at: now,
-            last_write: now,
-            last_read: now,
-            next_packet_id: 0,
-            inflight: HashMap::new(),
+            hqn,
+            raw,
+            ..Conn::new(id, now)
         });
         self.emit(Effect::Connection(ConnState::Connecting));
         self.emit(Effect::Open { conn: id, endpoint });
@@ -208,27 +361,8 @@ impl Core {
 
     /// The connection is up: send the CONNECT (inside msg1 over hqn/1).
     pub fn on_opened(&mut self, conn: u64, now: i64) {
-        let Some(password) = self.connect_password(now) else {
+        let Some(connect) = self.connect_bytes(KEEP_ALIVE_SECS, now) else {
             return self.drop_conn(conn, now, true);
-        };
-        let Some(me) = self.me.clone() else {
-            return self.drop_conn(conn, now, false);
-        };
-        let connect = Packet::Connect {
-            client_id: me.to_string(),
-            username: Some(me.to_string()),
-            password: Some(password.into_bytes()),
-            keep_alive: KEEP_ALIVE_SECS,
-            clean_session: false,
-            will: Some(Will {
-                topic: topics::presence_topic(&me),
-                payload: presence_payload(false),
-                qos: QoS::AtLeastOnce,
-                retain: true,
-            }),
-        };
-        let Ok(connect) = mqtt::encode(&connect) else {
-            return;
         };
         let server = self.net.hqn.as_ref().map(|h| h.server.clone());
         let kem = self.kem;
@@ -256,8 +390,28 @@ impl Core {
         self.emit(Effect::Write { conn, bytes });
     }
 
+    /// The MQTT CONNECT of this client, with a proof made now and the last
+    /// will that says offline. `None` when no proof can be made.
+    pub(crate) fn connect_bytes(&mut self, keep_alive: u16, now: i64) -> Option<Vec<u8>> {
+        let password = self.connect_password(now)?;
+        let me = self.me.clone()?;
+        mqtt::encode(&Packet::Connect {
+            client_id: me.to_string(),
+            username: Some(me.to_string()),
+            password: Some(password.into_bytes()),
+            keep_alive,
+            clean_session: false,
+            will: Some(Will {
+                topic: topics::presence_topic(&me),
+                payload: presence_payload(false),
+                qos: QoS::AtLeastOnce,
+                retain: true,
+            }),
+        })
+        .ok()
+    }
+
     pub fn on_bytes(&mut self, conn: u64, bytes: &[u8], now: i64) {
-        let mut packets = Vec::new();
         let mut broken = false;
         {
             let Some(c) = self.current(conn) else { return };
@@ -286,6 +440,15 @@ impl Core {
             } else {
                 c.mqtt.push(bytes);
             }
+        }
+        self.on_stream(conn, broken, now);
+    }
+
+    /// Handles the packets the link's decoder holds. A stream that does not
+    /// parse, or a carrier already found `broken`, ends the link.
+    pub(crate) fn on_stream(&mut self, conn: u64, mut broken: bool, now: i64) {
+        let mut packets = Vec::new();
+        if let Some(c) = self.current(conn) {
             while !broken {
                 match c.mqtt.next_packet() {
                     Ok(Some(p)) => packets.push(p),
@@ -308,7 +471,10 @@ impl Core {
 
     fn on_packet(&mut self, conn: u64, packet: Packet, now: i64) {
         match packet {
-            Packet::Connack { code: 0, .. } => self.on_connected(conn, now),
+            Packet::Connack {
+                code: 0,
+                session_present,
+            } => self.on_connected(conn, session_present, now),
             Packet::Connack { code, .. } => {
                 if code == 4 || code == 5 {
                     // Refused credentials: the next attempt gets fresh ones.
@@ -358,31 +524,58 @@ impl Core {
                     Some(InFlight::Other) | None => {}
                 }
             }
-            Packet::Suback { codes, .. } if codes.contains(&0x80) => {
-                self.emit(Effect::Dropped {
-                    reason: "the broker refused a subscription".into(),
-                });
+            Packet::Suback { packet_id, codes } => {
+                if codes.contains(&0x80) {
+                    self.emit(Effect::Dropped {
+                        reason: "the broker refused a subscription".into(),
+                    });
+                }
+                if let Some(at) = self
+                    .net
+                    .lane_subscribes
+                    .iter()
+                    .position(|(id, _)| *id == packet_id)
+                {
+                    let (_, lanes) = self.net.lane_subscribes.swap_remove(at);
+                    if lanes
+                        .iter()
+                        .zip(&codes)
+                        .any(|(lane, code)| *lane && *code == 0x80)
+                    {
+                        self.net.lanes_refused = true;
+                    }
+                }
+                self.tell_lanes();
+                if self.net.reread_on_suback == Some(packet_id) {
+                    self.net.reread_on_suback = None;
+                    self.sync_directory();
+                }
             }
             _ => {}
         }
     }
 
-    fn on_connected(&mut self, conn: u64, now: i64) {
+    fn on_connected(&mut self, conn: u64, session_present: bool, now: i64) {
         let Some(me) = self.me.clone() else { return };
         let Some(c) = self.current(conn) else { return };
         c.up = true;
         self.net.backoff_ms = 0;
-        self.net.next_poll = Some(now.saturating_add(DIRECTORY_POLL_MS));
+        self.net.next_reread = Some(reread_at(now));
         self.emit(Effect::Connection(ConnState::Connected));
         let mut filters = vec![
             (topics::inbox_topic(&me), QoS::AtLeastOnce),
             (topics::graph_topic(&me), QoS::AtLeastOnce),
         ];
         for p in self.peers.values() {
-            filters.extend(crate::directory::peer_filters(p));
+            filters.extend(crate::directory::peer_filters(p, &me));
         }
         filters.extend(self.group_filters());
-        self.subscribe(filters, now);
+        let subscribed = self.subscribe(filters, now);
+        // A session the broker kept holds the nudges sent while this client
+        // was away, and they arrive now. Without one nothing was queued, and
+        // the read at sign-in came before these subscriptions: read again
+        // once they are confirmed, so no change falls between the two.
+        self.net.reread_on_suback = if session_present { None } else { subscribed };
         let online = !self.net.away;
         self.publish(
             topics::presence_topic(&me),
@@ -414,7 +607,12 @@ impl Core {
             }
             Some(Route::Graph(_)) => self.sync_directory(),
             Some(
-                Route::Inbox(_) | Route::Conversation(_) | Route::Handshake(_) | Route::Mailbox(_),
+                Route::Inbox(_)
+                | Route::Conversation(_)
+                | Route::Handshake(_)
+                | Route::ConversationLane(..)
+                | Route::HandshakeLane(..)
+                | Route::Mailbox(_),
             ) => {
                 self.on_frame(topic, payload, now);
             }
@@ -433,6 +631,10 @@ impl Core {
         let Some(c) = self.net.conn.as_mut().filter(|c| c.opened) else {
             return false;
         };
+        if c.hide.is_some() {
+            // A keep-alive rides the next request; it never causes one.
+            return self.hide_send(&bytes, !matches!(packet, Packet::Pingreq), now);
+        }
         let bytes = match &mut c.noise {
             Noise::None if !c.hqn => bytes,
             Noise::Open(t) => match noise::seal_frames(&mut t.send, &bytes) {
@@ -518,12 +720,58 @@ impl Core {
         self.net.conn.as_ref().is_some_and(|c| c.up)
     }
 
-    fn subscribe(&mut self, filters: Vec<(String, QoS)>, now: i64) {
+    /// Subscribes to `filters`; the packet id its SUBACK will carry, when
+    /// one went out.
+    fn subscribe(&mut self, filters: Vec<(String, QoS)>, now: i64) -> Option<u16> {
         if filters.is_empty() {
+            return None;
+        }
+        let packet_id = self.packet_id()?;
+        let lanes: Vec<bool> = filters
+            .iter()
+            .map(|(f, _)| {
+                matches!(
+                    topics::route(f),
+                    Some(Route::ConversationLane(..) | Route::HandshakeLane(..))
+                )
+            })
+            .collect();
+        if lanes.contains(&true) {
+            self.net.lane_subscribes.push((packet_id, lanes));
+        }
+        self.send_packet(&Packet::Subscribe { packet_id, filters }, now);
+        Some(packet_id)
+    }
+
+    /// Tells the server whether this client follows the lanes, when the
+    /// server holds otherwise: it does once the broker confirmed its
+    /// subscriptions, unless the broker refused it a lane. Two friends write
+    /// on their lanes only when both said so; a word the server did not take
+    /// is said again after the next confirmation.
+    fn tell_lanes(&mut self) {
+        let follows = !self.net.lanes_refused;
+        if self.net.telling_lanes || self.auth.lanes.is_none_or(|held| held == follows) {
             return;
         }
-        if let Some(packet_id) = self.packet_id() {
-            self.send_packet(&Packet::Subscribe { packet_id, filters }, now);
+        self.net.telling_lanes = true;
+        self.request(
+            Method::Post,
+            "/lanes",
+            Some(json!({ "follows": follows })),
+            true,
+            Pending::Lanes,
+        );
+    }
+
+    pub(crate) fn on_lanes(&mut self, a: &Answer) {
+        self.net.telling_lanes = false;
+        if let Some(held) = a
+            .body
+            .get("lanes")
+            .and_then(Value::as_bool)
+            .filter(|_| a.ok())
+        {
+            self.auth.lanes = Some(held);
         }
     }
 
@@ -556,7 +804,9 @@ impl Core {
         if self.current(conn).is_none() {
             return;
         }
-        self.emit(Effect::Close { conn });
+        if !self.hide_goodbye(conn) {
+            self.emit(Effect::Close { conn });
+        }
         self.closed(conn, now, retry);
     }
 
@@ -564,19 +814,36 @@ impl Core {
         self.closed(conn, now, true);
     }
 
-    fn closed(&mut self, conn: u64, now: i64, retry: bool) {
+    pub(crate) fn closed(&mut self, conn: u64, now: i64, retry: bool) {
         let Some(c) = self.net.conn.take_if(|c| c.id == conn) else {
             return;
         };
-        if c.hqn && !c.up {
-            // This network blocks or breaks hqn/1: WSS from now on, at once.
+        if c.raw && !c.up {
+            // Nothing answered there: the next address of the book at once.
+            // With none left this network blocks or breaks raw TCP, and it
+            // is a WebSocket from now on. The gateway's name is not a
+            // further try.
             let key = self.network_key();
-            self.net.hqn_failed.insert(key);
+            let next = self
+                .net
+                .hqn_addr
+                .get(&key)
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let more = self.net.hqn.as_ref().is_some_and(|h| next < h.addrs.len());
+            if more {
+                self.net.hqn_addr.insert(key, next);
+            } else {
+                self.net.hqn_failed.insert(key);
+            }
             self.net.retry_at = Some(now);
         } else if retry {
             self.back_off(now);
         }
-        self.net.next_poll = None;
+        self.net.next_reread = None;
+        self.net.reread_on_suback = None;
+        self.net.lane_subscribes.clear();
         self.emit(Effect::Connection(ConnState::Offline));
         let online: Vec<PeerId> = self
             .peers
@@ -625,8 +892,22 @@ impl Core {
         }
         self.net.backoff_ms = 0;
         if let Some(conn) = self.net.conn.as_ref().map(|c| c.id) {
-            self.emit(Effect::Close { conn });
-            self.closed(conn, now, false);
+            self.drop_conn(conn, now, false);
+        }
+        self.connect(now);
+    }
+
+    /// The person chose a mode. The link of the mode it leaves is closed and
+    /// the other mode's is opened at once; nothing is left to a timer, and
+    /// nothing changes when it is the mode in use.
+    pub fn set_mode(&mut self, mode: Mode, now: i64) {
+        if self.config.mode == mode {
+            return;
+        }
+        self.config.mode = mode;
+        self.net.backoff_ms = 0;
+        if let Some(conn) = self.net.conn.as_ref().map(|c| c.id) {
+            self.drop_conn(conn, now, false);
         }
         self.connect(now);
     }
@@ -648,12 +929,19 @@ impl Core {
             let silent = c.up && now.saturating_sub(c.last_read) >= READ_TIMEOUT_MS;
             if connack_late || silent {
                 self.drop_conn(id, now, true);
-            } else if c.up && now.saturating_sub(c.last_write) >= KEEP_ALIVE_MS {
+            } else if c.up && now.saturating_sub(c.last_write) >= c.ping_after {
                 self.send_packet(&Packet::Pingreq, now);
+                if let Some(c) = self.net.conn.as_mut() {
+                    c.ping_after = ping_after();
+                }
             }
         }
-        if self.link_up() && self.net.next_poll.is_some_and(|t| now >= t) {
-            self.net.next_poll = Some(now.saturating_add(DIRECTORY_POLL_MS));
+        if self.net.conn.as_ref().is_some_and(|c| c.hide.is_some()) {
+            // The moment the hide link may ask again has perhaps come.
+            self.net.hide_flush.get_or_insert(now);
+        }
+        if self.link_up() && self.net.next_reread.is_some_and(|t| now >= t) {
+            self.net.next_reread = Some(reread_at(now));
             self.sync_directory();
         }
         if self.net.conn.is_none() && self.net.retry_at.is_some_and(|t| now >= t) {
@@ -673,16 +961,19 @@ impl Core {
         let mut at = |t: i64| next = Some(next.map_or(t, |n: i64| n.min(t)));
         if let Some(c) = self.net.conn.as_ref() {
             if c.up {
-                at(c.last_write.saturating_add(KEEP_ALIVE_MS));
+                at(c.last_write.saturating_add(c.ping_after));
                 at(c.last_read.saturating_add(READ_TIMEOUT_MS));
             } else {
                 at(c.opened_at.saturating_add(CONNACK_TIMEOUT_MS));
+            }
+            if let Some(t) = c.hide.as_ref().and_then(|l| l.next_request(now)) {
+                at(t);
             }
         }
         if let Some(t) = self.net.retry_at {
             at(t);
         }
-        if let Some(t) = self.net.next_poll {
+        if let Some(t) = self.net.next_reread {
             at(t);
         }
         for (t, _) in self.convo.unanswered.values() {
@@ -736,22 +1027,31 @@ fn parse_hqn(a: &Answer) -> Option<HqnInfo> {
     }
     let host = h.get("host")?.as_str()?.to_owned();
     let port = u16::try_from(h.get("port")?.as_u64()?).ok()?;
-    let key = h.get("keys")?.as_array()?.first()?;
-    let x25519: [u8; 32] = STANDARD
-        .decode(key.get("x25519")?.as_str()?)
-        .ok()?
-        .try_into()
-        .ok()?;
-    let hqc = hqc::PublicKey::from_bytes(&STANDARD.decode(key.get("hqc")?.as_str()?).ok()?).ok()?;
-    let key_id = u8::try_from(key.get("keyId")?.as_u64()?).ok()?;
+    let server = parse_key(a)?;
+    let addrs = h
+        .get("addrs")
+        .and_then(Value::as_array)
+        .map(|served| {
+            served
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|a| a.parse::<std::net::IpAddr>().is_ok())
+                .take(HQN_ADDRS_MAX)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let ws = h
+        .get("ws")
+        .and_then(Value::as_str)
+        .filter(|p| plain_path(p))
+        .map(str::to_owned);
     Some(HqnInfo {
         host,
+        addrs,
         port,
-        server: ServerStaticPublic {
-            key_id,
-            x25519,
-            hqc,
-        },
+        ws,
+        server,
     })
 }
 
@@ -765,9 +1065,25 @@ mod tests {
     }
 
     #[test]
+    fn every_keep_alive_leaves_inside_its_window() {
+        for _ in 0..200 {
+            assert!((PING_AFTER_MIN_MS..=PING_AFTER_MAX_MS).contains(&ping_after()));
+        }
+    }
+
+    #[test]
     fn the_wss_url_follows_the_server_url() {
-        assert_eq!(wss_url("https://hqchat.app"), "wss://hqchat.app/mqtt");
-        assert_eq!(wss_url("https://hqchat.app/"), "wss://hqchat.app/mqtt");
-        assert_eq!(wss_url("http://127.0.0.1:8090"), "ws://127.0.0.1:8090/mqtt");
+        assert_eq!(
+            ws_url("https://hqchat.app", "/mqtt"),
+            "wss://hqchat.app/mqtt"
+        );
+        assert_eq!(
+            ws_url("https://hqchat.app/", "/hqn"),
+            "wss://hqchat.app/hqn"
+        );
+        assert_eq!(
+            ws_url("http://127.0.0.1:8090", "/mqtt"),
+            "ws://127.0.0.1:8090/mqtt"
+        );
     }
 }

@@ -65,7 +65,30 @@ fn config() -> Config {
         hqn_pins: vec![],
         media_url: Some("https://media.test".into()),
         moderation_key: None,
+        hide: false,
     }
+}
+
+#[test]
+fn the_mode_a_shell_kept_is_the_engines_and_choosing_it_again_does_nothing() {
+    use hqchat_engine::{Config as CoreConfig, Mode};
+    assert_eq!(CoreConfig::from(config()).mode, Mode::Speed);
+    let kept = Config {
+        hide: true,
+        ..config()
+    };
+    assert_eq!(CoreConfig::from(kept.clone()).mode, Mode::Hide);
+
+    let vault: Arc<dyn KeyVault> = Arc::new(Vault(SoftwareVault::default()));
+    let store: Arc<dyn Store> = Arc::new(Blobs(MemoryStore::default()));
+    let engine = Engine::new(kept, vault, store).unwrap();
+    engine.create_identity(NOW).unwrap();
+    // Already in hide: nothing to close, nothing to open.
+    assert!(engine.set_mode(true, NOW).is_empty());
+    // Speed is another mode. With no link up there is none to close, and
+    // choosing it a second time is choosing the mode in use.
+    engine.set_mode(false, NOW);
+    assert!(engine.set_mode(false, NOW).is_empty());
 }
 
 #[test]

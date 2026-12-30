@@ -25,6 +25,12 @@ class DeploymentTest {
     }
 
     @Test
+    fun hideModeIsNotOfferedWhileItsShapeIsUnchecked() {
+        // Turning it on shows the switch in every install: a change made on purpose, with this line.
+        assertFalse(Deployment.OFFERS_HIDE)
+    }
+
+    @Test
     fun theHelperIsKnownWhateverTheCase() {
         val bot = Deployment.HELPER_IDS.first()
         assertTrue(Deployment.isHelper(bot))

@@ -18,22 +18,31 @@ import java.util.Locale
  */
 object Presentation {
     /** The status chip's terminal code. */
-    fun statusCode(state: ConnState): String =
+    fun statusCode(
+        state: ConnState,
+        hide: Boolean = false,
+    ): String =
         when (state) {
-            ConnState.CONNECTED -> "SECURE"
-            ConnState.AUTHENTICATING -> "AUTH.."
-            ConnState.CONNECTING -> "LINK.."
-            ConnState.OFFLINE -> "DOWN"
+            ConnState.CONNECTED -> if (hide) "HIDDEN" else "SECURE"
+            ConnState.AUTHENTICATING -> if (hide) "HIDE.." else "AUTH.."
+            ConnState.CONNECTING -> if (hide) "HIDE.." else "LINK.."
+            ConnState.OFFLINE -> if (hide) "HIDE DOWN" else "DOWN"
         }
 
     /** The status chip, spelled out for screen readers. */
-    fun statusLabel(state: ConnState): String =
+    fun statusLabel(
+        state: ConnState,
+        hide: Boolean = false,
+    ): String =
         when (state) {
-            ConnState.CONNECTED -> "Connected · end-to-end encrypted"
-            ConnState.AUTHENTICATING -> "Authenticating…"
-            ConnState.CONNECTING -> "Connecting…"
-            ConnState.OFFLINE -> "Disconnected"
+            ConnState.CONNECTED -> if (hide) "Connected in hide mode · end-to-end encrypted" else "Connected · end-to-end encrypted"
+            ConnState.AUTHENTICATING -> if (hide) "Connecting in hide mode…" else "Authenticating…"
+            ConnState.CONNECTING -> if (hide) "Connecting in hide mode…" else "Connecting…"
+            ConnState.OFFLINE -> if (hide) "Hide mode, disconnected" else "Disconnected"
         }
+
+    /** How long hide mode stays without a link before the app says there is no private connection here. */
+    const val NO_PRIVATE_LINK_AFTER_MS = 20_000L
 
     /** Up to two initials for an avatar: `sarah_k` is SK. */
     fun initials(name: String): String {

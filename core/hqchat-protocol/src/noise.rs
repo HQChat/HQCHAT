@@ -40,6 +40,23 @@ pub const HQN_VERSION: u8 = 1;
 pub const HQN_PROTOCOL_NAME: &str = "Noise_pqNK_25519+HQC256_ChaChaPoly_SHA256";
 /// The prologue label.
 pub const HQN_PROLOGUE_LABEL: &str = "hqchat-noise/1";
+
+/// What a handshake is bound to besides the keys: the carrier it is for.
+/// Label and version go into the prologue, so a first message made for one
+/// carrier does not open on another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Carrier {
+    /// The prologue label.
+    pub label: &'static str,
+    /// The wire version, the first cleartext byte.
+    pub version: u8,
+}
+
+/// hqn/1.
+pub const HQN: Carrier = Carrier {
+    label: HQN_PROLOGUE_LABEL,
+    version: HQN_VERSION,
+};
 /// X25519 key and output length.
 pub const DH_LEN: usize = 32;
 /// AEAD tag length.
@@ -120,13 +137,7 @@ impl CipherState {
 
     /// The nonce as ChaCha20-Poly1305 takes it: 32 zero bits, then the counter little-endian.
     fn nonce_bytes(&self) -> Result<[u8; 12], Error> {
-        // 2^64 - 1 is reserved by the spec: a state that reaches it is exhausted.
-        if self.nonce == u64::MAX {
-            return Err(Error::Invalid("nonce exhausted"));
-        }
-        // 4 zero bytes, then the counter little-endian (spec §5.1, ChaChaPoly).
-        let [a, b, c, d, e, f, g, h] = self.nonce.to_le_bytes();
-        Ok([0, 0, 0, 0, a, b, c, d, e, f, g, h])
+        nonce_of(self.nonce)
     }
 
     /// Moves to the next nonce; `nonce_bytes` already refused the reserved last one.
@@ -181,6 +192,39 @@ impl CipherState {
         Ok(out)
     }
 
+    /// Seals under a number the caller names and leaves the counter alone:
+    /// the hide carrier's chunks arrive in any order and carry their number.
+    /// The caller never uses a number twice.
+    pub fn seal_at(&self, n: u64, ad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+        let key = self.key.as_ref().ok_or(Error::Invalid("no key"))?;
+        ChaCha20Poly1305::new(key.into())
+            .encrypt(
+                &Nonce::from(nonce_of(n)?),
+                Payload {
+                    msg: plaintext,
+                    aad: ad,
+                },
+            )
+            .map_err(|_| Error::Invalid("ChaCha20-Poly1305 refused the input"))
+    }
+
+    /// Opens what [`CipherState::seal_at`] sealed under `n`.
+    pub fn open_at(&self, n: u64, ad: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
+        let key = self.key.as_ref().ok_or(Error::Invalid("no key"))?;
+        if ciphertext.len() < TAG_LEN {
+            return Err(Error::Malformed("ciphertext shorter than its tag"));
+        }
+        ChaCha20Poly1305::new(key.into())
+            .decrypt(
+                &Nonce::from(nonce_of(n)?),
+                Payload {
+                    msg: ciphertext,
+                    aad: ad,
+                },
+            )
+            .map_err(|_| Error::Authentication)
+    }
+
     /// Seals one transport frame's body.
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, Error> {
         self.encrypt_with_ad(&[], plaintext)
@@ -195,6 +239,17 @@ impl CipherState {
     pub(crate) fn set_nonce_for_testing(&mut self, n: u64) {
         self.nonce = n;
     }
+}
+
+/// A counter as a ChaCha20-Poly1305 nonce (spec §5.1): 4 zero bytes, then the
+/// counter little-endian. 2^64 - 1 is reserved by the spec: a state that
+/// reaches it is exhausted.
+fn nonce_of(n: u64) -> Result<[u8; 12], Error> {
+    if n == u64::MAX {
+        return Err(Error::Invalid("nonce exhausted"));
+    }
+    let [a, b, c, d, e, f, g, h] = n.to_le_bytes();
+    Ok([0, 0, 0, 0, a, b, c, d, e, f, g, h])
 }
 
 /// The Noise HKDF (spec §4.3) with two outputs: HMAC-SHA256 chained, which
@@ -340,25 +395,27 @@ pub struct Transport {
     pub handshake_hash: [u8; 32],
 }
 
-/// The prologue both sides bind: label, version, key id.
-pub fn prologue(version: u8, key_id: u8) -> Vec<u8> {
-    let mut p = HQN_PROLOGUE_LABEL.as_bytes().to_vec();
-    p.extend_from_slice(&[version, key_id]);
+/// The prologue both sides bind: the carrier's label and version, then the
+/// key id.
+pub fn prologue(carrier: Carrier, key_id: u8) -> Vec<u8> {
+    let mut p = carrier.label.as_bytes().to_vec();
+    p.extend_from_slice(&[carrier.version, key_id]);
     p
 }
 
-fn initial_state(server: &ServerStaticPublic) -> SymmetricState {
+fn initial_state(carrier: Carrier, server: &ServerStaticPublic) -> SymmetricState {
     let mut ss = SymmetricState::new(HQN_PROTOCOL_NAME);
-    ss.mix_hash(&prologue(HQN_VERSION, server.key_id));
+    ss.mix_hash(&prologue(carrier, server.key_id));
     // Pre-message `<- s, s_pq`: both statics bound into the transcript.
     ss.mix_hash(&server.x25519);
     ss.mix_hash(server.hqc.as_bytes());
     ss
 }
 
-/// The client's side of one hqn/1 connection.
+/// The client's side of one handshake: hqn/1's, or another carrier's.
 #[derive(Debug)]
 pub struct HqnInitiator {
+    carrier: Carrier,
     server: ServerStaticPublic,
     ss: SymmetricState,
     e: X25519Secret,
@@ -366,11 +423,21 @@ pub struct HqnInitiator {
 }
 
 impl HqnInitiator {
-    /// Starts a handshake to `server`, with an ephemeral key from `entropy`.
+    /// Starts an hqn/1 handshake to `server`, with an ephemeral key from `entropy`.
     pub fn new(server: ServerStaticPublic, entropy: &mut dyn Entropy) -> Result<Self, Error> {
+        Self::for_carrier(HQN, server, entropy)
+    }
+
+    /// Starts a handshake to `server` bound to `carrier`.
+    pub fn for_carrier(
+        carrier: Carrier,
+        server: ServerStaticPublic,
+        entropy: &mut dyn Entropy,
+    ) -> Result<Self, Error> {
         let e = X25519Secret::generate(entropy)?;
         Ok(Self {
-            ss: initial_state(&server),
+            carrier,
+            ss: initial_state(carrier, &server),
             server,
             e,
             sent: false,
@@ -379,7 +446,7 @@ impl HqnInitiator {
 
     /// The two cleartext bytes a connection opens with: version and key id.
     pub fn opening(&self) -> [u8; 2] {
-        [HQN_VERSION, self.server.key_id]
+        [self.carrier.version, self.server.key_id]
     }
 
     /// msg1 = e ‖ enc(ct) ‖ enc(payload); the payload is the MQTT CONNECT.
@@ -423,7 +490,7 @@ impl HqnInitiator {
     }
 }
 
-/// The gateway's side of one hqn/1 connection. msg1 is read in two steps so
+/// The gateway's side of one handshake. msg1 is read in two steps so
 /// the HQC decapsulation can run on a worker: random bytes fail the first
 /// step's tag for the cost of one X25519 and never reach decapsulation.
 #[derive(Debug)]
@@ -436,9 +503,14 @@ pub struct HqnResponder {
 }
 
 impl HqnResponder {
-    /// Starts a handshake as `server`.
+    /// Starts an hqn/1 handshake as `server`.
     pub fn new(server: ServerStatic) -> Self {
-        let ss = initial_state(&server.public());
+        Self::for_carrier(HQN, server)
+    }
+
+    /// Starts a handshake as `server` bound to `carrier`.
+    pub fn for_carrier(carrier: Carrier, server: ServerStatic) -> Self {
+        let ss = initial_state(carrier, &server.public());
         Self {
             server,
             ss,
@@ -635,6 +707,40 @@ mod tests {
         cs.set_nonce_for_testing(u64::MAX - 1);
         assert!(cs.encrypt(b"last").is_ok());
         assert!(cs.encrypt(b"one too many").is_err());
+    }
+
+    #[test]
+    fn sealing_under_a_named_number_needs_a_key_and_leaves_the_counter_alone() {
+        let keyless = CipherState::new(None);
+        assert_eq!(
+            keyless.seal_at(0, b"ad", b"x"),
+            Err(Error::Invalid("no key"))
+        );
+        assert_eq!(
+            keyless.open_at(0, b"ad", &[0; 16]),
+            Err(Error::Invalid("no key"))
+        );
+
+        let mut cs = CipherState::new(Some([1; 32]));
+        let sealed = cs.seal_at(9, b"ad", b"chunk").unwrap();
+        assert_eq!(cs.open_at(9, b"ad", &sealed).unwrap(), b"chunk");
+        assert_eq!(cs.open_at(8, b"ad", &sealed), Err(Error::Authentication));
+        assert_eq!(cs.open_at(9, b"da", &sealed), Err(Error::Authentication));
+        assert_eq!(
+            cs.open_at(9, b"ad", &sealed[..15]),
+            Err(Error::Malformed("ciphertext shorter than its tag"))
+        );
+        assert_eq!(
+            cs.seal_at(u64::MAX, b"ad", b"x"),
+            Err(Error::Invalid("nonce exhausted"))
+        );
+        assert_eq!(
+            cs.open_at(u64::MAX, b"ad", &sealed),
+            Err(Error::Invalid("nonce exhausted"))
+        );
+        // The counter is where it was: the first frame still seals under 0.
+        let first = cs.encrypt(b"frame").unwrap();
+        assert_eq!(cs.open_at(0, &[], &first).unwrap(), b"frame");
     }
 
     #[test]

@@ -1,7 +1,14 @@
 import SwiftUI
 
-/// The new-profile form: handle, optional home server, protection tier and agreement.
+/// The new-profile form: handle, optional home server, protection tier and
+/// agreement. Where the build offers hide mode, one question comes first:
+/// whether the network can be trusted.
 struct CreateProfileSheet: View {
+    /// The answer to that question: nil until given, then whether the profile
+    /// starts in hide mode. Asked before the username, so the profile's first
+    /// connection is already in the mode the person chose.
+    @Binding var hide: Bool?
+    var offersHide: Bool = false
     @Binding var username: String
     @Binding var serverURL: String
     /// Which gate this profile's keys will carry. Nil until answered — there is
@@ -29,11 +36,34 @@ struct CreateProfileSheet: View {
     @State private var showingServer = false
 
     var body: some View {
+        if offersHide, hide == nil {
+            NetworkQuestion(onAnswer: { hide = $0 }, onCancel: onCancel)
+        } else {
+            form
+        }
+    }
+
+    private var form: some View {
         VStack(spacing: 0) {
             HQSubScreenHeader(path: "profiles/new", closes: true) { onCancel() }
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if offersHide, let hide {
+                        HStack(spacing: 8) {
+                            Text(TransportMode.answer(hide: hide))
+                                .font(HQFont.mono(13, weight: .semibold))
+                                .foregroundColor(HQColor.textSecond)
+                                .accessibilityIdentifier("network-answer")
+                            Spacer(minLength: 0)
+                            Button("change") { self.hide = nil }
+                                .buttonStyle(HQCompactButtonStyle())
+                                .accessibilityIdentifier("network-change")
+                                .accessibilityHint("asks again whether the network can be trusted")
+                        }
+                        .padding(.bottom, 20)
+                    }
+
                     // A profile has one name: its username.
                     step(1, "username", done: UsernameRule.isValid(username)).padding(.bottom, 9)
                     HQTextField(placeholder: "handle", text: $username, monospaced: true, prefix: "@", ascii: true)
@@ -315,5 +345,55 @@ struct CreateProfileSheet: View {
         .allowsHitTesting(selectable)
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
         .accessibilityLabel("\(title). \(subtitle)")
+    }
+}
+
+/// Asked once, before a profile exists: can the network be trusted? Yes is
+/// speed mode, no is hide mode, and each answer says what it costs. Settings
+/// changes it later.
+struct NetworkQuestion: View {
+    let onAnswer: (_ hide: Bool) -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HQSubScreenHeader(path: "profiles/new", closes: true) { onCancel() }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(TransportMode.question)
+                        .font(HQFont.mono(20, weight: .semibold))
+                        .foregroundColor(HQColor.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("network-question")
+                    Text(TransportMode.questionWhy)
+                        .font(HQFont.ui(15))
+                        .foregroundColor(HQColor.textSecond)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HQGroup {
+                        HQActionRow(icon: "bolt.fill", title: TransportMode.trusted,
+                                    subtitle: TransportMode.trustedCost, trailing: .chevron) { onAnswer(false) }
+                            .accessibilityIdentifier("network-trusted")
+                        HQRowDivider()
+                        HQActionRow(icon: "eye.slash.fill", tint: HQColor.purpleLight, title: TransportMode.untrusted,
+                                    subtitle: TransportMode.untrustedCost, trailing: .chevron) { onAnswer(true) }
+                            .accessibilityIdentifier("network-untrusted")
+                    }
+
+                    Text(TransportMode.questionLater)
+                        .font(HQFont.ui(13))
+                        .foregroundColor(HQColor.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, HQMetric.gutter)
+                .padding(.top, 20)
+                .padding(.bottom, 24)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .hqScreenBackground()
+        .sheetSizing(minHeight: 560)
     }
 }

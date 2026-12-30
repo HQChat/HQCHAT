@@ -59,6 +59,89 @@ export interface HqnGatewayHandshake {
   writeMessage2(payload: Buffer): HqnMessage2;
 }
 
+/** What a gateway allows an hqh/1 session. */
+export interface HideLimits {
+  /** The stream window, in bytes. */
+  window: number;
+  /** The largest answer a request may ask for, in bytes. */
+  maxWant: number;
+}
+
+/** A request the gateway read and owes an answer. */
+export interface HideRequest {
+  /** The request's name: the number of the chunk that carried it. */
+  name: bigint;
+  /** The size of its answer, in bytes. */
+  want: number;
+  /** How long the answer may wait for stream bytes, in seconds. */
+  hold: number;
+}
+
+/** The gateway's end of an hqh/1 session. A call that throws is a client that broke the protocol: the session ends. */
+export interface HideGatewayEnd {
+  readonly id: Buffer;
+  /** Queues stream bytes from the broker. */
+  send(bytes: Buffer): void;
+  /** The stream bytes that arrived in order since the last call, for the broker. */
+  take(): Buffer;
+  /** Ends the session: the next answer with room for it says so. */
+  close(reason: number): void;
+  /** The reason the client gave for ending the session, once it has. */
+  readonly closed: number | null;
+  /** Requests read and not answered; 16 at most. */
+  readonly inFlight: number;
+  /** Stream bytes the client has not acknowledged. */
+  readonly backlog: number;
+  /** Stream bytes waiting for an answer to carry them. */
+  readonly unsent: number;
+  /** The opening's answer, exactly `want` bytes, once. */
+  openingAnswer(want: number): Buffer;
+  /** Reads a session request's body; null when it is not this session's to read. */
+  request(body: Buffer): HideRequest | null;
+  /** The answer to `request`, exactly the size it asked for. */
+  answer(request: HideRequest): Buffer;
+  /** The request named `name` went away before its answer was written. */
+  dropped(name: bigint): void;
+}
+
+/** An opening the gateway accepted. */
+export interface HideAccepted {
+  /** The size of the opening's answer, in bytes. */
+  readonly want: number;
+  takeConnect(): Buffer;
+  takeEnd(): HideGatewayEnd;
+}
+
+/** The gateway's reading of an opening, around the decapsulation. */
+export interface HideAccepting {
+  /** The KEM ciphertext to decapsulate, once. */
+  ciphertext(): Buffer;
+  finish(secret: HqnSecret, limits: HideLimits): HideAccepted;
+}
+
+/** A client's end of an hqh/1 session, for the checks that talk to the gateway. */
+export interface HideClientEnd {
+  readonly id: Buffer;
+  send(bytes: Buffer): void;
+  take(): Buffer;
+  close(reason: number): void;
+  readonly closed: number | null;
+  readonly inFlight: number;
+  readonly backlog: number;
+  readonly unsent: number;
+  /** A request of exactly `size` bytes, whose answer will be `want` bytes. */
+  request(want: number, hold: number, size: number): { name: bigint; body: Buffer };
+  /** The body that answered `name` with a 200; false when nothing in it opens. */
+  answered(name: bigint, body: Buffer): boolean;
+  failed(name: bigint): void;
+}
+
+/** A client's opening, between its request and the answer. */
+export interface HideOpening {
+  takeBody(): Buffer;
+  finish(answer: Buffer): HideClientEnd;
+}
+
 /** A gateway key pair, derived once from its seeds (HQC keygen takes milliseconds). */
 export interface GatewayKeyPair {
   readonly keyId: number;
@@ -89,6 +172,8 @@ export interface EngineOptions {
   deviceKey?: Buffer;
   /** Reach the broker over hqn/1 when the server offers it (default true); false keeps to WSS. */
   hqn?: boolean;
+  /** Hide mode: reach the broker through the bodies of HTTPS requests and no other way (default false). */
+  hide?: boolean;
 }
 
 /** What `importLegacy` did. */
@@ -119,6 +204,7 @@ export interface CoreMessage {
 export interface CoreEffect {
   kind:
     | "http"
+    | "carry"
     | "open"
     | "write"
     | "close"
@@ -152,6 +238,8 @@ export interface CoreEffect {
   path?: string;
   authorization?: string;
   body?: Buffer;
+  /** carry: how long to wait for the answer before reporting status 0. */
+  waitMs?: number;
   conn?: number;
   transport?: "tcp" | "wss";
   host?: string;
@@ -353,6 +441,18 @@ export interface CoreAddon {
   readonly HQC_REVISION: string;
   readonly PROTOCOL_REVISION: string;
   readonly HQN_VERSION: number;
+  readonly HQH_VERSION: number;
+  /** The key id and first message of an opening request; throws for a body that cannot hold one. */
+  hideReadOpeningRequest(body: Buffer): { keyId: number; msg1: Buffer };
+  /** The session id a session request opens with; null for a body too short to carry one. */
+  hideSessionIdOf(body: Buffer): Buffer | null;
+  HideAccepting: new (key: GatewayKeyPair, msg1: Buffer) => HideAccepting;
+  HideAccepted: unknown;
+  HideGatewayEnd: unknown;
+  HideOpening: {
+    start(server: GatewayPublicKey, want: number, connect: Buffer, size: number, window: number): HideOpening;
+  };
+  HideClientEnd: unknown;
   GatewayKeyPair: new (key: GatewayKey) => GatewayKeyPair;
   HqnGatewayHandshake: HqnGatewayHandshakeClass;
   /** `fromBytes` is for tests that drive the handshake with a stand-in KEM. */
@@ -394,6 +494,14 @@ export const CORE_EXPORTS: readonly (keyof CoreAddon)[] = [
   "HQC_REVISION",
   "PROTOCOL_REVISION",
   "HQN_VERSION",
+  "HQH_VERSION",
+  "hideReadOpeningRequest",
+  "hideSessionIdOf",
+  "HideAccepting",
+  "HideAccepted",
+  "HideGatewayEnd",
+  "HideOpening",
+  "HideClientEnd",
   "GatewayKeyPair",
   "HqnGatewayHandshake",
   "HqnSecret",

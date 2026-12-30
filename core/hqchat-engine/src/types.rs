@@ -12,9 +12,14 @@ pub struct Config {
     /// What the engine runs on: names the push platform.
     pub device: Device,
     /// Whether the broker may be reached over hqn/1 when the server offers
-    /// it. The apps always allow it; a server-side client (the bot) that has
-    /// a private path to the broker's WebSocket keeps to WSS.
+    /// it: on raw TCP, or inside the gateway's WebSocket where a network lets
+    /// no raw TCP through. The apps always allow it; a server-side client
+    /// (the bot) that has a private path to the broker's WebSocket keeps to
+    /// that one.
     pub allow_hqn: bool,
+    /// How the broker is reached: the lightest link, or one that hides the
+    /// app from whoever watches the network.
+    pub mode: Mode,
     /// Fingerprints ([`hqn_key_fingerprint`](crate::hqn_key_fingerprint)) of
     /// the gateway keys this build trusts. Empty: the key `/auth/transport`
     /// serves is taken on TLS alone; otherwise a key not listed is refused,
@@ -27,6 +32,21 @@ pub struct Config {
     /// The operator's moderation key, which a reported file is sealed to.
     /// `None` lets this build report text only.
     pub moderation_key: Option<ModerationKey>,
+}
+
+/// The two ways to the broker. One setting per profile, the person's own
+/// choice: the engine never changes it, and in hide mode it never opens a
+/// connection of the other kind, whatever fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    /// hqn/1 on raw TCP, with its WebSocket fallbacks: the lightest link,
+    /// for a network that is slow or costly.
+    #[default]
+    Speed,
+    /// hqh/1: the stream crosses the bodies of ordinary HTTPS requests to
+    /// the home server. No connection is opened and the gateway is never
+    /// named.
+    Hide,
 }
 
 /// The operator's public moderation key, as the app ships it.

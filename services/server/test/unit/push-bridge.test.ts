@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SendOutcome } from "../../src/server/apns";
-import { createPushBridge, type PushDeps } from "../../src/server/push";
+import { createPushBridge, type PushDeps, pushSubscriptions } from "../../src/server/push";
 
 const ID_A = "a".repeat(64);
 const ID_B = "b".repeat(64);
@@ -178,10 +178,74 @@ test("a database failure does not take the bridge down", async () => {
   assert.deepEqual(woke, [ID_B], "the bridge kept working after the failure");
 });
 
+test("a frame on a lane wakes the one who reads it, never the one who wrote it", async () => {
+  // Lane 0 is written by the member whose id sorts first, lane 1 by the
+  // other; whichever order the database hands the two in.
+  for (const members of [
+    [ID_A, ID_B],
+    [ID_B, ID_A],
+  ]) {
+    for (const [lane, reader] of [
+      ["0", ID_B],
+      ["1", ID_A],
+    ] as const) {
+      const { deps, woke } = spy({ [HASH]: members });
+      const b = createPushBridge(deps);
+      await b.handleMessage(`cv/${HASH}/${lane}`, Buffer.from("ciphertext"));
+      assert.deepEqual(woke, [reader], `lane ${lane} of ${members.map((m) => m[0])}`);
+    }
+  }
+});
+
+test("…and leaves a reader who is online alone", async () => {
+  const { deps, woke } = spy({ [HASH]: [ID_A, ID_B] });
+  const b = createPushBridge(deps);
+  await b.handleMessage(`u/${ID_B}/presence`, presence("online"));
+  await b.handleMessage(`cv/${HASH}/0`, Buffer.from("x"));
+  assert.deepEqual(woke, []);
+});
+
+test("a lane of a conversation nobody holds wakes nobody, and costs one lookup", async () => {
+  let lookups = 0;
+  const woke: string[] = [];
+  const b = createPushBridge({
+    getMailboxOwner: async () => null,
+    getTopicMembers: async () => {
+      lookups++;
+      return [];
+    },
+    send: async (id) => {
+      woke.push(id);
+      return "sent";
+    },
+  });
+  for (let i = 0; i < 5; i++) await b.handleMessage(`cv/${HASH}/1`, Buffer.from("x"));
+  assert.deepEqual(woke, []);
+  assert.equal(lookups, 1);
+});
+
+test("the bridge listens on the shared conversation topics and on their lanes", () => {
+  const topics = pushSubscriptions("g").map((s) => s.topic);
+  assert.ok(topics.includes("$share/g/cv/+"));
+  assert.ok(topics.includes("$share/g/cv/+/+"));
+  // The handshake wakes nobody: its first frame goes to an inbox.
+  assert.ok(!topics.some((t) => t.includes("hs/")));
+});
+
 test("a malformed conversation topic is ignored rather than guessed at", async () => {
   const { deps, woke } = spy({ [HASH]: [ID_A] });
   const b = createPushBridge(deps);
-  for (const topic of [`cv/${HASH}x`, "cv/short", `cv/${HASH.toUpperCase()}`, `cv/${HASH}/extra`, "cv/"]) {
+  for (const topic of [
+    `cv/${HASH}x`,
+    "cv/short",
+    `cv/${HASH.toUpperCase()}`,
+    `cv/${HASH}/extra`,
+    `cv/${HASH}/2`,
+    `cv/${HASH}/0/0`,
+    `cv/${HASH}/`,
+    `gm/${HASH}/0`,
+    "cv/",
+  ]) {
     await b.handleMessage(topic, Buffer.from("x"));
   }
   assert.deepEqual(woke, []);

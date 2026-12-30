@@ -5,6 +5,7 @@
 #   scripts/check.sh unit              fast tests, no I/O
 #   scripts/check.sh integration      server against real Postgres + EMQX (DATABASE_URL, TEST_EMQX_*)
 #   scripts/check.sh scenarios        end-to-end user scenarios on a full local stack
+#   scripts/check.sh shape            what the wire gives away, recorded on a full local stack
 #   scripts/check.sh infra             Terraform policy tests and NixOS evaluation
 #   scripts/check.sh core              the Rust core: format, lints, tests, the Node addon
 #   scripts/check.sh android           the core for Android and the Kotlin builds, JVM tests
@@ -49,7 +50,7 @@ lint() {
   for w in common server bot; do
     run "typescript $w" bash -c "cd '$services/$w' && npx tsc --noEmit"
   done
-  run "biome" biome check "$services/common" "$server" "$services/bot" "$site/src" "$site/test"
+  run "biome" biome check "$services/common" "$server" "$services/bot" "$site/src" "$site/test" "$root/infra/workers"
   run "shellcheck" bash -c "cd '$root' && shellcheck -S warning -x ${shell_files[*]}"
   run "shfmt" bash -c "cd '$root' && shfmt -d -i 2 -ci ${shell_files[*]}"
   run "actionlint" bash -c "cd '$root' && actionlint"
@@ -103,6 +104,12 @@ integration() {
 scenarios() {
   core_addon
   run "scenarios" bash "$server/test/scenarios/run-local.sh"
+  finish
+}
+
+shape() {
+  core_addon
+  run "shape of the wire" env SCENARIOS=0 SHAPE=1 bash "$server/test/scenarios/run-local.sh"
   finish
 }
 
@@ -185,13 +192,14 @@ android_device() {
   finish
 }
 
-cmd="${1:?usage: scripts/check.sh lint|unit|integration|scenarios|infra|core|android|android-device}"
+cmd="${1:?usage: scripts/check.sh lint|unit|integration|scenarios|shape|infra|core|android|android-device}"
 shift
 case "$cmd" in
   lint) lint "$@" ;;
   unit) unit ;;
   integration) integration ;;
   scenarios) scenarios ;;
+  shape) shape ;;
   infra) infra ;;
   core) core ;;
   android) android ;;

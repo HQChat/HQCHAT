@@ -7,6 +7,15 @@
 #
 #   bash services/server/test/scenarios/run-local.sh        # LOAD=1 adds the load test, SIM=1 the sim node
 #
+# SHAPE=1 adds the shape of the wire (test/shape): two clients behind a
+# recorder, about six minutes, most of them idle. SCENARIOS=0 skips the
+# functional scenarios and the app stores, for a run of the shape alone.
+#
+# The helper bot welcomes a new account at once here, so the scenarios that
+# wait for the welcome do not wait minutes. A run of the shape alone
+# (SCENARIOS=0) holds the welcome back past its own end, the way a deployed
+# bot holds it back for minutes: it must not land in the middle of the run.
+#
 # Needs Docker and the core's Node addon (built with Nix when HQCHAT_NODE is
 # unset); the Swift client builds the core's Apple package with Nix and Xcode.
 set -euo pipefail
@@ -22,6 +31,8 @@ MQTT_TCP_PORT="${MQTT_TCP_PORT:-51883}"
 EMQX_API_PORT="${EMQX_API_PORT:-58084}"
 HQN_PORT="${HQN_PORT:-58443}"
 HQN_HEALTH_PORT="${HQN_HEALTH_PORT:-58444}"
+HQN_WS_PORT="${HQN_WS_PORT:-58446}"
+HIDE_PORT="${HIDE_PORT:-58447}"
 ANTHROPIC_STUB_PORT="${ANTHROPIC_STUB_PORT:-58445}"
 NAME_PG="hqchat-scenarios-pg"
 NAME_MQ="hqchat-scenarios-emqx"
@@ -83,13 +94,18 @@ export EMQX_API_SECRET="scenarios-api-secret"
 export AUTH_INIT_IP_LIMIT="${AUTH_INIT_IP_LIMIT:-2000}"
 export AUTH_VERIFY_IP_LIMIT="${AUTH_VERIFY_IP_LIMIT:-2000}"
 export INVITES_PER_DAY=1000 REPORTS_PER_DAY=1000
+# The helper claims a prekey for every account a run creates, and again when
+# the first claim came before the account published any: one whole run takes
+# it past the 120 claims an account may make in an hour, and the last
+# accounts get no greeting.
+export PREKEY_CLAIMS_PER_HOUR="${PREKEY_CLAIMS_PER_HOUR:-2000}"
 BOT_SEED="$(openssl rand -hex 32)"
 export BOT_SEED
 BOT_ID="$(npm run --silent --prefix "$ROOT/services/bot" bot -- --print-id)"
 
 step "Server"
 setsid env PORT="$SERVER_PORT" BOT_ID="$BOT_ID" EMQX_INTERNAL_URL="mqtt://127.0.0.1:${MQTT_INTERNAL_PORT}" \
-  HQN_ENABLED=1 HQN_PUBLIC_HOST=127.0.0.1 HQN_PUBLIC_PORT="$HQN_PORT" \
+  HQN_ENABLED=1 HQN_PUBLIC_HOST=127.0.0.1 HQN_PUBLIC_PORT="$HQN_PORT" HQN_WS_PATH=/hqn HIDE_ENABLED=1 \
   HQN_GATEWAY_KEYS_URL="http://localhost:${HQN_HEALTH_PORT}/keys" \
   npm run server >"$WORK/server.log" 2>&1 &
 SERVER_PID=$!
@@ -130,6 +146,7 @@ step "noise-gw"
 printf '{"keys":[{"keyId":1,"x25519":"%s","hqcSeed":"%s"}]}\n' \
   "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" >"$WORK/noise_keys"
 setsid env NOISE_KEYS_FILE="$WORK/noise_keys" NOISE_GW_PORT="$HQN_PORT" NOISE_GW_HEALTH_PORT="$HQN_HEALTH_PORT" \
+  NOISE_GW_WS_PORT="$HQN_WS_PORT" NOISE_GW_HIDE_PORT="$HIDE_PORT" NOISE_GW_HIDE_PATH=/sync \
   EMQX_TCP_HOST=127.0.0.1 EMQX_TCP_PORT="$MQTT_TCP_PORT" \
   npm run gateway >"$WORK/noise-gw.log" 2>&1 &
 GW_PID=$!
@@ -137,6 +154,11 @@ wait_for "http://localhost:${HQN_HEALTH_PORT}/health" "$WORK/noise-gw.log"
 
 export TEST_BASE_URL="http://localhost:${SERVER_PORT}"
 export TEST_MQTT_URL="ws://localhost:${MQTT_PORT}/mqtt"
+# No web server stands in front of the gateway here: its WebSocket is dialled directly.
+export TEST_HQN_WS_URL="ws://127.0.0.1:${HQN_WS_PORT}/hqn"
+# Nor in front of its hide carrier: bodies are posted to it directly, on the
+# path the server names.
+export TEST_HIDE_URL="http://127.0.0.1:${HIDE_PORT}"
 export TEST_BOT_USERNAME=helper
 export SCENARIOS_REQUIRED=1
 
@@ -153,8 +175,14 @@ printf 'stub-key' >"$WORK/anthropic_key"
 export TEST_BOT_AI=stub
 
 step "Helper bot"
+if [ "${SCENARIOS:-1}" = 0 ] && [ -n "${SHAPE:-}" ]; then
+  WELCOME_MIN_S=1800 WELCOME_MAX_S=3600
+else
+  WELCOME_MIN_S=0 WELCOME_MAX_S=0
+fi
 setsid env BASE_URL="$TEST_BASE_URL" MQTT_URL="$TEST_MQTT_URL" BOT_STATE_DIR="$WORK/bot" \
   BOT_USERNAME=helper LOG_LEVEL=debug \
+  BOT_WELCOME_MIN_S="$WELCOME_MIN_S" BOT_WELCOME_MAX_S="$WELCOME_MAX_S" \
   ANTHROPIC_API_KEY_PATH="$WORK/anthropic_key" ANTHROPIC_BASE_URL="http://127.0.0.1:${ANTHROPIC_STUB_PORT}" \
   npm run bot --prefix "$ROOT/services/bot" >"$WORK/bot.log" 2>&1 &
 BOT_PID=$!
@@ -167,13 +195,18 @@ grep -q "connected to the broker" "$WORK/bot.log" || {
   exit 1
 }
 
-step "Scenarios"
-npm run --silent test:scenarios || {
-  tail -n 40 "$WORK/server.log" "$WORK/bot.log" "$WORK/anthropic-stub.log"
-  # A crashed connection process takes its client's session and queued frames with it.
-  docker logs "$NAME_MQ" 2>&1 | grep -E 'crasher|\[error\]' | cut -c1-600 | tail -n 10 || true
-  exit 1
-}
+if [ "${SCENARIOS:-1}" = 0 ]; then
+  APPLE=0
+  ANDROID=0
+else
+  step "Scenarios"
+  npm run --silent test:scenarios || {
+    tail -n 40 "$WORK/server.log" "$WORK/bot.log" "$WORK/anthropic-stub.log"
+    # A crashed connection process takes its client's session and queued frames with it.
+    docker logs "$NAME_MQ" 2>&1 | grep -E 'crasher|\[error\]' | cut -c1-600 | tail -n 10 || true
+    exit 1
+  }
+fi
 
 if [ "${APPLE:-1}" != 0 ] && [ "$(uname)" = "Darwin" ] && command -v xcrun >/dev/null; then
   step "The app's store over hqn/1 and WSS"
@@ -188,6 +221,14 @@ if [ "${ANDROID:-1}" != 0 ] && command -v nix >/dev/null; then
     echo "==> $WORK/bot.log <=="
     grep -v "dropped: own" "$WORK/bot.log" | tail -n 80
     tail -n 60 "$WORK/server.log"
+    exit 1
+  }
+fi
+
+if [ -n "${SHAPE:-}" ]; then
+  step "Shape of the wire"
+  npm run --silent test:shape || {
+    tail -n 40 "$WORK/server.log" "$WORK/noise-gw.log"
     exit 1
   }
 fi

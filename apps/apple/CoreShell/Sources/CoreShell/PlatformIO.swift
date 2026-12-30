@@ -29,6 +29,53 @@ public struct URLSessionHTTP: HTTPPerformer {
     }
 }
 
+/// Hide bodies through the URLSession the API's requests ride (the app's TLS
+/// pinning delegate): on the network they are requests of the same app to
+/// the same host. No cookie, no authorization, no cache, no redirect; an
+/// answer is read up to the largest body a session allows, and one that has
+/// not come whole within the time the engine gave is no answer.
+public struct URLSessionCarrier: BodyCarrier {
+    /// The largest answer read: a session's bodies are 1 MiB at most.
+    static let cap: UInt64 = 1 << 20
+    private let session: URLSession
+    private let origin: URL?
+
+    /// - Parameter origin: where bodies go instead of the home server, on
+    ///   the path the engine names: a stack with no web server in front of
+    ///   the gateway (the live check).
+    public init(session: URLSession, origin: URL? = nil) {
+        self.session = session
+        self.origin = origin
+    }
+
+    public func carry(url: URL, body: Data, waitMs: UInt32) async -> (status: UInt16, body: Data) {
+        let target = origin.flatMap { URL(string: url.path, relativeTo: $0) } ?? url
+        var request = URLRequest(url: target)
+        request.httpMethod = "POST"
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.httpShouldHandleCookies = false
+        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        // URLSession's own bound counts silence, not the whole exchange: the
+        // whole of it is bounded below.
+        request.timeoutInterval = TimeInterval(waitMs) / 1000
+        let session = self.session
+        let answer = await withTaskGroup(of: CappedTransfer.Answer?.self) { group in
+            group.addTask {
+                await CappedTransfer.run(session: session, request: request, upload: body, cap: Self.cap)
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(waitMs) * 1_000_000)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        guard let answer, !answer.overflowed else { return (0, Data()) }
+        return (answer.status, answer.body)
+    }
+}
+
 /// The engine's connections on the platform: raw TCP through Network.framework
 /// for hqn/1 (the core speaks Noise over it and pins the gateway's key itself),
 /// and a URLSession WebSocket for WSS, on the app's pinned session.

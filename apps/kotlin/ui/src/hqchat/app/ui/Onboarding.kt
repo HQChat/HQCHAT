@@ -32,9 +32,19 @@ import hqchat.app.UsernameRule
 import hqchat.core.ConnState
 import kotlinx.coroutines.launch
 
-/** The first screen (WelcomeHero.swift, CreateProfileSheet.swift): pick a username, and a profile is made. */
+/**
+ * The first screens (WelcomeHero.swift, CreateProfileSheet.swift): where the
+ * build offers hide mode, whether the network can be trusted; then pick a
+ * username, and a profile is made in the mode that answer chose.
+ */
 @Composable
-fun Onboarding(onCreate: suspend (String) -> Unit) {
+fun Onboarding(
+    offersHide: Boolean = false,
+    onCreate: suspend (name: String, hide: Boolean) -> Unit,
+) {
+    // Asked before the username: the profile's first connection is already in the mode the person chose.
+    var answer by remember { mutableStateOf(if (offersHide) null else false) }
+    val hide = answer ?: return NetworkQuestion { answer = it }
     var name by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -61,6 +71,16 @@ fun Onboarding(onCreate: suspend (String) -> Unit) {
                     Feature(Icons.key, "keys stay on your device", "secured by the Android Keystore", HQColor.purpleLight)
                     Feature(Icons.contacts, "just a username", "no phone number, no email address", HQColor.green)
                 }
+                if (offersHide) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            if (hide) "network not trusted · hide mode" else "network trusted · speed mode",
+                            Modifier.weight(1f).testTag("network-answer"),
+                            style = mono(13.sp, FontWeight.SemiBold, HQColor.textSecond),
+                        )
+                        InlineAction("change", { answer = null }, Modifier.testTag("network-change"), tint = null)
+                    }
+                }
                 Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     FieldLabel("username", Modifier.padding(bottom = 9.dp))
                     UsernameField(name, { name = it; error = null }, reason)
@@ -82,13 +102,64 @@ fun Onboarding(onCreate: suspend (String) -> Unit) {
                     busy = true
                     error = null
                     scope.launch {
-                        error = runCatching { onCreate(UsernameRule.normalized(name)) }.exceptionOrNull()?.let { it.message ?: "The profile couldn't be made." }
+                        error = runCatching { onCreate(UsernameRule.normalized(name), hide) }.exceptionOrNull()?.let { it.message ?: "The profile couldn't be made." }
                         busy = false
                     }
                 },
                 enabled = !busy && UsernameRule.isValid(name),
                 modifier = Modifier.padding(horizontal = HQMetric.gutter).padding(top = 8.dp, bottom = 16.dp),
             )
+        }
+    }
+}
+
+/**
+ * Asked once, before a profile exists: can the network be trusted? Yes is
+ * speed mode, no is hide mode, and each answer says what it costs. Settings
+ * changes it later.
+ */
+@Composable
+private fun NetworkQuestion(onAnswer: (hide: Boolean) -> Unit) {
+    Backdrop {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = HQMetric.gutter)
+                .padding(top = 32.dp, bottom = 24.dp)
+                .testTag("network-question"),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            LogoMark(72.dp)
+            Text("Can your network be trusted?", style = mono(20.sp, FontWeight.SemiBold, HQColor.textPrimary), textAlign = TextAlign.Center)
+            Text(
+                "The Wi-Fi or mobile network you are on cannot read your messages. It can tell which app you use, and when messages pass.",
+                style = ui(15.sp, color = HQColor.textSecond),
+                textAlign = TextAlign.Center,
+            )
+            Group {
+                ActionRow(
+                    Icons.chats,
+                    "yes, I trust it",
+                    { onAnswer(false) },
+                    Modifier.testTag("network-trusted"),
+                    subtitle = "speed mode: the lightest path, for weak networks",
+                    trailing = Trailing.CHEVRON,
+                )
+                RowDivider()
+                ActionRow(
+                    Icons.lock,
+                    "no, hide what I do",
+                    { onAnswer(true) },
+                    Modifier.testTag("network-untrusted"),
+                    tint = HQColor.purpleLight,
+                    subtitle = "hide mode: to the network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and a text can take 3 seconds longer",
+                    trailing = Trailing.CHEVRON,
+                )
+            }
+            Text("You can change this in Settings at any time.", style = ui(13.sp, color = HQColor.textMuted), textAlign = TextAlign.Center)
         }
     }
 }
