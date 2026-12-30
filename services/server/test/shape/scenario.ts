@@ -4,6 +4,12 @@
  * sit idle and part, each behind its own relays so every byte either of them
  * exchanges with the stack is recorded. The marks left here are the steps
  * checks.ts and report.ts name.
+ *
+ * Where the stack offers the hide carrier, a third user, H, is in hide mode
+ * from its first request: it sits through the same steps and, once the two
+ * others have been idle, becomes A's friend and the two write to each other.
+ * Its steps come last so that nothing of H reaches A in the steps A's own
+ * checks read.
  */
 
 import * as crypto from "node:crypto";
@@ -23,6 +29,9 @@ export interface ScenarioOptions {
   /** The gateway's WebSocket, such as ws://127.0.0.1:58446/hqn, where the
    *  stack has no web server in front of it. Used when the server offers one. */
   sealedWsUrl?: string;
+  /** The origin of the gateway's hide carrier, such as http://127.0.0.1:58447,
+   *  where the stack runs one. Without it the run has no client in hide mode. */
+  hideUrl?: string;
   /** How long both clients sit idle. Four keep-alives are needed to read their spacing. */
   idleMs: number;
   /** How long the scenario waits after the first connect before anything else. */
@@ -56,12 +65,18 @@ function hostPort(url: string): { host: string; port: number } {
   return { host: u.hostname, port };
 }
 
-/** The hqn/1 gateway the server names, or null when it offers none. */
-async function gateway(serverUrl: string): Promise<{ host: string; port: number; ws?: string } | null> {
+interface Offered {
+  /** The hqn/1 gateway the server names, or null when it offers none. */
+  hqn: { host: string; port: number; ws?: string } | null;
+  /** Whether it offers the hide carrier. */
+  hide: boolean;
+}
+
+async function offered(serverUrl: string): Promise<Offered> {
   const res = await fetch(`${serverUrl}/auth/transport`, { signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`/auth/transport answered ${res.status}`);
-  const { hqn } = (await res.json()) as { hqn: { host: string; port: number; ws?: string } | null };
-  return hqn ? { host: hqn.host, port: hqn.port, ...(hqn.ws ? { ws: hqn.ws } : {}) } : null;
+  const { hqn, hide } = (await res.json()) as { hqn: Offered["hqn"]; hide?: unknown };
+  return { hqn: hqn ? { host: hqn.host, port: hqn.port, ...(hqn.ws ? { ws: hqn.ws } : {}) } : null, hide: !!hide };
 }
 
 /** A local port where nothing listens: a network that lets no raw TCP through. */
@@ -70,13 +85,15 @@ const NOWHERE = { host: "127.0.0.1", port: 1 };
 /** Runs the scenario and returns its record. Throws when a step does not happen. */
 export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
   const say = o.log ?? (() => {});
-  const hqn = await gateway(o.serverUrl);
+  const { hqn, hide } = await offered(o.serverUrl);
   if (!hqn) throw new Error("the server offers no hqn/1 gateway: client A has no raw path to record");
 
   // B's fallback is the gateway's WebSocket when the server offers one and
   // this stack says where it listens; else the broker's own.
   const sealed = hqn.ws && o.sealedWsUrl ? o.sealedWsUrl : null;
   say(sealed ? `B falls back to the gateway's WebSocket (${hqn.ws})` : "B falls back to the broker's WebSocket");
+  const hideUrl = hide && o.hideUrl ? o.hideUrl : null;
+  say(hideUrl ? "H is in hide mode" : "no client in hide mode: this stack offers no hide carrier");
 
   const rec = new Recorder({ markers: { topic: TOPIC_MARKER } });
   const server = hostPort(o.serverUrl);
@@ -85,6 +102,10 @@ export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
     aBroker: await rec.relay(FLOWS.aBroker, hqn),
     bApi: await rec.relay(FLOWS.bApi, server),
     bBroker: await rec.relay(FLOWS.bBroker, hostPort(sealed ?? o.wssUrl)),
+    hApi: await rec.relay(FLOWS.hApi, server),
+    // Where H would reach the gateway if it ever left its carrier.
+    hBroker: await rec.relay(FLOWS.hBroker, hqn),
+    hHide: hideUrl ? await rec.relay(FLOWS.hHide, hostPort(hideUrl)) : 0,
   };
   const dirs: string[] = [];
   const users: User[] = [];
@@ -118,6 +139,22 @@ export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
       : { hqn: false, wssUrl: viaRelay(o.wssUrl) },
     ports.bApi,
   );
+  // H has every way to the broker that is a connection behind a relay of its
+  // own, which must stay unused: what it exchanges goes in request bodies.
+  const h = hideUrl
+    ? user(
+        "h",
+        {
+          hide: true,
+          hideVia: `http://127.0.0.1:${ports.hHide}`,
+          tcpVia: { host: "127.0.0.1", port: ports.hBroker },
+          sealedWsUrl: `ws://127.0.0.1:${ports.hBroker}/hqn`,
+          wssUrl: `ws://127.0.0.1:${ports.hBroker}/mqtt`,
+        },
+        ports.hApi,
+      )
+    : null;
+  const all = h ? [a, b, h] : [a, b];
 
   const did = (u: User, action: string) => u.effects.some((e) => e.kind === "actionDone" && e.action === action);
   const connected = (u: User) => u.effects.some((e) => e.kind === "connection" && e.state === "connected");
@@ -136,18 +173,17 @@ export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
 
   try {
     await mark("signup");
-    for (const u of [a, b]) {
+    for (const u of all) {
       u.client.run(() => u.client.engine.createIdentity(Date.now()));
       u.client.start();
     }
-    await until(() => connected(a) && connected(b), "both clients to connect");
-    for (const u of [a, b]) {
+    await until(() => all.every(connected), "every client to connect");
+    for (const u of all) {
       u.username = `shape_${u.name}_${crypto.randomBytes(4).toString("hex")}`;
       u.client.run(() => u.client.engine.setUsername(u.username));
     }
-    await until(() => did(a, "setUsername") && did(b, "setUsername"), "both usernames");
-    a.id = a.client.engine.myId() ?? "";
-    b.id = b.client.engine.myId() ?? "";
+    await until(() => all.every((u) => did(u, "setUsername")), "every username");
+    for (const u of all) u.id = u.client.engine.myId() ?? "";
     const aOpens = a.effects.filter((e) => e.kind === "open").map((e) => e.transport);
     if (!aOpens.every((t) => t === "tcp")) throw new Error(`client A left hqn/1: it opened ${aOpens.join(", ")}`);
     await pause(o.settleMs);
@@ -188,13 +224,32 @@ export async function run(o: ScenarioOptions): Promise<readonly Event[]> {
     await mark("idle");
     await pause(o.idleMs);
 
+    if (h) {
+      // A writes first in neither direction's place: H invites, so the first
+      // thing H puts on its carrier for a friend is its own doing.
+      await mark("hide invite");
+      h.client.run(() => h.client.engine.invite(a.username));
+      await until(() => a.client.engine.invites().some((i) => i.id === h.id), "H's invite to reach A");
+      a.client.run(() => a.client.engine.accept(h.id));
+      await until(() => friendsWith(a, h) && friendsWith(h, a), "the friendship of A and H");
+
+      await mark("hide text h>a");
+      await write(h, a, "hello from h");
+
+      await mark("hide long text h>a");
+      await write(h, a, "long ".repeat(200));
+
+      await mark("hide text a>h");
+      await write(a, h, "hello to h");
+    }
+
     await mark("unfriend");
     a.client.run(() => a.client.engine.remove(b.id));
     await until(() => !friendsWith(a, b) && !friendsWith(b, a), "the friendship to end on both sides");
 
     await mark("delete");
-    for (const u of [a, b]) u.client.run(() => u.client.engine.deleteAccount());
-    await until(() => [a, b].every((u) => u.effects.some((e) => e.kind === "accountDeleted")), "both accounts deleted");
+    for (const u of all) u.client.run(() => u.client.engine.deleteAccount());
+    await until(() => all.every((u) => u.effects.some((e) => e.kind === "accountDeleted")), "every account deleted");
 
     await mark("end");
     return rec.events();
