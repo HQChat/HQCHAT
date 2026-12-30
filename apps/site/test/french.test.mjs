@@ -201,12 +201,10 @@ test("the download button on a French page leads a computer to the French list o
 test("French punctuation never starts a line: a no-break space comes before it", async () => {
   for (const path of FRENCH) {
     const page = await text(path);
-    const read = page
-      .slice(page.indexOf("<body"))
-      .replace(/<(script|style|pre|code)\b[\s\S]*?<\/\1>/g, "")
-      // A feature's glyph is a drawing, not a sentence.
-      .replace(/<span class="tile"[^>]*>[^<]*<\/span>/g, "")
-      .replace(/<[^>]+>/g, "");
+    // The words a reader sees: what sits between tags, less code and less a
+    // feature's glyph, which is a drawing and not a sentence.
+    const SKIPPED = /<(script|style|pre|code)\b[\s\S]*?<\/\1>|<span class="tile"[^>]*>[^<]*<\/span>|<[^>]+>|([^<]+)/g;
+    const read = [...page.slice(page.indexOf("<body")).matchAll(SKIPPED)].map((m) => m[2] ?? "").join("");
     assert.doesNotMatch(read, /[ \n][;:?!»]/, `${path}: an ordinary space before punctuation`);
     assert.doesNotMatch(read, /«[ \n]/, `${path}: an ordinary space after «`);
     assert.match(read, /\u00a0[:;?]/, path);
