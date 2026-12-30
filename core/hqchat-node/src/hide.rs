@@ -8,6 +8,7 @@
 use hqc::PublicKey;
 use hqchat_engine::shape;
 use hqchat_protocol::hide_ends::{Accepting, ClientEnd, GatewayEnd, Limits, Opening, Request};
+use hqchat_protocol::hide_files::{Ask, Edge, GatewayFiles};
 use hqchat_protocol::hide_presence::PresenceSplit;
 use hqchat_protocol::noise::ServerStaticPublic;
 use hqchat_protocol::{HqcKem, OsEntropy, hide, wire};
@@ -438,11 +439,15 @@ pub struct HideSorted {
     /// The last presence publish that ended in these bytes, whole: the one
     /// to keep back, in place of any kept before it.
     pub presence: Option<Buffer>,
+    /// The file packets that ended in these bytes, whole and in order: for
+    /// the gateway's own [`HideFiles`], never for the broker.
+    pub aside: Vec<Buffer>,
 }
 
 /// Sorts the stream a hide session's requests bring into what the broker
-/// gets now and the client's own presence, which the gateway keeps back a
-/// while. One per session, fed every byte in order.
+/// gets now, the client's own presence, which the gateway keeps back a
+/// while, and the packets that carry files, which are the gateway's. One
+/// per session, fed every byte in order.
 #[napi]
 #[derive(Default)]
 pub struct HidePresenceSplit {
@@ -464,7 +469,151 @@ impl HidePresenceSplit {
         HideSorted {
             now: sorted.now.into(),
             presence: sorted.presence.map(Into::into),
+            aside: sorted.aside.into_iter().map(Into::into).collect(),
         }
+    }
+}
+
+/// A request the gateway makes for a client's file.
+#[napi(object)]
+pub struct HideAsk {
+    /// The client's job: echo it in the answer.
+    pub job: BigInt,
+    /// A URL under the gateway's media base.
+    pub url: String,
+    /// A PUT of `body` with exactly `headers`; otherwise a GET that reads
+    /// `max` bytes at most.
+    pub put: bool,
+    /// For a PUT: header names and values, as pairs.
+    pub headers: Vec<Vec<String>>,
+    /// For a PUT: the file, whole.
+    pub body: Option<Buffer>,
+    /// For a GET: the most to read.
+    pub max: u32,
+}
+
+/// One hide session's files at the gateway: uploads being gathered,
+/// requests under way, downloads still to write into the client's stream
+/// (docs/architecture/hide-transport.md, "Files"). It does no I/O: the
+/// gateway makes the request each [`HideAsk`] names and says what came back.
+#[napi]
+pub struct HideFiles {
+    files: GatewayFiles,
+}
+
+/// A count of file bytes as JS reads it: a session holds far less than
+/// four gigabytes.
+fn bytes_of(n: u64) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+#[napi]
+impl HideFiles {
+    /// A session's files. `base` is the media domain's origin; a gateway
+    /// with none (an empty string) carries no file.
+    #[napi(constructor)]
+    pub fn new(base: String) -> Self {
+        Self {
+            files: GatewayFiles::new(&base),
+        }
+    }
+
+    /// One file packet out of the client's stream. `free` is how many
+    /// bytes the gateway can still hold across all its sessions. Returns
+    /// the request to make, once there is one.
+    #[napi(catch_unwind)]
+    pub fn take(&mut self, packet: Buffer, free: u32) -> Option<HideAsk> {
+        Some(match self.files.take(&packet, u64::from(free))? {
+            Ask::Put {
+                job,
+                url,
+                headers,
+                body,
+            } => HideAsk {
+                job: BigInt::from(job),
+                url,
+                put: true,
+                headers: headers.into_iter().map(|(k, v)| vec![k, v]).collect(),
+                body: Some(body.into()),
+                max: 0,
+            },
+            Ask::Get { job, url, max } => HideAsk {
+                job: BigInt::from(job),
+                url,
+                put: false,
+                headers: Vec::new(),
+                body: None,
+                max: bytes_of(max),
+            },
+        })
+    }
+
+    /// The upload host's answer to a PUT; status 0 when it gave none.
+    #[napi(catch_unwind)]
+    pub fn put_done(&mut self, job: BigInt, status: u32) -> napi::Result<()> {
+        self.files
+            .put_done(name_of(&job)?, u16::try_from(status).unwrap_or(0));
+        Ok(())
+    }
+
+    /// The media domain's answer to a GET; status 0 when it gave none or
+    /// more than was asked.
+    #[napi(catch_unwind)]
+    pub fn got(&mut self, job: BigInt, status: u32, body: Buffer) -> napi::Result<()> {
+        self.files.got(
+            name_of(&job)?,
+            u16::try_from(status).unwrap_or(0),
+            body.to_vec(),
+        );
+        Ok(())
+    }
+
+    /// Packets for the client's stream, `room` bytes of them at most.
+    #[napi(catch_unwind)]
+    pub fn fill(&mut self, room: u32) -> Buffer {
+        self.files.fill(usize::try_from(room).unwrap_or(0)).into()
+    }
+
+    /// Bytes of files this session keeps in memory or may come to.
+    #[napi(getter)]
+    pub fn held(&self) -> u32 {
+        bytes_of(self.files.held())
+    }
+
+    /// Whether something waits to be written into the client's stream.
+    #[napi(getter)]
+    pub fn pending(&self) -> bool {
+        self.files.pending()
+    }
+}
+
+/// Follows the broker's stream of a hide session to know when it stands
+/// between two packets: the only place where a file's packet may be
+/// written into it.
+#[napi]
+#[derive(Default)]
+pub struct HideEdge {
+    edge: Edge,
+}
+
+#[napi]
+impl HideEdge {
+    /// A stream at its first byte.
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The stream's next bytes.
+    #[napi(catch_unwind)]
+    pub fn push(&mut self, bytes: Buffer) {
+        self.edge.push(&bytes);
+    }
+
+    /// Whether the stream stands between two packets.
+    #[napi(getter)]
+    pub fn whole(&self) -> bool {
+        self.edge.whole()
     }
 }
 

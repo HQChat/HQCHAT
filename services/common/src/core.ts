@@ -109,8 +109,52 @@ export interface HideGatewayEnd {
  * now, and the client's own presence, which the gateway keeps back a while.
  */
 export interface HidePresenceSplit {
-  /** The stream's next bytes, sorted. `presence` is the last presence publish that ended in them, whole. */
-  push(bytes: Buffer): { now: Buffer; presence?: Buffer };
+  /**
+   * The stream's next bytes, sorted. `presence` is the last presence publish
+   * that ended in them, whole; `aside` are the packets that carry files,
+   * which are the gateway's own (`HideFiles`) and never the broker's.
+   */
+  push(bytes: Buffer): { now: Buffer; presence?: Buffer; aside: Buffer[] };
+}
+
+/** A request the gateway makes for a client's file. */
+export interface HideAsk {
+  /** The client's job: echoed in the answer. */
+  job: bigint;
+  /** A URL under the gateway's media base. */
+  url: string;
+  /** A PUT of `body` with exactly `headers`; otherwise a GET that reads `max` bytes at most. */
+  put: boolean;
+  headers: string[][];
+  body?: Buffer;
+  max: number;
+}
+
+/**
+ * One hide session's files at the gateway: uploads being gathered, requests
+ * under way, downloads still to write into the client's stream. It does no
+ * I/O: the gateway makes the request each `HideAsk` names and says what
+ * came back.
+ */
+export interface HideFiles {
+  /** One file packet out of the client's stream; `free` is the room left across all sessions. */
+  take(packet: Buffer, free: number): HideAsk | null;
+  /** The upload host's answer to a PUT; status 0 when it gave none. */
+  putDone(job: bigint, status: number): void;
+  /** The media domain's answer to a GET; status 0 when it gave none or more than was asked. */
+  got(job: bigint, status: number, body: Buffer): void;
+  /** Packets for the client's stream, `room` bytes of them at most. */
+  fill(room: number): Buffer;
+  /** Bytes of files this session keeps in memory or may come to. */
+  readonly held: number;
+  /** Whether something waits to be written into the client's stream. */
+  readonly pending: boolean;
+}
+
+/** Follows a stream of MQTT packets to know when it stands between two. */
+export interface HideEdge {
+  push(bytes: Buffer): void;
+  readonly whole: boolean;
 }
 
 /** One request of a hide session, as the sending rule decides it. */
@@ -478,6 +522,9 @@ export interface CoreAddon {
   HideAccepted: unknown;
   HideGatewayEnd: unknown;
   HidePresenceSplit: new () => HidePresenceSplit;
+  /** `base` is the media domain's origin; an empty one carries no file. */
+  HideFiles: new (base: string) => HideFiles;
+  HideEdge: new () => HideEdge;
   /**
    * The requests of one hide session on paper: the apps' sending rule run
    * against a seeded generator, with no network and no waiting. `profile` is
