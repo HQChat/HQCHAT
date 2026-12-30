@@ -1,0 +1,15 @@
+# A photo and video feed site, in a desktop browser: one page load, six
+# scrolls, a second page load. 82 s. Recorded 2026-12-26.
+# The pauses between scrolls were scripted: sizes can be trusted, pauses less.
+bursts (gap > 1.0s): start s, duration s, up B, down B, packets
+     0.0   2.4   193791    640552  1190
+     7.4   0.1     7954    550209   526
+    14.3   0.9    17834    791740   790
+    21.7   0.1     5428    438733   414
+    26.3   0.3     2336     10984    19
+    27.9   0.2    23359   1380151  1375
+    37.6   0.1    10870    786358   748
+    41.1   0.8    23325   1664551  1603
+    50.8   0.1     8833    632631   612
+    66.9   0.9   237486    462729   934
+    81.9   0.1        0        44     2

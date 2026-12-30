@@ -197,6 +197,9 @@ pub(crate) struct Net {
     /// The app went to the background: presence says offline, so the push
     /// bridge wakes this device for what arrives.
     away: bool,
+    /// What is being written is nothing the person waits for (a receipt,
+    /// presence): in hide mode it rides the next request and causes none.
+    pub(crate) slow: bool,
 }
 
 /// The silence that the next keep-alive of a link ends.
@@ -577,11 +580,10 @@ impl Core {
         // once they are confirmed, so no change falls between the two.
         self.net.reread_on_suback = if session_present { None } else { subscribed };
         let online = !self.net.away;
-        self.publish(
+        self.publish_slow(
             topics::presence_topic(&me),
             presence_payload(online),
             true,
-            InFlight::Other,
             now,
         );
         self.on_link_up(now);
@@ -632,8 +634,15 @@ impl Core {
             return false;
         };
         if c.hide.is_some() {
-            // A keep-alive rides the next request; it never causes one.
-            return self.hide_send(&bytes, !matches!(packet, Packet::Pingreq), now);
+            // Only what the person does is worth a request of its own: a
+            // message, an invitation, a subscription. A keep-alive, an
+            // acknowledgement, a receipt and presence ride the next one.
+            let urgent = !self.net.slow
+                && matches!(
+                    packet,
+                    Packet::Publish { .. } | Packet::Subscribe { .. } | Packet::Unsubscribe { .. }
+                );
+            return self.hide_send(&bytes, urgent, now);
         }
         let bytes = match &mut c.noise {
             Noise::None if !c.hqn => bytes,
@@ -698,20 +707,37 @@ impl Core {
         true
     }
 
+    /// Publishes something nobody waits for: on a hide link it rides the
+    /// next request, whenever that is.
+    pub(crate) fn publish_slow(
+        &mut self,
+        topic: String,
+        payload: Vec<u8>,
+        retain: bool,
+        now: i64,
+    ) -> bool {
+        self.net.slow = true;
+        let sent = self.publish(topic, payload, retain, InFlight::Other, now);
+        self.net.slow = false;
+        sent
+    }
+
     /// Announces presence (retained). Offline when the app goes to the
     /// background, where the OS freezes the link and the broker would keep
     /// this client online until the keep-alive lapses; online on return.
     /// True when the announcement was written to a live link.
     pub fn set_presence(&mut self, online: bool, now: i64) -> bool {
         self.net.away = !online;
+        // A hide link scrolls for a person who is there, and only fetches
+        // for one who left.
+        self.hide_there(online, now);
         let Some(me) = self.me.clone() else {
             return false;
         };
-        self.publish(
+        self.publish_slow(
             topics::presence_topic(&me),
             presence_payload(online),
             true,
-            InFlight::Other,
             now,
         )
     }
@@ -966,7 +992,7 @@ impl Core {
             } else {
                 at(c.opened_at.saturating_add(CONNACK_TIMEOUT_MS));
             }
-            if let Some(t) = c.hide.as_ref().and_then(|l| l.next_request(now)) {
+            if let Some(t) = c.hide.as_ref().and_then(|l| l.next_request()) {
                 at(t);
             }
         }

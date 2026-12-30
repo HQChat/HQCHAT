@@ -1,5 +1,6 @@
 //! Hide mode: the broker is reached through the bodies of HTTPS requests
-//! and no other way, against the fake server's gateway.
+//! and no other way, against the fake server's gateway. When a request
+//! leaves is the sending rule's to say, so these tests let time pass.
 
 mod support;
 
@@ -80,23 +81,63 @@ fn texts(c: &Client, from: &Client) -> Vec<String> {
         .collect()
 }
 
+/// Lets `ms` pass for these clients, a twentieth of a second at a time.
+fn pass(clients: &mut [&mut Client], ms: i64) {
+    for _ in 0..ms / 50 {
+        for c in clients.iter_mut() {
+            let now = c.now + 50;
+            c.tick(now);
+        }
+        settle(clients);
+    }
+}
+
+/// Lets time pass until `done`, a minute at most; how long it took.
+fn until(clients: &mut [&mut Client], done: impl Fn(&[&mut Client]) -> bool) -> i64 {
+    let mut waited = 0;
+    while !done(clients) && waited < 60_000 {
+        pass(clients, 50);
+        waited += 50;
+    }
+    waited
+}
+
+/// A profile whose every request is `bytes` each way, one to a burst, a
+/// burst every half second.
+fn flat(bytes: u64) -> serde_json::Value {
+    let all = |v: u64| serde_json::Value::from(vec![v; 9]);
+    let kind = serde_json::json!({ "requests": all(1), "up": all(bytes), "down": all(bytes),
+        "lasts": all(0) });
+    serde_json::json!({ "v": 1, "deadline": 3000, "open": kind, "scroll": kind, "fetch": kind,
+        "post": kind, "pause": all(500), "rest": all(3000), "more": all(50),
+        "dwell": all(5000), "pace": all(100), "weight": all(100) })
+}
+
 #[test]
 fn in_hide_mode_the_broker_is_reached_through_request_bodies_only() {
     let server = offering_hide();
-    let a = Client::signed_in_with(&server, "a", hidden("a"));
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     assert!(connected(&a));
+    pass(&mut [&mut a], 5_000);
     assert!(!opened_a_connection(&a));
     let bodies = carried(&a);
-    assert!(bodies.len() >= 2, "{bodies:?}");
-    // Every body goes to the one path, in whole steps, the opening first.
+    assert!(
+        bodies.len() >= 3,
+        "a page is three requests at least: {bodies:?}"
+    );
+    // Every body goes to the one path, the opening first with room for
+    // the handshake, none larger than the carrier's largest body.
     assert!(bodies.iter().all(|(path, _, _)| path == "/sync"));
-    assert_eq!(bodies[0].1, 16 * 1024);
-    assert!(bodies.iter().all(|(_, size, _)| size % 1024 == 0));
+    assert!(bodies[0].1 >= 16 * 1024);
+    assert!(
+        bodies
+            .iter()
+            .all(|(_, size, _)| (1024..=256 * 1024).contains(size))
+    );
     assert_eq!(server.borrow_mut().gate().opened, 1);
-    // One request is left at the gateway for what the broker sends, and
-    // the shell is told to wait past its hold.
-    assert_eq!(server.borrow_mut().gate().held(), 1);
-    assert_eq!(bodies.last().unwrap().2, 75_000);
+    // No request is left at the gateway: every answer comes at once.
+    assert_eq!(server.borrow_mut().gate().held(), 0);
+    assert!(bodies.iter().all(|(_, _, wait)| *wait == 15_000));
     let routed = &server.borrow().broker.routed;
     assert!(
         routed
@@ -111,15 +152,24 @@ fn a_person_in_hide_and_a_person_in_speed_talk_both_ways() {
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     let mut b = Client::signed_in(&server, "b");
     Client::befriend(&mut a, &mut b);
+    pass(&mut [&mut a, &mut b], 5_000);
     send(&mut a, &b, "from the hidden side");
-    settle(&mut [&mut a, &mut b]);
+    // The first message of a side carries key material, too much for a
+    // scroll: it leaves in a post, which starts within the deadline and
+    // lasts three seconds at most.
+    pass(&mut [&mut a, &mut b], 3_050 + 3_120);
     assert_eq!(texts(&b, &a), ["from the hidden side"]);
+    // From then on a message is one frame, and has left within the deadline.
+    send(&mut a, &b, "and again");
+    pass(&mut [&mut a, &mut b], 3_050);
+    assert_eq!(texts(&b, &a), ["from the hidden side", "and again"]);
     send(&mut b, &a, "and back");
-    settle(&mut [&mut a, &mut b]);
-    assert_eq!(texts(&a, &b), ["and back"]);
+    // What a friend wrote comes in the answer of a request the rule was
+    // going to make anyway: the next burst.
+    let waited = until(&mut [&mut a, &mut b], |c| !texts(c[0], c[1]).is_empty());
+    assert_eq!(texts(&a, &b), ["and back"], "after {waited} ms");
     assert!(!opened_a_connection(&a));
-    // What the friend wrote came in the answer of the request that waited.
-    assert_eq!(server.borrow_mut().gate().held(), 1);
+    assert_eq!(server.borrow_mut().gate().held(), 0);
 }
 
 #[test]
@@ -128,17 +178,161 @@ fn two_people_in_hide_talk() {
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     let mut b = Client::signed_in_with(&server, "b", hidden("b"));
     Client::befriend(&mut a, &mut b);
+    pass(&mut [&mut a, &mut b], 5_000);
     // One opens the conversation, then both write at once.
     send(&mut a, &b, "hello");
-    settle(&mut [&mut a, &mut b]);
+    pass(&mut [&mut a, &mut b], 40_000);
     for n in 0..5 {
         send(&mut a, &b, &format!("a{n}"));
         send(&mut b, &a, &format!("b{n}"));
     }
-    settle(&mut [&mut a, &mut b]);
+    pass(&mut [&mut a, &mut b], 60_000);
     assert_eq!(texts(&b, &a), ["hello", "a0", "a1", "a2", "a3", "a4"]);
     assert_eq!(texts(&a, &b), ["b0", "b1", "b2", "b3", "b4"]);
     assert!(!opened_a_connection(&a) && !opened_a_connection(&b));
+}
+
+#[test]
+fn a_message_leaves_within_the_deadline_however_long_the_app_sat_untouched() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    pass(&mut [&mut a, &mut b], 5_000);
+    send(&mut a, &b, "first");
+    pass(&mut [&mut a, &mut b], 40_000);
+    // Untouched for a few seconds, then for minutes: the person is gone and
+    // the app only fetches, far apart. A message still leaves in 3 s.
+    for (n, idle) in [7_000, 31_000, 150_000, 240_000].into_iter().enumerate() {
+        pass(&mut [&mut a, &mut b], idle);
+        send(&mut a, &b, &format!("after {idle}"));
+        pass(&mut [&mut a, &mut b], 3_050);
+        assert_eq!(texts(&b, &a).len(), n + 2, "after {idle} ms untouched");
+    }
+}
+
+#[test]
+fn a_receipt_rides_the_next_request_and_causes_none() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    pass(&mut [&mut a, &mut b], 5_000);
+    send(&mut a, &b, "first");
+    pass(&mut [&mut a, &mut b], 40_000);
+    send(&mut b, &a, "and back");
+    // Long enough for the person to be gone: fetches only, 5.6 s apart at
+    // the least.
+    pass(&mut [&mut a, &mut b], 200_000);
+    for n in 0..4 {
+        let routed = server.borrow().broker.routed.len();
+        send(&mut b, &a, &format!("read this {n}"));
+        until(&mut [&mut a, &mut b], |c| texts(c[0], c[1]).len() == n + 2);
+        // It came in the answers of a burst, and a receipt for it is
+        // written. Once that burst is over nothing leaves for the receipt:
+        // the next request is the next fetch, 5.6 s later at the least.
+        pass(&mut [&mut a, &mut b], 1_000);
+        let bodies = carried(&a).len();
+        pass(&mut [&mut a, &mut b], 3_500);
+        assert_eq!(carried(&a).len(), bodies, "nothing left for the receipt");
+        // It rides the fetches that come, however many it takes.
+        for _ in 0..5 {
+            until(&mut [&mut a, &mut b], |c| {
+                c[0].server.borrow().broker.routed.len() >= routed + 2
+            });
+        }
+        assert!(
+            server.borrow().broker.routed.len() >= routed + 2,
+            "the receipt left"
+        );
+    }
+}
+
+#[test]
+fn a_person_who_leaves_the_app_gets_far_apart_fetches_and_scrolls_on_return() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    pass(&mut [&mut a], 5_000);
+    let e = a.engine.set_presence(false, a.now);
+    a.pump(e);
+    // The burst that was coming may still be a scroll.
+    pass(&mut [&mut a], 40_000);
+    let down = |server: &std::rc::Rc<std::cell::RefCell<FakeServer>>| {
+        server.borrow_mut().gate().down_bytes
+    };
+    let before = down(&server);
+    pass(&mut [&mut a], 120_000);
+    let gone = down(&server) - before;
+    // A fetch is 18.6 kB at most, 5.6 s after the last at the least.
+    assert!(
+        (1024..450_000).contains(&gone),
+        "two minutes of fetches: {gone}"
+    );
+    // Back in the app: a scroll within the longest pause.
+    let e = a.engine.set_presence(true, a.now);
+    a.pump(e);
+    let before = down(&server);
+    pass(&mut [&mut a], 40_000);
+    let back = down(&server) - before;
+    assert!(back > 300_000, "a scroll: {back}");
+    assert!(connected(&a));
+}
+
+#[test]
+fn a_served_profile_takes_the_place_of_the_built_in_one() {
+    let server = offering_hide();
+    server.borrow_mut().gate().profile = Some(flat(2048));
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    pass(&mut [&mut a], 20_000);
+    let bodies = carried(&a);
+    // The opening has room for the handshake whatever the profile says;
+    // every other request is the size served.
+    assert_eq!(bodies[0].1, 16 * 1024);
+    assert!(bodies.len() > 10, "{}", bodies.len());
+    assert!(
+        bodies[1..].iter().all(|(_, size, _)| *size == 2048),
+        "{bodies:?}"
+    );
+    assert!(connected(&a));
+
+    // What is not a profile is not read: the built-in one is used.
+    let server = offering_hide();
+    server.borrow_mut().gate().profile = Some(serde_json::json!({ "v": 1, "deadline": 1 }));
+    let mut b = Client::signed_in_with(&server, "b", hidden("b"));
+    pass(&mut [&mut b], 5_000);
+    assert!(connected(&b));
+    assert!(
+        carried(&b)
+            .iter()
+            .any(|(_, size, _)| *size != 2048 && *size != 16 * 1024)
+    );
+}
+
+#[test]
+fn a_served_profile_cannot_make_a_phone_flood() {
+    // Every request as large and as often as a profile can say.
+    let server = offering_hide();
+    let mut wild = flat(u64::from(u32::MAX));
+    let all = |v: u64| serde_json::Value::from(vec![v; 9]);
+    for kind in ["open", "scroll", "fetch", "post"] {
+        wild[kind]["requests"] = all(u64::from(u32::MAX));
+    }
+    wild["pause"] = all(0);
+    wild["rest"] = all(0);
+    wild["pace"] = all(0);
+    wild["dwell"] = all(u64::from(u32::MAX));
+    server.borrow_mut().gate().profile = Some(wild);
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    pass(&mut [&mut a], 59_000);
+    let up: usize = carried(&a).iter().map(|(_, size, _)| size).sum();
+    let down = server.borrow_mut().gate().down_bytes;
+    // The minute's 32 MiB, and the smallest requests once it is spent.
+    assert!(
+        up + down <= 32 * 1024 * 1024 + 6 * 1024 * 1024,
+        "{up} up, {down} down"
+    );
+    assert!(up + down > 16 * 1024 * 1024, "{up} up, {down} down");
+    assert!(connected(&a));
 }
 
 #[test]
@@ -181,7 +375,7 @@ fn hide_never_falls_back_whatever_fails() {
     assert!(
         bodies
             .iter()
-            .all(|(path, size, _)| path == "/sync" && *size == 16 * 1024)
+            .all(|(path, size, _)| path == "/sync" && *size >= 16 * 1024)
     );
     for e in &a.seen {
         let said = format!("{e:?}");
@@ -254,13 +448,26 @@ fn a_description_outside_this_builds_bounds_is_cut_to_them_or_refused() {
         gate.idle = 1_000_000;
         gate.window = 1 << 40;
         gate.body = 1 << 40;
+        gate.profile = Some(flat(u64::from(u32::MAX)));
     }
-    let a = Client::signed_in_with(&server, "a", hidden("a"));
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     assert!(connected(&a));
-    // Held for a minute at most, whatever the server offers.
-    assert_eq!(carried(&a).last().unwrap().2, 75_000);
+    pass(&mut [&mut a], 3_000);
+    // A body is a mebibyte at most, whatever the server offers.
+    let bodies = carried(&a);
+    assert!(bodies.len() > 2);
+    assert!(
+        bodies.iter().all(|(_, size, _)| *size <= 1024 * 1024),
+        "{bodies:?}"
+    );
+    // And more than the body a gateway offers by default.
+    assert!(
+        bodies.iter().any(|(_, size, _)| *size > 256 * 1024),
+        "{bodies:?}"
+    );
 
-    // A carrier no opening fits, a path that leaves the server, no window.
+    // A carrier no opening fits, a path that leaves the server, no window,
+    // no word of how long an answer may be held.
     type Spoil = fn(&mut support::hide::HideGate);
     let spoils: [Spoil; 4] = [
         |g| g.body = 4096,
@@ -315,21 +522,16 @@ fn the_keep_alive_declared_is_no_shorter_than_the_carriers_idle_time() {
 }
 
 #[test]
-fn a_keep_alive_rides_the_next_request_and_never_causes_one() {
+fn a_keep_alive_rides_the_requests_the_rule_makes() {
     let server = offering_hide();
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
-    let before = carried(&a).len();
-    // Silent for a minute: the keep-alive is written, and nothing leaves.
-    a.tick(NOW + 60_000);
-    assert_eq!(carried(&a).len(), before);
     assert_eq!(server.borrow().pings, 0);
-    // The request that waited comes back; the next one carries it.
-    a.release_held();
-    assert_eq!(server.borrow().pings, 1);
-    // That one came back at once with the broker's answer, and another waits.
-    assert_eq!(carried(&a).len(), before + 2);
-    assert_eq!(server.borrow_mut().gate().held(), 1);
+    // Silent for three minutes: keep-alives were written and left with the
+    // fetches, and the link never looked dead to either end.
+    pass(&mut [&mut a], 180_000);
+    assert!(server.borrow().pings >= 2, "{}", server.borrow().pings);
     assert!(connected(&a));
+    assert_eq!(server.borrow_mut().gate().opened, 1);
 }
 
 #[test]
@@ -338,41 +540,50 @@ fn a_request_that_is_lost_is_reported_and_its_bytes_go_again() {
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     let mut b = Client::signed_in(&server, "b");
     Client::befriend(&mut a, &mut b);
+    pass(&mut [&mut a, &mut b], 5_000);
+    send(&mut a, &b, "first");
+    pass(&mut [&mut a, &mut b], 40_000);
     server.borrow_mut().gate().lose = 1;
     send(&mut a, &b, "lost once");
-    settle(&mut [&mut a, &mut b]);
-    assert!(texts(&b, &a).is_empty());
-    // Nothing is sent again by a timer: the next request says what was
-    // lost, and the bytes ride it.
-    a.tick(a.now + 1_000);
-    settle(&mut [&mut a, &mut b]);
-    assert_eq!(texts(&b, &a), ["lost once"]);
+    // The request that carried it is lost within the deadline; the next one
+    // says so and carries it again, within the deadline too.
+    pass(&mut [&mut a, &mut b], 6_100);
+    assert_eq!(server.borrow_mut().gate().lose, 0);
+    assert_eq!(texts(&b, &a), ["first", "lost once"]);
     assert!(connected(&a));
     assert_eq!(server.borrow_mut().gate().opened, 1);
+}
+
+/// The bodies this client posted before its link first went down after
+/// `from` bodies.
+fn carried_until_down(c: &Client, from: usize) -> usize {
+    let mut bodies = 0;
+    for e in &c.seen {
+        match e {
+            Effect::Carry { .. } => bodies += 1,
+            Effect::Connection(s) if *s != ConnState::Connected && bodies > from => break,
+            _ => {}
+        }
+    }
+    bodies - from
 }
 
 #[test]
 fn a_network_that_answers_nothing_ends_the_link_after_three_requests() {
     let server = offering_hide();
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    pass(&mut [&mut a], 5_000);
     let before = carried(&a).len();
     server.borrow_mut().gate().silent = true;
-    // The request that waited is given up by the shell, and so are the two
-    // that follow it, a second apart.
-    let waiting = a.waiting_request();
-    let e = a.engine.on_http(waiting, 0, Vec::new(), NOW + 75_000);
-    a.now = NOW + 75_000;
-    a.pump(e);
-    assert!(connected(&a));
-    a.tick(NOW + 76_000);
-    assert!(connected(&a));
-    a.tick(NOW + 77_000);
+    // Three requests in a row bring nothing back, one at a time, each
+    // within the deadline of the one before.
+    let waited = until(&mut [&mut a], |c| !connected(c[0]));
+    assert!(waited <= 22_400 + 2 * 3_000, "{waited}");
+    assert_eq!(carried_until_down(&a, before), 3);
+    // Then openings, a backoff step apart.
+    pass(&mut [&mut a], 2_000);
+    assert!(carried(&a).last().unwrap().1 >= 16 * 1024);
     assert!(!connected(&a));
-    assert_eq!(carried(&a).len(), before + 2);
-    // Then an opening, a backoff step later.
-    a.tick(NOW + 79_000);
-    assert_eq!(carried(&a).len(), before + 3);
-    assert_eq!(carried(&a).last().unwrap().1, 16 * 1024);
     assert!(!opened_a_connection(&a));
 }
 
@@ -382,19 +593,19 @@ fn a_session_the_gateway_forgot_is_opened_again_and_nothing_is_lost() {
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     let mut b = Client::signed_in(&server, "b");
     Client::befriend(&mut a, &mut b);
-    // The gateway forgets every session; what it held is answered as an
-    // unknown path.
-    let answers = server.borrow_mut().hide_forget();
-    a.answer_carried(answers);
-    assert!(!connected(&a));
+    pass(&mut [&mut a, &mut b], 5_000);
+    send(&mut a, &b, "first");
+    pass(&mut [&mut a, &mut b], 40_000);
+    // The gateway forgets every session. The phone learns it from the
+    // answer to its next request: the unknown path's.
+    assert!(server.borrow_mut().hide_forget().is_empty());
     send(&mut b, &a, "while the session was gone");
     send(&mut a, &b, "queued on the phone");
-    a.tick(a.now + 2_000);
-    settle(&mut [&mut a, &mut b]);
+    pass(&mut [&mut a, &mut b], 60_000);
     assert!(connected(&a));
     assert_eq!(server.borrow_mut().gate().opened, 2);
     assert_eq!(texts(&a, &b), ["while the session was gone"]);
-    assert_eq!(texts(&b, &a), ["queued on the phone"]);
+    assert_eq!(texts(&b, &a), ["first", "queued on the phone"]);
     assert!(!opened_a_connection(&a));
 }
 
@@ -402,12 +613,14 @@ fn a_session_the_gateway_forgot_is_opened_again_and_nothing_is_lost() {
 fn when_the_broker_closes_the_stream_the_gateway_says_so_and_the_link_is_opened_again() {
     let server = offering_hide();
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    pass(&mut [&mut a], 5_000);
     let id = a.id();
     server.borrow_mut().kick(&id);
-    a.pump(Vec::new());
-    assert!(!connected(&a));
+    // The answer to the next request says `close`.
+    let waited = until(&mut [&mut a], |c| !connected(c[0]));
+    assert!(waited < 60_000);
     assert_eq!(server.borrow_mut().gate().sessions(), 0);
-    a.tick(a.now + 2_000);
+    pass(&mut [&mut a], 2_050);
     assert!(connected(&a));
     assert_eq!(server.borrow_mut().gate().opened, 2);
     assert!(!opened_a_connection(&a));
@@ -417,40 +630,29 @@ fn when_the_broker_closes_the_stream_the_gateway_says_so_and_the_link_is_opened_
 fn a_change_of_network_says_goodbye_and_opens_a_new_session() {
     let server = offering_hide();
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    pass(&mut [&mut a], 5_000);
     let before = carried(&a).len();
     let e = a.engine.on_network_changed(
         NetworkInfo {
             key: "another".into(),
             expensive: false,
         },
-        NOW + 5_000,
+        a.now,
     );
     a.pump(e);
-    // One body told the gateway the session is over, the next opened another.
+    // One body told the gateway the session is over, the size of a fetch's
+    // request; the next opened another.
     let bodies = carried(&a);
-    assert_eq!(bodies[before].1, 1024);
-    assert_eq!(bodies[before + 1].1, 16 * 1024);
+    assert!(
+        (1635..=3037).contains(&bodies[before].1),
+        "{}",
+        bodies[before].1
+    );
+    assert!(bodies[before + 1].1 >= 16 * 1024);
     assert!(connected(&a));
     assert_eq!(server.borrow_mut().gate().opened, 2);
     assert_eq!(server.borrow_mut().gate().sessions(), 1);
     assert!(!opened_a_connection(&a));
-}
-
-#[test]
-fn a_gateway_that_holds_nothing_is_asked_once_a_second_not_in_a_loop() {
-    let server = offering_hide();
-    server.borrow_mut().gate().hold_nothing = true;
-    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
-    assert!(connected(&a));
-    let before = carried(&a).len();
-    a.tick(NOW + 500);
-    assert_eq!(carried(&a).len(), before);
-    a.tick(NOW + 1_000);
-    assert_eq!(carried(&a).len(), before + 1);
-    a.tick(NOW + 1_999);
-    assert_eq!(carried(&a).len(), before + 1);
-    a.tick(NOW + 2_000);
-    assert_eq!(carried(&a).len(), before + 2);
 }
 
 #[test]
@@ -464,63 +666,80 @@ fn a_long_write_crosses_in_several_requests_within_the_window() {
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     let mut b = Client::signed_in(&server, "b");
     Client::befriend(&mut a, &mut b);
+    pass(&mut [&mut a, &mut b], 5_000);
     // Past the first exchange, where the other side holds a few frames only.
     send(&mut a, &b, "first");
     send(&mut b, &a, "and back");
-    settle(&mut [&mut a, &mut b]);
+    pass(&mut [&mut a, &mut b], 40_000);
     let before = carried(&a).len();
-    // The network is slow: answers come after everything was written.
-    server.borrow_mut().gate().slow = true;
     for n in 0..20 {
         send(&mut a, &b, &format!("{n} {}", "x".repeat(900)));
     }
-    let at_once = |c: &Client| {
-        carried(c)[before..]
-            .iter()
-            .filter(|(_, _, wait)| *wait == 15_000)
-            .map(|(_, size, _)| *size)
-            .collect::<Vec<_>>()
-    };
-    // A few requests are under way, within the window and the number
-    // allowed at once; the rest of what was written waits for their answers.
-    let under_way = at_once(&a);
-    assert!((1..=3).contains(&under_way.len()), "{under_way:?}");
-    assert!(under_way.iter().sum::<usize>() <= 9 * 1024, "{under_way:?}");
+    // More than a window is written: it crosses a window at a time, in
+    // bursts that follow one another, each body within the largest.
+    pass(&mut [&mut a, &mut b], 30_000);
+    assert_eq!(texts(&b, &a).len(), 21);
+    let bodies = carried(&a);
+    assert!(bodies.len() - before > 3, "{}", bodies.len() - before);
+    assert!(
+        bodies.iter().all(|(_, size, _)| *size <= 16 * 1024),
+        "{bodies:?}"
+    );
+    assert!(connected(&a));
+}
+
+/// Hands over what a slow gateway kept back, until nothing is left.
+fn deliver(server: &std::rc::Rc<std::cell::RefCell<FakeServer>>, c: &mut Client) {
     loop {
         let answers = server.borrow_mut().hide_delayed();
         if answers.is_empty() {
             break;
         }
-        a.answer_carried(answers);
+        c.answer_carried(answers);
     }
-    server.borrow_mut().gate().slow = false;
-    settle(&mut [&mut a, &mut b]);
-    assert_eq!(texts(&b, &a).len(), 21);
-    // What waited left a window at a time, in bodies no larger than that.
-    let sizes = at_once(&a);
-    assert!(sizes.len() > 3, "{sizes:?}");
-    assert!(sizes.iter().all(|size| *size <= 9 * 1024), "{sizes:?}");
-    // Several messages shared a body once there was room for them.
-    assert!(sizes.iter().any(|size| *size > 4 * 1024), "{sizes:?}");
-    assert!(connected(&a));
 }
 
 #[test]
 fn an_answer_nothing_opens_counts_as_a_lost_request_and_three_end_the_link() {
     let server = offering_hide();
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
-    // The request that waits is answered 200 with bytes nothing opens, as a
-    // middlebox's page would be. Each time the next one leaves a second on.
-    for n in 0..3 {
+    pass(&mut [&mut a], 5_000);
+    // Answers are slow: requests are under way when each comes back as a
+    // 200 with bytes nothing opens, as a middlebox's page would be.
+    server.borrow_mut().gate().slow = true;
+    pass(&mut [&mut a], 30_000);
+    let under_way = server.borrow_mut().hide_delayed();
+    assert!(under_way.len() >= 3, "{}", under_way.len());
+    // No more than twelve are ever under way.
+    assert!(under_way.len() <= 12, "{}", under_way.len());
+    for (n, (req, _, _)) in under_way.into_iter().take(3).enumerate() {
         assert!(connected(&a), "{n}");
-        let waiting = a.waiting_request();
-        a.now += 1_000;
-        let e = a.engine.on_http(waiting, 200, vec![7; 4096], a.now);
+        let e = a.engine.on_http(req, 200, vec![7; 4096], a.now);
         a.pump(e);
-        a.tick(a.now + 1_000);
     }
     assert!(!connected(&a));
     assert!(!opened_a_connection(&a));
+}
+
+#[test]
+fn after_a_lost_request_one_goes_at_a_time_until_an_answer_comes() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    pass(&mut [&mut a], 5_000);
+    server.borrow_mut().gate().lose = 1;
+    until(&mut [&mut a], |c| c[0].server.borrow_mut().gate().lose == 0);
+    // The next request's answer is slow: nothing else leaves meanwhile,
+    // whatever the rule had planned.
+    server.borrow_mut().gate().slow = true;
+    let before = carried(&a).len();
+    pass(&mut [&mut a], 30_000);
+    assert_eq!(carried(&a).len(), before + 1);
+    // It comes: the bursts go on.
+    deliver(&server, &mut a);
+    server.borrow_mut().gate().slow = false;
+    pass(&mut [&mut a], 30_000);
+    assert!(carried(&a).len() > before + 3);
+    assert!(connected(&a));
 }
 
 #[test]
@@ -540,17 +759,6 @@ fn an_opening_answered_by_something_else_is_tried_again() {
     assert_eq!(carried(&a).len(), 2);
     assert!(!connected(&a));
     assert!(!opened_a_connection(&a));
-}
-
-/// Hands over what a slow gateway kept back, until nothing is left.
-fn deliver(server: &std::rc::Rc<std::cell::RefCell<FakeServer>>, c: &mut Client) {
-    loop {
-        let answers = server.borrow_mut().hide_delayed();
-        if answers.is_empty() {
-            break;
-        }
-        c.answer_carried(answers);
-    }
 }
 
 #[test]
@@ -576,18 +784,21 @@ fn an_answer_for_a_link_that_is_gone_changes_nothing() {
     // Both answers come, the old link's first: the new link is the one up,
     // and it subscribes.
     deliver(&server, &mut a);
+    server.borrow_mut().gate().slow = false;
     assert!(connected(&a));
     assert_eq!(server.borrow_mut().gate().opened, 2);
+    pass(&mut [&mut a], 5_000);
     assert!(carried(&a).len() > 2);
 
     // The same for session requests: some are under way when the link goes.
     let mut b = Client::signed_in(&server, "b");
-    server.borrow_mut().gate().slow = false;
     Client::befriend(&mut a, &mut b);
+    pass(&mut [&mut a, &mut b], 5_000);
     server.borrow_mut().gate().slow = true;
     let before = carried(&a).len();
     send(&mut a, &b, "under way");
-    assert_eq!(carried(&a).len(), before + 1);
+    pass(&mut [&mut a, &mut b], 3_050);
+    assert!(carried(&a).len() > before);
     let e = a.engine.on_network_changed(
         NetworkInfo {
             key: "a third".into(),
@@ -598,7 +809,7 @@ fn an_answer_for_a_link_that_is_gone_changes_nothing() {
     a.pump(e);
     deliver(&server, &mut a);
     server.borrow_mut().gate().slow = false;
-    settle(&mut [&mut a, &mut b]);
+    pass(&mut [&mut a, &mut b], 40_000);
     assert!(connected(&a));
     assert_eq!(server.borrow_mut().gate().opened, 3);
     assert!(!opened_a_connection(&a));
@@ -637,22 +848,17 @@ fn a_device_clock_that_steps_back_does_not_stall_the_link() {
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     let mut b = Client::signed_in(&server, "b");
     Client::befriend(&mut a, &mut b);
-    // A request is lost: the next one is due a second later.
-    server.borrow_mut().gate().lose = 1;
-    send(&mut a, &b, "lost once");
-    settle(&mut [&mut a, &mut b]);
-    assert!(texts(&b, &a).is_empty());
-    // The clock is set back an hour. The link does not wait an hour.
+    pass(&mut [&mut a, &mut b], 5_000);
+    send(&mut a, &b, "first");
+    pass(&mut [&mut a, &mut b], 200_000);
+    // The clock is set back an hour: every moment the rule set is an hour
+    // ahead. The link does not wait an hour.
     a.tick(a.now - 3_600_000);
-    settle(&mut [&mut a, &mut b]);
-    assert_eq!(texts(&b, &a), ["lost once"]);
-
-    // The same for the request that waits, with a gateway that holds nothing.
-    server.borrow_mut().gate().hold_nothing = true;
-    a.release_held();
     let before = carried(&a).len();
-    a.tick(a.now - 3_600_000);
-    assert_eq!(carried(&a).len(), before + 1);
+    send(&mut a, &b, "after the step");
+    pass(&mut [&mut a, &mut b], 3_050);
+    assert_eq!(texts(&b, &a), ["first", "after the step"]);
+    assert!(carried(&a).len() > before);
     assert!(connected(&a));
 }
 
@@ -681,9 +887,10 @@ fn choosing_hide_closes_the_connection_and_opens_a_session() {
     assert_eq!(connections(&a), (1, 1));
     assert!(connected(&a));
     assert_eq!(server.borrow_mut().gate().sessions(), 1);
+    pass(&mut [&mut a, &mut b], 5_000);
     send(&mut a, &b, "from hide now");
     send(&mut b, &a, "to hide now");
-    settle(&mut [&mut a, &mut b]);
+    pass(&mut [&mut a, &mut b], 60_000);
     assert_eq!(texts(&b, &a), ["from hide now"]);
     assert_eq!(texts(&a, &b), ["to hide now"]);
     assert_eq!(connections(&a), (1, 1));
@@ -695,6 +902,7 @@ fn choosing_speed_says_goodbye_and_opens_a_connection() {
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));
     let mut b = Client::signed_in(&server, "b");
     Client::befriend(&mut a, &mut b);
+    pass(&mut [&mut a, &mut b], 5_000);
     assert_eq!(connections(&a), (0, 0));
     let before = carried(&a).len();
 
@@ -702,7 +910,7 @@ fn choosing_speed_says_goodbye_and_opens_a_connection() {
     a.pump(e);
     // One last body tells the gateway the session is over.
     assert_eq!(carried(&a).len(), before + 1);
-    assert_eq!(carried(&a)[before].1, 1024);
+    assert!((1635..=3037).contains(&carried(&a)[before].1));
     assert_eq!(server.borrow_mut().gate().sessions(), 0);
     assert_eq!(connections(&a), (1, 0));
     assert!(connected(&a));

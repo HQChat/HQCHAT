@@ -430,8 +430,14 @@ impl FakeServer {
             }
             (Method::Get, "/auth/transport") => {
                 let hide = match &self.hide {
-                    Some(g) => json!({ "path": g.path, "idle": g.idle, "window": g.window,
-                        "hold": g.hold, "body": g.body }),
+                    Some(g) => {
+                        let mut said = json!({ "path": g.path, "idle": g.idle,
+                            "window": g.window, "hold": g.hold, "body": g.body });
+                        if let Some(profile) = &g.profile {
+                            said["profile"] = profile.clone();
+                        }
+                        said
+                    }
                     None => Value::Null,
                 };
                 let (status, described) = match &self.broker.gateway {

@@ -104,6 +104,34 @@ export interface HideGatewayEnd {
   dropped(name: bigint): void;
 }
 
+/**
+ * Sorts the stream a hide session's requests bring: what the broker gets
+ * now, and the client's own presence, which the gateway keeps back a while.
+ */
+export interface HidePresenceSplit {
+  /** The stream's next bytes, sorted. `presence` is the last presence publish that ended in them, whole. */
+  push(bytes: Buffer): { now: Buffer; presence?: Buffer };
+}
+
+/** One request of a hide session, as the sending rule decides it. */
+export interface ShapeShot {
+  /** When it leaves, in milliseconds from the opening. */
+  at: number;
+  /** The size of its body. */
+  up: number;
+  /** The size of the answer it asks for. */
+  down: number;
+}
+
+/** Stream bytes written during a session on paper. */
+export interface ShapeWrite {
+  /** When, in milliseconds from the opening. */
+  at: number;
+  bytes: number;
+  /** The person wrote it: it does not wait for the next burst. */
+  urgent: boolean;
+}
+
 /** An opening the gateway accepted. */
 export interface HideAccepted {
   /** The size of the opening's answer, in bytes. */
@@ -449,6 +477,14 @@ export interface CoreAddon {
   HideAccepting: new (key: GatewayKeyPair, msg1: Buffer) => HideAccepting;
   HideAccepted: unknown;
   HideGatewayEnd: unknown;
+  HidePresenceSplit: new () => HidePresenceSplit;
+  /**
+   * The requests of one hide session on paper: the apps' sending rule run
+   * against a seeded generator, with no network and no waiting. `profile` is
+   * a profile's JSON, or null for the one built into the apps; `writes` are
+   * in the order of their time. The opening is the first request, at 0.
+   */
+  shapeSimulate(profile: string | null, seed: bigint, millis: number, writes: ShapeWrite[]): ShapeShot[];
   HideOpening: {
     start(server: GatewayPublicKey, want: number, connect: Buffer, size: number, window: number): HideOpening;
   };

@@ -55,6 +55,10 @@ pub struct HideGate {
     /// Openings that went through, and session requests answered.
     pub opened: usize,
     pub answered: usize,
+    /// The profile served with the description, when a test sets one.
+    pub profile: Option<serde_json::Value>,
+    /// The bytes of every answer given, openings included.
+    pub down_bytes: usize,
 }
 
 impl HideGate {
@@ -75,6 +79,8 @@ impl HideGate {
             delayed: Vec::new(),
             opened: 0,
             answered: 0,
+            profile: None,
+            down_bytes: 0,
         }
     }
 
@@ -129,6 +135,7 @@ impl FakeServer {
         let Some((id, area)) = session else {
             let answer = self.hide_opening(profile, body).or(unknown);
             let gate = self.hide.as_mut()?;
+            gate.down_bytes += answer.as_ref().map_or(0, |(_, body)| body.len());
             if gate.slow {
                 gate.delayed
                     .extend(answer.map(|(status, body)| (req, status, body)));
@@ -164,6 +171,7 @@ impl FakeServer {
         let answer = s.end.answer(&request, &mut OsEntropy).ok()?;
         s.told = s.closing;
         gate.answered += 1;
+        gate.down_bytes += answer.len();
         if gate.slow {
             gate.delayed.push((req, 200, answer));
             return None;

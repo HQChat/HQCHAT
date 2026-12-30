@@ -1,10 +1,14 @@
 //! The two ends of an hqh/1 session for Node: the gateway's, for
 //! `src/gateway/`, and the client's, for the checks that talk to it. Each
 //! call is one call of `hqchat_protocol::hide_ends`; nothing of the carrier
-//! is decided here.
+//! is decided here. With them, the filter that sorts a session's presence
+//! out of its stream, and the sending rule run on paper for the shape
+//! tests.
 
 use hqc::PublicKey;
+use hqchat_engine::shape;
 use hqchat_protocol::hide_ends::{Accepting, ClientEnd, GatewayEnd, Limits, Opening, Request};
+use hqchat_protocol::hide_presence::PresenceSplit;
 use hqchat_protocol::noise::ServerStaticPublic;
 use hqchat_protocol::{HqcKem, OsEntropy, hide, wire};
 use napi::bindgen_prelude::{BigInt, Buffer};
@@ -22,7 +26,7 @@ fn name_of(name: &BigInt) -> napi::Result<u64> {
     match (name.sign_bit, name.words.as_slice()) {
         (false, []) => Ok(0),
         (false, [word]) => Ok(*word),
-        _ => Err(err("a request's name is a u64")),
+        _ => Err(err("a request's name, or a seed, is a u64")),
     }
 }
 
@@ -424,4 +428,95 @@ impl HideClientEnd {
         self.end.failed(name_of(&name)?);
         Ok(())
     }
+}
+
+/// What a run of a session's stream sorts into.
+#[napi(object)]
+pub struct HideSorted {
+    /// For the broker, now.
+    pub now: Buffer,
+    /// The last presence publish that ended in these bytes, whole: the one
+    /// to keep back, in place of any kept before it.
+    pub presence: Option<Buffer>,
+}
+
+/// Sorts the stream a hide session's requests bring into what the broker
+/// gets now and the client's own presence, which the gateway keeps back a
+/// while. One per session, fed every byte in order.
+#[napi]
+#[derive(Default)]
+pub struct HidePresenceSplit {
+    split: PresenceSplit,
+}
+
+#[napi]
+impl HidePresenceSplit {
+    /// A stream at its first byte after the CONNECT.
+    #[napi(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sorts the stream's next bytes.
+    #[napi(catch_unwind)]
+    pub fn push(&mut self, bytes: Buffer) -> HideSorted {
+        let sorted = self.split.push(&bytes);
+        HideSorted {
+            now: sorted.now.into(),
+            presence: sorted.presence.map(Into::into),
+        }
+    }
+}
+
+/// Stream bytes written during a session on paper.
+#[napi(object)]
+pub struct ShapeWrite {
+    /// When, in milliseconds from the opening.
+    pub at: i64,
+    /// How many stream bytes.
+    pub bytes: u32,
+    /// The person wrote it: it does not wait for the next burst.
+    pub urgent: bool,
+}
+
+/// One request of a session on paper.
+#[napi(object)]
+pub struct ShapeShot {
+    /// When it leaves, in milliseconds from the opening.
+    pub at: i64,
+    /// The size of its body.
+    pub up: u32,
+    /// The size of the answer it asks for.
+    pub down: u32,
+}
+
+/// The requests of one hide session on paper: the apps' sending rule run
+/// against a generator seeded with `seed`, for `millis` milliseconds, with
+/// no network. `profile` is a profile's JSON, or nothing for the one built
+/// into the apps; one that is not a whole profile counts as nothing.
+/// `writes` are in the order of their time.
+#[napi(catch_unwind)]
+pub fn shape_simulate(
+    profile: Option<String>,
+    seed: BigInt,
+    millis: i64,
+    writes: Vec<ShapeWrite>,
+) -> napi::Result<Vec<ShapeShot>> {
+    let writes: Vec<shape::Write> = writes
+        .iter()
+        .map(|w| shape::Write {
+            at: w.at,
+            bytes: usize::try_from(w.bytes).unwrap_or(usize::MAX),
+            urgent: w.urgent,
+        })
+        .collect();
+    let shots = shape::simulate(profile.as_deref(), name_of(&seed)?, millis, &writes);
+    Ok(shots
+        .iter()
+        .map(|s| ShapeShot {
+            at: s.at,
+            up: count(s.up),
+            down: s.down,
+        })
+        .collect())
 }

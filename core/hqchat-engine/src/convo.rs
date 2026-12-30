@@ -1705,7 +1705,7 @@ impl Core {
             return;
         }
         if let Ok((topic, bytes)) = self.seal_frame(peer, Kind::Receipt, msg_id, b"", via, now) {
-            self.publish(topic, bytes, false, InFlight::Other, now);
+            self.publish_slow(topic, bytes, false, now);
         }
     }
 

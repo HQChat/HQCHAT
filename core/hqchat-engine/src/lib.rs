@@ -19,6 +19,8 @@ mod engine;
 mod fanout;
 mod group;
 mod hide_link;
+mod hide_profile;
+mod hide_sender;
 mod http;
 mod import;
 mod jitter;
@@ -46,6 +48,12 @@ pub use types::{
     GroupMemberView, GroupView, InviteView, MediaFailure, MediaSummary, Message, Mode,
     ModerationKey, NetworkInfo, OutgoingFile, PushToken, ReportInput, SentInviteView,
 };
+
+/// Hide mode's sending rule on paper: the requests a session would make,
+/// with no network, for studying their shape.
+pub mod shape {
+    pub use crate::hide_sender::{Seeded, Shot, Write, simulate};
+}
 
 /// The version of this API; shells check it at startup against the bindings
 /// they were generated with.

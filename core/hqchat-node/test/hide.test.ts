@@ -290,7 +290,9 @@ test("an Engine in hide mode reaches the gateway's end through request bodies an
     assert.equal(carried.length, 1);
     const opening = carried[0]!;
     assert.equal(opening.path, "/sync");
-    assert.equal(opening.body?.length, 16 * 1024);
+    // The first request of a page that opens, with room for the handshake.
+    const size = opening.body?.length ?? 0;
+    assert.ok(size >= 16 * 1024 && size <= limits.maxWant, `${size}`);
     assert.equal(opening.waitMs, 15_000);
 
     // The gateway's end accepts it: inside is an MQTT CONNECT.
@@ -301,18 +303,23 @@ test("an Engine in hide mode reaches the gateway's end through request bodies an
     settle(e.onHttp(opening.req, 200, gateway.openingAnswer(want), now));
     assert.ok(seen.some((x) => x.kind === "connection" && x.state === "connected"));
 
-    // What the engine says next crosses in session requests: a SUBSCRIBE first.
+    // What the engine says next crosses in session requests, when the
+    // sending rule makes them: the rest of the page, over the next seconds.
+    // A SUBSCRIBE is the first thing they carry.
+    for (let at = now; at <= now + 10_000; at += 50) settle(e.tick(at));
     assert.ok(carried.length > 1);
     let stream = Buffer.alloc(0);
     for (const x of carried.slice(1)) {
       assert.equal(x.path, "/sync");
       assert.ok(core.hideSessionIdOf(x.body).equals(gateway.id));
-      assert.ok(gateway.request(x.body));
+      const request = gateway.request(x.body);
+      assert.ok(request);
+      // None waits at the gateway: each asks for its answer at once.
+      assert.equal(request.hold, 0);
+      assert.equal(x.waitMs, 15_000);
       stream = Buffer.concat([stream, gateway.take()]);
     }
     assert.equal(stream[0], 0x82);
-    // One of them waits at the gateway for what the broker sends.
-    assert.equal(carried.filter((x) => x.waitMs === 75_000).length, 1);
 
     // No connection was ever asked for, and nothing names the gateway.
     assert.deepEqual(
@@ -323,4 +330,71 @@ test("an Engine in hide mode reaches the gateway's end through request bodies an
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// --- presence sorted out of the stream ------------------------------------------------
+
+const ME = "5dee4dd60ff8d0ba9900fe91e90e0dcf65f0570d42c431f727d0300dd70dc431";
+
+/** A short QoS 0 PUBLISH, as the app writes one. */
+function publish(topic: string, payload: string): Buffer {
+  const body = Buffer.concat([Buffer.from([0, topic.length]), Buffer.from(topic), Buffer.from(payload)]);
+  return Buffer.concat([Buffer.from([0x31, body.length]), body]);
+}
+
+test("the addon sorts a session's presence out of its stream", () => {
+  const split = new core.HidePresenceSplit();
+  const message = publish("cv/abc/1", "sealed");
+  const online = publish(`u/${ME}/presence`, '{"online":true}');
+  const ping = Buffer.from([0xc0, 0x00]);
+  const stream = Buffer.concat([ping, online, message]);
+  const first = split.push(stream.subarray(0, 20));
+  assert.ok(first.now.equals(ping));
+  assert.equal(first.presence, undefined);
+  const second = split.push(stream.subarray(20));
+  assert.ok(second.now.equals(message));
+  assert.ok(second.presence.equals(online));
+  const none = split.push(Buffer.alloc(0));
+  assert.deepEqual([none.now.length, none.presence], [0, undefined]);
+});
+
+// --- the sending rule on paper --------------------------------------------------------
+
+const KEPT_PROFILE = path.join(__dirname, "../../hqchat-engine/profiles/feed-site.json");
+
+test("the addon runs the sending rule on paper: the same seed gives the same session", () => {
+  const quiet = core.shapeSimulate(null, 7n, 120_000, []);
+  assert.deepEqual(core.shapeSimulate(null, 7n, 120_000, []), quiet);
+  assert.notDeepEqual(core.shapeSimulate(null, 8n, 120_000, []), quiet);
+  assert.equal(quiet[0].at, 0, "the opening is the first request");
+  assert.ok(quiet[0].up >= 16 * 1024, "with room for the handshake");
+  assert.ok(quiet.length > 10);
+  for (const shot of quiet) {
+    assert.ok(shot.at >= 0 && shot.at <= 120_000);
+    assert.ok(shot.up >= 1024 && shot.up <= 256 * 1024, `${shot.up}`);
+    assert.ok(shot.down >= 1024 && shot.down <= 256 * 1024, `${shot.down}`);
+  }
+  // The built-in profile is the kept file: naming it changes nothing.
+  const kept = fs.readFileSync(KEPT_PROFILE, "utf8");
+  assert.deepEqual(core.shapeSimulate(kept, 7n, 120_000, []), quiet);
+  // What is not a whole profile counts as none.
+  assert.deepEqual(core.shapeSimulate("{}", 7n, 120_000, []), quiet);
+  assert.deepEqual(core.shapeSimulate("not json", 7n, 120_000, []), quiet);
+  // Another profile gives another session.
+  const lighter = JSON.parse(kept);
+  lighter.scroll.down = lighter.fetch.down;
+  assert.notDeepEqual(core.shapeSimulate(JSON.stringify(lighter), 7n, 120_000, []), quiet);
+});
+
+test("on paper, what a person writes leaves within the deadline and a receipt changes nothing", () => {
+  const quiet = core.shapeSimulate(null, 21n, 600_000, []);
+  const at = 400_000;
+  const next = (shots: { at: number }[]) => shots.find((s) => s.at >= at)!.at;
+  const written = core.shapeSimulate(null, 21n, 600_000, [{ at, bytes: 400, urgent: true }]);
+  assert.ok(next(written) - at <= 3000, `${next(written) - at} ms`);
+  assert.ok(next(quiet) - at > 3000, "where nothing was due that soon");
+  const receipt = core.shapeSimulate(null, 21n, 600_000, [{ at, bytes: 400, urgent: false }]);
+  assert.deepEqual(receipt, quiet);
+  assert.throws(() => core.shapeSimulate(null, -1n, 1000, []), /u64/);
+  assert.throws(() => core.shapeSimulate(null, 1n << 64n, 1000, []), /u64/);
 });
