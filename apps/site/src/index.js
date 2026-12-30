@@ -605,6 +605,14 @@ form button{min-width:132px; flex:1 1 auto}
 .group h3{grid-column:1; text-transform:none}
 .group p{grid-column:1; margin:0; font-size:16px; color:var(--text-second); max-width:none}
 .group .cap{grid-column:2; grid-row:1 / span 2; min-width:260px}
+/* A changelog: the day in the margin, then what changed. */
+.log{list-style:none; padding:0; margin:0; max-width:820px}
+.log > li{display:grid; grid-template-columns:168px minmax(0,1fr); gap:6px 28px; margin:0; padding:22px 0;
+  border-top:1px solid var(--hairline)}
+.log > li:first-child{border-top:0}
+.log time{font-family:var(--mono); font-size:13.5px; line-height:1.9; color:var(--text-faint)}
+.log h3{margin:0 0 6px; text-transform:none}
+.log p{margin:0; color:var(--text-second)}
 
 /* Facts, as label and value: the app's info rows. */
 
@@ -1004,6 +1012,7 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
   .trace.run .frames{min-height:470px}
   .grid,.grid.flip,.grid.even,.qa{grid-template-columns:1fr}
   .qa{gap:30px}
+  .log > li{grid-template-columns:1fr; padding:18px 0}
   .group > li{grid-template-columns:1fr; padding:22px 20px}
   .group .cap{grid-column:1; grid-row:auto; justify-self:stretch; margin-top:14px; min-width:0;
     padding:0 14px; font-size:14px}
@@ -1128,10 +1137,13 @@ const SITEMAP = [
   ["/protocol", "2026-12-30"],
   ["/open-source", "2026-12-30"],
   ["/compare", "2026-12-29"],
-  ["/faq", "2026-12-29"],
+  ["/faq", "2026-12-30"],
   ["/post-quantum-messaging", "2026-12-30"],
   ["/donate", "2026-12-30"],
   ["/support", "2026-12-29"],
+  ["/about", "2026-12-30"],
+  ["/changelog", "2026-12-30"],
+  ["/press", "2026-12-30"],
   ["/privacy", "2026-12-26"],
   ["/terms", "2026-12-26"],
   ["/eula", "2026-12-19"],
@@ -1846,7 +1858,7 @@ const FOOTER = `<footer>
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number. Called ${FORMER_NAME} until December 2026.</p></div>
     <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/protocol">the protocol</a></div>
-    <div><b>the project</b><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/support">support</a></div>
+    <div><b>the project</b><a href="/about">about</a><a href="/changelog">changelog</a><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/press">press</a><a href="/support">support</a></div>
   </nav>
   <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a><a href="/legal">legal notice</a><a href="/law-enforcement">requests from authorities</a></p>
   <p>The server and the cryptographic core are open source under AGPL-3.0; the apps' source is
@@ -2508,7 +2520,8 @@ async function onlineNow(env) {
 /* ── the pages ───────────────────────────────────────────────────────────── */
 
 /** The day the promises on the home page were made; they are dated so they can be held. */
-const PROMISED = "21 December 2026";
+const PROMISED_DAY = "2026-12-21";
+const PROMISED = longDate(PROMISED_DAY);
 
 /**
  * Questions and answers, written once: /faq prints all of them and builds its
@@ -2536,7 +2549,8 @@ const FAQ = [
       {
         q: "Who makes Frncaa?",
         a: `Frncaa is built and run by one independent developer, Martin Rougeron. There is no company,
-        no investor and no advertiser behind it.`,
+        no investor and no advertiser behind it. <a href="/about">Who is behind Frncaa</a> says more,
+        including what stands if the developer stops.`,
       },
       {
         q: "Which devices does Frncaa run on?",
@@ -2814,7 +2828,7 @@ ${block(
       instead. <a href="/open-source">What is in the repository, and its licences</a>.</p></li>
   </ul>
   <p class="aside">promised on ${PROMISED}.</p>
-  <p class="who">Frncaa is built and run by one independent developer, Martin Rougeron, with no
+  <p class="who">Frncaa is built and run by <a href="/about">one independent developer, Martin Rougeron</a>, with no
   company, no investor and no advertiser behind it. It runs on donations, and
   <a href="/donate">the bill is published line by line</a>. If you need group chats or calls
   today, it is not the right app yet, and <a href="/compare">the comparison</a> says so.</p>`,
@@ -3571,6 +3585,9 @@ const LLMS_TXT = `# Frncaa
 - [Donate](${SITE_ORIGIN}/donate): what it costs to run, and who pays
 - [Privacy policy](${SITE_ORIGIN}/privacy)
 - [Support](${SITE_ORIGIN}/support)
+- [About](${SITE_ORIGIN}/about): who builds and runs Frncaa, who pays, and what stands if the developer stops
+- [Changelog and roadmap](${SITE_ORIGIN}/changelog): what changed since the first release, and what comes next
+- [Press](${SITE_ORIGIN}/press): the name, a description to quote, the facts, the logo and screenshots
 - [Report abuse](${SITE_ORIGIN}${REPORT_PATH}): a form to report an account, for people who cannot report from the app
 
 ## Source and downloads
@@ -3939,6 +3956,264 @@ ${block(
     "happen, with the protocol's real names and sizes.",
 )}
 ${PROTOCOL}${getBand()}
+`,
+);
+
+/* ── /about, /changelog, /press ──────────────────────────────────────────────
+ * The project's own pages: who runs it and what stands if that person stops,
+ * what changed and what comes next, and what someone writing about it needs.
+ *
+ * ⚠️ Every line here is a claim about a person or a date. The about page says
+ * only what the legal notice, the licences and the code already say. The
+ * changelog's entries are the releases on GitHub and the App Store. The
+ * roadmap carries no date: a date there is a promise.
+ */
+const FIRST_RELEASE = "2026-09-16";
+
+const aboutPage = shell(
+  {
+    title: "Who is behind Frncaa",
+    path: "about",
+    desc:
+      "Frncaa is built and run by one person, Martin Rougeron, in France. Who that is, who pays, " +
+      "and what stands if the developer stops.",
+  },
+  `<div class="doc">
+  <h1>Who is behind Frncaa</h1>
+  <p class="lede">Frncaa is built and run by one person, ${PUBLISHER}, an independent developer
+  in France. There is no company, no investor and no advertiser behind it.</p>
+
+  ${block(
+    "who",
+    "The developer",
+    `
+  <p>${PUBLISHER} writes the code, runs the servers, answers support and reads the abuse
+  reports. The app is published on the App Store under that name, which is also the publisher
+  named in the <a href="/legal">legal notice</a>. The work is public
+  <a href="${AUTHOR_URL}">on GitHub</a>.</p>
+  <p>Frncaa started as a question: can a whole messenger, from the key exchange up to the apps,
+  be built on post-quantum cryptography alone and be published for anyone to check? The first
+  version reached the App Store on ${longDate(FIRST_RELEASE)}. <a href="/changelog">What has
+  changed since</a> is written down.</p>`,
+  )}
+
+  ${block(
+    "stops",
+    "If the developer stops",
+    `
+  <p>Today Frncaa depends on one person. That is a risk, and it is better said than hidden.
+  This is what does not depend on that person:</p>
+  <ul>
+    <li><strong>The server and the cryptographic core are open source</strong> under AGPL-3.0.
+    Anyone can run a server, and a licence already granted on published code cannot be taken
+    back.</li>
+    <li><strong>The app can join another server</strong> from a setting, with no rebuild.</li>
+    <li><strong>The apps' source is published</strong>, so the app can be read and built from
+    <a href="${ORG_URL}">the repository</a>. Its licence does not allow redistributing it.</li>
+    <li><strong>The server holds no key</strong>, so nothing it stores can be read by whoever
+    runs it.</li>
+  </ul>
+  <p>And this is what would be lost: the hosted service, and the accounts and contact lists on
+  it. A server run by someone else is a separate network.</p>
+  <p class="more"><a href="/open-source">how to run your own server</a></p>`,
+  )}
+
+  ${block(
+    "money",
+    "Who pays",
+    `
+  <p>The servers cost ${COSTS_TOTAL}. Donations pay for them, and the developer pays what
+  donations do not cover. A donation unlocks nothing: every feature is free for everyone.</p>
+  <p class="more"><a href="/donate">the bill, line by line</a> ·
+  <a href="${SUPPORTERS_URL}">the people who chose to be named</a></p>`,
+  )}
+
+  ${block(
+    "contact",
+    "Contact",
+    `
+  <p>By email at <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. A security problem is
+  better reported privately through a
+  <a href="${ORG_URL}/security/advisories/new">GitHub security advisory</a>.</p>`,
+  )}
+</div>${getBand()}
+`,
+);
+
+/**
+ * What changed, newest first: [day, title, what it was]. The days are those of
+ * the releases on GitHub and of the App Store's record.
+ */
+const CHANGES = [
+  [
+    "2026-12-30",
+    "The site moves to frncaa.com",
+    "hqchat.app forwards to it. The apps still talk to the server at hqchat.app.",
+  ],
+  [
+    "2026-12-29",
+    `${FORMER_NAME} becomes Frncaa`,
+    "A new name, said “Franca”, and a new icon. The App Store listing keeps the former name until the next version.",
+  ],
+  [
+    "2026-12-22",
+    "Photos and videos",
+    "Version 3.10.6. Photos and videos are end-to-end encrypted like messages. Nothing a contact sends is downloaded until you allow it for that contact, and a check on your device blurs what it rates sensitive.",
+  ],
+  [
+    PROMISED_DAY,
+    "Three promises, written down",
+    'Frncaa stays free, asks for no phone number or email and carries no tracking, and its code stays public. They are <a href="/#promises">on the home page</a>, dated.',
+  ],
+  [
+    "2026-12-15",
+    "A first Android build for testers",
+    `A preview for a few people, ahead of Google Play. It talks to the same server as the iPhone app.`,
+  ],
+  ["2026-12-10", "Version 3.2", "A stable release with all the basic features, and the base for the Android app."],
+  [
+    "2026-10-25",
+    "One cryptographic core, in Rust",
+    "The encryption moves into a single Rust core that every platform shares, so the iPhone and Android apps run the same code.",
+  ],
+  ["2026-10-19", "Version 3.0.1", "A fix for notifications."],
+  [
+    FIRST_RELEASE,
+    "First release on the App Store",
+    `The app is published under the name ${FORMER_NAME}, for iPhone and iPad.`,
+  ],
+];
+
+const changelogPage = shell(
+  {
+    title: "Frncaa changelog and roadmap",
+    path: "changelog",
+    desc:
+      "What changed in Frncaa since its first release, version by version, and what comes next: " +
+      "group chats, Android, desktop apps and an independent audit.",
+  },
+  `<div class="doc">
+  <h1>What changed, and what is next</h1>
+  <p class="lede">The releases since the first, newest first, and before them what is being
+  worked on. The roadmap carries no dates: a date here would be a promise, and the three
+  promises are <a href="/#promises">on the home page</a>.</p>
+
+  ${block(
+    "next",
+    "What is next",
+    `
+  <ul class="group road">
+    <li><h3>Built, waiting for release</h3>
+      <p><strong>Group chats</strong>, for up to 32 people, end-to-end encrypted like
+      one-to-one conversations. <strong>Android</strong>, on Google Play. The App Store listing
+      under the name Frncaa.</p></li>
+    <li><h3>After that</h3>
+      <p><strong>Windows and Linux</strong> apps, then a released Mac app. An <strong>independent
+      security audit</strong> of the protocol and the code: none has been commissioned yet, and
+      it depends on funding.</p></li>
+    <li><h3>Not planned</h3>
+      <p>No advertising, no paid tier, no in-app purchases, and no signing up with a phone
+      number or an email address.</p></li>
+  </ul>`,
+  )}
+
+  ${block(
+    "changed",
+    "What changed",
+    `
+  <ol class="log">
+  ${CHANGES.map(
+    ([day, title, what]) =>
+      `<li><time datetime="${day}">${longDate(day)}</time><div><h3>${title}</h3><p>${what}</p></div></li>`,
+  ).join("\n  ")}
+  </ol>
+  <p class="more"><a href="${ORG_URL}/releases">the releases on GitHub</a> ·
+  <a href="${ORG_URL}/commits/main">every change, commit by commit</a></p>`,
+  )}
+</div>${getBand()}
+`,
+);
+
+const pressPage = shell(
+  {
+    title: "Frncaa for the press",
+    path: "press",
+    desc:
+      "Frncaa in one sentence and one paragraph, the facts, how to say the name, the logo and " +
+      "screenshots to use, and who to write to.",
+  },
+  `<div class="doc">
+  <h1>Frncaa for the press</h1>
+  <p class="lede">What someone writing about Frncaa needs: the name, a description to quote, the
+  facts, files to use, and an address.</p>
+
+  ${block(
+    "name",
+    "The name",
+    `
+  <p>Frncaa, said “Franca”. In a sentence it takes a capital F; the logo sets it in lower
+  case. The app was called ${FORMER_NAME} until December 2026${
+    APP_STORE_NAME === "Frncaa" ? "" : `, and the App Store listing carries that name until the next version`
+  }.</p>`,
+  )}
+
+  ${block(
+    "words",
+    "In one sentence, and in one paragraph",
+    `
+  <p>Frncaa is a free, open-source messenger with post-quantum end-to-end encryption and no
+  phone number.</p>
+  <p>Frncaa is a free messaging app for private conversations. Messages, photos and videos are
+  end-to-end encrypted with HQC-256, a post-quantum algorithm NIST selected for standardisation,
+  and AES-256-GCM. You sign up with a username and nothing else: no phone number, no email, no
+  address book. The server and the cryptographic core are open source under AGPL-3.0, and the
+  apps' source is published. It is built and run by one independent developer in France and
+  paid for by donations.</p>`,
+  )}
+
+  ${block(
+    "facts",
+    "Facts",
+    `
+  <ul>
+    <li><strong>First release:</strong> ${longDate(FIRST_RELEASE)}, on the App Store.</li>
+    <li><strong>Runs on:</strong> iPhone and iPad, with iOS ${APP_MIN_IOS} or later. Android is
+    coming to Google Play.</li>
+    <li><strong>Price:</strong> free, with no ads, no purchases and no paid tier.</li>
+    <li><strong>Encryption:</strong> end to end, HQC-256 for key agreement and AES-256-GCM for
+    messages. It is HQC-256 alone, not a hybrid with an older algorithm.</li>
+    <li><strong>Audit:</strong> there has been no independent security audit yet.</li>
+    <li><strong>Made by:</strong> ${PUBLISHER}, an individual, in France.
+    <a href="/about">Who is behind Frncaa</a>.</li>
+    <li><strong>Code:</strong> <a href="${ORG_URL}">${ORG_URL.replace("https://", "")}</a>.</li>
+  </ul>
+  <p class="more"><a href="/security">how it protects messages, and its limits</a> ·
+  <a href="/compare">Frncaa beside other messengers</a> ·
+  <a href="/changelog">what changed, and what is next</a></p>`,
+  )}
+
+  ${block(
+    "files",
+    "Logo and screens",
+    `
+  <p>These may be used to write about Frncaa. Please keep the mark's colours and proportions.</p>
+  <ul>
+    <li><a href="/favicon.svg">the mark</a>, as an SVG with no background</li>
+    <li><a href="/apple-touch-icon.png">the app icon</a>, on its tile, 180 px</li>
+    <li><a href="/og.png">the card</a>, 1200 by 630 px</li>
+    <li>screens of the app: <a href="/shots/chats.webp">the list of chats</a>,
+    <a href="/shots/conversation.webp">a conversation</a>,
+    <a href="/shots/contact.webp">a contact's screen</a></li>
+  </ul>`,
+  )}
+
+  ${block(
+    "contact",
+    "Contact",
+    `
+  <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`,
+  )}
+</div>
 `,
 );
 
@@ -5408,6 +5683,9 @@ const PAGES = new Set([
   "/legal",
   "/law-enforcement",
   "/support",
+  "/about",
+  "/changelog",
+  "/press",
   "/donate",
   "/android",
   "/announcement",
@@ -5490,6 +5768,12 @@ export default {
         return page(legalPage);
       case "/law-enforcement":
         return page(lawPage);
+      case "/about":
+        return page(aboutPage);
+      case "/changelog":
+        return page(changelogPage);
+      case "/press":
+        return page(pressPage);
       case "/support":
         return page(supportPage);
       case "/android":

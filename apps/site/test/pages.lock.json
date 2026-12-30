@@ -1,7 +1,7 @@
 {
   "/": {
     "day": "2026-12-30",
-    "words": "faa089888b14eac4"
+    "words": "25157b7d4ce7044c"
   },
   "/security": {
     "day": "2026-12-30",
@@ -20,8 +20,8 @@
     "words": "4ec9b7af6bf59229"
   },
   "/faq": {
-    "day": "2026-12-29",
-    "words": "437ee8ff0033034c"
+    "day": "2026-12-30",
+    "words": "1301bbbc45b08808"
   },
   "/post-quantum-messaging": {
     "day": "2026-12-30",
@@ -34,6 +34,18 @@
   "/support": {
     "day": "2026-12-29",
     "words": "6daba8fcbf3447fc"
+  },
+  "/about": {
+    "day": "2026-12-30",
+    "words": "8018db70e5510837"
+  },
+  "/changelog": {
+    "day": "2026-12-30",
+    "words": "2a9c650bb22bb519"
+  },
+  "/press": {
+    "day": "2026-12-30",
+    "words": "8d7583b4e327e3e4"
   },
   "/privacy": {
     "day": "2026-12-26",
