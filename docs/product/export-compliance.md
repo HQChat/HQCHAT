@@ -42,14 +42,21 @@ accepted the documents below; add it to both targets when it arrives.
 
 ## Apple's two documentation triggers
 
-1. **Non-standard algorithms: yes.** The apps implement **HQC-256**, a
-   post-quantum KEM, from the reference implementation compiled into the app.
-   HQC was selected by NIST, but its FIPS standard is not published, so it is
-   treated here as non-standard. **The Apple filing of 2026-12-30 answered the
-   other way**: only the standard-algorithms box, on the reading that HQC is
-   published and so is not "non-standard cryptography" as 15 CFR 772.1 defines
-   it. The two readings disagree, and nobody qualified has settled which one
-   Apple's question means.
+1. **Non-standard algorithms: no, as filed.** The apps implement **HQC-256**,
+   a post-quantum KEM, from the reference implementation compiled into the app.
+   HQC is not yet a standard of any body: NIST selected it in March 2025, and on
+   2026-12-30 neither a draft of its FIPS nor an ISO, IETF or ETSI standard
+   existed. An earlier version of this page treated it as non-standard for that
+   reason. The Apple filing of 2026-12-30 ticked only the standard-algorithms
+   box, and that answer is kept (the owner's decision, 2026-12-30). It rests on
+   the definition Apple's own help page quotes from the U.S. rules (15 CFR
+   772.1): cryptography is "non-standard" when it is proprietary or unpublished,
+   which covers an algorithm or protocol that no recognised standards body has
+   adopted **and** that has not otherwise been published. HQC's specification
+   and this app's protocol and source are all published, so neither is
+   proprietary or unpublished. No export professional has reviewed this
+   reading; if Apple or a professional reads the question the other way, the
+   answer is refiled and Apple will ask for a U.S. classification (CCATS).
 2. **Standard algorithms beyond the OS's own encryption: yes.** The apps run
    their own end-to-end message encryption and their own transport handshake on
    top of TLS.
@@ -92,6 +99,9 @@ frameworks or Node.js.
   the website grant nothing.
 
 ## U.S. classification (proposed)
+
+This section was written on the earlier reading, that HQC is non-standard, and
+is kept as the path to follow if that reading turns out to be the right one.
 
 Because the app performs its own end-to-end encryption with a non-standard
 algorithm (HQC), it likely does not qualify for mass-market self-classification
