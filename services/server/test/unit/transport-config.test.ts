@@ -24,6 +24,7 @@ import {
   resolverLookup,
   resolveTransportInfo,
   transportInfo,
+  validProfile,
 } from "../../src/server/transport-config";
 
 const key = (keyId = 1) => ({
@@ -248,6 +249,126 @@ test("a gateway that cannot be reached describes no carrier either, and hqn/1's 
   const up = fakeFetch(() => ({ keys: [key()], hide: HIDE }), calls);
   const off = await resolveTransportInfo({ ...hideEnv, HQN_ENABLED: "0" }, { now: 0, fetchImpl: up, lookup: nowhere });
   assert.deepEqual(off, { hqn: null }, "the carrier is opened with hqn/1's keys");
+});
+
+// --- the profile of hide mode ---------------------------------------------------
+
+const KEPT_PROFILE = path.join(__dirname, "../../../../core/hqchat-engine/profiles/feed-site.json");
+const nine = (v: number) => Array.from({ length: 9 }, () => v);
+const kind = () => ({ requests: nine(2), up: nine(2048), down: nine(4096), lasts: nine(300) });
+const profile = () => ({
+  v: 1 as const,
+  deadline: 3000,
+  open: kind(),
+  scroll: kind(),
+  fetch: kind(),
+  post: kind(),
+  pause: nine(5000),
+  rest: nine(15_000),
+  more: nine(500),
+  dwell: nine(60_000),
+  pace: nine(100),
+  weight: nine(100),
+});
+
+function profileFile(content: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hqchat-profile-"));
+  const file = path.join(dir, "profile.json");
+  fs.writeFileSync(file, content);
+  return file;
+}
+
+const describing = () => fakeFetch(() => ({ keys: [key()], hide: HIDE }), { n: 0 });
+
+test("a profile file is served with the carrier's description, without what a fit adds beside", async () => {
+  const file = profileFile(JSON.stringify({ ...profile(), basis: { recordings: 1 }, notes: ["thin"], set: ["rest"] }));
+  const env = { ...hideEnv, HIDE_PROFILE_FILE: file };
+  const r = await resolveTransportInfo(env, { now: 0, fetchImpl: describing(), lookup: nowhere });
+  assert.deepEqual(r.hide, { ...HIDE, profile: profile() });
+  // No file named: the description is the one it was, and the apps use
+  // the profile they were built with.
+  __resetGatewayKeyCache();
+  const plain = await resolveTransportInfo(hideEnv, { now: 0, fetchImpl: describing(), lookup: nowhere });
+  assert.deepEqual(plain.hide, HIDE);
+});
+
+test("the profile kept beside the core is one the server serves", async () => {
+  const kept = JSON.parse(fs.readFileSync(KEPT_PROFILE, "utf8"));
+  const served = validProfile(kept);
+  assert.ok(served);
+  assert.deepEqual(served.scroll, kept.scroll);
+  assert.equal("basis" in served, false);
+});
+
+test("a profile is served only beside a carrier", async () => {
+  const env = { ...hideEnv, HIDE_PROFILE_FILE: profileFile(JSON.stringify(profile())) };
+  const none = fakeFetch(() => ({ keys: [key()] }), { n: 0 });
+  const r = await resolveTransportInfo(env, { now: 0, fetchImpl: none, lookup: nowhere });
+  assert.equal("hide" in r, false);
+  __resetGatewayKeyCache();
+  const off = await resolveTransportInfo(
+    { ...env, HIDE_ENABLED: "0" },
+    { now: 0, fetchImpl: describing(), lookup: nowhere },
+  );
+  assert.equal("hide" in off, false);
+});
+
+test("what is not a profile is not served, and the carrier is described all the same", async () => {
+  const bad: unknown[] = [
+    null,
+    "profile",
+    7,
+    [],
+    { ...profile(), v: 2 },
+    { ...profile(), v: undefined },
+    { ...profile(), deadline: "3000" },
+    { ...profile(), deadline: -1 },
+    { ...profile(), deadline: 1.5 },
+    { ...profile(), scroll: undefined },
+    { ...profile(), scroll: null },
+    { ...profile(), post: { ...kind(), lasts: undefined } },
+    { ...profile(), fetch: { ...kind(), up: nine(2048).slice(1) } },
+    { ...profile(), open: { ...kind(), down: [...nine(1).slice(1), -1] } },
+    { ...profile(), open: { ...kind(), requests: [...nine(1).slice(1), 1.5] } },
+    { ...profile(), pause: undefined },
+    { ...profile(), rest: "soon" },
+    { ...profile(), more: [...nine(1), 1] },
+    { ...profile(), dwell: [...nine(1).slice(1), "1"] },
+    { ...profile(), pace: [...nine(1).slice(1), 2 ** 32] },
+    { ...profile(), weight: {} },
+  ];
+  for (const p of bad) {
+    assert.equal(validProfile(p), null, JSON.stringify(p));
+    __resetGatewayKeyCache();
+    const env = { ...hideEnv, HIDE_PROFILE_FILE: profileFile(JSON.stringify(p)) };
+    const r = await resolveTransportInfo(env, { now: 0, fetchImpl: describing(), lookup: nowhere });
+    assert.deepEqual(r.hide, HIDE, JSON.stringify(p));
+  }
+  for (const file of [profileFile("{ not json"), path.join(os.tmpdir(), "hqchat-no-such-profile.json"), "  "]) {
+    __resetGatewayKeyCache();
+    const env = { ...hideEnv, HIDE_PROFILE_FILE: file };
+    const r = await resolveTransportInfo(env, { now: 0, fetchImpl: describing(), lookup: nowhere });
+    assert.deepEqual(r.hide, HIDE, file);
+  }
+});
+
+test("a profile file is read again a minute later, and another file at once", async () => {
+  const file = profileFile(JSON.stringify(profile()));
+  const env = { ...hideEnv, HIDE_PROFILE_FILE: file };
+  const f = describing();
+  const first = await resolveTransportInfo(env, { now: 0, fetchImpl: f, lookup: nowhere });
+  assert.equal(first.hide?.profile?.deadline, 3000);
+  fs.writeFileSync(file, JSON.stringify({ ...profile(), deadline: 2000 }));
+  const soon = await resolveTransportInfo(env, { now: 59_999, fetchImpl: f, lookup: nowhere });
+  assert.equal(soon.hide?.profile?.deadline, 3000, "within the minute, the one already read");
+  const later = await resolveTransportInfo(env, { now: 60_000, fetchImpl: f, lookup: nowhere });
+  assert.equal(later.hide?.profile?.deadline, 2000);
+  const other = profileFile(JSON.stringify({ ...profile(), deadline: 1000 }));
+  const moved = await resolveTransportInfo(
+    { ...env, HIDE_PROFILE_FILE: other },
+    { now: 60_001, fetchImpl: f, lookup: nowhere },
+  );
+  assert.equal(moved.hide?.profile?.deadline, 1000);
 });
 
 // --- the gateway's addresses ----------------------------------------------------

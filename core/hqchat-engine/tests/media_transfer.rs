@@ -122,7 +122,7 @@ fn a_photo_is_uploaded_sent_fetched_checked_and_deleted() {
             _ => None,
         })
         .unwrap();
-    assert!(put.0.starts_with("https://r2.test/media/"));
+    assert!(put.0.starts_with("https://media.test/up/"));
     assert!(
         put.1
             .iter()

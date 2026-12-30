@@ -22,6 +22,9 @@ import { isPlainPath } from "../common/plain-path";
  *                          written by noise-gw-keys --public
  *   HIDE_ENABLED           "1" to pass on the gateway's description of the
  *                          hide carrier (docs/architecture/hide-transport.md)
+ *   HIDE_PROFILE_FILE      a profile of what hide mode imitates, served with
+ *                          that description in place of the one built into
+ *                          the apps; unset or unreadable, none is served
  *
  * Nothing here is secret. Missing, malformed or unreachable configuration means
  * "no hqn", never an error, so clients fall back to WSS.
@@ -57,6 +60,40 @@ export interface HideDescription {
   hold: number;
   /** The largest request body, and the largest answer a request may ask for. */
   body: number;
+  /** What a session imitates, when this server retunes it. */
+  profile?: HideProfile;
+  /** The gateway sends and fetches its clients' files: without it, hide mode has none. */
+  files?: true;
+}
+
+/** Nine values of a distribution, at evenly spaced quantiles. */
+export type HideDist = number[];
+/** One kind of burst: how many requests, the bytes each way, how long it lasts. */
+export interface HideKind {
+  requests: HideDist;
+  up: HideDist;
+  down: HideDist;
+  lasts: HideDist;
+}
+/**
+ * The behaviour hide mode imitates, as the apps read it
+ * (core/hqchat-engine/src/hide_profile.rs). An app holds every value to
+ * bounds of its own: what is served here changes what a session looks like,
+ * never how much a phone can be made to send.
+ */
+export interface HideProfile {
+  v: 1;
+  deadline: number;
+  open: HideKind;
+  scroll: HideKind;
+  fetch: HideKind;
+  post: HideKind;
+  pause: HideDist;
+  rest: HideDist;
+  more: HideDist;
+  dwell: HideDist;
+  pace: HideDist;
+  weight: HideDist;
 }
 export interface TransportInfo {
   hqn: {
@@ -145,7 +182,58 @@ export function validHide(parsed: unknown, taken: string[]): HideDescription | n
   if (!isPlainPath(path) || taken.includes(path)) return null;
   if (!within(idle, 1, 3600) || !within(hold, 0, 60)) return null;
   if (!within(window, 1, KIB * KIB) || !within(body, 16 * KIB, KIB * KIB)) return null;
-  return { path, idle, window, hold, body };
+  // Said only by a gateway that carries files; anything but `true` is not said.
+  const files = (h as Record<string, unknown>).files === true;
+  return { path, idle, window, hold, body, ...(files ? { files: true as const } : {}) };
+}
+
+const POINTS = 9;
+const U32 = 0xffff_ffff;
+const KINDS = ["open", "scroll", "fetch", "post"] as const;
+const DISTS = ["pause", "rest", "more", "dwell", "pace", "weight"] as const;
+
+function validDist(v: unknown): HideDist | null {
+  const whole = (n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= U32;
+  return Array.isArray(v) && v.length === POINTS && v.every(whole) ? (v as number[]) : null;
+}
+
+function validKind(v: unknown): HideKind | null {
+  const k = (v ?? {}) as Record<string, unknown>;
+  const [requests, up, down, lasts] = [k.requests, k.up, k.down, k.lasts].map(validDist);
+  return requests && up && down && lasts ? { requests, up, down, lasts } : null;
+}
+
+/**
+ * A profile an app would read: version 1, whole, every distribution nine
+ * whole numbers. What a fit adds beside (its basis, its notes) is left out.
+ * Anything else is no profile.
+ */
+export function validProfile(parsed: unknown): HideProfile | null {
+  const p = (parsed ?? {}) as Record<string, unknown>;
+  if (p.v !== 1 || !Number.isInteger(p.deadline) || (p.deadline as number) < 0) return null;
+  const kinds = KINDS.map((name) => validKind(p[name]));
+  const dists = DISTS.map((name) => validDist(p[name]));
+  const [open, scroll, fetch, post] = kinds;
+  const [pause, rest, more, dwell, pace, weight] = dists;
+  if (!open || !scroll || !fetch || !post || !pause || !rest || !more || !dwell || !pace || !weight) return null;
+  return { v: 1, deadline: p.deadline as number, open, scroll, fetch, post, pause, rest, more, dwell, pace, weight };
+}
+
+let profileCache: { file: string; profile: HideProfile | null; until: number } | null = null;
+
+/** The profile this server serves: the file's, read again a minute later. */
+function servedProfile(env: Env, now: number): HideProfile | null {
+  const file = (env.HIDE_PROFILE_FILE || "").trim();
+  if (!file) return null;
+  if (profileCache && profileCache.file === file && now < profileCache.until) return profileCache.profile;
+  let profile: HideProfile | null = null;
+  try {
+    profile = validProfile(JSON.parse(fs.readFileSync(file, "utf8")));
+  } catch {
+    /* unreadable → none: the apps use the one they were built with */
+  }
+  profileCache = { file, profile, until: now + GOOD_FOR_MS };
+  return profile;
 }
 
 function staticKeys(env: Env): HqnPublicKey[] {
@@ -180,6 +268,7 @@ let addrCache: { host: string; addrs: string[]; until: number } | null = null;
 export function __resetGatewayKeyCache(): void {
   cache = null;
   addrCache = null;
+  profileCache = null;
 }
 
 /**
@@ -285,6 +374,8 @@ export async function resolveTransportInfo(
   const said = url ? await gatewaySays(url, now, opts.fetchImpl ?? fetch) : { keys: staticKeys(env), answer: null };
   if (!said.keys.length) return { hqn: null };
   const addrs = ep.addrs.length ? ep.addrs : await lookedUpAddrs(ep.host, now, opts.lookup ?? systemLookup);
-  const hide = env.HIDE_ENABLED === "1" ? validHide(said.answer, ["/mqtt", ep.ws ?? ""]) : null;
+  const carrier = env.HIDE_ENABLED === "1" ? validHide(said.answer, ["/mqtt", ep.ws ?? ""]) : null;
+  const profile = carrier ? servedProfile(env, now) : null;
+  const hide = carrier && profile ? { ...carrier, profile } : carrier;
   return { hqn: { enabled: true, ...ep, addrs, keys: said.keys }, ...(hide ? { hide } : {}) };
 }

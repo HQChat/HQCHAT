@@ -1297,7 +1297,7 @@ impl Core {
             ct: ct.as_bytes().to_vec(),
         };
         if let Ok(bytes) = handshake::encode(&chal) {
-            self.publish(handshake_topic, bytes, false, InFlight::Other, now);
+            self.publish_now(handshake_topic, bytes, now);
         }
     }
 
@@ -1363,7 +1363,7 @@ impl Core {
                     proof,
                 };
                 if let Ok(bytes) = handshake::encode(&frame) {
-                    self.publish(answer_on, bytes, false, InFlight::Other, now);
+                    self.publish_now(answer_on, bytes, now);
                 }
             }
             HandshakeFrame::Proof { nonce, proof, .. } => {
@@ -1705,7 +1705,7 @@ impl Core {
             return;
         }
         if let Ok((topic, bytes)) = self.seal_frame(peer, Kind::Receipt, msg_id, b"", via, now) {
-            self.publish(topic, bytes, false, InFlight::Other, now);
+            self.publish_slow(topic, bytes, false, now);
         }
     }
 

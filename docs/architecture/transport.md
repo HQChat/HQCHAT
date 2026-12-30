@@ -105,6 +105,30 @@ Only an msg1 whose HQC ciphertext opened under the X25519 key reaches a
 decapsulation, so random bytes cost one X25519 operation. Every refusal is a
 silent close.
 
+## The hide carrier
+
+hqn/1 keeps what is said from the network. It does not keep from it that
+something was said: a viewer of every packet sees a long-lived connection to
+a name that is this service's, and a small record each time a message, a
+receipt or a keep-alive crosses.
+
+A person chooses between two modes, per profile, on a switch the app always
+shows the state of:
+
+| Mode | Carries the MQTT stream in | For |
+|---|---|---|
+| Speed (the default) | hqn/1, as above | A network the person trusts, or a poor one: the least data, the least delay |
+| Hide | hqh/1: the bodies of HTTPS requests to the API's own name, sent on a rule that copies a feed app | A network whose owner should not learn when the person talks |
+
+Hide mode has its own document, [hide-transport.md](hide-transport.md): the
+carrier, the rule its requests follow, how files and presence are handled,
+and a list of what it still shows. It never falls back to speed mode: where
+its carrier cannot be reached the app says there is no private connection,
+and stays offline until the person decides otherwise.
+
+The gateway serves both from one process, with the same keys: the handshake,
+the CONNECT proof and the broker listener are the same.
+
 ## EMQX
 
 EMQX runs in podman on the broker host from an image pinned by digest, with its

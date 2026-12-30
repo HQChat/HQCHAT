@@ -5,12 +5,13 @@
 //! platform's own networking. The protocol crate reads and writes every
 //! body; this module decides when one leaves.
 //!
-//! That rule is the plain one a carrier needs to work at all, and nothing
-//! about it imitates anything: one request waits at the gateway for what the
-//! broker sends, and what the client has to say leaves at once in others,
-//! one at a time after a request was lost. The sending rule that draws sizes
-//! and moments from a profile takes its place; no build offers hide mode
-//! before it does.
+//! When, and how large, is the sending rule's to say (`hide_sender.rs`): it
+//! draws every request of the session from the profile of the app that is
+//! imitated, and this module fills each with what is waiting. No request is
+//! held at the gateway: what the broker sends comes back in the answer of
+//! the next request the rule was going to make anyway, so no moment on the
+//! wire is set by someone else's message. After a request was lost, one
+//! goes at a time until an answer comes.
 //!
 //! Hide never falls back. A link that cannot be opened is tried again, a
 //! backoff step later, the same way in: this module never opens a connection
@@ -20,40 +21,29 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hqchat_protocol::OsEntropy;
 use hqchat_protocol::hide_ends::{ClientEnd, Opening};
+use hqchat_protocol::hide_files::{ClientFiles, Done};
 use hqchat_protocol::noise::ServerStaticPublic;
 use serde_json::Value;
 
 use crate::core::Core;
 use crate::effect::{ConnState, Effect};
+use crate::hide_profile::Profile;
+use crate::hide_sender::{OPENING_BYTES, Sender};
 use crate::http::Answer;
 use crate::net::{Conn, KEEP_ALIVE_SECS, plain_path};
 
-/// The size of an opening's body: the first message is about 14.7 kB.
-const OPENING_BYTES: usize = 16 * 1024;
-/// The size every answer is asked to have.
-const ANSWER_BYTES: u32 = 16 * 1024;
-/// Request bodies are a multiple of this.
-const REQUEST_STEP: usize = 1024;
-/// What a request carries beside stream bytes: the session id, the chunk's
-/// header and tag, the acknowledgement, the answer's size, reports of loss.
-const REQUEST_OVERHEAD: usize = 256;
-/// Each data record's header, and the most bytes one record holds.
-const RECORD_OVERHEAD: usize = 16;
-const RECORD_BYTES: usize = 0xffff;
-/// Requests under way at once, the one that waits included.
-const MAX_REQUESTS: usize = 4;
+/// Requests under way at once: under the sixteen the carrier allows.
+const MAX_REQUESTS: usize = 12;
 /// Requests in a row that brought nothing back before the link is given up.
 const MAX_FAILURES: u8 = 3;
-/// How long the shell waits for an answer that is not held.
+/// How long the shell waits for an answer.
 const ANSWER_WAIT_MS: u32 = 15_000;
-/// A waiting request that came back with nothing sooner than this after it
-/// left is followed by the next one only this long after it left: a gateway
-/// that holds nothing is asked once a second, not in a loop.
-const WAIT_GAP_MS: i64 = 1_000;
+/// An answer that brought this share of its size in stream bytes was full:
+/// the gateway may hold more, and "load more" follows.
+const FULL: (u64, u64) = (7, 8);
 /// The bounds a served description is held to, whatever the server says.
 const MAX_WINDOW: usize = 1024 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
-const MAX_HOLD_SECS: u8 = 60;
 const MAX_IDLE_SECS: u16 = 3600;
 
 /// What a body of the carrier under way is, for when its answer comes.
@@ -61,9 +51,8 @@ const MAX_IDLE_SECS: u16 = 3600;
 pub(crate) enum Carried {
     /// The opening of the hide link `conn`.
     Opening { conn: u64 },
-    /// The request `name` of the hide link `conn`; `waits` when it is the
-    /// one left at the gateway for what the broker sends.
-    Request { conn: u64, name: u64, waits: bool },
+    /// The request `name` of the hide link `conn`.
+    Request { conn: u64, name: u64 },
     /// The request that told the gateway a link is over: its answer says
     /// nothing.
     Goodbye,
@@ -78,55 +67,55 @@ pub(crate) struct HideInfo {
     idle_secs: u16,
     /// How far either side sends past the last acknowledgement.
     window: usize,
-    /// The longest the gateway holds an answer.
-    hold_secs: u8,
     /// The largest body, either way.
     body: usize,
     /// The gateway's key: the one it serves for hqn/1.
     pub server: ServerStaticPublic,
+    /// What the session imitates: the served profile, or the built-in one.
+    profile: Profile,
+    /// Whether the gateway makes a file's requests for its clients.
+    files: bool,
 }
 
 /// One hide link: the opening under way, then the session's client end.
 pub(crate) struct Link {
     opening: Option<Opening>,
     end: Option<ClientEnd>,
-    /// A request is waiting at the gateway for what the broker sends.
-    waiting: bool,
-    /// When that request left.
-    waiting_since: i64,
-    /// The earliest the next waiting request leaves.
-    wait_from: i64,
-    /// No request leaves before this: set a moment ahead when one brought
-    /// nothing back, so a network that answers nothing is not asked in a
-    /// loop.
-    quiet_until: i64,
+    /// When each request leaves, and how large it is.
+    sender: Sender,
     /// Requests whose answer has not come.
     in_flight: usize,
     /// Requests in a row that brought nothing back.
     failures: u8,
-    /// The client wrote something that does not wait for the next request.
-    urgent: bool,
+    /// Something the person wrote has not all left.
+    pressing: bool,
+    /// What the answers of the burst under way were asked to be, and the
+    /// stream bytes they brought so far.
+    asked_down: u64,
+    brought_down: u64,
+    /// The files crossing the session: slices still to write, and what is
+    /// expected back.
+    files: ClientFiles,
+    /// The last moment the link was told of.
+    seen: i64,
 }
 
-/// Whether a pause that ends at `until` still holds at `now`. A pause is
-/// never longer than [`WAIT_GAP_MS`]: one that seems to be is a device clock
-/// that stepped back, and the link does not wait for it to catch up.
-fn paused(until: i64, now: i64) -> bool {
-    (1..=WAIT_GAP_MS).contains(&until.saturating_sub(now))
+/// What a request's own bytes take of its body, at most: a file's slices
+/// fill the rest.
+const REQUEST_OVERHEAD: usize = 128;
+
+/// Whether no request can leave whatever the rule says: too many are under
+/// way, or one is and the last was lost. An answer ends it.
+fn held_back(in_flight: usize, failures: u8) -> bool {
+    in_flight >= MAX_REQUESTS || (failures > 0 && in_flight > 0)
 }
 
 impl Link {
-    /// When the link next has a request to make unasked: the end of the
-    /// pause it is in, if it is in one.
-    pub(crate) fn next_request(&self, now: i64) -> Option<i64> {
+    /// When the link next has a request to make: the rule's next moment,
+    /// unless only an answer can let one leave.
+    pub(crate) fn next_request(&self) -> Option<i64> {
         self.end.as_ref()?;
-        let waits = (!self.waiting).then_some(self.wait_from);
-        let quiet = (!self.waiting || self.urgent).then_some(self.quiet_until);
-        [waits, quiet]
-            .into_iter()
-            .flatten()
-            .filter(|until| paused(*until, now))
-            .max()
+        (!held_back(self.in_flight, self.failures)).then(|| self.sender.wake())
     }
 }
 
@@ -166,36 +155,22 @@ pub(crate) fn parse_hide(a: &Answer) -> Option<HideInfo> {
     let body = size("body", MAX_BODY).filter(|b| *b >= OPENING_BYTES)?;
     let window = size("window", MAX_WINDOW).filter(|w| *w > 0)?;
     let idle_secs = u16::try_from(number("idle")?.min(u64::from(MAX_IDLE_SECS))).ok()?;
-    let hold_secs = u8::try_from(number("hold")?.min(u64::from(MAX_HOLD_SECS))).ok()?;
+    // No answer is held, but a description says how long one could be.
+    number("hold")?;
+    let files = h.get("files").and_then(Value::as_bool).unwrap_or(false);
+    let profile = h
+        .get("profile")
+        .and_then(Profile::parse)
+        .unwrap_or_else(Profile::built_in);
     Some(HideInfo {
         path,
         idle_secs,
         window,
-        hold_secs,
         body,
         server: parse_key(a)?,
+        profile,
+        files,
     })
-}
-
-/// How many stream bytes the next request can take: what is unsent, as
-/// far as the window lets it go past what is sent and not acknowledged.
-fn room(end: &ClientEnd, window: usize) -> usize {
-    let unsent = end.unsent();
-    let in_flight = end.backlog().saturating_sub(unsent);
-    unsent.min(window.saturating_sub(in_flight))
-}
-
-/// The size of a request's body that carries `bytes` stream bytes: room
-/// for them and their framing, in whole steps, within the largest body.
-fn request_size(bytes: usize, most: usize) -> usize {
-    let records = (bytes / RECORD_BYTES).saturating_add(1);
-    let needed = bytes
-        .saturating_add(REQUEST_OVERHEAD)
-        .saturating_add(records.saturating_mul(RECORD_OVERHEAD));
-    needed
-        .div_ceil(REQUEST_STEP)
-        .saturating_mul(REQUEST_STEP)
-        .clamp(REQUEST_STEP, most)
 }
 
 /// How an answer to a session request leaves the link.
@@ -223,13 +198,15 @@ impl Core {
         };
         let keep_alive = info.idle_secs.max(KEEP_ALIVE_SECS);
         let kem = self.kem;
+        // The session's rule, and its first request: the opening.
+        let (sender, first) = Sender::new(info.profile, info.body, now, &mut OsEntropy);
         let opening = self.connect_bytes(keep_alive, now).and_then(|connect| {
             Opening::start(
                 info.server,
                 &kem,
-                ANSWER_BYTES,
+                first.down,
                 &connect,
-                OPENING_BYTES,
+                first.up,
                 info.window,
                 &mut OsEntropy,
             )
@@ -244,13 +221,14 @@ impl Core {
         conn.hide = Some(Box::new(Link {
             opening: Some(opening),
             end: None,
-            waiting: false,
-            waiting_since: now,
-            wait_from: now,
-            quiet_until: now,
+            sender,
             in_flight: 0,
             failures: 0,
-            urgent: false,
+            pressing: false,
+            asked_down: 0,
+            brought_down: 0,
+            files: ClientFiles::new(),
+            seen: now,
         }));
         self.net.conn = Some(conn);
         self.emit(Effect::Connection(ConnState::Connecting));
@@ -290,8 +268,8 @@ impl Core {
     pub(crate) fn on_carried(&mut self, carried: Carried, status: u16, body: &[u8], now: i64) {
         match carried {
             Carried::Opening { conn } => self.hide_opened(conn, status, body, now),
-            Carried::Request { conn, name, waits } => {
-                self.hide_answered(conn, name, waits, status, body, now);
+            Carried::Request { conn, name } => {
+                self.hide_answered(conn, name, status, body, now);
             }
             Carried::Goodbye => {}
         }
@@ -316,20 +294,10 @@ impl Core {
         self.hide_read(conn, now);
     }
 
-    fn hide_answered(
-        &mut self,
-        conn: u64,
-        name: u64,
-        waits: bool,
-        status: u16,
-        body: &[u8],
-        now: i64,
-    ) {
+    fn hide_answered(&mut self, conn: u64, name: u64, status: u16, body: &[u8], now: i64) {
         let heard = self.hide_link(conn).and_then(|link| {
+            link.seen = now;
             link.in_flight = link.in_flight.saturating_sub(1);
-            if waits {
-                link.waiting = false;
-            }
             let end = link.end.as_mut()?;
             let answered = match status {
                 200 => end.answered(name, body).ok(),
@@ -351,9 +319,10 @@ impl Core {
                     if link.failures >= MAX_FAILURES {
                         Heard::Ended
                     } else {
-                        // What it carried goes again, and not at once.
-                        link.urgent = true;
-                        link.quiet_until = now.saturating_add(WAIT_GAP_MS);
+                        // What it carried goes again soon, and is followed
+                        // up as what the person wrote is.
+                        link.sender.retry(now, &mut OsEntropy);
+                        link.pressing = true;
                         Heard::Lost
                     }
                 }
@@ -365,12 +334,20 @@ impl Core {
             Some(Heard::Ended) => return self.closed(conn, now, true),
             Some(Heard::Lost) => {}
             Some(Heard::Answered) => {
-                let brought = self.hide_read(conn, now);
-                if let Some(link) = self.hide_link(conn)
-                    && waits
-                    && !brought
-                {
-                    link.wait_from = link.waiting_since.saturating_add(WAIT_GAP_MS);
+                let brought = u64::try_from(self.hide_read(conn, now)).unwrap_or(u64::MAX);
+                if let Some(link) = self.hide_link(conn) {
+                    link.brought_down = link.brought_down.saturating_add(brought);
+                    // Every answer of the burst is in: when together they
+                    // came back nearly full, or a file is still on its way
+                    // down, there is more to bring.
+                    let over = link.in_flight == 0 && link.sender.between_bursts();
+                    let full = link.asked_down > 0
+                        && link.brought_down.saturating_mul(FULL.1)
+                            >= link.asked_down.saturating_mul(FULL.0);
+                    if over && (full || link.files.expecting()) {
+                        link.asked_down = 0;
+                        link.sender.more_down(now, &mut OsEntropy);
+                    }
                 }
             }
         }
@@ -379,8 +356,8 @@ impl Core {
     }
 
     /// Hands the stream bytes the session holds to the MQTT decoder, and
-    /// ends the link the gateway closed. Whether bytes came.
-    fn hide_read(&mut self, conn: u64, now: i64) -> bool {
+    /// ends the link the gateway closed. How many bytes came.
+    fn hide_read(&mut self, conn: u64, now: i64) -> usize {
         let link = self.net.conn.as_mut().filter(|c| c.id == conn);
         let read = link.and_then(|c| {
             let end = c.hide.as_mut()?.end.as_mut()?;
@@ -388,7 +365,7 @@ impl Core {
             let closed = end.closed().is_some();
             c.last_read = now;
             c.mqtt.push(&bytes);
-            Some((!bytes.is_empty(), closed))
+            Some((bytes.len(), closed))
         });
         let (brought, closed) = read.unwrap_or_default();
         self.on_stream(conn, false, now);
@@ -400,24 +377,51 @@ impl Core {
         brought
     }
 
-    /// Writes stream bytes to the hide link; `urgent` ones do not wait for
-    /// the next request. False when the link has no session yet.
+    /// Writes stream bytes to the hide link. What the person wrote
+    /// (`urgent`) is a tap: a page opens within the deadline and carries
+    /// it. The rest rides the next request, whenever that is. False when
+    /// the link has no session yet.
     pub(crate) fn hide_send(&mut self, bytes: &[u8], urgent: bool, now: i64) -> bool {
         let sent = self.net.conn.as_mut().and_then(|c| {
             let link = c.hide.as_mut()?;
-            link.end.as_mut()?.send(bytes);
-            link.urgent |= urgent;
+            let end = link.end.as_mut()?;
+            end.send(bytes);
+            link.seen = now;
+            if urgent {
+                link.sender.tap(now, &mut OsEntropy);
+                link.pressing = true;
+            }
             c.last_write = now;
             Some(())
         });
-        if sent.is_some() && urgent {
+        if sent.is_some() {
             self.net.hide_flush = Some(now);
         }
         sent.is_some()
     }
 
-    /// Makes the requests the link owes, once at the end of a call into the
-    /// engine: however many packets the call wrote, they leave together.
+    /// The person came back to the app, or left it: the rule scrolls for
+    /// someone who is there and only fetches for someone who is not. Coming
+    /// back is a tap, as writing is; for someone who never left it only
+    /// makes the stay longer.
+    pub(crate) fn hide_there(&mut self, there: bool, now: i64) {
+        let link = self.net.conn.as_mut().and_then(|c| c.hide.as_mut());
+        if let Some(link) = link {
+            link.seen = now;
+            if there && link.sender.is_there(now) {
+                link.sender.act(now, &mut OsEntropy);
+            } else if there {
+                link.sender.tap(now, &mut OsEntropy);
+            } else {
+                link.sender.left(now);
+            }
+            self.net.hide_flush = Some(now);
+        }
+    }
+
+    /// Makes the requests whose moment has come, once at the end of a call
+    /// into the engine: each is the size the rule drew, filled with what is
+    /// waiting and then with filler.
     pub(crate) fn hide_flush(&mut self) {
         let Some(now) = self.net.hide_flush.take() else {
             return;
@@ -435,61 +439,126 @@ impl Core {
             // The opening is under way.
             return;
         };
-        if paused(link.quiet_until, now) {
-            return self.schedule(now);
-        }
         let mut out = Vec::new();
-        // After a lost request, one at a time until an answer comes, beside
-        // the one that waits: a network that answers nothing is not asked
-        // several times over.
-        let probing = link.failures > 0;
-        let mut alone = link.in_flight == if link.waiting { 1 } else { 0 };
-        // What is urgent leaves at once, in requests answered at once: each
-        // answer brings the acknowledgement that lets more through. A shut
-        // window means such a request is under way.
-        while link.urgent && link.in_flight < MAX_REQUESTS && (!probing || alone) {
-            let bytes = room(end, info.window);
-            let made = (bytes > 0)
-                .then(|| {
-                    let size = request_size(bytes, info.body);
-                    end.request(ANSWER_BYTES, 0, size, &mut OsEntropy).ok()
-                })
-                .flatten();
-            let Some((name, body)) = made else {
+        while !held_back(link.in_flight, link.failures) {
+            let fresh = link.sender.between_bursts();
+            let Some(shot) = link.sender.due(now, &mut OsEntropy) else {
                 break;
             };
-            link.in_flight = link.in_flight.saturating_add(1);
-            alone = false;
-            out.push((name, body, false, ANSWER_WAIT_MS));
+            if fresh {
+                // The first request of a burst: its answers are counted
+                // from here.
+                link.asked_down = 0;
+                link.brought_down = 0;
+            }
+            link.asked_down = link.asked_down.saturating_add(u64::from(shot.down));
+            // What the stream has waiting goes first; a file's slices fill
+            // the room that is left, so a message never waits behind a file.
+            let room = shot
+                .up
+                .saturating_sub(end.unsent())
+                .saturating_sub(REQUEST_OVERHEAD);
+            if link.files.pending() {
+                end.send(&link.files.fill(room));
+            }
+            // A request the carrier cannot make is one the burst goes
+            // without.
+            if let Ok((name, body)) = end.request(shot.down, 0, shot.up, &mut OsEntropy) {
+                link.in_flight = link.in_flight.saturating_add(1);
+                out.push((name, body));
+            }
         }
-        // What stays unsent waits for an acknowledgement, and is still urgent.
-        link.urgent = link.urgent && end.unsent() > 0;
-        // One request waits at the gateway for what the broker sends. It
-        // takes with it what was not urgent: a keep-alive rides it.
-        if !link.waiting
-            && !paused(link.wait_from, now)
-            && (!probing || alone)
-            && let Ok((name, body)) = end.request(
-                ANSWER_BYTES,
-                info.hold_secs,
-                request_size(room(end, info.window), info.body),
-                &mut OsEntropy,
-            )
-        {
-            link.waiting = true;
-            link.waiting_since = now;
-            link.in_flight = link.in_flight.saturating_add(1);
-            let wait = u32::from(info.hold_secs)
-                .saturating_mul(1000)
-                .saturating_add(ANSWER_WAIT_MS);
-            out.push((name, body, true, wait));
+        // What the person wrote and the burst could not take follows in a
+        // post, at once. What nobody waits for causes no burst: it rides the
+        // ones that come.
+        link.seen = now;
+        link.pressing = link.pressing && (end.unsent() > 0 || link.files.pending());
+        if !out.is_empty() && link.pressing && link.sender.between_bursts() {
+            link.sender.more_up(now, &mut OsEntropy);
         }
         let path = info.path.clone();
-        for (name, body, waits, wait_ms) in out {
-            let carried = Carried::Request { conn, name, waits };
-            self.carry(path.clone(), carried, body, wait_ms);
+        for (name, body) in out {
+            let carried = Carried::Request { conn, name };
+            self.carry(path.clone(), carried, body, ANSWER_WAIT_MS);
         }
         self.schedule(now);
+    }
+
+    /// The hide link when it has a session and a gateway that carries files.
+    fn hide_files(&mut self) -> Option<&mut Link> {
+        let carries = self.net.hide.as_ref().is_some_and(|h| h.files);
+        self.net
+            .conn
+            .as_mut()
+            .and_then(|c| c.hide.as_deref_mut())
+            .filter(|link| carries && link.end.is_some())
+    }
+
+    /// Sends a file to the upload host through the gateway: in hide mode
+    /// nothing leaves the carrier. Sending a file is something the person
+    /// did, so a page opens for it, and posts follow until it has left.
+    /// With no session, or a gateway that carries no file, the upload fails
+    /// as on a network that is down: the next link takes it up again.
+    pub(crate) fn hide_upload(
+        &mut self,
+        job: u64,
+        url: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+    ) {
+        let Some(link) = self.hide_files() else {
+            return self.on_uploaded(job, 0, 0);
+        };
+        let now = link.seen;
+        link.files.upload(job, url, headers, body);
+        link.sender.tap(now, &mut OsEntropy);
+        link.pressing = true;
+        self.net.hide_flush = Some(now);
+    }
+
+    /// Asks the gateway for a file of the media domain. A file the person
+    /// asked for is a tap; one fetched because a message arrived rides the
+    /// requests that come. Either way its bytes come in the answers of
+    /// requests that were leaving anyway.
+    pub(crate) fn hide_download(&mut self, job: u64, url: &str, max: u64) {
+        let asked = !self.net.slow;
+        let Some(link) = self.hide_files() else {
+            return self.on_downloaded(job, 0, &[]);
+        };
+        let now = link.seen;
+        link.files.download(job, url, max);
+        if asked {
+            link.sender.tap(now, &mut OsEntropy);
+        }
+        self.net.hide_flush = Some(now);
+    }
+
+    /// A file packet the gateway wrote into the stream.
+    pub(crate) fn hide_file_packet(&mut self, topic: &str, payload: &[u8], now: i64) {
+        let done = self
+            .net
+            .conn
+            .as_mut()
+            .and_then(|c| c.hide.as_mut())
+            .and_then(|link| link.files.take(topic, payload));
+        if let Some(done) = done {
+            self.hide_file_done(done, now);
+        }
+    }
+
+    fn hide_file_done(&mut self, done: Done, now: i64) {
+        match done {
+            Done::Uploaded { job, status } => self.on_uploaded(job, status, now),
+            Done::Downloaded { job, status, body } => self.on_downloaded(job, status, &body),
+        }
+    }
+
+    /// The session a link's files were crossing is gone: each ends as it
+    /// would on a network that went down.
+    pub(crate) fn hide_files_lost(&mut self, link: &mut Link, now: i64) {
+        for done in link.files.fail() {
+            self.hide_file_done(done, now);
+        }
     }
 
     /// Says `close` to the gateway when `conn` is a hide link with a session,
@@ -499,14 +568,15 @@ impl Core {
         let Some(link) = self.hide_link(conn) else {
             return false;
         };
+        // One last request, the size of a fetch.
+        let (up, down) = link.sender.single(&mut OsEntropy);
         let body = link
             .end
             .as_mut()
             .filter(|end| end.closed().is_none())
             .and_then(|end| {
                 end.close(0);
-                end.request(ANSWER_BYTES, 0, REQUEST_STEP, &mut OsEntropy)
-                    .ok()
+                end.request(down, 0, up, &mut OsEntropy).ok()
             });
         let path = self.net.hide.as_ref().map(|h| h.path.clone());
         if let (Some((_, body)), Some(path)) = (body, path) {

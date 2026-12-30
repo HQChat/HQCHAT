@@ -165,6 +165,47 @@ A refused upload never reaches R2: an empty bucket with no write in R2's own
 analytics means refused uploads, not no uploads. The Worker's requests and
 their statuses are in its own metrics in the Cloudflare dashboard.
 
+## 9. A client in hide mode
+
+A client in hide mode has no connection to the gateway's address: it makes
+`POST` requests to the carrier's path on the API host, and the gateway opens
+its broker connection for it. Steps 2 to 5 hold as they are; the client id
+is the same.
+
+- **The app says there is no private connection.** The server offers no
+  carrier, or the carrier does not answer. Hide mode does not fall back.
+
+  ```bash
+  curl -s https://<api host>/auth/transport | jq .hide
+  ```
+
+  `null` means the server passes no description on: `HIDE_ENABLED` is not
+  set, the environment names no `hidePath`, or the gateway's `/keys` page
+  did not describe a carrier. A description with no `files` is a gateway
+  that was given no media domain: text works, photos fail.
+- **On the broker host**, the gateway's private page counts the carrier:
+
+  ```bash
+  curl -s http://<wireguard address>:<health port>/health | jq .hide
+  ```
+
+  `sessions` is clients in hide mode now, `refused` counts requests turned
+  away by reason, `filesBytes` is what files' pieces take in memory. The
+  gateway's start-up line says whether files are carried, and by which
+  origin.
+- **Every refusal looks like an unknown path** (a 404 with the API's body),
+  on purpose. The reason is in `refused` and in the gateway's debug log,
+  never in the answer.
+- **A message arrives late.** That is the mode: what the app writes on its
+  own rides the next request, and an app nobody is touching fetches every 8
+  to 25 s. A minute is within the rule; several minutes is not.
+- **A photo is not sent or not fetched.** In hide mode the gateway makes the
+  `PUT` and the `GET` at the media domain. Check step 8 first, from the
+  broker host as well: it must reach the media domain on port 443. A status
+  the upload host gave reaches the app as it is; `0` means the gateway got
+  no answer, was asked for something outside the media domain, or holds too
+  much already.
+
 ## Quick table
 
 | What you see | Where to look |

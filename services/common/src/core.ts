@@ -104,6 +104,80 @@ export interface HideGatewayEnd {
   dropped(name: bigint): void;
 }
 
+/**
+ * Sorts the stream a hide session's requests bring: what the broker gets
+ * now, and the client's own presence, which the gateway keeps back a while.
+ */
+export interface HidePresenceSplit {
+  /**
+   * The stream's next bytes, sorted. `presence` is the last presence publish
+   * that ended in them, whole; `aside` are the packets that carry files,
+   * which are the gateway's own (`HideFiles`) and never the broker's.
+   */
+  push(bytes: Buffer): { now: Buffer; presence?: Buffer; aside: Buffer[] };
+}
+
+/**
+ * A step of a request the gateway makes for a client's file. A file is
+ * never whole at the gateway: an upload's bytes go on as they come, and a
+ * download is fetched a piece at a time.
+ */
+export type HideAsk =
+  /** Open a PUT to `url` with exactly `headers`, for a body of `length` bytes; one of no byte ends here. */
+  | { kind: "putOpen"; job: bigint; url: string; headers: string[][]; length: number }
+  /** The body's next bytes; `last` ends it. */
+  | { kind: "putData"; job: bigint; bytes: Buffer; last: boolean }
+  /** Give the PUT up: its client wrote more than it said, and was told. */
+  | { kind: "putStop"; job: bigint }
+  /** Read `most` bytes of `url` from `from`. */
+  | { kind: "get"; job: bigint; url: string; from: number; most: number };
+
+/**
+ * One hide session's files at the gateway: uploads passing through, pieces
+ * asked of the media domain, pieces still to write into the client's
+ * stream. It does no I/O: the gateway takes the step each `HideAsk` names
+ * and says what came back.
+ */
+export interface HideFiles {
+  /** One file packet out of the client's stream; `free` is the room left across all sessions. */
+  take(packet: Buffer, free: number): HideAsk | null;
+  /** The upload host's answer to a PUT, whenever it comes; status 0 when it gave none. */
+  putDone(job: bigint, status: number): void;
+  /** The media domain's answer to a `get`: its status, the whole file's length, the bytes asked for. */
+  got(job: bigint, status: number, total: number, body: Buffer): void;
+  /** Packets for the client's stream, `room` bytes of them at most. */
+  fill(room: number): Buffer;
+  /** Bytes of pieces this session keeps in memory or has asked for. */
+  readonly held: number;
+  /** Whether something waits to be written into the client's stream. */
+  readonly pending: boolean;
+}
+
+/** Follows a stream of MQTT packets to know when it stands between two. */
+export interface HideEdge {
+  push(bytes: Buffer): void;
+  readonly whole: boolean;
+}
+
+/** One request of a hide session, as the sending rule decides it. */
+export interface ShapeShot {
+  /** When it leaves, in milliseconds from the opening. */
+  at: number;
+  /** The size of its body. */
+  up: number;
+  /** The size of the answer it asks for. */
+  down: number;
+}
+
+/** Stream bytes written during a session on paper. */
+export interface ShapeWrite {
+  /** When, in milliseconds from the opening. */
+  at: number;
+  bytes: number;
+  /** The person wrote it: it does not wait for the next burst. */
+  urgent: boolean;
+}
+
 /** An opening the gateway accepted. */
 export interface HideAccepted {
   /** The size of the opening's answer, in bytes. */
@@ -449,6 +523,17 @@ export interface CoreAddon {
   HideAccepting: new (key: GatewayKeyPair, msg1: Buffer) => HideAccepting;
   HideAccepted: unknown;
   HideGatewayEnd: unknown;
+  HidePresenceSplit: new () => HidePresenceSplit;
+  /** `base` is the media domain's origin; an empty one carries no file. */
+  HideFiles: new (base: string) => HideFiles;
+  HideEdge: new () => HideEdge;
+  /**
+   * The requests of one hide session on paper: the apps' sending rule run
+   * against a seeded generator, with no network and no waiting. `profile` is
+   * a profile's JSON, or null for the one built into the apps; `writes` are
+   * in the order of their time. The opening is the first request, at 0.
+   */
+  shapeSimulate(profile: string | null, seed: bigint, millis: number, writes: ShapeWrite[]): ShapeShot[];
   HideOpening: {
     start(server: GatewayPublicKey, want: number, connect: Buffer, size: number, window: number): HideOpening;
   };
@@ -502,6 +587,10 @@ export const CORE_EXPORTS: readonly (keyof CoreAddon)[] = [
   "HideGatewayEnd",
   "HideOpening",
   "HideClientEnd",
+  "HidePresenceSplit",
+  "HideFiles",
+  "HideEdge",
+  "shapeSimulate",
   "GatewayKeyPair",
   "HqnGatewayHandshake",
   "HqnSecret",

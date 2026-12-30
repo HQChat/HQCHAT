@@ -9,7 +9,12 @@ import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import { core } from "@hqchat/common/core";
 import { DEFAULT_HIDE_LIMITS } from "../../src/gateway/hide";
-import { gatewayInfoHandler, hideDescription, hideListenerFromEnv } from "../../src/gateway/hide-config";
+import {
+  gatewayInfoHandler,
+  hideDescription,
+  hideListenerFromEnv,
+  hideMediaBaseFromEnv,
+} from "../../src/gateway/hide-config";
 import { publicKeys } from "../../src/gateway/keys";
 import { __resetGatewayKeyCache, resolveTransportInfo, validHide } from "../../src/server/transport-config";
 
@@ -77,6 +82,24 @@ test("the description gives the bounds the gateway holds a session to", () => {
   );
 });
 
+test("the carrier carries files when it is told the media domain's origin, and only an origin", () => {
+  assert.equal(hideMediaBaseFromEnv({}), null);
+  assert.equal(hideMediaBaseFromEnv({ NOISE_GW_HIDE_MEDIA_BASE: " " }), null);
+  assert.equal(hideMediaBaseFromEnv({ NOISE_GW_HIDE_MEDIA_BASE: "https://media.example" }), "https://media.example");
+  for (const base of [
+    "http://media.example",
+    "https://media.example/",
+    "https://media.example/up",
+    "https://user@media.example",
+    "media.example",
+    "https://",
+  ]) {
+    assert.throws(() => hideMediaBaseFromEnv({ NOISE_GW_HIDE_MEDIA_BASE: base }), /NOISE_GW_HIDE_MEDIA_BASE/, base);
+  }
+  assert.equal(hideDescription("/sync", {}, true).files, true);
+  assert.equal("files" in hideDescription("/sync", {}, false), false);
+});
+
 async function page(handler: http.RequestListener): Promise<string> {
   const server = http.createServer(handler);
   servers.push(server);
@@ -94,7 +117,10 @@ test("the private page gives health and keys, and the carrier's description when
     gatewayInfoHandler({
       keys: KEYS,
       health: () => ({ connections: 2, decapQueued: 0 }),
-      hide: { description: hide, stats: () => ({ sessions: 1, halfOpen: 0, held: 1, refused: { opening: 4 } }) },
+      hide: {
+        description: hide,
+        stats: () => ({ sessions: 1, halfOpen: 0, held: 1, leaving: 2, filesBytes: 0, refused: { opening: 4 } }),
+      },
     }),
   );
   const health = await (await fetch(`${at}/health`)).json();
@@ -103,7 +129,7 @@ test("the private page gives health and keys, and the carrier's description when
     service: "noise-gw",
     connections: 2,
     decapQueued: 0,
-    hide: { sessions: 1, halfOpen: 0, held: 1, refused: { opening: 4 } },
+    hide: { sessions: 1, halfOpen: 0, held: 1, leaving: 2, filesBytes: 0, refused: { opening: 4 } },
   });
   const keys = await (await fetch(`${at}/keys`)).json();
   assert.deepEqual(keys, { keys: publicKeys(KEYS), hide });
@@ -121,6 +147,11 @@ test("the private page gives health and keys, and the carrier's description when
   const described = await resolveTransportInfo(env);
   assert.deepEqual(described.hide, hide);
   assert.deepEqual(validHide(keys, []), hide);
+  // A gateway that carries files says so, and the server passes that on;
+  // anything but `true` there is not said.
+  const filed = { hide: hideDescription("/sync", {}, true) };
+  assert.deepEqual(validHide(filed, []), { ...hide, files: true });
+  assert.deepEqual(validHide({ hide: { ...hide, files: "yes" } }, []), hide);
 });
 
 test("a gateway with no carrier says nothing of one", async () => {

@@ -197,6 +197,9 @@ pub(crate) struct Net {
     /// The app went to the background: presence says offline, so the push
     /// bridge wakes this device for what arrives.
     away: bool,
+    /// What is being written is nothing the person waits for (a receipt,
+    /// presence): in hide mode it rides the next request and causes none.
+    pub(crate) slow: bool,
 }
 
 /// The silence that the next keep-alive of a link ends.
@@ -469,7 +472,17 @@ impl Core {
         self.schedule(now);
     }
 
+    /// One packet from the broker. What the engine writes in answer to it
+    /// (an acknowledgement, a receipt, what was queued while offline) is
+    /// nothing the person did: on a hide link it rides the requests that
+    /// come. A handshake's next step is the exception (`publish_now`).
     fn on_packet(&mut self, conn: u64, packet: Packet, now: i64) {
+        let slow = std::mem::replace(&mut self.net.slow, true);
+        self.answer_packet(conn, packet, now);
+        self.net.slow = slow;
+    }
+
+    fn answer_packet(&mut self, conn: u64, packet: Packet, now: i64) {
         match packet {
             Packet::Connack {
                 code: 0,
@@ -577,11 +590,10 @@ impl Core {
         // once they are confirmed, so no change falls between the two.
         self.net.reread_on_suback = if session_present { None } else { subscribed };
         let online = !self.net.away;
-        self.publish(
+        self.publish_slow(
             topics::presence_topic(&me),
             presence_payload(online),
             true,
-            InFlight::Other,
             now,
         );
         self.on_link_up(now);
@@ -589,6 +601,11 @@ impl Core {
 
     /// Routes an inbound publish by its topic.
     fn on_publish(&mut self, topic: &str, payload: Vec<u8>, now: i64) {
+        if topic.starts_with(hqchat_protocol::hide_files::PREFIX) {
+            // A file's slice, written into the stream by the gateway of a
+            // hide session. No broker delivers under this prefix.
+            return self.hide_file_packet(topic, &payload, now);
+        }
         match topics::route(topic) {
             Some(Route::Presence(id)) => {
                 let online = serde_json::from_slice::<Value>(&payload)
@@ -632,8 +649,15 @@ impl Core {
             return false;
         };
         if c.hide.is_some() {
-            // A keep-alive rides the next request; it never causes one.
-            return self.hide_send(&bytes, !matches!(packet, Packet::Pingreq), now);
+            // Only what the person does is a tap: a message, an invitation.
+            // A keep-alive, an acknowledgement, a receipt, presence and
+            // every answer to a packet that arrived ride the next request.
+            let urgent = !self.net.slow
+                && matches!(
+                    packet,
+                    Packet::Publish { .. } | Packet::Subscribe { .. } | Packet::Unsubscribe { .. }
+                );
+            return self.hide_send(&bytes, urgent, now);
         }
         let bytes = match &mut c.noise {
             Noise::None if !c.hqn => bytes,
@@ -698,20 +722,48 @@ impl Core {
         true
     }
 
+    /// Publishes something nobody waits for: on a hide link it rides the
+    /// next request, whenever that is.
+    pub(crate) fn publish_slow(
+        &mut self,
+        topic: String,
+        payload: Vec<u8>,
+        retain: bool,
+        now: i64,
+    ) -> bool {
+        let slow = std::mem::replace(&mut self.net.slow, true);
+        let sent = self.publish(topic, payload, retain, InFlight::Other, now);
+        self.net.slow = slow;
+        sent
+    }
+
+    /// Publishes a handshake's next step. It answers a packet that arrived,
+    /// yet it cannot ride whatever comes: the other side waits a minute for
+    /// it and no longer. On a hide link it leaves as what the person writes
+    /// does, in a page that opens.
+    pub(crate) fn publish_now(&mut self, topic: String, payload: Vec<u8>, now: i64) -> bool {
+        let slow = std::mem::replace(&mut self.net.slow, false);
+        let sent = self.publish(topic, payload, false, InFlight::Other, now);
+        self.net.slow = slow;
+        sent
+    }
+
     /// Announces presence (retained). Offline when the app goes to the
     /// background, where the OS freezes the link and the broker would keep
     /// this client online until the keep-alive lapses; online on return.
     /// True when the announcement was written to a live link.
     pub fn set_presence(&mut self, online: bool, now: i64) -> bool {
         self.net.away = !online;
+        // A hide link scrolls for a person who is there, and only fetches
+        // for one who left.
+        self.hide_there(online, now);
         let Some(me) = self.me.clone() else {
             return false;
         };
-        self.publish(
+        self.publish_slow(
             topics::presence_topic(&me),
             presence_payload(online),
             true,
-            InFlight::Other,
             now,
         )
     }
@@ -815,9 +867,12 @@ impl Core {
     }
 
     pub(crate) fn closed(&mut self, conn: u64, now: i64, retry: bool) {
-        let Some(c) = self.net.conn.take_if(|c| c.id == conn) else {
+        let Some(mut c) = self.net.conn.take_if(|c| c.id == conn) else {
             return;
         };
+        if let Some(link) = c.hide.as_deref_mut() {
+            self.hide_files_lost(link, now);
+        }
         if c.raw && !c.up {
             // Nothing answered there: the next address of the book at once.
             // With none left this network blocks or breaks raw TCP, and it
@@ -966,7 +1021,7 @@ impl Core {
             } else {
                 at(c.opened_at.saturating_add(CONNACK_TIMEOUT_MS));
             }
-            if let Some(t) = c.hide.as_ref().and_then(|l| l.next_request(now)) {
+            if let Some(t) = c.hide.as_ref().and_then(|l| l.next_request()) {
                 at(t);
             }
         }

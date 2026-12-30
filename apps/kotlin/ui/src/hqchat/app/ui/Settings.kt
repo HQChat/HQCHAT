@@ -69,7 +69,7 @@ fun SettingsScreen(
                     Modifier.testTag("hide-mode"),
                     subtitle =
                         if (account.hide) {
-                            "Hide mode: to a network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and a text can take 3 seconds longer."
+                            "Hide mode: to a network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and texts leave and arrive some seconds later."
                         } else {
                             "Speed mode: the lightest path, for weak networks. A network can tell which app this is and when messages pass, never what they say."
                         },

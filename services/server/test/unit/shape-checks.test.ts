@@ -40,8 +40,13 @@ function record(extra: Event[]): Event[] {
     mark(60_000, "absent"),
     mark(63_000, "back"),
     mark(100_000, "idle"),
-    mark(400_000, "unfriend"),
-    mark(405_000, "end"),
+    mark(400_000, "hide invite"),
+    mark(405_000, "hide first text h>a"),
+    mark(410_000, "hide text h>a"),
+    mark(420_000, "hide long text h>a"),
+    mark(430_000, "hide text a>h"),
+    mark(440_000, "unfriend"),
+    mark(445_000, "end"),
   ];
   return [...marks, ...extra].sort((x, y) => x.t - y.t);
 }
@@ -65,18 +70,33 @@ const today = record([
   { kind: "seen", t: 46_000, flow: "b.broker", conn: 1, dir: "down", marker: "topic" },
 ]);
 
-/** The same run once those fixes are in. */
-const after = record([
+/** A client in hide mode: a fetch every `everyS` seconds through the idle step, then a page for each text. */
+function hide(everyS: number, pages: { at: number; bytes: number }[]): Event[] {
+  const fetches = [];
+  for (let t = 100_000; t < 400_000; t += everyS * 1000) {
+    fetches.push(chunk(t, "h.hide", "up", 2_300), chunk(t + 80, "h.hide", "down", 11_000));
+  }
+  return [...fetches, ...pages.map((p) => chunk(p.at, "h.hide", "up", p.bytes))];
+}
+
+const PAGES = [
+  { at: 411_200, bytes: 215_000 },
+  { at: 422_900, bytes: 160_000 },
+];
+
+/** The same run once those fixes are in, with a client in hide mode beside the two. */
+const fixed = [
   chunk(1_000, "a.broker", "down", 300),
   chunk(1_200, "b.broker", "down", 300),
   chunk(60_100, "a.broker", "up", 510),
   chunk(60_120, "a.broker", "down", 20),
   ...beats([31, 84, 112, 161, 199, 251]),
-]);
+];
+const after = record([...fixed, ...hide(20, PAGES)]);
 
 test("a step runs from its mark to the next one", () => {
   assert.deepEqual(step(today, "absent"), { from: 60_000, to: 63_000 });
-  assert.deepEqual(step(today, "end"), { from: 405_000, to: Number.POSITIVE_INFINITY });
+  assert.deepEqual(step(today, "end"), { from: 445_000, to: Number.POSITIVE_INFINITY });
   assert.throws(() => step(today, "no such step"), /no such step/);
 });
 
@@ -119,11 +139,75 @@ test("every check fails on today's wire and passes once the fixes are in", () =>
   }
   assert.deepEqual(CHECKS.map((c) => c.id).sort(), [
     "fallback-sealed",
+    "hide-carrier-only",
+    "hide-goes-on",
+    "hide-sealed",
+    "hide-tap-is-a-page",
     "idle-api-quiet",
     "idle-beat",
     "no-mirror",
     "quiet-start",
   ]);
+});
+
+test("a record with no client in hide mode fails every hide check, and says why", () => {
+  for (const check of CHECKS.filter((c) => c.id.startsWith("hide-"))) {
+    const verdict = check.run(record(fixed));
+    assert.equal(verdict.pass, false, check.id);
+    assert.match(verdict.seen, /no client in hide mode/, check.id);
+  }
+});
+
+test("each hide check fails on the one thing it watches", () => {
+  const verdict = (id: string, events: Event[]) => CHECKS.find((c) => c.id === id)!.run(record(events));
+  const good = [...fixed, ...hide(20, PAGES)];
+
+  // A connection to the gateway, even one that carried nothing.
+  const left = verdict("hide-carrier-only", [...good, { kind: "open", t: 2_000, flow: "h.broker", conn: 9 }]);
+  assert.equal(left.pass, false);
+  assert.match(left.seen, /opened 1 connections/);
+
+  // A topic name in a body.
+  const read = verdict("hide-sealed", [
+    ...good,
+    { kind: "seen", t: 46_000, flow: "h.hide", conn: 1, dir: "up", marker: "topic" },
+  ]);
+  assert.equal(read.pass, false);
+  assert.match(read.seen, /readable in the carrier's bodies/);
+
+  // A minute with nothing: an app that goes silent when nobody writes.
+  const silent = verdict("hide-goes-on", [...fixed, ...hide(60, PAGES)]);
+  assert.equal(silent.pass, false);
+  assert.match(silent.seen, /5 bursts .* longest silence 60 s/);
+  // The end of the step counts: bursts that stop early leave a silence too.
+  const stopped = verdict("hide-goes-on", [
+    ...fixed,
+    ...hide(20, PAGES).filter((e) => e.t < 300_000 || e.t >= 400_000),
+  ]);
+  assert.equal(stopped.pass, false);
+  // Too short an idle step proves nothing either way.
+  const brief = [
+    mark(0, "signup"),
+    mark(20_000, "idle"),
+    chunk(21_000, "h.hide", "up", 2_300),
+    mark(40_000, "hide text h>a"),
+    mark(45_000, "end"),
+  ];
+  assert.match(CHECKS.find((c) => c.id === "hide-goes-on")!.run(brief).seen, /too short/);
+
+  // A message that leaves in a scroll's worth, a page that comes late, and
+  // one larger than the profile draws.
+  const page = (pages: { at: number; bytes: number }[]) => verdict("hide-tap-is-a-page", [...fixed, ...hide(20, pages)]);
+  const none = page([PAGES[0]!, { at: 422_900, bytes: 24_000 }]);
+  assert.equal(none.pass, false);
+  assert.match(none.seen, /no page opened in the step "hide long text h>a"/);
+  const late = page([{ at: 416_000, bytes: 215_000 }, PAGES[1]!]);
+  assert.equal(late.pass, false);
+  assert.match(late.seen, /6\.0 s after the tap/);
+  const heavy = page([PAGES[0]!, { at: 421_000, bytes: 700_000 }]);
+  assert.equal(heavy.pass, false);
+  assert.match(heavy.seen, /700000 bytes/);
+  assert.equal(page(PAGES).pass, true);
 });
 
 test("too short an idle time is a failure to measure, not a pass", () => {

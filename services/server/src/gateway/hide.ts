@@ -1,6 +1,18 @@
+import * as crypto from "node:crypto";
 import * as http from "node:http";
+import * as https from "node:https";
 import * as net from "node:net";
-import { core, type GatewayKeyPair, type HideGatewayEnd, type HideRequest, type HqnSecret } from "@hqchat/common/core";
+import {
+  core,
+  type GatewayKeyPair,
+  type HideAsk,
+  type HideEdge,
+  type HideFiles,
+  type HideGatewayEnd,
+  type HidePresenceSplit,
+  type HideRequest,
+  type HqnSecret,
+} from "@hqchat/common/core";
 import { requestId, unknownPath } from "../server/http";
 import { Admission } from "./admission";
 import { DEFAULT_LIMITS, type GatewayLimits, type RefusalReason } from "./gateway";
@@ -27,6 +39,10 @@ import { clientAddress } from "./ws-listener";
  *     same counts, on the client address the web server reports.
  *   - A client that breaks the protocol inside a session it authenticated
  *     ends that session; so does a broker that closes its stream.
+ *   - The broker tells a client's friends at once when its presence changes,
+ *     and a friend's network then shows a frame a moment after the client's
+ *     request. So a session's presence, and the broker's word that it left,
+ *     are kept back for a time drawn anew each time, up to `presenceDelayMs`.
  *
  * This listener is bound to a private address: only the web server reaches
  * it. That is why the client address it reports (`X-Real-IP`) is believed.
@@ -48,6 +64,14 @@ export interface HideOptions {
   now?: () => number;
   /** Observability hook; never passed secrets. */
   onEvent?: (e: HideEvent) => void;
+  /** A whole number from 0 up to `below`, not included: how a delay is drawn. Tests fix it. */
+  draw?: (below: number) => number;
+  /**
+   * The media domain's origin, such as `https://media.example`: the one
+   * place this gateway makes a file's PUT and GET for its clients. Without
+   * it the carrier carries no file.
+   */
+  mediaBase?: string;
 }
 
 /** hqn/1's admission limits, and the session's bounds the transport description names. */
@@ -72,6 +96,14 @@ export interface HideLimits extends GatewayLimits {
   connackWaitMs: number;
   /** The length of a second of `hold`; tests shorten it. */
   secondMs: number;
+  /** The longest a session's presence, and the close of its broker stream, are kept back. 0 keeps nothing back. */
+  presenceDelayMs: number;
+  /** Bytes of files' pieces held in memory across all sessions, past which a new piece is refused. */
+  filesBytes: number;
+  /** How long the media domain has to answer, and how long an upload may stand still. */
+  fileTimeoutMs: number;
+  /** Bytes of one upload the upload host has not taken yet, past which the upload is given up. */
+  uploadBufferBytes: number;
 }
 
 export const DEFAULT_HIDE_LIMITS: HideLimits = {
@@ -86,7 +118,49 @@ export const DEFAULT_HIDE_LIMITS: HideLimits = {
   upstreamBufferBytes: 1024 * 1024,
   connackWaitMs: 1000,
   secondMs: 1000,
+  presenceDelayMs: 10_000,
+  filesBytes: 64 * 1024 * 1024,
+  fileTimeoutMs: 60_000,
+  uploadBufferBytes: 8 * 1024 * 1024,
 };
+
+/** What an answer's own bytes take of its body, at most: a file's slices fill the rest. */
+const ANSWER_OVERHEAD = 128;
+/** The most the addon is told is free: it counts in 32 bits. */
+const U32 = 0xffff_ffff;
+const NOTHING = Buffer.alloc(0);
+
+/**
+ * The length of the whole file, as the answer to a request for `length`
+ * bytes of it from `from` says it; 0 for an answer that is not that piece.
+ * A media domain that ignores the range answers with the whole file, which
+ * is the piece only when it was asked from the start.
+ */
+function wholeLength(res: Response, from: number, length: number): number {
+  if (res.status !== 206) return res.status === 200 && from === 0 ? length : 0;
+  const said = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(res.headers.get("content-range") ?? "");
+  if (!said) return 0;
+  const [first, last, total] = [Number(said[1]), Number(said[2]), Number(said[3])];
+  return first === from && last - first + 1 === length && total <= U32 ? total : 0;
+}
+
+/** A response's body when it is `max` bytes at most; null for a longer one, which is left unread. */
+async function atMost(res: Response, max: number): Promise<Buffer | null> {
+  if (!res.body) return NOTHING;
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks);
+    length += value.length;
+    if (length > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+}
 
 /** `close` reasons the gateway gives. */
 export const CLOSE_BROKER = 1;
@@ -118,6 +192,10 @@ export interface HideStats {
   sessions: number;
   halfOpen: number;
   held: number;
+  /** Broker streams of ended sessions, not closed yet. */
+  leaving: number;
+  /** Bytes of files held in memory, or kept free for a download under way. */
+  filesBytes: number;
   refused: Partial<Record<HideRefusal, number>>;
 }
 
@@ -135,6 +213,18 @@ interface Session {
   ip: string;
   clientId: string | null;
   up: net.Socket;
+  /** Sorts the client's stream into what the broker gets now and its presence. */
+  split: HidePresenceSplit;
+  /** The presence publish being kept back, and when it goes. */
+  presence: { at: number; timer: NodeJS.Timeout } | null;
+  /** The files this gateway sends and fetches for the client. */
+  files: HideFiles;
+  /** Whether the broker's stream stands between two packets, where a file's may go. */
+  edge: HideEdge;
+  /** Stops the file requests under way when the session ends. */
+  fetches: AbortController;
+  /** Uploads under way: the request each one's bytes go on to. */
+  puts: Map<bigint, http.ClientRequest>;
   held: Held[];
   /** Runs while no request is in hand: the session's idle clock. */
   idle: NodeJS.Timeout | null;
@@ -149,11 +239,17 @@ class HideGateway {
   private readonly now: () => number;
   private readonly admission: Admission;
   private readonly sessions = new Map<string, Session>();
+  /** Broker streams of ended sessions, each with the clock that closes it. */
+  private readonly leaving = new Map<net.Socket, NodeJS.Timeout>();
+  private readonly draw: (below: number) => number;
   private readonly refused: Partial<Record<HideRefusal, number>> = {};
+  /** Bytes of files held across all sessions. */
+  private filesHeld = 0;
 
   constructor(private readonly opts: HideOptions) {
     this.limits = { ...DEFAULT_HIDE_LIMITS, ...(opts.limits ?? {}) };
     this.now = opts.now ?? Date.now;
+    this.draw = opts.draw ?? ((below) => crypto.randomInt(below));
     // A session is to this carrier what an established stream is to hqn/1.
     this.admission = new Admission({ ...this.limits, perIpConnections: this.limits.sessionsPerIp }, this.now);
   }
@@ -165,6 +261,8 @@ class HideGateway {
       sessions: this.sessions.size,
       halfOpen: this.admission.stats().halfOpen,
       held,
+      leaving: this.leaving.size,
+      filesBytes: this.filesHeld,
       refused: { ...this.refused },
     };
   }
@@ -172,6 +270,183 @@ class HideGateway {
   /** Ends every session: the process is stopping. */
   close(): void {
     for (const s of [...this.sessions.values()]) this.end(s, "shutdown");
+    for (const [up, timer] of [...this.leaving]) {
+      clearTimeout(timer);
+      up.destroy();
+    }
+    this.leaving.clear();
+  }
+
+  /** A delay for presence: anything up to the bound, the bound included. */
+  private delay(): number {
+    const most = this.limits.presenceDelayMs;
+    return most > 0 ? this.draw(most + 1) : 0;
+  }
+
+  /**
+   * Sends the client's stream bytes to the broker, its presence later. The
+   * packets that carry a file never reach the broker: they are this
+   * gateway's.
+   */
+  private upward(session: Session, bytes: Buffer): void {
+    const sorted = session.split.push(bytes);
+    if (sorted.now.length) session.up.write(sorted.now);
+    if (sorted.presence) {
+      if (this.limits.presenceDelayMs > 0) this.keep(session, sorted.presence);
+      else session.up.write(sorted.presence);
+    }
+    for (const packet of sorted.aside) {
+      const ask = this.filed(session, (files) => files.take(packet, Math.min(U32, this.filesFree())));
+      if (ask) this.fileStep(session, ask);
+    }
+  }
+
+  private filesFree(): number {
+    return Math.max(0, this.limits.filesBytes - this.filesHeld);
+  }
+
+  /** Runs `step` on a session's files and keeps the count of what all sessions hold. */
+  private filed<T>(session: Session, step: (files: HideFiles) => T): T {
+    const before = session.files.held;
+    const result = step(session.files);
+    this.filesHeld += session.files.held - before;
+    return result;
+  }
+
+  /** Whether a URL is the media domain's: held to it here as well as where the packet was read. */
+  private atMedia(url: string): boolean {
+    try {
+      return new URL(url).origin === this.opts.mediaBase;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Takes the step a client's file needs. An upload's bytes go on to the
+   * upload host as they come out of the stream, and a download is read a
+   * piece at a time: no file is whole here.
+   */
+  private fileStep(session: Session, ask: HideAsk): void {
+    if (ask.kind === "get") {
+      void this.getPiece(session, ask);
+    } else if (ask.kind === "putOpen") {
+      this.putOpen(session, ask);
+    } else if (ask.kind === "putStop") {
+      session.puts.get(ask.job)?.destroy();
+      session.puts.delete(ask.job);
+    } else {
+      const req = session.puts.get(ask.job);
+      if (!req) return;
+      req.write(ask.bytes);
+      // The upload host reads faster than a phone writes. One that does
+      // not is given up on before the bytes it leaves pile up here.
+      if (req.writableLength > this.limits.uploadBufferBytes) req.destroy(new Error("upload host too slow"));
+      else if (ask.last) req.end();
+    }
+  }
+
+  /**
+   * Opens the PUT an upload's bytes go on to, with exactly the headers the
+   * client gave and the length it said. The upload host's answer is told
+   * to the session whenever it comes, status 0 when none does: an upload
+   * that stands still for the timeout, a host that cannot be reached, a
+   * redirect (never followed).
+   */
+  private putOpen(session: Session, ask: Extract<HideAsk, { kind: "putOpen" }>): void {
+    const said = (req: http.ClientRequest | null, status: number) => {
+      if (req && session.puts.get(ask.job) !== req) return;
+      session.puts.delete(ask.job);
+      req?.destroy();
+      if (this.sessions.has(session.key)) this.filed(session, (files) => files.putDone(ask.job, status));
+    };
+    if (!this.atMedia(ask.url)) return said(null, 0);
+    const headers = { ...Object.fromEntries(ask.headers), "content-length": String(ask.length) };
+    const req = (ask.url.startsWith("https:") ? https : http).request(ask.url, {
+      method: "PUT",
+      headers,
+      signal: session.fetches.signal,
+    });
+    session.puts.set(ask.job, req);
+    req.setTimeout(this.limits.fileTimeoutMs, () => said(req, 0));
+    req.on("error", () => said(req, 0));
+    req.on("response", (res) => {
+      res.resume();
+      const status = res.statusCode ?? 0;
+      said(req, status >= 300 && status < 400 ? 0 : status);
+    });
+    if (ask.length === 0) req.end();
+  }
+
+  /**
+   * Reads one piece of a file from the media domain and tells the session
+   * what came: status 0 for no answer, an answer that is not the piece
+   * asked for, or a redirect, which is never followed.
+   */
+  private async getPiece(session: Session, ask: Extract<HideAsk, { kind: "get" }>): Promise<void> {
+    let [status, total] = [0, 0];
+    let body: Buffer = NOTHING;
+    try {
+      if (!this.atMedia(ask.url)) throw new Error("not the media domain");
+      const res = await fetch(ask.url, {
+        // A request for a range is made without compression: the bytes are the file's own.
+        headers: { range: `bytes=${ask.from}-${ask.from + ask.most - 1}` },
+        signal: AbortSignal.any([session.fetches.signal, AbortSignal.timeout(this.limits.fileTimeoutMs)]),
+        redirect: "error",
+      });
+      const read = res.ok ? await atMost(res, ask.most) : NOTHING;
+      if (!res.ok) await res.body?.cancel().catch(() => {});
+      if (read) {
+        [status, body] = [res.status, read];
+        total = res.ok ? wholeLength(res, ask.from, read.length) : 0;
+      }
+    } catch {
+      status = 0;
+      body = NOTHING;
+    }
+    if (!this.sessions.has(session.key)) return;
+    this.filed(session, (files) => files.got(ask.job, status, total, body));
+  }
+
+  /**
+   * Keeps a presence publish back. It takes the place of one still kept:
+   * presence is retained state, so the last word is the one friends need.
+   * It never goes before the one it replaces would have.
+   */
+  private keep(session: Session, packet: Buffer): void {
+    const now = this.now();
+    const at = Math.max(session.presence?.at ?? 0, now + this.delay());
+    if (session.presence) clearTimeout(session.presence.timer);
+    const timer = setTimeout(() => {
+      session.presence = null;
+      session.up.write(packet);
+    }, at - now);
+    session.presence = { at, timer };
+  }
+
+  /**
+   * Closes a session's broker stream. The broker says the client left the
+   * moment the stream closes. After an end that follows something the client
+   * did or stopped doing, the stream therefore closes a drawn time later;
+   * what the broker sends meanwhile is for nobody.
+   */
+  private leave(session: Session, why: SessionEnd): void {
+    const wait = why === "client" || why === "idle" || why === "protocol" ? this.delay() : 0;
+    if (wait === 0) {
+      session.up.destroy();
+      return;
+    }
+    const up = session.up;
+    up.removeAllListeners("data");
+    up.resume();
+    this.leaving.set(
+      up,
+      setTimeout(() => up.destroy(), wait),
+    );
+    up.once("close", () => {
+      clearTimeout(this.leaving.get(up));
+      this.leaving.delete(up);
+    });
   }
 
   private refuse(req: http.IncomingMessage, res: http.ServerResponse, reason: HideRefusal): void {
@@ -254,7 +529,7 @@ class HideGateway {
     const up = session.end.take();
     if (up.length) {
       session.bytesUp += up.length;
-      session.up.write(up);
+      this.upward(session, up);
       // Bodies cannot be made to wait as a socket can: a broker that stopped
       // reading ends the session, before what it has not read fills memory.
       if (session.up.writableLength > this.limits.upstreamBufferBytes) {
@@ -294,6 +569,13 @@ class HideGateway {
 
   /** Writes the answer to `request`; ends the session if it was its last. */
   private respond(session: Session, request: HideRequest, req: http.IncomingMessage, res: http.ServerResponse): void {
+    // The broker's bytes go first. A file's slices fill what room the
+    // answer has left, between two of the broker's packets.
+    const room = request.want - session.end.unsent - ANSWER_OVERHEAD;
+    if (room > 0 && session.files.pending && session.edge.whole) {
+      const slices = this.filed(session, (files) => files.fill(room));
+      if (slices.length) session.end.send(slices);
+    }
     const body = this.guarded(session, req, res, () => session.end.answer(request));
     if (body === undefined) return;
     this.answer(req, res, body);
@@ -312,7 +594,14 @@ class HideGateway {
   private end(session: Session, why: SessionEnd): void {
     if (!this.sessions.delete(session.key)) return;
     if (session.idle) clearTimeout(session.idle);
-    session.up.destroy();
+    // Presence still kept back is not said: the close says the client left.
+    if (session.presence) clearTimeout(session.presence.timer);
+    session.presence = null;
+    // Its files go with it: the requests under way stop, what was held is let go.
+    session.fetches.abort();
+    session.puts.clear();
+    this.filesHeld -= session.files.held;
+    this.leave(session, why);
     // The session is gone: what it held is answered as any request for it now is.
     for (const held of session.held) {
       clearTimeout(held.timer);
@@ -409,6 +698,12 @@ class HideGateway {
       ip,
       clientId: connectClientId(connect),
       up,
+      split: new core.HidePresenceSplit(),
+      presence: null,
+      files: new core.HideFiles(this.opts.mediaBase ?? ""),
+      edge: new core.HideEdge(),
+      fetches: new AbortController(),
+      puts: new Map(),
       held: [],
       idle: null,
       brokerGone: false,
@@ -423,6 +718,7 @@ class HideGateway {
     });
     up.on("data", (chunk: Buffer) => {
       session.bytesDown += chunk.length;
+      session.edge.push(chunk);
       end.send(chunk);
       // The client has a window's worth it has not acknowledged: the broker waits.
       if (end.backlog >= this.limits.windowBytes) up.pause();

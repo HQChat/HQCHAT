@@ -155,7 +155,7 @@ private fun NetworkQuestion(onAnswer: (hide: Boolean) -> Unit) {
                     { onAnswer(true) },
                     Modifier.testTag("network-untrusted"),
                     tint = HQColor.purpleLight,
-                    subtitle = "hide mode: to the network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and a text can take 3 seconds longer",
+                    subtitle = "hide mode: to the network this looks like someone scrolling a media app. It uses megabytes of data a minute while open, and texts leave and arrive some seconds later",
                     trailing = Trailing.CHEVRON,
                 )
             }

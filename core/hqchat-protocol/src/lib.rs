@@ -16,6 +16,8 @@ pub mod group;
 pub mod handshake;
 pub mod hide;
 pub mod hide_ends;
+pub mod hide_files;
+pub mod hide_presence;
 pub mod hide_stream;
 pub mod identity;
 pub mod kdf;

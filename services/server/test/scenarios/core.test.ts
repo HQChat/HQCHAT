@@ -152,8 +152,17 @@ test("a core user in hide mode talks through request bodies only, with one in sp
   const hidden = await coreUser({ hide: true, hideVia: HIDE_URL, ...nowhere });
   const alsoHidden = await coreUser({ hide: true, hideVia: HIDE_URL, ...nowhere });
   const plain = await coreUser();
+  // These are people talking, each in the app: a hide link scrolls for
+  // someone who is there, and what waits for them comes with the scrolls. An
+  // app left open and untouched only fetches, and a first message, which
+  // carries keys, would take minutes to come down.
+  const there = () => {
+    for (const user of [hidden, alsoHidden]) user.client.run(() => user.client.engine.setPresence(true, Date.now()));
+  };
 
+  there();
   await befriend(hidden, plain);
+  there();
   await befriend(hidden, alsoHidden);
   for (const [from, to] of [
     [hidden, plain],
@@ -162,8 +171,11 @@ test("a core user in hide mode talks through request bodies only, with one in sp
     [alsoHidden, hidden],
   ] as const) {
     const text = `hide ${tag()}`;
+    there();
     from.client.send(to.id, text);
-    await until(() => to.messages.some((m) => m.text === text), `"${text}" on the other side`);
+    // A handshake between two hide links is three crossings, each a pause
+    // away at most.
+    await until(() => to.messages.some((m) => m.text === text), `"${text}" on the other side`, 90_000);
   }
 
   for (const user of [hidden, alsoHidden]) {

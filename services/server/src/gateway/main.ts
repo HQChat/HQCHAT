@@ -16,6 +16,9 @@
  *                         is its one client                    (127.0.0.1)
  *   NOISE_GW_HIDE_PATH    the path whose POST bodies it reads   (required
  *                         with the port; a plain path of its own)
+ *   NOISE_GW_HIDE_MEDIA_BASE  the media domain's origin, https://host: the
+ *                         carrier then sends and fetches its clients'
+ *                         files there          (unset: it carries none)
  *   NOISE_KEYS_FILE       secret seeds, see keys.ts              (required)
  *   EMQX_TCP_HOST/PORT    the broker's internal TCP listener  (127.0.0.1:1883)
  *   NOISE_GW_WORKERS      decapsulations at once        (cpus - 1, at least 1;
@@ -33,7 +36,7 @@ import { listenOn, parseHosts } from "../common/listen";
 import { DecapPool } from "./decap-pool";
 import { createGateway } from "./gateway";
 import { createHideListener } from "./hide";
-import { gatewayInfoHandler, hideDescription, hideListenerFromEnv } from "./hide-config";
+import { gatewayInfoHandler, hideDescription, hideListenerFromEnv, hideMediaBaseFromEnv } from "./hide-config";
 import { loadServerKeys, readKeySeeds } from "./keys";
 import { createWebSocketListener } from "./ws-listener";
 
@@ -84,9 +87,12 @@ if (require.main === module) {
   // The same MQTT stream across the bodies of POST requests, for the web
   // server to hand over. One session table, so one address.
   const hideAt = hideListenerFromEnv(process.env);
+  // Its clients' files go through it too, when it is told the media domain.
+  const mediaBase = hideMediaBaseFromEnv(process.env);
   const hide = hideAt
     ? createHideListener({
         path: hideAt.path,
+        ...(mediaBase ? { mediaBase } : {}),
         keys,
         decapsulate: (keyId, ct) => pool.decapsulate(keyId, ct),
         upstream,
@@ -98,7 +104,9 @@ if (require.main === module) {
     : null;
   if (hide && hideAt) {
     hide.server.listen(hideAt.port, hideAt.host, () =>
-      logger.startup(`🔒 noise-gw hide carrier on ${hideAt.host}:${hideAt.port}${hideAt.path}`),
+      logger.startup(
+        `🔒 noise-gw hide carrier on ${hideAt.host}:${hideAt.port}${hideAt.path}, files ${mediaBase ? `by ${mediaBase}` : "not carried"}`,
+      ),
     );
   }
 
@@ -106,7 +114,7 @@ if (require.main === module) {
   const info = gatewayInfoHandler({
     keys,
     health: () => ({ ...stats(), decapQueued: pool.queued }),
-    ...(hide && hideAt ? { hide: { description: hideDescription(hideAt.path), stats: hide.stats } } : {}),
+    ...(hide && hideAt ? { hide: { description: hideDescription(hideAt.path, {}, mediaBase !== null), stats: hide.stats } } : {}),
   });
   listenOn(() => http.createServer(info), healthPort, parseHosts(process.env.NOISE_GW_HEALTH_HOST));
 
