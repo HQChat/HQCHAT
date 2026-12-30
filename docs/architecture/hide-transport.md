@@ -37,7 +37,8 @@ from, are described [further down](#the-sending-rule).
 |---|---|
 | A viewer of the network | TLS to the CDN's addresses, with ECH; the size and time of records |
 | The CDN and nginx | `POST` requests to one path with bodies of random-looking bytes, a session id, the client address, timing. No topic, no login, no user id |
-| The gateway (`hqcat-noise-gw`) | The MQTT stream, as on hqn/1 |
+| The gateway (`hqcat-noise-gw`) | The MQTT stream, as on hqn/1; for a file, its URL at the media domain and its sealed bytes passing through |
+| The media domain | A file's PUT or GET from the gateway's address, never from the client's |
 
 The stream inside is the one hqn/1 carries: MQTT 3.1.1 to EMQX's `gw`
 listener, with the same CONNECT proof.
@@ -45,7 +46,8 @@ listener, with the same CONNECT proof.
 ## The exchange
 
 One URL, `POST https://<api host><path>`. `GET /auth/transport` names the
-path and the session's bounds (`hide: { path, idle, window, hold, body }`);
+path and the session's bounds (`hide: { path, idle, window, hold, body }`,
+with `files: true` when the gateway carries files, see "Files");
 the gateway's keys are the ones it serves for hqn/1, and a build's key pins
 apply to them the same way. An answer with no `hide`, or with `hide: null`,
 is a server with no carrier: that switches it off without a release.
@@ -458,6 +460,89 @@ A receipt reaches a sender in speed mode later than it would from a speed
 client, by as much as the next request is away: delivered ticks lag. That
 is the cost of the receipt not making a request of its own.
 
+## Files
+
+In speed mode a file is one `PUT` to the upload host and one `GET` from the
+media domain: a connection of its own, to another name, as large as the
+file. In hide mode nothing leaves the carrier. The gateway makes those
+requests for the client, and the file's bytes cross the session's stream.
+
+The slot is asked of the API as in speed mode. What changes is who uses it.
+
+### On the wire
+
+A file's bytes travel as MQTT packets the broker never sees: QoS 0 PUBLISH
+packets on topics under `$hide/`, where no client may publish on a broker.
+The gateway takes them out of the client's stream before the broker's, and
+writes its own into the broker's stream only between two of the broker's
+packets. They share the stream's order, acknowledgements and resends, and
+add no record to the carrier.
+
+| Topic | From | Payload |
+|---|---|---|
+| `$hide/put/{job}/head` | client | lines: the length, the URL, then `name: value` headers |
+| `$hide/put/{job}/data` | client | the next bytes, 32 KiB at most |
+| `$hide/put/{job}/done` | gateway | the upload host's status, in decimal; `0` when it gave none |
+| `$hide/get/{job}/head` | client | lines: `from most`, then the URL |
+| `$hide/get/{job}/head` | gateway | `status length total`: the piece that follows, and the whole file |
+| `$hide/get/{job}/data` | gateway | the next bytes of the piece, 32 KiB at most |
+
+`job` is the client's number for the transfer. A session has four uploads
+and four downloads under way at most.
+
+**An upload passes through.** The gateway opens one `PUT` when the head
+comes, with the length the client said, and writes each `data` packet into
+it as it comes out of the stream. It keeps nothing of the file. The upload
+host's answer is passed on whenever it comes, before the body is whole when
+the host refuses early. A client that writes more than it said is told `0`
+and its `PUT` is dropped.
+
+**A download comes in pieces.** The client asks for at most 1 MiB at a time,
+from where the piece before ended, and the gateway makes a `GET` with that
+`Range`. The head of each piece gives the length of the whole file, and the
+client asks for the next piece when one is whole. It takes no piece longer
+than it asked, none that ends past the file, and no file whose length
+changes between two pieces or is more than the message that names the file
+allows. A media domain that ignores the range and answers with the whole
+file is believed only for a file asked from its start that fits one piece.
+
+A file's bytes fill the room a request or an answer has left after the
+stream's own bytes. A message written while a file goes up leaves in the
+next request, ahead of the file's next slice.
+
+### What the gateway will ask
+
+- **Only the media domain.** A URL must start with the origin the gateway
+  was given (`NOISE_GW_HIDE_MEDIA_BASE`) and a slash, with no `..`, no
+  backslash and no character outside printable ASCII. It is checked where
+  the packet is read and again where the request is made.
+- **Only an upload's headers**: `cache-control`, `content-disposition`,
+  `content-length`, `content-type`, `if-none-match`, `x-amz-content-sha256`,
+  the ones a slot may ask for. Nothing of the client goes with the request: no
+  address, no cookie, no token.
+- **No redirect is followed**, and a request has a minute: a media domain
+  that does not answer, an upload that stands still.
+- **A bound on memory.** Pieces held for all sessions together stay under
+  64 MiB; past it a new piece is refused with `0`. An upload whose host is
+  8 MiB behind is given up.
+- A file is 64 MiB at most, which is the server's own limit for a slot.
+
+A gateway that was given no media domain says so by leaving `files` out of
+its description. In hide mode the engine then fails a transfer as a dead
+network would, and never makes it another way. The same holds for a session
+that ended: the uploads under way are taken up again on the next link, as
+after any network failure, and a download is reported failed.
+
+### How a file looks
+
+- **Sending a file is a tap**: a page opens, and posts follow until the file
+  has left, as for anything too large for a page.
+- **A file fetched because its message arrived** rides the requests that
+  come and adds none while nobody is there. While the person is there, a
+  scroll follows each burst until the file is whole, as when answers come
+  back full.
+- **A file the person asks for** (a video, a file kept back) is a tap.
+
 ## The shells
 
 A shell is given a carrier for hide bodies apart from its API client, and
@@ -546,9 +631,17 @@ its answers are the ones it gave before.
   origin stay silent. Whether its bot rules leave a burst of requests alone
   is not known until a phone has made one through it.
 
+- **Files** go through the carrier wherever the environment has both the
+  carrier and a media domain: the gateway is given the media domain's origin
+  (`NOISE_GW_HIDE_MEDIA_BASE`, an `https://host` and nothing after it, or
+  the process stops) and says `files` in its description. The broker host
+  may already open connections on port 443; the media domain and the upload
+  host see the gateway's address for every hide client, so a limit they
+  keep per address counts all of them as one.
+
 `/health` on the gateway's private page counts the carrier's sessions, held
-requests, broker streams of ended sessions that are not closed yet, and
-refusals by reason.
+requests, broker streams of ended sessions that are not closed yet, bytes of
+files' pieces in memory, and refusals by reason.
 
 ## Shared with hqn/1
 
@@ -580,7 +673,12 @@ TypeScript sides, as hqn/1's are.
    browser. Two of its four kinds were seen once or twice and one not at
    all. Recordings of the app a phone would be expected to run are what it
    should be fitted from.
-7. **A session costs what a feed costs**: with the built-in profile, several
+7. **Files cross the gateway.** The other way is for the client to reach
+   the media domain itself, shaped like the carrier: a second connection
+   with its own name, and a second thing to make look like something. What
+   it costs here is the gateway's bandwidth for every file of a hide
+   client, and one address for all of them at the media domain.
+8. **A session costs what a feed costs**: with the built-in profile, several
    megabytes a minute while the person is there, whatever is said. The
    pace is the profile's to set.
 
@@ -589,8 +687,13 @@ TypeScript sides, as hqn/1's are.
 - **That the device talks to this service's zone.** The server name of the
   requests is in clear wherever the platform does not use ECH.
 - **The other calls an app makes.** Reading the friend list, registering a
-  lane, asking for a media slot and the media itself are requests of their
-  own, outside the rule, at the moment the app needs them.
+  lane, asking for a media slot and deleting a file once it is fetched are
+  requests of their own to the API, outside the rule, at the moment the app
+  needs them. They are small and go to the same name as the carrier; the
+  file itself does not leave it.
+- **Which account moved which file, to the gateway.** It sees the URL it is
+  asked for. The server already knows as much from the slot it gave and the
+  delete it is asked for; the bytes are sealed for both.
 - **A client that comes back before its last session is forgotten.** The
   broker ends the older connection itself when the new one arrives, and says
   the client left at that moment; the gateway cannot delay what the broker

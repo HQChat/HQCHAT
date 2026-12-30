@@ -88,8 +88,8 @@ const KINDS: [MediaKind; 5] = [
     MediaKind::Text,
 ];
 
-/// The headers an upload slot may ask for: what the upload host checks and
-/// what the media domain serves back. Anything else in a slot is refused.
+// The headers an upload slot may ask for: what the upload host checks and
+// what the media domain serves back. Anything else in a slot is refused.
 use hqchat_protocol::hide_files::UPLOAD_HEADERS;
 
 /// The types allowed from one person, as `optin` keeps them.
