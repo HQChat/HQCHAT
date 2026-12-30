@@ -1078,6 +1078,26 @@ test("past what the gateway may hold a piece is refused, and a gateway told no m
   assert.equal(slow.text(await slow.until("$hide/put/2/done"), "$hide/put/2/done"), "0");
   assert.equal(slow.gw.stats().filesBytes, 0);
 
+  // A client that writes more than it said is told so, and its PUT is dropped.
+  const over = await filing();
+  await over.send(
+    Buffer.concat([
+      packet("$hide/put/5/head", `3\n${over.origin.base}/up/ab\ncontent-length: 3`),
+      packet("$hide/put/5/data", "abcd"),
+    ]),
+  );
+  assert.equal(over.text(await over.until("$hide/put/5/done"), "$hide/put/5/done"), "0");
+  await sleep(50);
+  assert.deepEqual(over.origin.requests, [], "the upload host saw no request of it");
+
+  // A gateway given something that is no origin asks nothing of anyone.
+  const odd = await filing({ media: "nowhere" });
+  await odd.send(
+    Buffer.concat([packet("$hide/get/1/head", "0 10\nnowhere/ff"), packet("$hide/put/2/head", "3\nnowhere/up/a")]),
+  );
+  const told = await odd.until("$hide/put/2/done");
+  assert.deepEqual([odd.text(told, "$hide/get/1/head"), odd.text(told, "$hide/put/2/done")], ["0 0 0", "0"]);
+
   const none = await gateway();
   const bare = await open(none);
   bare.client.take();
