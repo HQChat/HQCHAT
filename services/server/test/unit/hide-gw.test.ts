@@ -757,7 +757,7 @@ async function mediaOrigin() {
       const url = req.url ?? "";
       requests.push({ method: req.method ?? "", url, headers: req.headers, body: Buffer.concat(chunks) });
       const route = routes.get(url.split("?")[0]!);
-      if (route) route(res, req);
+      if (typeof route === "function") route(res, req);
       else res.writeHead(404).end("no such blob");
     });
   });
