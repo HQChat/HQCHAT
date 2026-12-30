@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 use hqchat_protocol::hide::{self, SessionId};
 use hqchat_protocol::hide_ends::{Accepting, GatewayEnd, Limits, Request};
+use hqchat_protocol::hide_files::{Ask, Edge, GatewayFiles};
+use hqchat_protocol::hide_presence::PresenceSplit;
 use hqchat_protocol::{HqcKem, Kem, OsEntropy};
 
 use super::FakeServer;
@@ -29,7 +31,19 @@ struct Session {
     /// Requests waiting for stream bytes: the engine's request id and the
     /// request as the carrier names it.
     held: Vec<(u64, Request)>,
+    /// Takes the file packets out of the client's stream.
+    split: PresenceSplit,
+    /// The files the gateway fetches and sends for this client.
+    files: GatewayFiles,
+    /// Whether the broker's stream stands between two packets.
+    edge: Edge,
 }
+
+/// The media domain the fake gateway fetches under, and the room it has.
+const MEDIA_BASE: &str = "https://media.test";
+const FILES_FREE: u64 = 1 << 30;
+/// What an answer's own bytes take of its body, at most.
+const ANSWER_OVERHEAD: usize = 128;
 
 /// The carrier, as the fake server runs it.
 pub struct HideGate {
@@ -59,6 +73,8 @@ pub struct HideGate {
     pub profile: Option<serde_json::Value>,
     /// The bytes of every answer given, openings included.
     pub down_bytes: usize,
+    /// Whether the gateway makes a file's requests for its clients.
+    pub files: bool,
 }
 
 impl HideGate {
@@ -81,6 +97,7 @@ impl HideGate {
             answered: 0,
             profile: None,
             down_bytes: 0,
+            files: true,
         }
     }
 
@@ -159,10 +176,31 @@ impl FakeServer {
             }
         };
         let (owner, conn, up) = (s.profile.clone(), s.conn, s.end.take());
+        // File packets are the gateway's; presence is not kept back here.
+        let sorted = s.split.push(&up);
+        let asks: Vec<Ask> = sorted
+            .aside
+            .iter()
+            .filter_map(|packet| s.files.take(packet, FILES_FREE))
+            .collect();
+        let mut up = sorted.now;
+        up.extend(sorted.presence.unwrap_or_default());
         self.mqtt_bytes(&owner, conn, &up);
+        for ask in asks {
+            self.hide_fetch(&id, ask);
+        }
         self.hide_fill(&id);
         let gate = self.hide.as_mut()?;
         let s = gate.sessions.get_mut(&id)?;
+        // Broker bytes first; a file's slices fill what the answer has left.
+        if s.edge.whole() {
+            let room = usize::try_from(request.want)
+                .unwrap_or(0)
+                .saturating_sub(s.end.unsent())
+                .saturating_sub(ANSWER_OVERHEAD);
+            let slices = s.files.fill(room);
+            s.end.send(&slices);
+        }
         let wait = request.hold > 0 && !gate.hold_nothing && s.end.unsent() == 0 && !s.closing;
         if wait {
             s.held.push((req, request));
@@ -209,6 +247,9 @@ impl FakeServer {
                 closing: false,
                 told: false,
                 held: Vec::new(),
+                split: PresenceSplit::new(),
+                files: GatewayFiles::new(if gate.files { MEDIA_BASE } else { "" }),
+                edge: Edge::new(),
             },
         );
         gate.opened += 1;
@@ -222,6 +263,38 @@ impl FakeServer {
         Some((200, answer))
     }
 
+    /// Makes the request a client's file needs, against the fake media
+    /// domain, and tells the session's files what came back.
+    fn hide_fetch(&mut self, id: &SessionId, ask: Ask) {
+        let (job, put, got) = match ask {
+            Ask::Put {
+                job,
+                url,
+                headers,
+                body,
+            } => (job, Some(self.media_put(&url, &headers, &body)), None),
+            Ask::Get { job, url, max } => {
+                let (status, body) = self.media_get(&url);
+                let within = u64::try_from(body.len()).unwrap_or(u64::MAX) <= max;
+                let got = if within {
+                    (status, body)
+                } else {
+                    (0, Vec::new())
+                };
+                (job, None, Some(got))
+            }
+        };
+        let Some(s) = self.hide.as_mut().and_then(|g| g.sessions.get_mut(id)) else {
+            return;
+        };
+        if let Some(status) = put {
+            s.files.put_done(job, status);
+        }
+        if let Some((status, body)) = got {
+            s.files.got(job, status, body);
+        }
+    }
+
     /// Moves what the broker wrote for a session's connection into its end.
     fn hide_fill(&mut self, id: &SessionId) {
         let Some(s) = self.hide.as_mut().and_then(|g| g.sessions.get_mut(id)) else {
@@ -233,7 +306,10 @@ impl FakeServer {
         self.broker.outbox = rest;
         for (_, _, out) in mine {
             match out {
-                Out::Bytes(bytes) => s.end.send(&bytes),
+                Out::Bytes(bytes) => {
+                    s.edge.push(&bytes);
+                    s.end.send(&bytes);
+                }
                 Out::Close => {
                     s.closing = true;
                     s.end.close(1);

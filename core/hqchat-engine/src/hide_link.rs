@@ -21,6 +21,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hqchat_protocol::OsEntropy;
 use hqchat_protocol::hide_ends::{ClientEnd, Opening};
+use hqchat_protocol::hide_files::{ClientFiles, Done};
 use hqchat_protocol::noise::ServerStaticPublic;
 use serde_json::Value;
 
@@ -72,6 +73,8 @@ pub(crate) struct HideInfo {
     pub server: ServerStaticPublic,
     /// What the session imitates: the served profile, or the built-in one.
     profile: Profile,
+    /// Whether the gateway makes a file's requests for its clients.
+    files: bool,
 }
 
 /// One hide link: the opening under way, then the session's client end.
@@ -90,7 +93,16 @@ pub(crate) struct Link {
     /// stream bytes they brought so far.
     asked_down: u64,
     brought_down: u64,
+    /// The files crossing the session: slices still to write, and what is
+    /// expected back.
+    files: ClientFiles,
+    /// The last moment the link was told of.
+    seen: i64,
 }
+
+/// What a request's own bytes take of its body, at most: a file's slices
+/// fill the rest.
+const REQUEST_OVERHEAD: usize = 128;
 
 /// Whether no request can leave whatever the rule says: too many are under
 /// way, or one is and the last was lost. An answer ends it.
@@ -145,6 +157,7 @@ pub(crate) fn parse_hide(a: &Answer) -> Option<HideInfo> {
     let idle_secs = u16::try_from(number("idle")?.min(u64::from(MAX_IDLE_SECS))).ok()?;
     // No answer is held, but a description says how long one could be.
     number("hold")?;
+    let files = h.get("files").and_then(Value::as_bool).unwrap_or(false);
     let profile = h
         .get("profile")
         .and_then(Profile::parse)
@@ -156,6 +169,7 @@ pub(crate) fn parse_hide(a: &Answer) -> Option<HideInfo> {
         body,
         server: parse_key(a)?,
         profile,
+        files,
     })
 }
 
@@ -213,6 +227,8 @@ impl Core {
             pressing: false,
             asked_down: 0,
             brought_down: 0,
+            files: ClientFiles::new(),
+            seen: now,
         }));
         self.net.conn = Some(conn);
         self.emit(Effect::Connection(ConnState::Connecting));
@@ -280,6 +296,7 @@ impl Core {
 
     fn hide_answered(&mut self, conn: u64, name: u64, status: u16, body: &[u8], now: i64) {
         let heard = self.hide_link(conn).and_then(|link| {
+            link.seen = now;
             link.in_flight = link.in_flight.saturating_sub(1);
             let end = link.end.as_mut()?;
             let answered = match status {
@@ -368,6 +385,7 @@ impl Core {
             let link = c.hide.as_mut()?;
             let end = link.end.as_mut()?;
             end.send(bytes);
+            link.seen = now;
             if urgent {
                 link.sender.tap(now, &mut OsEntropy);
                 link.pressing = true;
@@ -388,6 +406,7 @@ impl Core {
     pub(crate) fn hide_there(&mut self, there: bool, now: i64) {
         let link = self.net.conn.as_mut().and_then(|c| c.hide.as_mut());
         if let Some(link) = link {
+            link.seen = now;
             if there && link.sender.is_there(now) {
                 link.sender.act(now, &mut OsEntropy);
             } else if there {
@@ -432,6 +451,15 @@ impl Core {
                 link.brought_down = 0;
             }
             link.asked_down = link.asked_down.saturating_add(u64::from(shot.down));
+            // What the stream has waiting goes first; a file's slices fill
+            // the room that is left, so a message never waits behind a file.
+            let room = shot
+                .up
+                .saturating_sub(end.unsent())
+                .saturating_sub(REQUEST_OVERHEAD);
+            if link.files.pending() {
+                end.send(&link.files.fill(room));
+            }
             // A request the carrier cannot make is one the burst goes
             // without.
             if let Ok((name, body)) = end.request(shot.down, 0, shot.up, &mut OsEntropy) {
@@ -442,7 +470,8 @@ impl Core {
         // What the person wrote and the burst could not take follows in a
         // post, at once. What nobody waits for causes no burst: it rides the
         // ones that come.
-        link.pressing = link.pressing && end.unsent() > 0;
+        link.seen = now;
+        link.pressing = link.pressing && (end.unsent() > 0 || link.files.pending());
         if !out.is_empty() && link.pressing && link.sender.between_bursts() {
             link.sender.more_up(now, &mut OsEntropy);
         }
@@ -452,6 +481,83 @@ impl Core {
             self.carry(path.clone(), carried, body, ANSWER_WAIT_MS);
         }
         self.schedule(now);
+    }
+
+    /// The hide link when it has a session and a gateway that carries files.
+    fn hide_files(&mut self) -> Option<&mut Link> {
+        let carries = self.net.hide.as_ref().is_some_and(|h| h.files);
+        self.net
+            .conn
+            .as_mut()
+            .and_then(|c| c.hide.as_deref_mut())
+            .filter(|link| carries && link.end.is_some())
+    }
+
+    /// Sends a file to the upload host through the gateway: in hide mode
+    /// nothing leaves the carrier. Sending a file is something the person
+    /// did, so a page opens for it, and posts follow until it has left.
+    /// With no session, or a gateway that carries no file, the upload fails
+    /// as on a network that is down: the next link takes it up again.
+    pub(crate) fn hide_upload(
+        &mut self,
+        job: u64,
+        url: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+    ) {
+        let Some(link) = self.hide_files() else {
+            return self.on_uploaded(job, 0, 0);
+        };
+        let now = link.seen;
+        link.files.upload(job, url, headers, body);
+        link.sender.tap(now, &mut OsEntropy);
+        link.pressing = true;
+        self.net.hide_flush = Some(now);
+    }
+
+    /// Asks the gateway for a file of the media domain. A file the person
+    /// asked for is a tap; one fetched because a message arrived rides the
+    /// requests that come. Either way its bytes come in the answers of
+    /// requests that were leaving anyway.
+    pub(crate) fn hide_download(&mut self, job: u64, url: &str, max: u64) {
+        let asked = !self.net.slow;
+        let Some(link) = self.hide_files() else {
+            return self.on_downloaded(job, 0, &[]);
+        };
+        let now = link.seen;
+        link.files.download(job, url, max);
+        if asked {
+            link.sender.tap(now, &mut OsEntropy);
+        }
+        self.net.hide_flush = Some(now);
+    }
+
+    /// A file packet the gateway wrote into the stream.
+    pub(crate) fn hide_file_packet(&mut self, topic: &str, payload: &[u8], now: i64) {
+        let done = self
+            .net
+            .conn
+            .as_mut()
+            .and_then(|c| c.hide.as_mut())
+            .and_then(|link| link.files.take(topic, payload));
+        if let Some(done) = done {
+            self.hide_file_done(done, now);
+        }
+    }
+
+    fn hide_file_done(&mut self, done: Done, now: i64) {
+        match done {
+            Done::Uploaded { job, status } => self.on_uploaded(job, status, now),
+            Done::Downloaded { job, status, body } => self.on_downloaded(job, status, &body),
+        }
+    }
+
+    /// The session a link's files were crossing is gone: each ends as it
+    /// would on a network that went down.
+    pub(crate) fn hide_files_lost(&mut self, link: &mut Link, now: i64) {
+        for done in link.files.fail() {
+            self.hide_file_done(done, now);
+        }
     }
 
     /// Says `close` to the gateway when `conn` is a hide link with a session,

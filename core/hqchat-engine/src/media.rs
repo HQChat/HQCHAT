@@ -44,7 +44,7 @@ use crate::core::Core;
 use crate::effect::{Effect, Method};
 use crate::http::{Answer, Pending};
 use crate::persist::{self, Chat, ChatRef, StoredAttachment, StoredMessage};
-use crate::types::{CoreError, Delivery, MediaFailure, Message, OutgoingFile};
+use crate::types::{CoreError, Delivery, MediaFailure, Message, Mode, OutgoingFile};
 
 /// Bytes fetched on their own from one friend per day; past it a file waits
 /// for a tap. A friend cannot make this device download gigabytes.
@@ -90,14 +90,7 @@ const KINDS: [MediaKind; 5] = [
 
 /// The headers an upload slot may ask for: what the upload host checks and
 /// what the media domain serves back. Anything else in a slot is refused.
-const UPLOAD_HEADERS: [&str; 6] = [
-    "cache-control",
-    "content-disposition",
-    "content-length",
-    "content-type",
-    "if-none-match",
-    "x-amz-content-sha256",
-];
+use hqchat_protocol::hide_files::UPLOAD_HEADERS;
 
 /// The types allowed from one person, as `optin` keeps them.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -705,8 +698,23 @@ impl Core {
     }
 
     /// A new link or an unlock: uploads that failed before are tried again.
+    /// Each shows as going out again: a status leaves Failed only through
+    /// Sending, and one left at Failed would stay there once the file is
+    /// with the friend.
     pub fn retry_uploads(&mut self) {
-        self.media.failed.clear();
+        let failed = std::mem::take(&mut self.media.failed);
+        if self.unlocked.is_some() && self.load_uploads().is_ok() {
+            let again: Vec<(Chat, String)> = self
+                .media
+                .uploads
+                .iter()
+                .filter(|(_, m)| failed.contains(m))
+                .cloned()
+                .collect();
+            for (chat, msg_id) in again {
+                self.set_file_status(chat.as_ref(), &msg_id, Delivery::Sending);
+            }
+        }
         self.pump_uploads();
     }
 
@@ -822,6 +830,10 @@ impl Core {
                 delete_token,
             },
         );
+        if self.config.mode == Mode::Hide {
+            // Nothing leaves the carrier: the gateway makes the PUT.
+            return self.hide_upload(job, &url, &headers, body);
+        }
         self.emit(Effect::Upload {
             job,
             url,
@@ -1012,10 +1024,17 @@ impl Core {
         self.media
             .downloads
             .insert(job, (chat.to_chat(), msg_id.to_owned()));
+        let url = format!("{base}/{}", hex::encode(pointer.blob_id));
+        let max_bytes = pointer.blob.blob_len;
+        if self.config.mode == Mode::Hide {
+            // Nothing leaves the carrier: the gateway makes the GET.
+            self.hide_download(job, &url, max_bytes);
+            return Ok(());
+        }
         self.emit(Effect::Download {
             job,
-            url: format!("{base}/{}", hex::encode(pointer.blob_id)),
-            max_bytes: pointer.blob.blob_len,
+            url,
+            max_bytes,
         });
         Ok(())
     }

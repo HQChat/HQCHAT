@@ -601,6 +601,11 @@ impl Core {
 
     /// Routes an inbound publish by its topic.
     fn on_publish(&mut self, topic: &str, payload: Vec<u8>, now: i64) {
+        if topic.starts_with(hqchat_protocol::hide_files::PREFIX) {
+            // A file's slice, written into the stream by the gateway of a
+            // hide session. No broker delivers under this prefix.
+            return self.hide_file_packet(topic, &payload, now);
+        }
         match topics::route(topic) {
             Some(Route::Presence(id)) => {
                 let online = serde_json::from_slice::<Value>(&payload)
@@ -862,9 +867,12 @@ impl Core {
     }
 
     pub(crate) fn closed(&mut self, conn: u64, now: i64, retry: bool) {
-        let Some(c) = self.net.conn.take_if(|c| c.id == conn) else {
+        let Some(mut c) = self.net.conn.take_if(|c| c.id == conn) else {
             return;
         };
+        if let Some(link) = c.hide.as_deref_mut() {
+            self.hide_files_lost(link, now);
+        }
         if c.raw && !c.up {
             // Nothing answered there: the next address of the book at once.
             // With none left this network blocks or breaks raw TCP, and it

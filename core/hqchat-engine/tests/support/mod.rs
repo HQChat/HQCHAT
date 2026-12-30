@@ -433,6 +433,9 @@ impl FakeServer {
                     Some(g) => {
                         let mut said = json!({ "path": g.path, "idle": g.idle,
                             "window": g.window, "hold": g.hold, "body": g.body });
+                        if g.files {
+                            said["files"] = json!(true);
+                        }
                         if let Some(profile) = &g.profile {
                             said["profile"] = profile.clone();
                         }
@@ -681,7 +684,7 @@ impl FakeServer {
                         "deleteToken": delete_token,
                         "upload": {
                             "method": "PUT",
-                            "url": format!("https://r2.test/media/{blob_id}?X-Amz-Signature=1"),
+                            "url": format!("https://media.test/up/{blob_id}?sig=1"),
                             "headers": {
                                 "content-length": size.to_string(),
                                 "content-type": "application/octet-stream",
@@ -731,7 +734,7 @@ impl FakeServer {
             return status;
         }
         let Some(blob) =
-            blob_id_of(url, "https://r2.test/media/").and_then(|id| self.media.get_mut(&id))
+            blob_id_of(url, "https://media.test/up/").and_then(|id| self.media.get_mut(&id))
         else {
             return 403;
         };
