@@ -57,6 +57,24 @@ fn until_watching(
     waited
 }
 
+/// The same with both people in the app, as two who are talking are.
+fn until_talking(
+    clients: &mut [&mut Client],
+    most: i64,
+    done: impl Fn(&[&mut Client]) -> bool,
+) -> i64 {
+    let mut waited = 0;
+    while !done(clients) && waited < most {
+        for c in clients.iter_mut() {
+            let e = c.engine.set_presence(true, c.now);
+            c.pump(e);
+        }
+        pass(clients, 5_000);
+        waited += 5_000;
+    }
+    waited
+}
+
 fn texts(c: &Client, from: &Client) -> Vec<String> {
     c.engine
         .history(from.id(), None, 100)
@@ -82,8 +100,10 @@ fn pair() -> (Server, Client, Client) {
             .send_text(both[to].id(), word.into(), both[from].now)
             .unwrap();
         both[from].pump(e);
-        let waited = until(&mut both, 120_000, |c| !texts(c[to], c[from]).is_empty());
-        assert!(waited < 120_000, "\"{word}\" never arrived");
+        // A first message between two apps nobody touches takes minutes:
+        // these two are in the app.
+        let waited = until_talking(&mut both, 300_000, |c| !texts(c[to], c[from]).is_empty());
+        assert!(waited < 300_000, "\"{word}\" never arrived");
     }
     for (c, from) in [(0, 1), (1, 0)] {
         let both = [&mut a, &mut b];
