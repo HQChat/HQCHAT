@@ -431,6 +431,11 @@ multi-device for one identity. Padding hides a message's length within its
 256-byte size class only, and a frame's kind (message or receipt) is in its
 header.
 
+Nothing in this protocol hides from a network that two people talk, or when.
+That is the transport's part: speed mode does not attempt it, and hide mode
+does within the limits its own document lists
+([hide-transport.md](hide-transport.md), "What hide mode does not hide").
+
 In a group: a shared transcript (a member can send different words to
 different members, and nothing detects it); history for someone who joins
 later; membership hidden from the server, which lists who is in each group

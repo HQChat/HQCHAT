@@ -185,6 +185,14 @@ In the foreground the app raises its own local notifications for messages and
 invites in other conversations, titled with the sender's name and never the
 text.
 
+In hide mode ([hide-transport.md](hide-transport.md)) the topics, the frames
+and the bridge are the same, and three moments move. The gateway keeps a
+client's presence back for up to 10 s, and closes its broker connection as
+long after its session ended. A receipt leaves with the client's next
+request instead of at once, so "delivered" shows later to the sender. And
+someone who is not using the app gets a message with its next fetch, up to
+about a minute after it was sent, where a speed client gets it at once.
+
 ## 6. Groups
 
 A group is a roster on the server (ids only, for routing) and a roster each

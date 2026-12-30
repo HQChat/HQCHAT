@@ -22,6 +22,28 @@ starts.
 
 Re-running Deploy on the same ref changes nothing.
 
+## Hide mode after a deploy
+
+An environment with a `hidePath` serves the hide carrier
+([hide-transport.md](../architecture/hide-transport.md)); with a media
+domain as well, the carrier takes files. No released app uses it until its
+build turns the mode on, so a deploy changes nothing a person sees. Three
+things show it is in place:
+
+```bash
+curl -s https://<api host>/auth/transport | jq '.hide | {path, files}'
+```
+
+gives the path and `files: true`. On the broker host, the gateway's
+start-up line names the carrier and the origin files go through, and its
+`/health` page has a `hide` object. From the same host,
+`curl -sI https://<media domain>/` must get an answer: the gateway makes a
+hide client's uploads and downloads itself.
+
+What a deploy cannot show is how the CDN treats a phone's bursts on the
+carrier's path, and whether the media domain limits requests from one
+address. Both wait for a phone in hide mode on the deployed environment.
+
 ## Shipping an app version with its server
 
 `app-store.yml` keeps the App Store and the server in step
