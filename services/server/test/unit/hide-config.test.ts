@@ -94,7 +94,10 @@ test("the private page gives health and keys, and the carrier's description when
     gatewayInfoHandler({
       keys: KEYS,
       health: () => ({ connections: 2, decapQueued: 0 }),
-      hide: { description: hide, stats: () => ({ sessions: 1, halfOpen: 0, held: 1, refused: { opening: 4 } }) },
+      hide: {
+        description: hide,
+        stats: () => ({ sessions: 1, halfOpen: 0, held: 1, leaving: 2, refused: { opening: 4 } }),
+      },
     }),
   );
   const health = await (await fetch(`${at}/health`)).json();
@@ -103,7 +106,7 @@ test("the private page gives health and keys, and the carrier's description when
     service: "noise-gw",
     connections: 2,
     decapQueued: 0,
-    hide: { sessions: 1, halfOpen: 0, held: 1, refused: { opening: 4 } },
+    hide: { sessions: 1, halfOpen: 0, held: 1, leaving: 2, refused: { opening: 4 } },
   });
   const keys = await (await fetch(`${at}/keys`)).json();
   assert.deepEqual(keys, { keys: publicKeys(KEYS), hide });

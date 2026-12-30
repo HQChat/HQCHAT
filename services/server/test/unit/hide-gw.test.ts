@@ -93,6 +93,8 @@ interface BrokerOptions {
 
 interface Options {
   limits?: Partial<HideLimits>;
+  /** How a delay for presence is drawn. */
+  draw?: (below: number) => number;
   broker?: BrokerOptions;
   decapsulate?: (ct: Buffer) => Promise<HqnSecret>;
   upstreamPort?: number;
@@ -106,8 +108,11 @@ async function gateway(o: Options = {}) {
     keys: new Map([[KEY.keyId, KEY]]),
     decapsulate: (_k, ct) => (o.decapsulate ? o.decapsulate(ct) : KEY.decapsulate(ct)),
     upstream: { host: "127.0.0.1", port: o.upstreamPort ?? broker.port },
-    limits: { windowBytes: WINDOW, connackWaitMs: 200, ...(o.limits ?? {}) },
+    // Presence is kept back only in the tests about it: the others write
+    // streams that are not MQTT, and close when they end.
+    limits: { windowBytes: WINDOW, connackWaitMs: 200, presenceDelayMs: 0, ...(o.limits ?? {}) },
     onEvent: (e) => events.push(e),
+    ...(o.draw ? { draw: o.draw } : {}),
   });
   await new Promise<void>((r) => gw.server.listen(0, "127.0.0.1", r));
   toClose.push({
@@ -193,7 +198,7 @@ test("a session opens with the CONNACK in its answer and carries the stream both
   assert.match(String(answer.headers["x-request-id"]), /^[A-Za-z0-9_.:-]{1,64}$/);
   assert.ok(client.take().equals(CONNACK), "the CONNACK rode the opening's answer");
   assert.equal(gw.broker.text(), CONNECT.toString());
-  assert.deepEqual(gw.stats(), { sessions: 1, halfOpen: 0, held: 0, refused: {} });
+  assert.deepEqual(gw.stats(), { sessions: 1, halfOpen: 0, held: 0, leaving: 0, refused: {} });
   const established = gw.events.find((e) => e.t === "established");
   assert.equal(established?.ip, "127.0.0.1");
 
@@ -451,7 +456,7 @@ test("a client that is cut off in the middle of a body costs nothing", async () 
   await sleep(30);
   socket.resetAndDestroy();
   await sleep(30);
-  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, refused: {} });
+  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, leaving: 0, refused: {} });
   const { client } = await open(gw);
   assert.equal((await exchange(gw, client)).status, 200);
 });
@@ -542,4 +547,152 @@ test("an opening is refused when the gateway cannot serve it, and costs nothing 
     "the broker's stream is closed",
   );
   assert.equal(slow.broker.received.length, 0, "no CONNECT was sent for a client that left");
+});
+
+// --- presence, kept back -----------------------------------------------------------
+
+const ME = "5dee4dd60ff8d0ba9900fe91e90e0dcf65f0570d42c431f727d0300dd70dc431";
+
+/** A QoS 0 PUBLISH, as the app writes a short one. */
+function publish(topic: string, payload: string, retain = false): Buffer {
+  const body = Buffer.concat([Buffer.from([0, topic.length]), Buffer.from(topic), Buffer.from(payload)]);
+  return Buffer.concat([Buffer.from([retain ? 0x31 : 0x30, body.length]), body]);
+}
+const presence = (word: string) => publish(`u/${ME}/presence`, word, true);
+const PING = Buffer.from([0xc0, 0x00]);
+
+/** What the broker got after the CONNECT. */
+const afterConnect = (gw: Gateway) => Buffer.concat(gw.broker.received).subarray(CONNECT.length);
+
+/** Draws for the test: each delay in turn, the last one from then on. */
+function drawing(...delays: number[]) {
+  const asked: number[] = [];
+  let n = 0;
+  const draw = (below: number) => {
+    asked.push(below);
+    return delays[Math.min(n++, delays.length - 1)]!;
+  };
+  return { draw, asked };
+}
+
+test("a session's presence reaches the broker a drawn time later, and everything else at once", async () => {
+  const { draw, asked } = drawing(250);
+  const gw = await gateway({ limits: { presenceDelayMs: 10_000 }, draw });
+  const { client } = await open(gw);
+  const message = publish("cv/abc/1", "sealed");
+  const online = presence('{"online":true}');
+  client.send(Buffer.concat([message, online, PING]));
+  const sent = Date.now();
+  await exchange(gw, client, { size: 700 });
+  const rest = Buffer.concat([message, PING]);
+  await until(() => afterConnect(gw).equals(rest), "what is not presence goes at once");
+  assert.ok(Date.now() - sent < 200, "well before the presence is due");
+  assert.deepEqual(asked, [10_001], "any delay up to the bound, the bound included");
+  await until(() => afterConnect(gw).equals(Buffer.concat([rest, online])), "the presence follows");
+  assert.ok(Date.now() - sent >= 240, `after the drawn time, not ${Date.now() - sent} ms`);
+  assert.deepEqual(gw.ended(), []);
+});
+
+test("a later word takes the place of presence still kept, and goes no earlier than it would have", async () => {
+  const { draw } = drawing(300, 0);
+  const gw = await gateway({ limits: { presenceDelayMs: 1000 }, draw });
+  const { client } = await open(gw);
+  const sent = Date.now();
+  client.send(presence('{"online":true}'));
+  await exchange(gw, client);
+  const offline = presence('{"online":false}');
+  client.send(offline);
+  await exchange(gw, client);
+  await until(() => afterConnect(gw).length > 0, "one word reaches the broker");
+  assert.ok(afterConnect(gw).equals(offline), "the last one, alone");
+  assert.ok(Date.now() - sent >= 290, "no earlier than the first was due");
+  // Once nothing is kept, the next is timed by its own draw.
+  const back = presence('{"online":true}');
+  client.send(back);
+  await exchange(gw, client);
+  await until(() => afterConnect(gw).equals(Buffer.concat([offline, back])), "the next word");
+});
+
+test("a session the client ends leaves its broker stream open a drawn time, and says nothing it still kept", async () => {
+  const { draw } = drawing(5000, 300);
+  const gw = await gateway({ limits: { presenceDelayMs: 10_000 }, draw });
+  const { client } = await open(gw);
+  client.send(Buffer.concat([PING, presence('{"online":true}')]));
+  await exchange(gw, client);
+  client.close(0);
+  const ended = Date.now();
+  await exchange(gw, client);
+  assert.deepEqual(gw.ended(), ["client"]);
+  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, leaving: 1, refused: {} });
+  const up = gw.broker.sockets.at(-1)!;
+  // What the broker still sends is for nobody.
+  gw.broker.write("PUBLISH for a client that left");
+  await sleep(150);
+  assert.equal(up.destroyed, false, "the broker has not been told yet");
+  await until(() => up.destroyed, "the stream closes");
+  assert.ok(Date.now() - ended >= 290, "after the drawn time");
+  assert.ok(afterConnect(gw).equals(PING), "the presence it kept was never said");
+  await until(() => gw.stats().leaving === 0, "and the stream is forgotten");
+});
+
+test("a session that went silent or broke the protocol is closed toward the broker a drawn time later too", async () => {
+  const { draw } = drawing(200);
+  const gw = await gateway({ limits: { presenceDelayMs: 10_000, idleMs: 50 }, draw });
+  const silent = await open(gw);
+  await exchange(gw, silent.client);
+  await until(() => gw.ended().length === 1, "the session is forgotten");
+  assert.deepEqual(gw.ended(), ["idle"]);
+  assert.equal(gw.stats().leaving, 1);
+  assert.equal(gw.broker.sockets.at(-1)!.destroyed, false);
+  await until(() => gw.broker.sockets.at(-1)!.destroyed, "then its stream closes");
+
+  const { client } = await open(gw);
+  // A second close, with another reason: the client broke the protocol.
+  client.close(0);
+  const first = client.request(400, 0, 300);
+  assert.equal((await post(gw.port, first.body)).status, 200);
+  assert.equal((await post(gw.port, first.body)).status, 404);
+  await until(() => gw.stats().leaving === 0, "every stream closes in the end");
+});
+
+test("a broker that closes, or a process that stops, is not waited for", async () => {
+  const { draw, asked } = drawing(5000);
+  const gw = await gateway({ limits: { presenceDelayMs: 10_000 }, draw });
+  const gone = await open(gw);
+  gw.broker.hangUp();
+  await until(() => gone.client.closed === null && gw.broker.sockets.at(-1)!.destroyed, "the broker hung up");
+  await exchange(gw, gone.client);
+  assert.deepEqual(gw.ended(), ["broker"]);
+  assert.equal(gw.stats().leaving, 0);
+
+  // A stream that lingers when its broker closes it is forgotten at once.
+  const left = await open(gw);
+  left.client.close(0);
+  await exchange(gw, left.client);
+  assert.equal(gw.stats().leaving, 1);
+  gw.broker.hangUp();
+  await until(() => gw.stats().leaving === 0, "forgotten when the broker closes it");
+
+  // Stopping ends live sessions and lingering streams alike, now.
+  const live = await open(gw);
+  live.client.send(presence('{"online":true}'));
+  await exchange(gw, live.client);
+  const lingering = await open(gw);
+  lingering.client.close(0);
+  await exchange(gw, lingering.client);
+  assert.equal(gw.stats().leaving, 1);
+  gw.close();
+  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, leaving: 0, refused: {} });
+  assert.deepEqual(gw.ended(), ["broker", "client", "client", "shutdown"]);
+  await until(() => gw.broker.sockets.every((s) => s.destroyed), "every stream is closed");
+  assert.deepEqual(asked, [10_001, 10_001, 10_001], "two closes and one presence were drawn for");
+});
+
+test("the delay is drawn from the system's generator when none is given", async () => {
+  const gw = await gateway({ limits: { presenceDelayMs: 40 } });
+  const { client } = await open(gw);
+  const online = presence('{"online":true}');
+  client.send(online);
+  await exchange(gw, client);
+  await until(() => afterConnect(gw).equals(online), "within the bound");
 });

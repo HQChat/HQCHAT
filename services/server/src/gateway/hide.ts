@@ -1,6 +1,14 @@
+import * as crypto from "node:crypto";
 import * as http from "node:http";
 import * as net from "node:net";
-import { core, type GatewayKeyPair, type HideGatewayEnd, type HideRequest, type HqnSecret } from "@hqchat/common/core";
+import {
+  core,
+  type GatewayKeyPair,
+  type HideGatewayEnd,
+  type HidePresenceSplit,
+  type HideRequest,
+  type HqnSecret,
+} from "@hqchat/common/core";
 import { requestId, unknownPath } from "../server/http";
 import { Admission } from "./admission";
 import { DEFAULT_LIMITS, type GatewayLimits, type RefusalReason } from "./gateway";
@@ -27,6 +35,10 @@ import { clientAddress } from "./ws-listener";
  *     same counts, on the client address the web server reports.
  *   - A client that breaks the protocol inside a session it authenticated
  *     ends that session; so does a broker that closes its stream.
+ *   - The broker tells a client's friends at once when its presence changes,
+ *     and a friend's network then shows a frame a moment after the client's
+ *     request. So a session's presence, and the broker's word that it left,
+ *     are kept back for a time drawn anew each time, up to `presenceDelayMs`.
  *
  * This listener is bound to a private address: only the web server reaches
  * it. That is why the client address it reports (`X-Real-IP`) is believed.
@@ -48,6 +60,8 @@ export interface HideOptions {
   now?: () => number;
   /** Observability hook; never passed secrets. */
   onEvent?: (e: HideEvent) => void;
+  /** A whole number from 0 up to `below`, not included: how a delay is drawn. Tests fix it. */
+  draw?: (below: number) => number;
 }
 
 /** hqn/1's admission limits, and the session's bounds the transport description names. */
@@ -72,6 +86,8 @@ export interface HideLimits extends GatewayLimits {
   connackWaitMs: number;
   /** The length of a second of `hold`; tests shorten it. */
   secondMs: number;
+  /** The longest a session's presence, and the close of its broker stream, are kept back. 0 keeps nothing back. */
+  presenceDelayMs: number;
 }
 
 export const DEFAULT_HIDE_LIMITS: HideLimits = {
@@ -86,6 +102,7 @@ export const DEFAULT_HIDE_LIMITS: HideLimits = {
   upstreamBufferBytes: 1024 * 1024,
   connackWaitMs: 1000,
   secondMs: 1000,
+  presenceDelayMs: 10_000,
 };
 
 /** `close` reasons the gateway gives. */
@@ -118,6 +135,8 @@ export interface HideStats {
   sessions: number;
   halfOpen: number;
   held: number;
+  /** Broker streams of ended sessions, not closed yet. */
+  leaving: number;
   refused: Partial<Record<HideRefusal, number>>;
 }
 
@@ -135,6 +154,10 @@ interface Session {
   ip: string;
   clientId: string | null;
   up: net.Socket;
+  /** Sorts the client's stream into what the broker gets now and its presence. */
+  split: HidePresenceSplit;
+  /** The presence publish being kept back, and when it goes. */
+  presence: { at: number; timer: NodeJS.Timeout } | null;
   held: Held[];
   /** Runs while no request is in hand: the session's idle clock. */
   idle: NodeJS.Timeout | null;
@@ -149,11 +172,15 @@ class HideGateway {
   private readonly now: () => number;
   private readonly admission: Admission;
   private readonly sessions = new Map<string, Session>();
+  /** Broker streams of ended sessions, each with the clock that closes it. */
+  private readonly leaving = new Map<net.Socket, NodeJS.Timeout>();
+  private readonly draw: (below: number) => number;
   private readonly refused: Partial<Record<HideRefusal, number>> = {};
 
   constructor(private readonly opts: HideOptions) {
     this.limits = { ...DEFAULT_HIDE_LIMITS, ...(opts.limits ?? {}) };
     this.now = opts.now ?? Date.now;
+    this.draw = opts.draw ?? ((below) => crypto.randomInt(below));
     // A session is to this carrier what an established stream is to hqn/1.
     this.admission = new Admission({ ...this.limits, perIpConnections: this.limits.sessionsPerIp }, this.now);
   }
@@ -165,6 +192,7 @@ class HideGateway {
       sessions: this.sessions.size,
       halfOpen: this.admission.stats().halfOpen,
       held,
+      leaving: this.leaving.size,
       refused: { ...this.refused },
     };
   }
@@ -172,6 +200,69 @@ class HideGateway {
   /** Ends every session: the process is stopping. */
   close(): void {
     for (const s of [...this.sessions.values()]) this.end(s, "shutdown");
+    for (const [up, timer] of [...this.leaving]) {
+      clearTimeout(timer);
+      up.destroy();
+    }
+    this.leaving.clear();
+  }
+
+  /** A delay for presence: anything up to the bound, the bound included. */
+  private delay(): number {
+    const most = this.limits.presenceDelayMs;
+    return most > 0 ? this.draw(most + 1) : 0;
+  }
+
+  /** Sends the client's stream bytes to the broker, its presence later. */
+  private upward(session: Session, bytes: Buffer): void {
+    if (this.limits.presenceDelayMs <= 0) {
+      session.up.write(bytes);
+      return;
+    }
+    const sorted = session.split.push(bytes);
+    if (sorted.now.length) session.up.write(sorted.now);
+    if (sorted.presence) this.keep(session, sorted.presence);
+  }
+
+  /**
+   * Keeps a presence publish back. It takes the place of one still kept:
+   * presence is retained state, so the last word is the one friends need.
+   * It never goes before the one it replaces would have.
+   */
+  private keep(session: Session, packet: Buffer): void {
+    const now = this.now();
+    const at = Math.max(session.presence?.at ?? 0, now + this.delay());
+    if (session.presence) clearTimeout(session.presence.timer);
+    const timer = setTimeout(() => {
+      session.presence = null;
+      session.up.write(packet);
+    }, at - now);
+    session.presence = { at, timer };
+  }
+
+  /**
+   * Closes a session's broker stream. The broker says the client left the
+   * moment the stream closes. After an end that follows something the client
+   * did or stopped doing, the stream therefore closes a drawn time later;
+   * what the broker sends meanwhile is for nobody.
+   */
+  private leave(session: Session, why: SessionEnd): void {
+    const wait = why === "client" || why === "idle" || why === "protocol" ? this.delay() : 0;
+    if (wait === 0) {
+      session.up.destroy();
+      return;
+    }
+    const up = session.up;
+    up.removeAllListeners("data");
+    up.resume();
+    this.leaving.set(
+      up,
+      setTimeout(() => up.destroy(), wait),
+    );
+    up.once("close", () => {
+      clearTimeout(this.leaving.get(up));
+      this.leaving.delete(up);
+    });
   }
 
   private refuse(req: http.IncomingMessage, res: http.ServerResponse, reason: HideRefusal): void {
@@ -254,7 +345,7 @@ class HideGateway {
     const up = session.end.take();
     if (up.length) {
       session.bytesUp += up.length;
-      session.up.write(up);
+      this.upward(session, up);
       // Bodies cannot be made to wait as a socket can: a broker that stopped
       // reading ends the session, before what it has not read fills memory.
       if (session.up.writableLength > this.limits.upstreamBufferBytes) {
@@ -312,7 +403,10 @@ class HideGateway {
   private end(session: Session, why: SessionEnd): void {
     if (!this.sessions.delete(session.key)) return;
     if (session.idle) clearTimeout(session.idle);
-    session.up.destroy();
+    // Presence still kept back is not said: the close says the client left.
+    if (session.presence) clearTimeout(session.presence.timer);
+    session.presence = null;
+    this.leave(session, why);
     // The session is gone: what it held is answered as any request for it now is.
     for (const held of session.held) {
       clearTimeout(held.timer);
@@ -409,6 +503,8 @@ class HideGateway {
       ip,
       clientId: connectClientId(connect),
       up,
+      split: new core.HidePresenceSplit(),
+      presence: null,
       held: [],
       idle: null,
       brokerGone: false,
