@@ -48,6 +48,14 @@ const ROUTES = [
   "/about",
   "/changelog",
   "/press",
+  "/fr",
+  "/fr/securite",
+  "/fr/open-source",
+  "/fr/comparer",
+  "/fr/faq",
+  "/fr/messagerie-post-quantique",
+  "/fr/messagerie-sans-numero-de-telephone",
+  "/fr/don",
   "/privacy",
   "/terms",
   "/eula",
@@ -282,7 +290,7 @@ test("nothing on the page needs a network fetch the CSP would block", async () =
     for (const tag of body.match(/<script\b[^>]*>/gi) ?? []) {
       const allowed = [
         '<script type="application/ld+json">',
-        ...(["/", "/protocol"].includes(path) ? ['<script src="/live.js" defer>'] : []),
+        ...(["/", "/fr", "/protocol"].includes(path) ? ['<script src="/live.js" defer>'] : []),
       ];
       assert.ok(allowed.includes(tag), `${path}: ${tag} is not a permitted script element`);
     }
@@ -319,6 +327,9 @@ test("the copy does not re-introduce claims that are not true", async () => {
   assert.match(home, /not a hybrid/i, "the pure-HQC caveat must stay on the front page");
   assert.match(home, /no independent audit/i, "the front page must say the app is unaudited");
 });
+
+/** A page of the French version, whose frame is in French. */
+const isFrench = (path) => path === "/fr" || path.startsWith("/fr/");
 
 /** The exact paths Terraform routes to the Worker (infra/terraform/cloudflare.tf). */
 function workerPaths() {
@@ -803,7 +814,8 @@ test("the structured data is on the home page, parses, and overstates nothing", 
 
   // Every block on every page parses (`blocks` throws otherwise), and only the
   // home page describes the application, or the site describes eleven apps.
-  for (const path of ROUTES.filter((p) => p !== "/")) {
+  // The two front pages, one per language, sit under nothing.
+  for (const path of ROUTES.filter((p) => p !== "/" && p !== "/fr")) {
     const body = await (await get(path)).text();
     const found = blocks(body);
     assert.ok(
@@ -1247,12 +1259,13 @@ test("the licence, the privacy policy and the abuse report are in sight on every
     const row = body.slice(body.indexOf("<footer>")).match(/<p class="legal">([\s\S]*?)<\/p>/);
     assert.ok(row, `${path}: the footer's legal row`);
     for (const href of [...owed, "/terms"]) assert.ok(row[1].includes(`href="${href}"`), `${path}: ${href}`);
-    // Named in full, so a visitor need not know what "eula" stands for.
-    assert.match(row[1], />privacy policy</);
-    assert.match(row[1], />end-user licence agreement \(EULA\)</);
-    assert.match(row[1], />report abuse</);
+    // Named in full, so a visitor need not know what "eula" stands for; in French on a French page.
+    const names = isFrench(path)
+      ? [/>politique de confidentialité</, />contrat de licence \(EULA\)</, />signaler un abus</]
+      : [/>privacy policy</, />end-user licence agreement \(EULA\)</, />report abuse</];
+    for (const name of names) assert.match(row[1], name);
     // And wherever a page offers the app, the three are beside the offer.
-    const offers = body.includes('href="/download"') || body.includes('class="group get"');
+    const offers = /href="\/download[?"]/.test(body) || body.includes('class="group get"');
     const line = body.match(/<p class="note legal">([\s\S]*?)<\/p>/);
     assert.equal(Boolean(line), offers, `${path}: the line beside a download`);
     if (line)
@@ -1349,6 +1362,15 @@ test("the terms say who provides the service, how to contest a removal, and whic
 test("every page's footer links the legal notice and the page for authorities", async () => {
   for (const path of ROUTES) {
     const body = await (await get(path)).text();
+    if (isFrench(path)) {
+      assert.match(body, /<a href="\/legal" hreflang="en">mentions légales<\/a>/, `${path}: legal notice`);
+      assert.match(
+        body,
+        /<a href="\/law-enforcement" hreflang="en">demandes des autorités<\/a>/,
+        `${path}: authorities`,
+      );
+      continue;
+    }
     assert.match(body, /<a href="\/legal">legal notice<\/a>/, `${path}: legal notice`);
     assert.match(body, /<a href="\/law-enforcement">requests from authorities<\/a>/, `${path}: authorities`);
   }

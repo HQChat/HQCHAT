@@ -20,7 +20,8 @@ locals {
   site_hosts   = concat([local.env.domain], local.env.siteDomains)
   origin_hosts = concat(local.site_hosts, compact([try(local.env.apiHost, "")]))
   worker_paths = [
-    "/", "/security", "/protocol", "/open-source", "/compare", "/faq", "/post-quantum-messaging", "/messenger-without-phone-number", "/signal-alternative", "/hqc", "/harvest-now-decrypt-later", "/crypto", "/download", "/privacy", "/terms", "/eula", "/legal", "/law-enforcement", "/numbers", "/assurance", "/about", "/changelog", "/press", "/support", "/donate",
+    "/", "/security", "/protocol", "/open-source", "/compare", "/faq", "/post-quantum-messaging", "/messenger-without-phone-number", "/signal-alternative", "/hqc", "/harvest-now-decrypt-later", "/crypto", "/download", "/privacy", "/terms", "/eula", "/legal", "/law-enforcement", "/fr", "/fr/securite", "/fr/open-source", "/fr/comparer", "/fr/faq", "/fr/messagerie-post-quantique", "/fr/messagerie-sans-numero-de-telephone", "/fr/don",
+    "/numbers", "/assurance", "/about", "/changelog", "/press", "/support", "/donate",
     "/robots.txt", "/sitemap.xml", "/llms.txt", "/llms-full.txt", "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png", "/og.png",
     "/.well-known/security.txt", "/0dbb7afdbcc067fa4b9d9a0257768c40.txt",
     "/fonts/inter.woff2", "/fonts/mono.woff2", "/live.js",

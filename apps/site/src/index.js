@@ -237,6 +237,7 @@ const LEGAL_UPDATED = "December 26, 2026";
  */
 const OG_IMAGE_URL = `${SITE_ORIGIN}/og.png`;
 const OG_IMAGE_ALT = "Frncaa: the open-source messenger with post-quantum encryption and no phone number";
+const OG_IMAGE_ALT_FR = "Frncaa : la messagerie open source au chiffrement post-quantique, sans numéro de téléphone";
 
 /* ── What it costs to run ──────────────────────────────────────────────────
  * Published because the whole argument of this site is that it takes the
@@ -1075,11 +1076,71 @@ const NAV = [
   ["donate", "donate"],
 ];
 
+/* ── two languages ───────────────────────────────────────────────────────────
+ * Some pages exist in French, under /fr. A pair is one page in two languages:
+ * each names both in its head (hreflang), so a search engine shows a reader
+ * theirs, and each links the other in its footer. A page whose path starts
+ * with "fr" is French: its frame (header, footer, date line) is French too.
+ *
+ * ⚠️ A French page states what its English twin states. test/french.test.mjs
+ * compares the tables, the questions and the figures of each pair.
+ */
+const TWINS = [
+  ["", "fr"],
+  ["security", "fr/securite"],
+  ["open-source", "fr/open-source"],
+  ["compare", "fr/comparer"],
+  ["faq", "fr/faq"],
+  ["post-quantum-messaging", "fr/messagerie-post-quantique"],
+  ["messenger-without-phone-number", "fr/messagerie-sans-numero-de-telephone"],
+  ["donate", "fr/don"],
+];
+const langOf = (path) => (path === "fr" || path.startsWith("fr/") ? "fr" : "en");
+const pairOf = (path) => TWINS.find((pair) => pair.includes(path));
+/** Both languages of a page, for its head. English is the one for everyone else. */
+const alternates = (path) => {
+  const pair = pairOf(path);
+  if (!pair) return "";
+  const [en, fr] = pair.map((to) => `${SITE_ORIGIN}/${to}`);
+  return `<link rel="alternate" hreflang="en" href="${en}">
+<link rel="alternate" hreflang="fr" href="${fr}">
+<link rel="alternate" hreflang="x-default" href="${en}">
+`;
+};
+/** The same page in the other language, or that language's front page when there is no such page. */
+const otherLanguage = (path) => {
+  const pair = pairOf(path);
+  return langOf(path) === "fr"
+    ? `<a href="/${pair ? pair[0] : ""}" hreflang="en" lang="en">english</a>`
+    : `<a href="/${pair ? pair[1] : "fr"}" hreflang="fr" lang="fr">français</a>`;
+};
+const LANG_SLOT = "<!--lang-->";
+/**
+ * French punctuation: a no-break space before ; : ? ! » and after «, so a line
+ * never starts or ends with one alone. Applied to what is read: tags, code and
+ * data blocks are left as they are.
+ */
+const frenchSpaces = (html) =>
+  html.replace(/(<(script|style|pre|code)\b[\s\S]*?<\/\2>|<[^>]+>)|([^<]+)/g, (_, tag, _name, words) =>
+    tag ? tag : words.replace(/\s+([;:?!»])/g, "\u00a0$1").replace(/«\s+/g, "«\u00a0"),
+  );
+
+const NAV_FR = [
+  ["fr/securite", "sécurité"],
+  ["fr/open-source", "open source"],
+  ["fr/comparer", "comparer"],
+  ["fr/faq", "faq"],
+  ["fr/don", "don"],
+];
+const LOGO_FR = LOGO.replace('href="/"', 'href="/fr"').replace("Frncaa home", "Accueil de Frncaa");
+
 const navLinks = (path) =>
-  NAV.map(([to, label]) => `<a href="/${to}"${to === path ? ' aria-current="page"' : ""}>${label}</a>`).join("");
+  (langOf(path) === "fr" ? NAV_FR : NAV)
+    .map(([to, label]) => `<a href="/${to}"${to === path ? ' aria-current="page"' : ""}>${label}</a>`)
+    .join("");
 
 /** The header. Its links are written twice: in the row for a wide screen, behind "menu" for a narrow one. */
-const bar = (path) => `<header class="bar">${LOGO}
+const bar = (path) => `<header class="bar">${langOf(path) === "fr" ? LOGO_FR : LOGO}
   <nav aria-label="main">${navLinks(path)}<a class="cap" href="${ORG_URL}">github</a></nav>
   <details class="menu"><summary class="cap">menu</summary><nav aria-label="menu">${navLinks(path)}<a href="${ORG_URL}">github</a></nav></details>
 </header>`;
@@ -1156,6 +1217,14 @@ const SITEMAP = [
   ["/about", "2026-12-30"],
   ["/changelog", "2026-12-30"],
   ["/press", "2026-12-30"],
+  ["/fr", "2026-12-30"],
+  ["/fr/securite", "2026-12-30"],
+  ["/fr/open-source", "2026-12-30"],
+  ["/fr/comparer", "2026-12-30"],
+  ["/fr/faq", "2026-12-30"],
+  ["/fr/messagerie-post-quantique", "2026-12-30"],
+  ["/fr/messagerie-sans-numero-de-telephone", "2026-12-30"],
+  ["/fr/don", "2026-12-30"],
   ["/privacy", "2026-12-30"],
   ["/terms", "2026-12-26"],
   ["/eula", "2026-12-19"],
@@ -1184,7 +1253,28 @@ const longDate = (day) => {
   return `${date} ${MONTHS[month - 1]} ${year}`;
 };
 /** The line at the foot of a page that says when it last changed. */
-const stamp = (day) => `<p class="stamp">this page last changed on <time datetime="${day}">${longDate(day)}</time></p>`;
+const MOIS = [
+  "janvier",
+  "février",
+  "mars",
+  "avril",
+  "mai",
+  "juin",
+  "juillet",
+  "août",
+  "septembre",
+  "octobre",
+  "novembre",
+  "décembre",
+];
+const longDateFr = (day) => {
+  const [year, month, date] = day.split("-").map(Number);
+  return `${date === 1 ? "1er" : date} ${MOIS[month - 1]} ${year}`;
+};
+const stamp = (day, lang = "en") =>
+  lang === "fr"
+    ? `<p class="stamp">page modifiée pour la dernière fois le <time datetime="${day}">${longDateFr(day)}</time></p>`
+    : `<p class="stamp">this page last changed on <time datetime="${day}">${longDate(day)}</time></p>`;
 
 const AUTHOR_ID = `${SITE_ORIGIN}/#author`;
 const WEBSITE_ID = `${SITE_ORIGIN}/#website`;
@@ -1780,11 +1870,11 @@ const HOME_LD = ld({
 });
 
 /** Where a page sits under the home page, for a search result's breadcrumb. */
-const crumbsLd = (name, url) =>
+const crumbsLd = (name, url, lang = "en") =>
   ld({
     "@type": "BreadcrumbList",
     itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Frncaa", item: `${SITE_ORIGIN}/` },
+      { "@type": "ListItem", position: 1, name: "Frncaa", item: `${SITE_ORIGIN}/${lang === "fr" ? "fr" : ""}` },
       { "@type": "ListItem", position: 2, name, item: url },
     ],
   });
@@ -1793,14 +1883,14 @@ const crumbsLd = (name, url) =>
  * The page itself, for a search engine or a language model that weighs how
  * fresh a page is: what it is called, what it says, and the day it last changed.
  */
-const pageLd = (name, url, desc, day) =>
+const pageLd = (name, url, desc, day, lang = "en") =>
   ld({
     "@type": "WebPage",
     "@id": `${url}#page`,
     url,
     name,
     description: desc,
-    inLanguage: "en",
+    inLanguage: lang,
     dateModified: day,
     isPartOf: { "@type": "WebSite", "@id": WEBSITE_ID, name: "Frncaa", url: `${SITE_ORIGIN}/` },
     author: { "@type": "Person", "@id": AUTHOR_ID, name: "Martin Rougeron", url: `${SITE_ORIGIN}/` },
@@ -1822,13 +1912,20 @@ const pageLd = (name, url, desc, day) =>
  */
 const shell = ({ title, path, desc, indexable = true, data = "" }, inner) => {
   const url = `${SITE_ORIGIN}/${path}`;
+  const lang = langOf(path);
+  const fr = lang === "fr";
+  const front = path === "" || path === "fr";
   const full = title.includes("Frncaa") ? title : `${title} · Frncaa`;
   const day = CHANGED.get(`/${path}`);
   const structured =
-    path === "" ? HOME_LD : indexable ? crumbsLd(title, url) + (day ? pageLd(full, url, desc, day) : "") + data : "";
+    path === ""
+      ? HOME_LD
+      : indexable
+        ? (front ? "" : crumbsLd(title, url, lang)) + (day ? pageLd(full, url, desc, day, lang) : "") + data
+        : "";
   // The legal pages already say when they were last updated, under their heading.
-  const dated = day && !inner.includes(">last updated:") ? stamp(day) : "";
-  return `<!doctype html><html lang="en"><head>
+  const dated = day && !inner.includes(">last updated:") ? stamp(day, lang) : "";
+  const html = `<!doctype html><html lang="${lang}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${full}</title>
 <meta name="description" content="${attr(desc)}">
@@ -1836,7 +1933,7 @@ const shell = ({ title, path, desc, indexable = true, data = "" }, inner) => {
 ${
   indexable
     ? `<link rel="canonical" href="${url}">
-`
+${alternates(path)}`
     : ""
 }<link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -1846,12 +1943,12 @@ ${
 <meta name="apple-itunes-app" content="app-id=${APP_STORE_ID}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Frncaa">
-<meta property="og:locale" content="en_US">
+<meta property="og:locale" content="${fr ? "fr_FR" : "en_US"}">
 <meta property="og:title" content="${attr(full)}">
 <meta property="og:description" content="${attr(desc)}">
 <meta property="og:image" content="${OG_IMAGE_URL}">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="${attr(OG_IMAGE_ALT)}">
+<meta property="og:image:alt" content="${attr(fr ? OG_IMAGE_ALT_FR : OG_IMAGE_ALT)}">
 ${
   indexable
     ? `<meta property="og:url" content="${url}">
@@ -1862,7 +1959,10 @@ ${
 <meta name="twitter:description" content="${attr(desc)}">
 <meta name="twitter:image" content="${OG_IMAGE_URL}">
 ${structured ? `${structured}\n` : ""}<style>${CSS}</style>
-</head><body${path === "" ? ' class="home"' : ""}><a class="skip" href="#main">skip to the page</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${dated}${FOOTER}${LIVE_PAGES.has(path) ? LIVE_TAG : ""}</main></body></html>`;
+</head><body${front ? ' class="home"' : ""}><a class="skip" href="#main">${fr ? "aller au contenu" : "skip to the page"}</a>${bar(path)}<main class="wrap" id="main">${inner.replace("<h1>", `${kicker(path)}<h1>`)}${dated}${(fr ? FOOTER_FR : FOOTER).replace(LANG_SLOT, otherLanguage(path))}${LIVE_PAGES.has(path) ? LIVE_TAG : ""}</main></body></html>`;
+  if (!fr) return html;
+  const at = html.indexOf("<body");
+  return html.slice(0, at) + frenchSpaces(html.slice(at));
 };
 
 const FOOTER = `<footer>
@@ -1876,7 +1976,22 @@ const FOOTER = `<footer>
   <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a><a href="/legal">legal notice</a><a href="/law-enforcement">requests from authorities</a></p>
   <p>The server and the cryptographic core are open source under AGPL-3.0; the apps' source is
   published to be read and built.</p>
-  <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
+  <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> · ${LANG_SLOT}</p>
+</footer>`;
+
+/** The French pages' footer: the French pages first, then what exists in English only, marked as such. */
+const FOOTER_FR = `<footer>
+  <nav aria-label="site">
+    <div>${LOGO_FR}<p>Une messagerie libre et indépendante. Chiffrée de bout en bout, post-quantique, sans numéro de téléphone. Elle s'appelait ${FORMER_NAME} jusqu'en décembre 2026.</p></div>
+    <div><b>frncaa</b><a href="/fr/securite">sécurité</a><a href="/fr/comparer">comparer</a><a href="/fr/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
+    <div><b>expliqué</b><a href="/fr/messagerie-post-quantique">messagerie post-quantique</a><a href="/fr/messagerie-sans-numero-de-telephone">sans numéro de téléphone</a></div>
+    <div><b>le code</b><a href="${ORG_URL}">github</a><a href="/fr/open-source">open source</a><a href="/protocol" hreflang="en">le protocole (en anglais)</a><a href="/assurance" hreflang="en">ce qui a été vérifié (en anglais)</a></div>
+    <div><b>le projet</b><a href="/fr/don">faire un don</a><a href="/about" hreflang="en">à propos (en anglais)</a><a href="/changelog" hreflang="en">nouveautés (en anglais)</a><a href="/support" hreflang="en">aide (en anglais)</a></div>
+  </nav>
+  <p class="legal"><a href="/privacy" hreflang="en">politique de confidentialité</a><a href="/terms" hreflang="en">conditions d'utilisation</a><a href="/eula" hreflang="en">contrat de licence (EULA)</a><a href="${REPORT_PATH}" hreflang="en">signaler un abus</a><a href="/legal" hreflang="en">mentions légales</a><a href="/law-enforcement" hreflang="en">demandes des autorités</a></p>
+  <p>Les pages juridiques sont en anglais. Le serveur et le cœur cryptographique sont open source
+  sous AGPL-3.0 ; le code source des applications est publié pour être lu et compilé.</p>
+  <p><a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> · ${LANG_SLOT}</p>
 </footer>`;
 
 /**
@@ -2167,8 +2282,8 @@ const LIMITS = `
   is now some dynamic testing too: the
   two parsers that read the network before anything authenticates it are fuzzed against each
   other, and one command runs a whole conversation — real HQC, real ratchet, both wire
-  versions — through the compiled Swift. That has found real bugs, and the wire section above
-  names four of them. But it is our own testing. <strong>No penetration test, no load test,
+  versions — through the compiled Swift. That has found real bugs, and
+  <a href="/protocol">the protocol page</a> describes some of them. But it is our own testing. <strong>No penetration test, no load test,
   no external review, no third-party audit.</strong> Treat "audited" as a word we have not
   earned.</p>
   <p class="ui note">the Apple fuzzer's default driver is also coverage-blind — Apple's
@@ -2212,8 +2327,8 @@ const LIMITS = `
  * and the trace is printed in full.
  */
 const LIVE_TAG = '<script src="/live.js" defer></script>';
-/** The pages with something for the script to move: the field on the front page, the replay on /protocol. */
-const LIVE_PAGES = new Set(["", "protocol"]);
+/** The pages with something for the script to move: the field on the two front pages, the replay on /protocol. */
+const LIVE_PAGES = new Set(["", "fr", "protocol"]);
 const LIVE_JS = String.raw`/* frncaa.com /live.js: the moving parts of the front page. It draws; it
    requests nothing, stores nothing and reads nothing about the visitor. */
 (function () {
@@ -3606,6 +3721,7 @@ const LLMS_TXT = `# Frncaa
 - [Support](${SITE_ORIGIN}/support)
 - [Assurance](${SITE_ORIGIN}/assurance): what has been checked and by whom: machine-checked models, what they found, what is open; no independent audit yet
 - [Numbers](${SITE_ORIGIN}/numbers): the project's size as far as it is published, and the figures that are not published yet
+- [En français](${SITE_ORIGIN}/fr): the front page, security, the comparison, the questions, post-quantum messaging, no phone number, open source and donations, in French
 - [About](${SITE_ORIGIN}/about): who builds and runs Frncaa, who pays, and what stands if the developer stops
 - [Changelog and roadmap](${SITE_ORIGIN}/changelog): what changed since the first release, and what comes next
 - [Press](${SITE_ORIGIN}/press): the name, a description to quote, the facts, the logo and screenshots
@@ -4795,6 +4911,1469 @@ const numbersPage = shell(
   <a href="${SUPPORTERS_URL}">the people who chose to be named</a></p>`,
   )}
 </div>
+`,
+);
+
+/* ── the French pages ────────────────────────────────────────────────────────
+ * Eight pages in French, each the twin of an English page (TWINS). They state
+ * what the English pages state, in the same order, so a change to one is a
+ * change to both; test/french.test.mjs compares the tables, the questions and
+ * the figures of each pair.
+ *
+ * ⚠️ The app itself is in English. These pages say so where a reader decides
+ * to install, and they quote the app's own labels in English.
+ * ⚠️ A link to a page that exists only in English carries hreflang="en" and
+ * says "(en anglais)" in view.
+ */
+const COMPARED_FR = "décembre 2026";
+const COSTS_TOTAL_FR = `environ ${COSTS_SUM} $ par mois`;
+
+/**
+ * A figure in French: `label` is what a screen reader is told, and `words`
+ * gives the French for each English label drawn in it.
+ */
+const figFr = (svg, label, words = {}) =>
+  svg
+    .replace(/aria-label="[^"]*"/, `aria-label="${label}"`)
+    .replace(/>([^<>]+)<\/text>/g, (_, drawn) => `>${words[drawn] ?? drawn}</text>`);
+const FIG_RELAY_FR = figFr(
+  FIG_RELAY,
+  "Un message scellé va de votre téléphone au sien en passant par le serveur ; seuls les téléphones ont une clé",
+  {
+    you: "vous",
+    server: "serveur",
+    them: "eux",
+    key: "clé",
+    "no key": "pas de clé",
+    "it passes on what it cannot open": "il transmet sans pouvoir ouvrir",
+  },
+);
+const FIG_HARVEST_FR = figFr(
+  FIG_HARVEST,
+  "Un trafic enregistré aujourd'hui et attaqué plus tard : un échange de clés classique s'ouvre, HQC-256 est conçu pour rester fermé",
+  {
+    "recorded today": "enregistré",
+    "a quantum computer, later": "un ordinateur quantique",
+    "classical exchange": "échange classique",
+    opened: "ouvert",
+    "built to stay closed": "reste fermé",
+  },
+);
+const FIG_TURNS_FR = figFr(FIG_TURNS, "Des clés remplacées à chaque tour de la conversation", {
+  you: "vous",
+  them: "eux",
+});
+const FIG_SIGNUP_FR = figFr(
+  FIG_SIGNUP,
+  "Ce que chaque messagerie demande à l'inscription ; Frncaa demande un nom d'utilisateur",
+  {
+    "a username": "un nom d'utilisateur",
+    nothing: "rien",
+    "an Apple Account": "un compte Apple",
+    "a phone number": "un numéro de téléphone",
+  },
+);
+const FIG_PQ_FR = figFr(
+  FIG_PQ,
+  "L'échange de clés post-quantique dans chaque messagerie ; Frncaa utilise HQC-256 seul",
+  { "HQC-256 alone": "HQC-256 seul", hybrid: "hybride", "not announced": "non annoncé", no: "non" },
+);
+const FIG_HAS_FR = figFr(
+  FIG_HAS,
+  "Ce que Frncaa a et n'a pas : conversations à deux, photos et votre propre serveur ; ni groupes, ni appels, ni audit",
+  {
+    "it has": "il a",
+    "it does not": "il n'a pas",
+    "one-to-one chats": "discussions à deux",
+    "group chats": "groupes",
+    "photos, videos": "photos, vidéos",
+    calls: "appels",
+    "your own server": "votre serveur",
+    "an outside audit": "un audit externe",
+  },
+);
+const FIG_REPO_FR = figFr(
+  FIG_REPO,
+  "Les dossiers du dépôt, colorés par licence : six sous AGPL-3.0, les deux dossiers d'applications sous PolyForm Strict",
+  {
+    "AGPL-3.0: open source": "AGPL-3.0 : open source",
+    "PolyForm Strict: read and build": "PolyForm Strict : lire et compiler",
+  },
+);
+const FIG_CORE_FR = figFr(
+  FIG_CORE,
+  "Un seul cœur Rust alimente l'application iPhone, l'application Android et le serveur",
+  {
+    server: "serveur",
+  },
+);
+const FIG_BUILD_FR = figFr(
+  FIG_BUILD,
+  "Un terminal : cloner le dépôt, entrer dans l'environnement fixé, lancer la compilation et ses tests",
+  {
+    "builds, suites, UI tests: passed": "compilations, tests : réussis",
+    "then run the app you built": "puis lancez votre version",
+  },
+);
+
+const LEGAL_LINE_FR = `<p class="note legal">avant d'installer (pages en anglais) : le <a href="/eula" hreflang="en">contrat de licence (EULA)</a>, la <a href="/privacy" hreflang="en">politique de confidentialité</a>, et comment <a href="${REPORT_PATH}" hreflang="en">signaler un abus</a>.</p>`;
+
+const FIRST_CAPS_FR = `<a class="cap go" href="/download?lang=fr" rel="nofollow" aria-label="télécharger Frncaa pour cet appareil">${OS_SLOT}télécharger</a>
+      <a class="cap" href="${ORG_URL}">${brand("github")}code source</a>`;
+
+const HUD_FR = `<dl class="hud">
+      <div><dt>échange de clés</dt><dd>HQC-256</dd></div>
+      <div><dt>messages</dt><dd>AES-256-GCM</dd></div>
+      <div><dt>inscription</dt><dd>un nom d'utilisateur</dd></div>
+      <div><dt>prix</dt><dd>gratuit</dd></div>
+    </dl>`;
+
+const downloadBlockFr = () => `<ul class="group get">
+  <li><h3>iPhone et iPad</h3><p>Gratuite sur l'App Store, pour iOS ${APP_MIN_IOS} ou plus récent. Toutes les fonctions y sont et
+    il n'y a rien à acheter dedans. L'application est en anglais.</p>
+    <a class="cap go" href="${DOWNLOAD_URL}">obtenir Frncaa sur l'app store</a></li>
+  <li><h3>Android</h3><p>Bientôt sur Google Play, pour Android ${ANDROID_MIN} ou plus récent. Elle parle aux mêmes
+    personnes que l'application iPhone.</p>
+    <span class="cap off">bientôt</span></li>
+  <li><h3>Mac, Windows et Linux</h3><p>Pas de version publiée. L'application Mac est dans le dépôt et se compile depuis
+    les sources ; il n'y a pas de version web.</p>
+    <a class="cap" href="/fr/open-source">la compiler depuis les sources</a></li>
+</ul>
+${LEGAL_LINE_FR}`;
+
+const getBandFr = () => `
+<section class="final" id="get">
+  <h2>Obtenir Frncaa</h2>
+  <p class="lede">Sur l'App Store aujourd'hui. Android ensuite.</p>
+  ${downloadBlockFr()}
+</section>`;
+
+const AS_OF_FR = `<p class="note">tel que nous comprenons chaque produit en ${COMPARED_FR}, d'après ce qu'en dit son
+  éditeur. si quelque chose ici est faux ou dépassé, écrivez à
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> et ce sera corrigé.</p>`;
+
+const NOT_HYBRID_FR = `<div class="card vio">
+  <span class="lbl">ce que la plupart des produits n'écriraient pas</span>
+  <p><strong>Ce n'est pas un hybride.</strong> La couche de messages est du HQC pur : il n'y a ni
+  X25519, ni ML-KEM, ni échange à courbes elliptiques mêlé au secret partagé. La plupart des
+  déploiements post-quantiques livrent un hybride précisément pour qu'une faille dans le nouvel
+  algorithme, moins étudié, laisse un algorithme classique debout. frncaa n'a pas ce filet.</p>
+  <p>TLS se trouve en dessous, mais c'est une couche séparée et non composée, et il se termine en
+  périphérie du réseau plutôt que de bout en bout : il protège le trajet, pas le message. Si HQC
+  tombe, la couche de messages tombe. Voilà le compromis tel qu'il est, et il faut le peser avant
+  de confier à Frncaa quoi que ce soit d'important.</p>
+</div>`;
+
+const SERVER_TABLE_FR = scroll(`<table>
+<thead><tr><th>ce que le serveur détient</th><th>et ce que cela veut dire</th></tr></thead>
+<tbody>
+<tr><td class="no">✗ vos messages</td>
+    <td>Le contenu est chiffré en AES-256-GCM sous des clés dérivées sur les deux appareils ; aucun
+        composant du serveur ne détient ces clés ni ne les a jamais détenues. Rien n'est stocké côté
+        serveur : un texte chiffré non remis attend dans la session du broker, en mémoire : 1000
+        messages au plus, gardés tant que vous êtes hors ligne depuis moins de sept jours. Au-delà
+        de l'une ou l'autre limite, le broker les supprime, les plus anciens d'abord.
+        <b>Une exception, et elle dépend de vous :</b> si vous signalez un message, votre copie de
+        ce seul message est envoyée avec le signalement, puis supprimée après 90 jours.
+        L'application le dit sur l'écran d'envoi. Rien d'autre ne fait sortir le contenu d'un
+        message de votre appareil, et rien ne peut le faire sans vous.</td></tr>
+<tr><td class="no">✗ l'échange de clés</td>
+    <td>Les encapsulations HQC voyagent à l'intérieur du canal de la conversation, que le serveur
+        achemine mais ne peut pas ouvrir.</td></tr>
+<tr><td class="no">✗ votre adresse e-mail</td>
+    <td>Sous aucune forme. Cette ligne indiquait autrefois que la base contenait
+        <code>sha256(e-mail en minuscules)</code> pour identifier les abonnés ; le paywall qu'elle
+        servait a disparu, et plus aucune adresse n'atteint ce serveur, hachée ou non. Stripe
+        détient ce qu'il lui faut pour encaisser un don, et il est le seul.</td></tr>
+<tr><td class="no">✗ vos clés privées</td>
+    <td>Créées sur l'appareil, gardées dans le trousseau derrière la biométrie, jamais transmises.</td></tr>
+<tr><td class="no">✗ le contenu de vos notifications</td>
+    <td>La passerelle de notification voit le hachage d'un canal et envoie un « New message »
+        générique. Elle ne pourrait pas en déchiffrer un, même si elle le voulait.</td></tr>
+<tr><td class="yes">✓ votre clé publique et votre nom d'utilisateur</td>
+    <td>Le serveur <b>est</b> l'annuaire : c'est ainsi qu'on vous trouve. La recherche ne se fait
+        que sur le nom exact : il n'y a rien à parcourir ni à énumérer.</td></tr>
+<tr><td class="yes">✓ votre réseau de contacts</td>
+    <td>Stocké sous forme de lignes qui nomment les deux identifiants. Un identifiant est le
+        <code>sha256</code> d'une clé publique : c'est un engagement, pas une anonymisation, et
+        quiconque détient la clé peut le recalculer. Nous n'allons pas enjoliver : ces lignes
+        <b>sont</b> la relation, et une compromission du serveur les expose.</td></tr>
+<tr><td class="yes">✓ les noms de canaux, les tailles et les horaires</td>
+    <td>Cloudflare termine TLS et voit la même chose. « Chiffré de bout en bout » ne veut pas dire
+        « inobservé », et nous ne prétendons pas le second.</td></tr>
+</tbody></table>`);
+
+const LIMITS_FR = `
+<div class="card warn"><span class="lbl">le premier contact repose sur la confiance</span>
+  <p class="ui">La première fois que vous ajoutez quelqu'un, sa clé est acceptée telle quelle. Les
+  numéros de sécurité et un QR code permettent de comparer les clés par un autre canal, et un
+  changement de clé affiche un bandeau ; mais la vérification est facultative et la plupart des
+  gens la sautent. Une substitution au premier contact est <b>visible pour qui vérifie</b>, pas
+  <b>empêchée</b>. Nous ne prétendons pas protéger contre une attaque de l'homme du milieu.</p></div>
+
+<div class="card warn"><span class="lbl">un appareil compromis l'emporte sur tout cela</span>
+  <p class="ui">Si quelqu'un a votre appareil déverrouillé, la cryptographie n'y change rien. Le
+  modèle de menace du projet arrive à la même conclusion : compromettre le serveur coûte des
+  métadonnées et du texte chiffré, et tout le reste se joue sur l'appareil et au premier
+  contact.</p></div>
+
+<div class="card warn"><span class="lbl">aucun audit par un tiers</span>
+  <p class="ui">Il existe des auto-évaluations suivies selon OWASP ASVS et MASVS. Il y a désormais
+  aussi des tests dynamiques : les deux analyseurs qui lisent le réseau avant toute
+  authentification sont testés par fuzzing l'un contre l'autre, et une commande fait passer une
+  conversation entière (vrai HQC, vrai ratchet, les deux versions du format) dans le Swift
+  compilé. Cela a trouvé de vrais bugs, et <a href="/protocol" hreflang="en">la page du
+  protocole</a> (en anglais) en décrit certains. Mais ce sont nos propres tests.
+  <strong>Aucun test d'intrusion, aucun test de charge, aucune revue externe, aucun audit par un
+  tiers.</strong> Tenez « audité » pour un mot que nous n'avons pas mérité.</p>
+  <p class="ui note">le pilote par défaut du fuzzer côté Apple est aussi aveugle à la couverture
+  (la chaîne d'outils d'Apple ne fournit pas le runtime libFuzzer) : tel quel, c'est une marche
+  aléatoire autour d'un corpus de départ plutôt qu'une recherche guidée. c'est une vraie limite,
+  et elle est écrite.</p></div>
+
+<div class="card warn"><span class="lbl">aucune récupération, et cela joue dans les deux sens</span>
+  <p class="ui">Votre identité est une paire de clés gardée sur un seul appareil, derrière la
+  biométrie. Il n'y a pas de réinitialisation de mot de passe, puisqu'il n'y a pas de mot de
+  passe, ni de séquestre de clé d'où la refaire. Perdez l'appareil, et l'identité et son
+  historique sont perdus. Réenregistrer Face ID les détruit aussi pour l'instant : un défaut
+  connu, suivi comme condition de publication, pas encore corrigé.</p></div>
+
+<div class="card warn"><span class="lbl">un code source publié n'est pas un binaire vérifié</span>
+  <p class="ui">Le code source de l'application est publié ; la version sur votre téléphone vient
+  de l'App Store. <b>Rien ne relie les deux.</b> La compilation n'est pas reproductible : lire le
+  code vous dit ce que ce projet a écrit, pas ce qui vous a été livré. C'est le même écart que
+  pour toute application distribuée par un store, nommé ici plutôt que laissé à votre découverte.
+  Si cela compte, compilez-la depuis le dépôt et utilisez cette version.</p></div>
+
+<div class="card warn"><span class="lbl">l'épinglage TLS n'est pas actif</span>
+  <p class="ui">L'application contient le code d'épinglage, mais elle est livrée sans aucune
+  empreinte configurée : elle utilise donc aujourd'hui la confiance ordinaire du système. Ne
+  comptez pas sur l'épinglage tant que cette ligne n'a pas changé.</p></div>`;
+
+const FAQ_FR = [
+  {
+    title: "Les bases",
+    items: [
+      {
+        q: "Qu'est-ce que Frncaa ?",
+        a: `Frncaa, qui se prononce « Franca » et s'appelait ${FORMER_NAME} jusqu'en décembre 2026, est une
+        application de messagerie gratuite pour des conversations privées à deux. Les messages, les
+        photos et les vidéos sont chiffrés de bout en bout, les clés sont échangées avec HQC-256, un
+        algorithme post-quantique, et l'on s'inscrit avec un nom d'utilisateur plutôt qu'un numéro
+        de téléphone. Le serveur et le cœur cryptographique sont open source.`,
+      },
+      {
+        q: "Frncaa est-il gratuit ?",
+        home: true,
+        a: `Oui. Toutes les fonctions sont gratuites pour tout le monde : pas de publicité, pas d'achats
+        intégrés, pas d'offre payante. Les serveurs coûtent ${COSTS_TOTAL_FR} et sont payés par des
+        <a href="/fr/don">dons</a> volontaires, qui ne débloquent rien.`,
+      },
+      {
+        q: "Qui fait Frncaa ?",
+        a: `Frncaa est conçu et exploité par une seule personne, Martin Rougeron, en toute
+        indépendance. Il n'y a ni entreprise, ni investisseur, ni annonceur derrière le projet.
+        <a href="/about" hreflang="en">Qui est derrière Frncaa</a> (en anglais) en dit plus, y compris
+        ce qui reste si le développement s'arrête.`,
+      },
+      {
+        q: "Sur quels appareils fonctionne Frncaa ?",
+        a: `Sur iPhone et iPad aujourd'hui, gratuitement sur l'<a href="${DOWNLOAD_URL}">App Store</a>,
+        avec iOS ${APP_MIN_IOS} ou plus récent. Une application Android arrive sur Google Play.
+        L'application Mac se compile depuis les sources mais n'est pas publiée, et il n'y a pas de
+        version web. L'application est en anglais.`,
+      },
+      {
+        q: "Faut-il un numéro de téléphone ou une adresse e-mail ?",
+        home: true,
+        a: `Non. Vous choisissez un nom d'utilisateur et votre téléphone crée une paire de clés ; c'est
+        tout le compte. Frncaa ne demande jamais de numéro de téléphone, d'adresse e-mail ni votre
+        carnet de contacts.`,
+      },
+      {
+        q: "Comment ajouter quelqu'un ?",
+        a: `Tapez son nom d'utilisateur exact dans les contacts (« contacts », puis « add contact ») et
+        envoyez une invitation. Il n'y a pas d'annuaire à parcourir : seules les personnes qui
+        connaissent votre nom d'utilisateur peuvent vous trouver. Dès que l'invitation est acceptée,
+        vous pouvez vous écrire.`,
+      },
+    ],
+  },
+  {
+    title: "Confidentialité et sécurité",
+    items: [
+      {
+        q: "Que veut dire chiffrement post-quantique ?",
+        home: true,
+        a: `La plupart des messageries échangent leurs clés avec des mathématiques qu'un ordinateur
+        quantique assez grand pourrait casser. Quelqu'un peut enregistrer aujourd'hui un trafic
+        chiffré et le déchiffrer plus tard, quand un tel ordinateur existera ; on parle souvent de
+        « récolter maintenant, déchiffrer plus tard » (harvest now, decrypt later). Les algorithmes
+        post-quantiques sont conçus pour y résister. Frncaa en utilise un, HQC-256, pour chaque
+        échange de clés. La page sur la
+        <a href="/fr/messagerie-post-quantique">messagerie post-quantique</a> l'explique en détail.`,
+      },
+      {
+        q: "Qu'est-ce que HQC-256 ?",
+        a: `HQC est un mécanisme d'encapsulation de clé construit sur des codes correcteurs d'erreurs.
+        Le NIST l'a retenu pour normalisation en mars 2025, comme second mécanisme post-quantique
+        d'encapsulation de clé aux côtés de ML-KEM. Frncaa utilise son jeu de paramètres le plus
+        fort, HQC-256 (niveau de sécurité 5 du NIST), pour échanger les clés, et AES-256-GCM pour
+        chiffrer les messages eux-mêmes.`,
+      },
+      {
+        q: "Le chiffrement de Frncaa est-il un hybride d'algorithmes classiques et post-quantiques ?",
+        a: `Non, ce n'est pas un hybride. Beaucoup de produits combinent un algorithme post-quantique
+        avec un algorithme classique, pour qu'une faille dans le plus récent laisse le plus ancien
+        debout. La couche de messages de Frncaa utilise HQC-256 seul : si HQC était cassé, elle le
+        serait aussi. Nous le disons clairement pour que vous puissiez en juger.`,
+      },
+      {
+        q: "Frncaa peut-il lire mes messages ?",
+        home: true,
+        a: `Non. Les messages sont chiffrés sur votre appareil et seul l'appareil de l'autre personne
+        détient la clé qui les ouvre ; le serveur transmet un texte chiffré qu'il ne peut pas lire.
+        La seule exception dépend de vous : quand vous signalez un message, votre copie de ce seul
+        message est envoyée avec le signalement.`,
+      },
+      {
+        q: "Que voit le serveur de Frncaa ?",
+        a: `Votre nom d'utilisateur et votre clé publique, qui sont vos contacts, et quand et combien de
+        données circulent. Il ne voit ni ce que vous écrivez, ni vos clés privées, ni numéro de
+        téléphone, ni adresse e-mail. La <a href="/fr/securite#server">page sécurité</a> donne la
+        liste complète.`,
+      },
+      {
+        q: "Frncaa a-t-il été audité par un tiers ?",
+        a: `Pas encore. Le code est public et le projet le teste et le relit, mais il n'y a eu ni audit
+        par un tiers ni test d'intrusion. Tenez-en compte avant de lui confier quoi que ce soit
+        d'important.`,
+      },
+      {
+        q: "Que se passe-t-il si je perds mon téléphone ?",
+        a: `Votre identité est une clé qui n'existe que sur votre appareil, et il n'y a aucune
+        récupération : pas de mot de passe à réinitialiser, pas de sauvegarde chez nous. Un nouveau
+        téléphone, c'est une nouvelle identité, et vos contacts vous ajoutent à nouveau.`,
+      },
+      {
+        q: "Puis-je utiliser un compte sur plusieurs appareils ?",
+        a: `Pas encore. Une identité vit sur un seul appareil.`,
+      },
+      {
+        q: "Comment savoir si je parle à la bonne personne ?",
+        a: `Ouvrez le contact et comparez le numéro de sécurité (« safety number »), ou scannez son QR
+        code, en personne ou par un autre canal. L'en-tête de la conversation indique alors que le
+        contact est vérifié, et un contact dont la clé change est signalé.`,
+      },
+    ],
+  },
+  {
+    title: "Open source",
+    items: [
+      {
+        q: "Frncaa est-il open source ?",
+        a: `Le serveur, le cœur cryptographique et l'infrastructure sont open source sous AGPL-3.0, et
+        tout se trouve dans <a href="${ORG_URL}">un seul dépôt GitHub public</a>. Le code source des
+        applications y est publié aussi, sous une licence (PolyForm Strict) qui permet à chacun de
+        les lire, de les compiler et de les vérifier, mais pas de les redistribuer. La
+        <a href="/fr/open-source">page open source</a> donne les détails.`,
+      },
+      {
+        q: "Puis-je héberger mon propre serveur Frncaa ?",
+        a: `Oui. Le serveur est sous AGPL-3.0, et l'application peut rejoindre un serveur que vous
+        hébergez : indiquez son adresse comme serveur d'attache (« home server ») en créant un
+        profil. Il n'y a pas besoin de recompiler l'application.`,
+      },
+    ],
+  },
+  {
+    title: "Fonctions",
+    items: [
+      {
+        q: "Frncaa a-t-il des conversations de groupe ou des appels ?",
+        a: `Non. Frncaa fait du texte, des photos et des vidéos, à deux. Il n'y a pas de conversations
+        de groupe, pas d'appels audio ou vidéo, pas de messages vocaux. Si vous en avez besoin
+        aujourd'hui, une autre messagerie conviendra mieux ; le
+        <a href="/fr/comparer">comparatif</a> dit laquelle.`,
+      },
+      {
+        q: "Comment fonctionnent les photos et les vidéos dans Frncaa ?",
+        a: `Elles sont chiffrées sur votre appareil avant d'être envoyées. Rien de ce qu'un contact
+        envoie n'est téléchargé tant que vous n'avez pas activé les photos ou les vidéos pour ce
+        contact, chaque fichier est ouvert dans un bac à sable, et une vérification qui ne tourne
+        que sur votre appareil floute ce qu'elle juge sensible.`,
+      },
+      {
+        q: "Qu'est-ce que @helper, et Frncaa utilise-t-il de l'IA ?",
+        a: `Chaque nouveau compte commence avec un contact, @helper, un compte tenu par le projet qui
+        répond aux questions sur l'application. Il ne répond par IA (Claude Haiku, d'Anthropic)
+        qu'après que vous lui avez envoyé <code>/ai on</code> ; à partir de là, le texte que vous
+        envoyez dans cette seule conversation part chez Anthropic pour rédiger la réponse. Vos
+        autres conversations, vos contacts et vos clés ne l'atteignent jamais, et
+        <code>/ai off</code> l'arrête.`,
+      },
+      {
+        q: "Frncaa affiche-t-il des accusés de lecture ou un indicateur de saisie ?",
+        a: `Non. Vous voyez si un message a été envoyé et remis. Personne ne voit si vous avez lu le
+        sien ni si vous êtes en train d'écrire.`,
+      },
+    ],
+  },
+  {
+    title: "Votre compte et le projet",
+    items: [
+      {
+        q: "Comment supprimer mon compte Frncaa ?",
+        a: `Dans l'application : « settings », puis « account », puis « delete my account ». Le compte
+        est supprimé du serveur et de votre appareil, et c'est irréversible.`,
+      },
+      {
+        q: "Comment Frncaa est-il financé ?",
+        a: `Par des <a href="/fr/don">dons</a> faits sur ce site. Un don ne débloque rien ; il aide à
+        payer une facture de serveurs publiée ligne par ligne.`,
+      },
+      {
+        q: "Que vaut Frncaa face à Signal ?",
+        a: `Signal a des conversations de groupe, des appels, des années d'examen indépendant et un
+        protocole post-quantique hybride, et il faut un numéro de téléphone pour s'y inscrire.
+        Frncaa ne demande qu'un nom d'utilisateur et vous laisse héberger votre serveur, mais il est
+        plus jeune, bien plus petit, non audité et limité aux conversations à deux. La
+        <a href="/fr/comparer">page de comparaison</a> donne le tableau complet.`,
+      },
+    ],
+  },
+];
+const HOME_FAQ_FR = FAQ_FR.flatMap((group) => group.items).filter((item) => item.home);
+
+const homePageFr = shell(
+  {
+    title: "Frncaa · messagerie open source, sans numéro de téléphone",
+    path: "fr",
+    desc:
+      "Frncaa est une messagerie gratuite et open source pour iPhone et iPad : chiffrement de " +
+      "bout en bout post-quantique (HQC-256), sans numéro de téléphone.",
+    data: faqLd(HOME_FAQ_FR),
+  },
+  `
+<section class="hero">
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div class="hero-copy">
+    <h1>La messagerie open source au <em>chiffrement post-quantique</em>, <em>sans numéro de téléphone</em></h1>
+    <p class="lede">Frncaa est une application gratuite pour des conversations privées à deux. Les
+    messages, les photos et les vidéos sont chiffrés de bout en bout, vous vous inscrivez avec un
+    nom d'utilisateur et rien d'autre, et tout le code est sur GitHub.</p>
+    <div class="caps">
+      ${FIRST_CAPS_FR}
+    </div>
+    <p class="note">gratuite, pour iPhone et iPad avec iOS ${APP_MIN_IOS} ou plus récent. android
+    arrive sur google play. l'application est en anglais.</p>
+    ${LEGAL_LINE_FR}
+  </div>
+</section>
+
+${block(
+  "features",
+  "Ce que fait l'application",
+  `
+  <ul class="feats">
+    <li><span class="tile" aria-hidden="true">&gt;_</span><h3>Des messages entre deux personnes</h3>
+      <p>Chiffrés sur votre appareil avant de le quitter. Chaque message indique s'il est envoyé
+      et remis ; il n'y a ni accusé de lecture ni indicateur de saisie.</p></li>
+    <li><span class="tile" aria-hidden="true">[]</span><h3>Des photos et des vidéos</h3>
+      <p>Chiffrées avant l'envoi. Rien de ce qu'un contact envoie n'est téléchargé tant que vous
+      ne l'avez pas autorisé pour ce contact, et chaque fichier est ouvert dans un bac à
+      sable.</p></li>
+    <li><span class="tile" aria-hidden="true">@</span><h3>Un nom d'utilisateur, pas un numéro</h3>
+      <p>Vos amis vous trouvent en tapant votre nom d'utilisateur exact. Il n'y a pas d'annuaire
+      à parcourir ni de carnet d'adresses à envoyer.</p></li>
+    <li><span class="tile" aria-hidden="true">##</span><h3>La preuve de qui vous parle</h3>
+      <p>Comparez un numéro de sécurité ou scannez un QR code. La conversation indique si un
+      contact est vérifié, et signale une clé qui change.</p></li>
+    <li><span class="tile" aria-hidden="true">**</span><h3>Verrouillée par Face ID ou votre code</h3>
+      <p>Vos clés restent dans le stockage protégé de l'appareil. L'application se verrouille
+      quand elle quitte l'écran et se masque dans le sélecteur d'applications.</p></li>
+    <li><span class="tile" aria-hidden="true">!</span><h3>Bloquer et signaler, au même endroit</h3>
+      <p>Chaque contact a un seul écran pour vérifier, bloquer, signaler et supprimer. Un
+      signalement n'envoie que le message que vous choisissez.</p></li>
+    <li><span class="tile" aria-hidden="true">ai</span><h3>@helper, avec de l'IA si vous le demandez</h3>
+      <p>Un premier contact qui répond aux questions sur l'application. Ses réponses par IA sont
+      désactivées tant que vous n'envoyez pas <code>/ai on</code>, et seule cette conversation
+      est partagée.</p></li>
+    <li><span class="tile" aria-hidden="true">~/</span><h3>Votre propre serveur, si vous le voulez</h3>
+      <p>Le serveur est open source. Hébergez le vôtre, et l'application le rejoint depuis un
+      réglage, sans recompilation.</p></li>
+  </ul>
+  <p class="aside">ce que l'application n'a pas : pas de conversations de groupe, pas d'appels,
+  pas de messages vocaux. pas de version web. les notifications disent seulement « new
+  message ».</p>`,
+  "Frncaa est une application de discussion chiffrée de bout en bout, utilisable sans numéro de téléphone ni adresse e-mail. " +
+    "Elle fait des conversations à deux, et s'efforce de bien les faire.",
+)}
+
+${block(
+  "protection",
+  "Comment elle vous protège",
+  `
+  <div class="grid shot">
+    <div class="solo">
+      ${shot("contact", "L'écran d'un contact dans Frncaa : vérifier un numéro de sécurité, renouveler les clés, réinitialiser une session, autoriser ou refuser les photos de cette personne.")}
+    </div>
+    <div>
+      <ul class="points">
+        <li><h3>Vous seuls détenez les clés</h3>
+          <p>Les messages sont chiffrés sur votre appareil avec AES-256-GCM et ouverts sur celui
+          de l'autre personne. Le serveur transmet un texte chiffré dont il n'a pas la clé.</p></li>
+        <li><h3>Post-quantique dès le premier message</h3>
+          <p>Les clés sont échangées avec HQC-256, un algorithme retenu par le NIST pour
+          normalisation : un enregistrement du trafic d'aujourd'hui n'est donc pas quelque chose
+          qu'un futur ordinateur quantique pourra ouvrir. C'est le chiffrement post-quantique,
+          dit aussi résistant au quantique. Les clés changent au fil de la conversation, ce qui
+          limite ce qu'une clé volée peut révéler.</p></li>
+        <li><h3>Le serveur en sait peu, et nous disons quoi</h3>
+          <p>Il voit votre nom d'utilisateur, qui sont vos contacts, et quand des données
+          circulent. Il ne voit jamais ce que vous écrivez.</p></li>
+      </ul>
+      <div class="card warn"><span class="lbl">à savoir avant tout</span>
+        <ul class="bare">
+          <li>Il n'y a eu <a href="/assurance" hreflang="en">aucun audit indépendant</a> à ce jour.</li>
+          <li>Le chiffrement repose sur HQC-256 seul : ce n'est pas un hybride avec un algorithme plus ancien.</li>
+          <li>Téléphone perdu, compte perdu : il n'y a aucune récupération.</li>
+        </ul>
+      </div>
+      <p class="more"><a href="/fr/securite">comment Frncaa protège vos messages</a> ·
+      <a href="/fr/securite#limits">toutes les limites</a> ·
+      <a href="/protocol" hreflang="en">le protocole, octet par octet (en anglais)</a></p>
+    </div>
+  </div>`,
+  "Chiffré sur votre téléphone, ouvert sur le sien, et nulle part entre les deux.",
+)}
+
+${block(
+  "promises",
+  "Trois promesses",
+  `
+  <ul class="vows">
+    <li><h3>Frncaa reste gratuit</h3>
+      <p>Toutes les fonctions, pour tout le monde. Pas de publicité, pas d'achats intégrés, pas
+      d'offre payante, ni maintenant ni plus tard. Les dons paient la facture des serveurs et ne
+      débloquent rien.</p></li>
+    <li><h3>Pas de numéro de téléphone, pas d'e-mail, pas de pistage</h3>
+      <p>Nous ne demanderons jamais de numéro de téléphone ni d'adresse e-mail pour utiliser
+      Frncaa. L'application et ce site ne contiennent ni mesure d'audience ni traceur
+      publicitaire, et nous ne vendrons jamais vos données ni ne les transmettrons à des
+      annonceurs. Deux choses n'atteignent une autre entreprise que si vous les activez
+      vous-même : les rapports de plantage, et votre conversation avec @helper une fois ses
+      réponses par IA activées.</p></li>
+    <li><h3>Le code reste public</h3>
+      <p>Le code source des applications reste publié, et le serveur reste open source sous
+      AGPL-3.0. Si nous vous décevons un jour, vous pourrez lire exactement ce qui a changé et
+      héberger votre propre serveur à la place.
+      <a href="/fr/open-source">Ce que contient le dépôt, et ses licences</a>.</p></li>
+  </ul>
+  <p class="aside">promis le ${longDateFr(PROMISED_DAY)}.</p>
+  <p class="who">Frncaa est conçu et exploité par
+  <a href="/about" hreflang="en">une seule personne, Martin Rougeron</a>, sans entreprise, sans
+  investisseur et sans annonceur derrière le projet. Il vit de dons, et
+  <a href="/fr/don">la facture est publiée ligne par ligne</a>. Si vous avez besoin de
+  conversations de groupe ou d'appels aujourd'hui, ce n'est pas encore la bonne application, et
+  <a href="/fr/comparer">le comparatif</a> le dit.</p>`,
+  "Les fonctions changent. Celles-ci non, et elles sont écrites pour que vous puissiez nous y tenir.",
+)}
+
+${block(
+  "questions",
+  "Questions fréquentes",
+  `
+  <div class="qa">
+  ${HOME_FAQ_FR.map((item) => `<div><h3>${item.q}</h3><p>${item.a}</p></div>`).join("\n  ")}
+  </div>
+  <p class="more"><a href="/fr/faq">toutes les questions</a></p>`,
+)}
+
+<section class="final" id="get">
+  <h2>Obtenir Frncaa</h2>
+  <p class="lede">Sur l'App Store aujourd'hui. Android ensuite.</p>
+  ${downloadBlockFr()}
+</section>
+`,
+);
+
+const securityPageFr = shell(
+  {
+    title: "Sécurité de Frncaa : chiffrement post-quantique",
+    path: "fr/securite",
+    desc:
+      "Ce que Frncaa chiffre et comment : chiffrement de bout en bout avec HQC-256 post-quantique " +
+      "et AES-256-GCM, ce que le serveur voit, et les limites à connaître.",
+  },
+  `<div class="doc">
+  <h1>Comment Frncaa protège vos messages</h1>
+  <p class="lede">En bref : seuls vous et la personne à qui vous parlez pouvez lire ce que vous
+  envoyez. Cette page dit comment, ce que le serveur voit malgré tout, et où la protection
+  s'arrête. <a href="/protocol" hreflang="en">Le protocole, octet par octet</a>, a sa propre
+  page, en anglais.</p>
+</div>
+
+${figs(
+  figure(
+    FIG_RELAY_FR,
+    "Scellé sur votre téléphone, ouvert sur le sien",
+    `Le serveur au milieu transmet un message et ne détient aucune clé qui l'ouvre. <a href="#server">Ce qu'il voit malgré tout</a> est listé plus bas.`,
+  ),
+  figure(
+    FIG_HARVEST_FR,
+    "Enregistré aujourd'hui, attaqué plus tard",
+    "Un trafic enregistré maintenant peut attendre un ordinateur quantique, et un échange de clés classique s'ouvre alors. Ici, chaque échange de clés d'une conversation est HQC-256, conçu pour que ce ne soit pas le cas.",
+  ),
+  figure(
+    FIG_TURNS_FR,
+    "Des clés qui ne restent pas",
+    "Chaque côté remplace ses clés au fil des échanges : une clé prise sur un téléphone cesse de servir après l'échange suivant.",
+  ),
+)}
+
+${block(
+  "end-to-end",
+  "Chiffré sur votre appareil, ouvert sur le sien",
+  `
+  <p>Frncaa est chiffré de bout en bout (E2EE) par défaut, dans chaque conversation, sans rien à
+  activer. Chaque message, photo et vidéo est chiffré sur votre appareil avec AES-256-GCM, sous
+  une clé qui n'existe que sur votre appareil et sur celui de votre contact. Le serveur au milieu
+  relaie un texte chiffré. Il ne détient aucune clé qui l'ouvre, et n'en a jamais détenu.</p>
+  <p>Les notifications ne portent aucun contenu non plus : le service de notification apprend
+  seulement que quelque chose est arrivé, et votre téléphone affiche « New message ».</p>`,
+)}
+
+${block(
+  "post-quantum",
+  "Conçu pour tenir face aux ordinateurs quantiques",
+  `
+  <p>Deux appareils doivent s'accorder sur une clé avant de chiffrer quoi que ce soit. La plupart
+  des messageries le font avec des mathématiques à base de courbes elliptiques, qu'un ordinateur
+  quantique assez grand casserait. Aucun ordinateur de ce genre n'existe aujourd'hui, mais un
+  trafic chiffré peut être enregistré maintenant et déchiffré quand il y en aura un. C'est le
+  problème « récolter maintenant, déchiffrer plus tard », et il compte pour tout ce qui doit
+  rester privé dans dix ou vingt ans.</p>
+  <p>La cryptographie post-quantique, dite aussi résistante au quantique, est la réponse : des
+  mathématiques que ni les ordinateurs d'aujourd'hui ni un ordinateur quantique ne savent casser,
+  en l'état des connaissances. Frncaa échange chaque clé avec <strong>HQC-256</strong>, un
+  mécanisme d'encapsulation de clé (KEM) post-quantique issu de la cryptographie à base de
+  codes, construit sur des codes correcteurs d'erreurs. Le NIST a retenu HQC pour normalisation
+  en mars 2025, et Frncaa utilise son jeu de paramètres le plus fort.</p>
+  ${NOT_HYBRID_FR}`,
+)}
+
+${block(
+  "ratchet",
+  "Des clés qui changent sans cesse",
+  `
+  <p>Avec une seule clé durable, un seul vol révélerait tout, le passé comme l'avenir. La
+  première clé n'est donc qu'un point de départ. Chaque message est chiffré sous sa propre clé,
+  dérivée un cran plus loin le long d'une chaîne puis détruite, ce qui donne la
+  <strong>confidentialité persistante</strong> (forward secrecy) : une clé volée aujourd'hui
+  n'ouvre pas les messages d'hier.</p>
+  <p>Les deux appareils refont aussi un échange HQC-256 au fil de la conversation, ce qui donne
+  la <strong>sécurité après compromission</strong> (post-compromise security) : une conversation
+  se rétablit après la fuite d'une clé. Les cryptographes appellent cette construction un double
+  ratchet ; celui de Frncaa est post-quantique, entraîné par HQC-256 là où d'autres utilisent
+  Diffie-Hellman.</p>`,
+)}
+
+${block(
+  "identity",
+  "Votre identité est une clé, pas un compte",
+  `
+  <p>Il n'y a ni mot de passe, ni numéro de téléphone, ni adresse e-mail derrière un compte
+  Frncaa. Votre identité est une paire de clés créée sur votre téléphone et gardée dans son
+  stockage protégé, derrière Face ID ou votre code. Elle n'est jamais envoyée nulle part.</p>
+  <p>Cela a un coût, et il est voulu : personne ne peut réinitialiser votre compte, nous compris,
+  donc personne ne peut être amené à le remettre à quelqu'un d'autre. Si vous perdez l'appareil,
+  l'identité est perdue.</p>
+  <p>Pour être sûr qu'un contact est bien la personne qu'il dit être, comparez le
+  <strong>numéro de sécurité</strong> (« safety number ») affiché sur son écran avec celui du
+  vôtre, ou scannez son QR code. L'application indique si chaque contact est vérifié, et signale
+  un contact dont la clé change.</p>`,
+)}
+
+${block(
+  "media",
+  "Photos et vidéos",
+  `
+  <p>Les photos et les vidéos sont chiffrées sur votre appareil avant d'être envoyées, et la clé
+  voyage à l'intérieur de la conversation chiffrée. Les recevoir est votre choix, contact par
+  contact : rien de ce qu'un contact envoie n'est téléchargé tant que vous n'avez pas activé les
+  photos ou les vidéos venant de cette personne.</p>
+  <p>Les fichiers image et vidéo sont un moyen classique d'attaquer un téléphone : chaque fichier
+  est donc ouvert dans un bac à sable, à l'écart de vos clés et de vos messages. Une vérification
+  qui ne tourne que sur votre appareil floute ce qu'elle juge sensible, et n'en informe
+  personne.</p>`,
+)}
+
+${block(
+  "server",
+  "Ce que le serveur voit, et ce qu'il ne voit pas",
+  `
+  <p>Le serveur est un relais et un annuaire. « Il ne peut pas lire vos messages » est vrai, et
+  plus étroit que « il ne sait rien de vous » : voici donc la liste complète.</p>
+  ${SERVER_TABLE_FR}`,
+)}
+
+${block(
+  "limits",
+  "Les limites à connaître",
+  `
+  <p>Tout ce qui prétend vous protéger devrait dire où il s'arrête. Ces limites viennent du
+  modèle de menace du projet lui-même.</p>
+  ${LIMITS_FR}`,
+)}
+
+${block(
+  "protocol",
+  "Vérifiez par vous-même",
+  `
+  <p>Tout ce qui précède décrit du code que vous pouvez lire.
+  <a href="/protocol" hreflang="en">Le protocole</a> (en anglais) détaille la poignée de main, le
+  ratchet et le format des messages, et le <a href="${ORG_URL}">dépôt</a> contient le code
+  lui-même. <a href="/assurance" hreflang="en">Ce qui a été vérifié, et par qui</a> (en anglais)
+  liste les modèles vérifiés par machine et les tests.</p>
+  <p>Vous avez trouvé un problème de sécurité ? Signalez-le en privé par un
+  <a href="${ORG_URL}/security/advisories/new">avis de sécurité GitHub</a>, ou par e-mail à
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. La recherche menée de bonne foi est
+  bienvenue.</p>`,
+)}
+${getBandFr()}
+`,
+);
+
+const comparePageFr = shell(
+  {
+    title: "Frncaa face à Signal, WhatsApp, Telegram et iMessage",
+    path: "fr/comparer",
+    desc:
+      "Frncaa à côté de Signal, WhatsApp, Telegram, iMessage et SimpleX : inscription, " +
+      "chiffrement, post-quantique, open source, et là où Frncaa est plus faible.",
+  },
+  `<div class="doc">
+  <h1>Frncaa comparé aux autres messageries</h1>
+  <p class="lede">Cette page est là pour vous aider à choisir, y compris quand le bon choix n'est
+  pas Frncaa. Pour beaucoup, ce ne sera pas lui : il est jeune, petit, et limité aux
+  conversations à deux.</p>
+  <p class="lede">Si vous cherchez une alternative à Signal ou une alternative à WhatsApp, voici
+  ce qu'il vaut la peine de peser dans toute messagerie sécurisée : l'inscription sans numéro de
+  téléphone, le chiffrement de bout en bout par défaut, l'échange de clés post-quantique, et un
+  code open source.</p>
+</div>
+
+${figs(
+  figure(
+    FIG_SIGNUP_FR,
+    "Ce que vous donnez pour commencer",
+    "Frncaa demande un nom d'utilisateur et rien d'autre : ni numéro de téléphone, ni e-mail, ni carnet d'adresses.",
+  ),
+  figure(
+    FIG_PQ_FR,
+    "Post-quantique, et pas un hybride",
+    `Frncaa utilise HQC-256 seul. Signal, iMessage et SimpleX associent un algorithme post-quantique à un algorithme classique, ce qui est la conception la plus prudente. <a href="/fr/messagerie-post-quantique">Ce que post-quantique veut dire dans une messagerie</a>.`,
+  ),
+  figure(
+    FIG_HAS_FR,
+    "Ce qui manque",
+    "Pas de conversations de groupe, pas d'appels, pas d'audit indépendant. Si l'un d'eux vous est nécessaire, une autre messagerie de cette page est le meilleur choix.",
+  ),
+)}
+
+${block(
+  "table",
+  "Côte à côte",
+  `${scroll(`<table class="cmp">
+<thead><tr><th></th><th>Frncaa</th><th>Signal</th><th>WhatsApp</th><th>Telegram</th><th>iMessage</th><th>SimpleX</th></tr></thead>
+<tbody>
+<tr><th scope="row">Pour s'inscrire, vous donnez</th>
+  <td>un nom d'utilisateur</td><td>un numéro de téléphone</td><td>un numéro de téléphone</td><td>un numéro de téléphone</td>
+  <td>un compte Apple</td><td>rien</td></tr>
+<tr><th scope="row">Chiffré de bout en bout par défaut</th>
+  <td class="yes">oui</td><td class="yes">oui</td><td class="yes">oui</td>
+  <td class="no">non, seulement dans les échanges secrets</td><td class="yes">oui</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Échange de clés post-quantique</th>
+  <td>oui, HQC-256 seul</td><td>oui, hybride</td><td>non annoncé</td><td class="no">non</td>
+  <td>oui, hybride</td><td>oui, hybride</td></tr>
+<tr><th scope="row">Code source</th>
+  <td>tout est public ; serveur et cœur open source, applications lisibles</td>
+  <td>open source, applications et serveur</td><td class="no">fermé</td>
+  <td>applications open source, serveur fermé</td><td class="no">fermé</td><td>open source</td></tr>
+<tr><th scope="row">Héberger son propre serveur</th>
+  <td class="yes">oui</td><td class="no">non</td><td class="no">non</td><td class="no">non</td>
+  <td class="no">non</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Conversations de groupe</th>
+  <td class="no">non</td><td class="yes">oui</td><td class="yes">oui</td><td class="yes">oui</td>
+  <td class="yes">oui</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Appels audio et vidéo</th>
+  <td class="no">non</td><td class="yes">oui</td><td class="yes">oui</td><td class="yes">oui</td>
+  <td>via FaceTime</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Audit de sécurité indépendant</th>
+  <td class="no">non</td><td class="yes">oui, et des années d'études universitaires</td>
+  <td>du protocole ; les applications sont fermées</td><td>études universitaires de son protocole</td>
+  <td>analyse universitaire publiée par Apple</td><td class="yes">oui</td></tr>
+<tr><th scope="row">Fonctionne sur</th>
+  <td>iPhone et iPad ; Android à venir</td><td>téléphones et ordinateurs</td><td>téléphones, ordinateurs, web</td>
+  <td>téléphones, ordinateurs, web</td><td>appareils Apple</td><td>téléphones et ordinateurs</td></tr>
+<tr><th scope="row">Qui l'exploite</th>
+  <td>une seule personne, indépendante</td><td>une fondation à but non lucratif</td><td>Meta</td>
+  <td>une entreprise privée</td><td>Apple</td><td>une petite entreprise</td></tr>
+<tr><th scope="row">Comment il est financé</th>
+  <td>des dons</td><td>des dons</td><td>l'activité de Meta</td><td>publicité et abonnements</td>
+  <td>les appareils d'Apple</td><td>dons et investissement</td></tr>
+</tbody></table>`)}
+  ${AS_OF_FR}
+  <p class="more"><a href="/signal-alternative" hreflang="en">Frncaa et Signal, l'un face à l'autre (en anglais)</a></p>`,
+)}
+
+${block(
+  "elsewhere",
+  "Quand une autre messagerie est le meilleur choix",
+  `
+  <ul>
+    <li><strong>Il vous faut des conversations de groupe, des appels ou des messages
+    vocaux.</strong> Frncaa n'en a aucun. Signal et SimpleX ont les trois et sont open source.</li>
+    <li><strong>Il vous faut un logiciel examiné par des experts extérieurs.</strong> Frncaa n'a
+    eu aucun audit indépendant. Le protocole de Signal est le plus étudié du domaine.</li>
+    <li><strong>Vous voulez un hybride d'ancienne et de nouvelle cryptographie.</strong> Signal,
+    iMessage et SimpleX associent un algorithme post-quantique à un algorithme classique. Frncaa
+    repose sur HQC-256 seul : un pari délibéré et un risque réel.</li>
+    <li><strong>Vos contacts n'installeront pas une application de plus.</strong> Une messagerie
+    n'est utile que là où sont vos proches, et le réseau de Frncaa est petit.</li>
+    <li><strong>Il vous faut plusieurs appareils ou une application pour ordinateur.</strong> Une
+    identité Frncaa vit sur un seul téléphone.</li>
+  </ul>`,
+)}
+
+${block(
+  "here",
+  "Quand Frncaa peut vous convenir",
+  `
+  <ul>
+    <li><strong>Vous ne voulez pas donner de numéro de téléphone.</strong> Un nom d'utilisateur
+    suffit, et aucun carnet d'adresses n'est envoyé.
+    <a href="/fr/messagerie-sans-numero-de-telephone">Ce que change une messagerie sans numéro
+    de téléphone</a>.</li>
+    <li><strong>« Récolter maintenant, déchiffrer plus tard » vous préoccupe.</strong> Chaque
+    échange de clés est post-quantique, dès le premier message.</li>
+    <li><strong>Vous voulez une porte de sortie.</strong> Le serveur est open source et
+    l'application peut rejoindre celui que vous hébergez.</li>
+    <li><strong>Vous voulez quelque chose de petit et de simple.</strong> Des conversations à
+    deux, sans publicité, sans fil d'actualité, sans rien à acheter.</li>
+  </ul>
+  <div class="caps">
+    <a class="cap go" href="${DOWNLOAD_URL}">obtenir Frncaa sur l'app store</a>
+    <a class="cap" href="/fr/securite">comment elle vous protège</a>
+  </div>
+  <p class="note">l'application est en anglais.</p>`,
+)}
+`,
+);
+
+const faqPageFr = shell(
+  {
+    title: "FAQ Frncaa : confidentialité, chiffrement et open source",
+    path: "fr/faq",
+    desc:
+      "Réponses sur Frncaa : est-ce gratuit, faut-il un numéro de téléphone, que veut dire " +
+      "post-quantique, que voit le serveur, open source, groupes, photos et IA.",
+    data: faqLd(FAQ_FR.flatMap((group) => group.items)),
+  },
+  `<div class="doc faq">
+  <h1>Questions et réponses sur Frncaa</h1>
+  <p class="lede">Des réponses courtes sur Frncaa, la messagerie chiffrée post-quantique :
+  confidentialité, chiffrement de bout en bout, code open source, et ce que l'application fait et
+  ne fait pas. Quand un sujet a sa propre page, la réponse y renvoie.</p>
+  ${HUD_FR}
+  ${FAQ_FR.map(
+    (group) =>
+      `<h2>${group.title}</h2>\n  ${group.items.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  ")}`,
+  ).join("\n  ")}
+  <h2>Autre chose ?</h2>
+  <p>Écrivez à <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>, ou voyez
+  l'<a href="/support" hreflang="en">aide</a> (en anglais).</p>
+  <div class="caps">
+    ${FIRST_CAPS_FR}
+  </div>
+  ${LEGAL_LINE_FR}
+</div>`,
+);
+
+const PQ_QA_FR = [
+  {
+    q: "Qu'est-ce qu'une messagerie post-quantique ?",
+    a: `Une messagerie dont l'échange de clés utilise la cryptographie post-quantique (PQC) : des
+    algorithmes choisis pour qu'un ordinateur quantique n'offre aucun raccourci à un attaquant. Les
+    messages eux-mêmes restent chiffrés avec un chiffrement symétrique comme AES-256, qu'un
+    ordinateur quantique ne casse pas.`,
+  },
+  {
+    q: "Que signifie PQC ?",
+    a: `Post-quantum cryptography, cryptographie post-quantique. C'est du logiciel ordinaire qui tourne
+    sur les téléphones et les serveurs d'aujourd'hui. Le nom dit ce à quoi elle est conçue pour
+    résister, pas ce sur quoi elle tourne.`,
+  },
+  {
+    q: "Le chiffrement post-quantique est-il la même chose que le chiffrement quantique ?",
+    a: `Non. La distribution quantique de clés envoie des clés avec du matériel quantique sur des
+    liaisons dédiées. La cryptographie post-quantique ne demande aucun matériel particulier : elle
+    remplace les mathématiques de l'échange de clés, et une mise à jour de l'application la livre.`,
+  },
+  {
+    q: "Ai-je besoin d'une messagerie post-quantique aujourd'hui ?",
+    a: `Cela dépend du temps pendant lequel ce que vous écrivez doit rester privé. Personne n'a montré
+    d'ordinateur quantique qui casse les échanges de clés actuels, et personne ne peut dire quand il
+    en existera un. Un trafic chiffré enregistré maintenant peut être gardé jusque-là : la question
+    est de savoir si un message de cette année compterait encore ce jour-là.`,
+  },
+  {
+    q: "Frncaa est-il résistant au quantique ?",
+    a: `Chaque échange de clés dans Frncaa est HQC-256, un algorithme post-quantique que le NIST a
+    retenu pour normalisation en mars 2025. « Résistant au quantique » et « quantum-safe » désignent
+    cet objectif de conception. Ce n'est pas une preuve, et aucun algorithme de ce genre n'en a.
+    Frncaa n'a pas non plus eu d'audit de sécurité indépendant.`,
+  },
+  {
+    q: "Le chiffrement post-quantique alourdit-il une messagerie ?",
+    a: `Oui, surtout au début. Dans Frncaa, le premier message d'une conversation pèse environ 58 ko,
+    parce qu'il transporte des clés et des textes chiffrés post-quantiques. Un message ordinaire
+    fait ensuite 390 octets, et un message qui renouvelle aussi les clés environ 22 ko.`,
+  },
+];
+
+const pqPageFr = shell(
+  {
+    title: "La messagerie post-quantique (PQC) expliquée",
+    path: "fr/messagerie-post-quantique",
+    desc:
+      "Ce que la cryptographie post-quantique (PQC) change dans une messagerie : récolter " +
+      "maintenant, déchiffrer plus tard, ML-KEM et HQC, hybride ou non.",
+    data: faqLd(PQ_QA_FR),
+  },
+  `<div class="doc">
+  <h1>La messagerie post-quantique, expliquée</h1>
+  <p class="lede">Une messagerie post-quantique échange ses clés avec de la cryptographie
+  post-quantique (PQC) : des mathématiques choisies pour qu'un ordinateur quantique n'offre aucun
+  raccourci à un attaquant. Cette page explique pourquoi cela compte pour les messages envoyés
+  aujourd'hui, ce qui change dans l'application, et quelles messageries en disposent.</p>
+  <p class="lede">Elle est écrite par la personne qui développe Frncaa, une messagerie
+  post-quantique : elle dit donc aussi où Frncaa se situe parmi les autres, y compris là où il
+  est le choix le moins prudent. On cherche ce sujet sous plusieurs noms : messagerie PQC,
+  messagerie résistante au quantique, chiffrement post-quantique. Ils désignent la même
+  chose.</p>
+</div>
+${figs(
+  figure(
+    FIG_HARVEST_FR,
+    "Enregistré aujourd'hui, attaqué plus tard",
+    "Un trafic enregistré maintenant peut attendre un ordinateur quantique. Un échange de clés classique s'ouvre alors ; un échange post-quantique est conçu pour que ce ne soit pas le cas.",
+  ),
+  figure(
+    FIG_PQ_FR,
+    "Qui l'a",
+    "Frncaa utilise HQC-256 seul. Signal, iMessage et SimpleX associent un algorithme post-quantique à un algorithme classique.",
+  ),
+  figure(
+    FIG_TURNS_FR,
+    "Pas seulement le premier message",
+    "Une conversation convient de nouvelles clés en cours de route. Dans Frncaa, chacun de ces échanges est aussi du HQC-256.",
+  ),
+)}
+${block(
+  "why",
+  "Pourquoi cela compte avant que les ordinateurs quantiques existent",
+  `
+  <p>Presque toutes les messageries ouvrent une conversation par un échange de clés fondé sur les
+  courbes elliptiques ou sur RSA. Un grand ordinateur quantique exécutant l'algorithme de Shor
+  résoudrait les problèmes sur lesquels ils reposent, et retrouverait les clés.</p>
+  <p>Aucun ordinateur de ce genre n'a été montré publiquement, et personne ne peut dire quand il
+  y en aura un. Mais un trafic chiffré peut être copié aujourd'hui et conservé. Celui qui en
+  détient une copie n'a qu'à attendre : c'est pourquoi l'on parle de « récolter maintenant,
+  déchiffrer plus tard »
+  (<a href="/harvest-now-decrypt-later" hreflang="en">harvest now, decrypt later</a>, page en
+  anglais). L'attaque commence avant que l'ordinateur existe.</p>
+  <p>La question n'est donc pas de savoir si un ordinateur quantique existe aujourd'hui. C'est de
+  savoir si ce que vous écrivez cette année devra encore être privé le jour où il y en aura
+  un.</p>
+  <p>Le chiffre qui protège les messages eux-mêmes n'est pas le point faible. Face à un
+  chiffrement symétrique, un ordinateur quantique gagne bien moins, et c'est pourquoi AES-256
+  reste dans les conceptions post-quantiques, celle de Frncaa comprise.</p>`,
+)}
+${block(
+  "how",
+  "Ce qui change dans une messagerie",
+  `
+  <p>Une partie change : la façon dont les deux téléphones conviennent d'un secret. La manière
+  classique est un échange Diffie-Hellman. La manière post-quantique est un mécanisme
+  d'encapsulation de clé, ou KEM. Un côté publie une clé publique ; l'autre s'en sert pour
+  produire un texte chiffré et un secret partagé ; seul le détenteur de la clé privée peut
+  retrouver le même secret à partir du texte chiffré.</p>
+  <p>Tout ce qui suit fonctionne comme avant. Le secret partagé alimente une dérivation de clés,
+  et les messages sont chiffrés avec un chiffrement symétrique.</p>
+  <p>Trois conséquences pour la conception.</p>
+  <ul>
+    <li><strong>Les clés et les textes chiffrés sont plus gros.</strong> Le tableau ci-dessous
+    donne les tailles. Une messagerie les transporte dans son premier message et les stocke sur
+    son serveur.</li>
+    <li><strong>Un KEM ne signe pas.</strong> Montrer à qui appartient une clé demande autre
+    chose : une signature post-quantique ou, comme dans Frncaa, un identifiant qui est un
+    hachage des clés elles-mêmes, de sorte qu'une clé substituée donne un autre identifiant.</li>
+    <li><strong>Le premier message ne suffit pas.</strong> Une bonne messagerie convient de
+    nouvelles clés tout au long d'une conversation, pour qu'une clé volée cesse d'être utile. Si
+    ces échanges ultérieurs sont classiques, la protection qu'ils donnent l'est aussi. Une
+    messagerie post-quantique renouvelle aussi ses clés avec de la cryptographie
+    post-quantique.</li>
+  </ul>
+  ${scroll(`<table>
+<thead><tr><th></th><th>Un côté publie</th><th>L'autre renvoie</th><th>Fondé sur</th></tr></thead>
+<tbody>
+<tr><th scope="row">X25519, classique</th><td>32 octets</td><td>32 octets</td><td>courbes elliptiques</td></tr>
+<tr><th scope="row">ML-KEM-768</th><td>1&nbsp;184 octets</td><td>1&nbsp;088 octets</td><td>réseaux euclidiens</td></tr>
+<tr><th scope="row">ML-KEM-1024</th><td>1&nbsp;568 octets</td><td>1&nbsp;568 octets</td><td>réseaux euclidiens</td></tr>
+<tr><th scope="row">HQC-256, dans Frncaa</th><td>7&nbsp;237 octets</td><td>14&nbsp;421 octets</td><td>codes correcteurs d'erreurs</td></tr>
+</tbody></table>`)}
+  <p class="note">tailles tirées de la spécification de chaque algorithme.</p>`,
+)}
+${block(
+  "algorithms",
+  "Les algorithmes : ML-KEM et HQC",
+  `
+  <p>Le NIST, l'organisme de normalisation des États-Unis, mène depuis 2016 un processus public
+  pour choisir des algorithmes post-quantiques. Deux mécanismes d'encapsulation de clé en sont
+  sortis.</p>
+  <ul>
+    <li><strong>ML-KEM</strong>, d'abord appelé Kyber, a été publié comme norme FIPS 203 en août
+    2024. Il est fondé sur les réseaux euclidiens, et c'est ce qu'utilisent la plupart des
+    systèmes déployés.</li>
+    <li><strong><a href="/hqc" hreflang="en">HQC</a></strong> a été retenu en mars 2025 comme
+    second mécanisme. Il est fondé sur les codes correcteurs d'erreurs : des mathématiques
+    différentes, pour qu'une découverte contre les réseaux euclidiens ne laisse pas tout à
+    terre.</li>
+  </ul>
+  <p>Frncaa utilise HQC avec son jeu de paramètres le plus fort, HQC-256 (niveau de sécurité 5
+  du NIST), pour chaque échange de clés. HQC a été moins utilisé sur le terrain que ML-KEM, et
+  ses clés sont plus grosses. Aucun des deux algorithmes n'est prouvé incassable ; chacun repose
+  sur un type de problème étudié depuis des décennies.</p>`,
+)}
+${block(
+  "hybrid",
+  "Hybride, ou post-quantique seul",
+  `
+  <p>La plupart des messageries qui ont ajouté de la cryptographie post-quantique la font
+  tourner à côté d'un échange classique et mélangent les deux secrets, de sorte qu'un attaquant
+  doit casser les deux. C'est la conception prudente tant que les nouveaux algorithmes sont
+  jeunes. Signal, iMessage et SimpleX l'utilisent.</p>
+  <p>Frncaa est post-quantique seul, par choix. Son échange de clés est HQC-256, sans algorithme
+  classique à côté : un seul mécanisme à implémenter d'après sa spécification, à tester et à
+  expliquer, au lieu de deux.</p>
+  <p>Le coût est clair. Il n'y a rien en dessous : si HQC était cassé, la couche de messages de
+  Frncaa le serait aussi. Si vous voulez la conception hybride, Signal l'a, et il a été bien
+  plus étudié que Frncaa.</p>`,
+)}
+${block(
+  "who",
+  "Quelles messageries sont post-quantiques",
+  `
+  ${scroll(`<table>
+<thead><tr><th></th><th>Échange de clés post-quantique</th></tr></thead>
+<tbody>
+<tr><th scope="row">Frncaa</th><td>oui, HQC-256 seul</td></tr>
+<tr><th scope="row">Signal</th><td>oui, hybride</td></tr>
+<tr><th scope="row">iMessage</th><td>oui, hybride</td></tr>
+<tr><th scope="row">SimpleX</th><td>oui, hybride</td></tr>
+<tr><th scope="row">WhatsApp</th><td>non annoncé</td></tr>
+<tr><th scope="row">Telegram</th><td>non</td></tr>
+</tbody></table>`)}
+  <p class="note">tel que nous comprenons chaque produit en ${COMPARED_FR}, d'après ce qu'en dit
+  son éditeur. <a href="/fr/comparer">le comparatif complet</a> couvre l'inscription, le code
+  source, les groupes, les appels et les audits. une correction est bienvenue à
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>.</p>`,
+)}
+${block(
+  "limits",
+  "Ce que le post-quantique ne règle pas",
+  `
+  <p>« Post-quantique » décrit une propriété de l'échange de clés. Cela ne dit rien du
+  reste.</p>
+  <ul>
+    <li><strong>À qui vous parlez.</strong> Un échange de clés protège une conversation avec
+    quiconque détient l'autre clé. Dans Frncaa, le premier contact repose sur la confiance, sauf
+    si vous comparez les numéros de sécurité.</li>
+    <li><strong>Ce que voit le serveur.</strong> Le chiffrement cache le contenu. Le serveur de
+    Frncaa voit toujours les noms d'utilisateur, qui parle à qui, et quand et combien.</li>
+    <li><strong>Le téléphone lui-même.</strong> Les messages sont lisibles sur les deux
+    appareils. Un logiciel malveillant, ou quelqu'un qui tient le téléphone déverrouillé, les y
+    lit.</li>
+    <li><strong>La qualité du code.</strong> Un algorithme solide peut être mal implémenté.
+    Frncaa n'a eu aucun audit de sécurité indépendant ; son code est public pour pouvoir être
+    vérifié.</li>
+  </ul>
+  <p>La <a href="/fr/securite#limits">page sécurité</a> liste toutes les limites de Frncaa, et
+  <a href="/protocol" hreflang="en">le protocole</a> est décrit octet par octet (en anglais).</p>`,
+)}
+${block(
+  "questions",
+  "Questions",
+  PQ_QA_FR.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  ") +
+    `
+  <div class="caps">
+    <a class="cap go" href="${DOWNLOAD_URL}">obtenir Frncaa sur l'app store</a>
+    <a class="cap" href="/fr/securite">comment Frncaa vous protège</a>
+    <a class="cap" href="/fr/open-source">lire le code</a>
+  </div>
+  <p class="note">l'application est en anglais.</p>`,
+)}
+`,
+);
+
+const NO_NUMBER_QA_FR = [
+  {
+    q: "Puis-je utiliser Frncaa sans carte SIM ?",
+    a: `Oui. Frncaa a besoin d'une connexion à Internet et de rien qui vienne du réseau téléphonique :
+    il fonctionne donc en Wi-Fi seul, et sur un iPad sans carte SIM.`,
+  },
+  {
+    q: "Frncaa demande-t-il une adresse e-mail à la place ?",
+    a: `Non. L'inscription, c'est un nom d'utilisateur. Pas d'e-mail, pas de mot de passe, pas de
+    profil à remplir.`,
+  },
+  {
+    q: "Peut-on me trouver sur Frncaa avec mon numéro de téléphone ?",
+    a: `Non. Frncaa n'apprend jamais votre numéro et ne lit pas votre carnet d'adresses. Une personne
+    vous trouve en tapant votre nom d'utilisateur exact, et vous acceptez ou refusez la demande.`,
+  },
+];
+
+const noNumberPageFr = shell(
+  {
+    title: "Une messagerie sans numéro de téléphone",
+    path: "fr/messagerie-sans-numero-de-telephone",
+    desc:
+      "Pourquoi les messageries demandent un numéro de téléphone, ce qu'un numéro révèle, comment " +
+      "Frncaa fonctionne avec un nom d'utilisateur, et ce que l'on y perd.",
+    data: faqLd(NO_NUMBER_QA_FR),
+  },
+  `<div class="doc">
+  <h1>Une messagerie sans numéro de téléphone</h1>
+  <p class="lede">La plupart des messageries demandent un numéro de téléphone avant toute chose.
+  Pas Frncaa : vous choisissez un nom d'utilisateur, et l'inscription s'arrête là. Cette page dit
+  pourquoi les autres le demandent, ce qu'un numéro révèle, et ce que l'on perd sans lui.</p>
+
+  ${block(
+    "why",
+    "Pourquoi les messageries demandent un numéro",
+    `
+  <p>Un numéro de téléphone rend trois services à une messagerie. Il montre qu'un compte
+  appartient à quelqu'un qui détient une carte SIM, ce qui freine le spam. Il permet à
+  l'application de retrouver les personnes que vous connaissez en comparant les carnets
+  d'adresses. Et c'est un moyen de retrouver votre compte quand vous changez de téléphone.</p>`,
+  )}
+
+  ${block(
+    "cost",
+    "Ce qu'un numéro révèle",
+    `
+  <ul>
+    <li><strong>Un lien vers votre nom.</strong> Dans de nombreux pays, une carte SIM est
+    enregistrée avec une pièce d'identité : un compte ouvert avec un numéro renvoie donc à une
+    personne.</li>
+    <li><strong>Le fait que vous utilisez l'application.</strong> Quiconque a votre numéro peut
+    en général vérifier que vous avez un compte.</li>
+    <li><strong>Votre carnet d'adresses.</strong> Trouver ses amis par numéro suppose d'envoyer
+    ses contacts, ou quelque chose de calculé à partir d'eux, au service.</li>
+    <li><strong>Une entrée pour quelqu'un d'autre.</strong> Celui qui prend le contrôle de votre
+    numéro, par un échange de carte SIM par exemple, peut tenter de prendre le compte.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "how",
+    "Comment Frncaa s'en passe",
+    `
+  <p>Vous choisissez un nom d'utilisateur. Votre téléphone crée une paire de clés, et cette clé
+  est votre identité : le serveur détient un nom d'utilisateur et une clé publique. Il n'y a ni
+  numéro de téléphone, ni e-mail, ni envoi du carnet d'adresses. Un ami vous trouve en tapant
+  votre nom d'utilisateur exact, il n'y a pas d'annuaire à parcourir, et personne n'est ajouté
+  tant que vous n'avez pas accepté.</p>
+  <p class="more"><a href="/fr/securite#identity">votre identité est une clé, pas un compte</a> ·
+  <a href="/fr/securite#server">ce que voit le serveur</a></p>`,
+  )}
+
+  ${block(
+    "lose",
+    "Ce que l'on y perd",
+    `
+  <ul>
+    <li><strong>Personne ne vous trouve par hasard.</strong> Vous devez donner votre nom
+    d'utilisateur aux gens.</li>
+    <li><strong>Aucun moyen de revenir.</strong> La clé ne vit que sur votre téléphone. Si vous
+    perdez le téléphone, le compte est perdu : il n'y a aucune récupération.</li>
+    <li><strong>Un réseau plus petit.</strong> Une messagerie est utile là où sont vos proches,
+    et la plupart sont sur une application qui a demandé leur numéro.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "others",
+    "Ce que demandent les autres messageries",
+    `
+  <p>Signal, WhatsApp et Telegram demandent un numéro de téléphone. iMessage demande un compte
+  Apple. SimpleX ne demande rien. Frncaa demande un nom d'utilisateur.</p>
+  ${AS_OF_FR}
+  <p class="more"><a href="/fr/comparer">Frncaa à côté des messageries que l'on utilise déjà</a></p>`,
+  )}
+
+  ${block("answers", "Réponses courtes", NO_NUMBER_QA_FR.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  "))}
+</div>${getBandFr()}
+`,
+);
+
+/** The donate buttons with French labels: the same form, the same choices. */
+const DONATE_FORM_FR = `<form method="POST" action="${CHECKOUT_URL}">
+  ${TIERS.map((t, i) => `<button type="submit" name="choice" value="tier${i}">${t.label.replace(/€(\d+) \/ month/, "$1 € / mois")}</button>`).join("")}
+  <button type="submit" name="choice" value="once">${ONE_TIME.label.replace(/€(\d+) once/, "$1 € une fois")}</button>
+</form>`;
+
+const donatePageFr = shell(
+  {
+    title: "Faire un don à Frncaa, messagerie libre et gratuite",
+    path: "fr/don",
+    desc:
+      "frncaa est gratuit pour tous et ne vend rien. Voici la facture d'hébergement détaillée " +
+      "qui le fait vivre, et la liste honnête de ce qu'un don n'achète pas.",
+  },
+  `
+${sec(
+  "cat don/ce-que-c-est",
+  `
+  <h1>pourquoi frncaa demande des dons</h1>
+  <p>Frncaa est une messagerie chiffrée de bout en bout, post-quantique, pour iPhone et iPad.
+  Tout est parti d'une question : une seule personne peut-elle construire toute une pile de
+  messagerie sur la seule cryptographie post-quantique, depuis le KEM jusqu'en haut : la poignée
+  de main, le ratchet, les autorisations du broker, l'infrastructure, les applications ? C'est
+  aujourd'hui un vrai produit que des gens utilisent.</p>
+  <p>Un don maintient en ligne une messagerie privée, gratuite et open source : sans publicité,
+  sans investisseur et sans pistage, avec des serveurs et la facture d'hébergement ci-dessous
+  payés par une seule personne.</p>
+  <div class="grid">
+    <div class="card acc"><i></i>
+      <span class="lbl">ce que la plupart des projets nuanceraient</span>
+      <p>Ce n'est <strong>pas un hybride</strong>. Il n'y a pas de X25519 en dessous ni de
+      ML-KEM mêlé à côté. Presque tous les déploiements post-quantiques sont hybrides, pour que
+      casser le nouvel algorithme laisse un algorithme classique debout. frncaa n'a pas ce
+      filet : l'échange de clés est HQC-256 et rien d'autre.</p>
+      <p class="note">Si HQC tombe, la couche de messages tombe. C'est le pari, dit clairement,
+      parce qu'un projet qui n'imprimerait pas sa pire phrase n'a pas mérité le reste de la
+      page.</p>
+    </div>
+    <div class="card brk"><i></i>
+      <span class="lbl">pourquoi il faut des dons</span>
+      <p>Pas de publicité. Pas de traceurs. Pas de mesure d'audience. Pas d'envoi de contacts.
+      Pas d'investisseurs à qui rendre des comptes un jour. Il n'y a ici aucune donnée à vendre
+      et aucune intention d'en acquérir, ce qui exclut tous les modèles économiques habituels
+      d'une messagerie.</p>
+      <p class="note">C'est toute la raison de cette page. Tout autre moyen de payer la facture
+      compromettrait ce qu'elle sert à payer.</p>
+    </div>
+  </div>`,
+)}
+
+<hr>
+
+${sec(
+  "cat don/ce-que-ca-coute",
+  `
+  <h2>Ce que coûte le fonctionnement</h2>
+  <p>À peu près fixe, chaque mois, que cinq personnes l'utilisent ou cinq mille. Les
+  utilisateurs coûtent de la capacité plutôt que de l'argent : c'est pourquoi le produit est
+  gratuit plutôt que facturé à l'usage, et pourquoi la demande honnête est une aide pour une
+  facture permanente plutôt qu'un prix par personne.</p>
+  ${COST_MAP}
+  <p class="note">${COSTS_TOTAL_FR}. les libellés de la facture sont en anglais. approximatif et
+  arrondi : un chiffre exact serait périmé en un cycle de facturation, et pire pour être faux.
+  il ne compte pas le temps, qui est le coût le plus important et n'est pas à vendre.</p>`,
+)}
+
+<hr>
+
+${sec(
+  "cat don/la-demande",
+  `
+  <h2>La demande</h2>
+  <div class="grid">
+    <div>
+      ${DONATE_FORM_FR}
+      <p class="note">chaque mois à ${TIERS.map((t) => t.label.replace(/€(\d+) \/ month/, "$1 €")).join(", ")},
+      ou ${ONE_TIME.label.replace(/€(\d+) once/, "$1 € en une fois")}. pas de compte, pas de formulaire ici,
+      rien à remplir sur ce site : stripe prend le relais dès le bouton. la page de remerciement
+      est en anglais.</p>
+    </div>
+    <div class="card warn"><i></i>
+      <span class="lbl">ce qu'un don n'est pas</span>
+      <ul>
+        <li>il n'achète <strong>rien</strong> : toutes les fonctions sont gratuites pour tout le monde, toujours</li>
+        <li>il n'est <strong>pas déductible des impôts</strong> ; le projet n'est pas un organisme caritatif enregistré</li>
+        <li>il n'y a pas de fondation : il va à la facture d'hébergement d'une seule personne</li>
+        <li>il ne promet aucune fonction future, ni aucune durée de vie particulière pour le serveur</li>
+      </ul>
+      <p class="note">Si vous préférez avoir le logiciel plutôt que le financer, prenez le
+      logiciel : l'<a href="${CLIENT_REPO}">application</a> et le
+      <a href="${SERVER_REPO}">serveur</a> sont tous deux publiés, et le serveur est sous
+      AGPL-3.0. Hébergez le vôtre.</p>
+    </div>
+  </div>
+  <p class="note">stripe demande un nom facultatif au moment du paiement. laissez-le vide et rien
+  du tout n'est enregistré ici ; remplissez-le et il apparaît sur la page des
+  <a href="${SUPPORTERS_URL}" hreflang="en">soutiens</a> (en anglais), stocké à part, sans rien
+  pour le relier à autre chose.</p>
+
+  <h2>Obtenir Frncaa</h2>
+  ${downloadBlockFr()}`,
+)}
+`,
+);
+
+const openSourcePageFr = shell(
+  {
+    title: "Frncaa : messagerie chiffrée open source sur GitHub",
+    path: "fr/open-source",
+    desc:
+      "Tout le code de Frncaa est dans un dépôt GitHub public : un serveur et un cœur Rust sous " +
+      "AGPL-3.0 à héberger soi-même, et des applications à lire et compiler.",
+    data: ld({
+      "@type": "SoftwareSourceCode",
+      name: "Frncaa",
+      description: "La messagerie Frncaa : applications, serveur, cœur cryptographique et infrastructure.",
+      codeRepository: ORG_URL,
+      url: `${SITE_ORIGIN}/fr/open-source`,
+      license: "https://www.gnu.org/licenses/agpl-3.0.html",
+      programmingLanguage: ["Rust", "Swift", "Kotlin", "TypeScript"],
+      author: { "@type": "Person", name: "Martin Rougeron" },
+    }),
+  },
+  `<div class="doc">
+  <h1>Frncaa est open source, dans un seul dépôt public</h1>
+  <p class="lede">Une messagerie privée demande une confiance que des mots ne suffisent pas à
+  mériter. Tout le code est donc public : les applications, le serveur, la cryptographie et
+  l'infrastructure.</p>
+  <p class="lede">Cela fait de Frncaa une messagerie chiffrée open source au sens simple : le
+  chiffrement de bout en bout post-quantique est du code Rust lisible sur GitHub, les
+  applications se compilent depuis les sources, et le serveur est un logiciel libre que vous
+  pouvez héberger.</p>
+  <div class="caps">
+    <a class="cap go" href="${ORG_URL}">LigneLibre/Frncaa sur github</a>
+    <a class="cap" href="${ORG_URL}/issues">signaler un problème</a>
+  </div>
+</div>
+
+${figs(
+  figure(
+    FIG_REPO_FR,
+    "Un dépôt, deux licences",
+    "Le serveur, le cœur Rust, l'enveloppe HQC, l'infrastructure, ce site et la documentation sont sous AGPL-3.0, qui est open source. Les deux dossiers d'applications sont sous PolyForm Strict : chacun peut les lire et les compiler.",
+  ),
+  figure(
+    FIG_CORE_FR,
+    "Le même cœur partout",
+    "Le protocole et HQC-256 vivent dans un seul cœur Rust. Chaque application et le serveur exécutent ce même code.",
+  ),
+  figure(
+    FIG_BUILD_FR,
+    "Compilez-la et hébergez le vôtre",
+    "Une version de store ne peut pas encore être reliée aux sources. Si cela compte pour vous, compilez l'application depuis le dépôt ; un seul environnement fixe chaque outil.",
+  ),
+)}
+
+${block(
+  "contents",
+  "Ce que contient le dépôt",
+  scroll(`<table>
+<thead><tr><th>chemin</th><th>ce qui s'y trouve</th></tr></thead>
+<tbody>
+<tr><td><code>core/</code></td><td>Le cœur Rust : HQC-256, le protocole de chiffrement et le moteur
+  client, avec des liaisons pour Swift, Kotlin et Node. Chaque application et le serveur exécutent ce même code.</td></tr>
+<tr><td><code>native/hqc/</code></td><td>L'implémentation de HQC-256, compilée depuis un commit amont fixé.</td></tr>
+<tr><td><code>apps/apple/</code></td><td>L'application iPhone, iPad et Mac, en Swift.</td></tr>
+<tr><td><code>apps/kotlin/</code></td><td>L'application Android, en Kotlin.</td></tr>
+<tr><td><code>services/server/</code></td><td>Le serveur : connexion, contacts, distribution des clés et
+  règles de qui peut publier où.</td></tr>
+<tr><td><code>services/bot/</code></td><td>@helper, un compte ordinaire qui tourne à côté du serveur.</td></tr>
+<tr><td><code>infra/</code></td><td>L'infrastructure sous forme de code : Terraform, les hôtes NixOS, la
+  configuration du broker de messages et les étapes de déploiement.</td></tr>
+<tr><td><code>apps/site/</code></td><td>Ce site.</td></tr>
+<tr><td><code>docs/</code></td><td>L'architecture, le protocole, et les procédures d'exploitation.</td></tr>
+</tbody></table>`),
+)}
+
+${block(
+  "licences",
+  "Les licences, en clair",
+  `
+  <p>Deux licences, réparties par dossier.</p>
+  ${scroll(`<table>
+<thead><tr><th>quoi</th><th>licence</th><th>ce que vous pouvez faire</th></tr></thead>
+<tbody>
+<tr><td>Le serveur, le cœur Rust, l'enveloppe HQC, l'infrastructure, ce site et la documentation</td>
+  <td><b>AGPL-3.0</b>, open source</td>
+  <td>L'utiliser, le modifier et l'exploiter, y compris comme service, tant que vos modifications restent sous AGPL.</td></tr>
+<tr><td>Les applications : <code>apps/apple/</code> et <code>apps/kotlin/</code></td>
+  <td><b>PolyForm Strict 1.0.0</b>, sources disponibles</td>
+  <td>Les lire, les compiler et les utiliser à toute fin non commerciale. Pas de version modifiée,
+  pas de redistribution.</td></tr>
+</tbody></table>`)}
+  <p>Le serveur est la partie que chacun doit pouvoir faire tourner : héberger le sien est la
+  vraie réponse à « pourquoi faire confiance à ce serveur ». Les applications sont publiées pour
+  que leur chiffrement puisse être vérifié dans le code, pas pour être clonées sous un autre
+  nom. Le fichier <a href="${ORG_URL}/blob/main/LICENSING.md">LICENSING.md</a> du dépôt, en
+  anglais, fait foi.</p>`,
+)}
+
+${block(
+  "build",
+  "Compiler l'application soi-même",
+  `
+  <p>L'application sur votre téléphone vient d'un store, et rien ne relie une version de store
+  aux sources : la compilation n'est pas encore reproductible. Si cela compte pour vous,
+  compilez-la depuis le dépôt et utilisez cette version. Tout tourne dans
+  <code>nix develop</code>, qui fixe chaque outil.</p>
+  ${code(`git clone ${ORG_URL}
+cd ${ORG_URL.split("/").pop()}
+nix develop
+open apps/apple/HQChat.xcodeproj     # schémas : HQChat (macOS), HQChat iOS
+bash apps/apple/verify.sh            # toute la vérification Apple : compilations, suites, tests d'interface`)}`,
+)}
+
+${block(
+  "self-host",
+  "Héberger son propre serveur",
+  `
+  <p>Un serveur demande un seul fichier d'environnement : son domaine, sa région et ses tailles.
+  Le workflow Deploy le compile, le provisionne à partir d'un compte vide, le publie et le
+  vérifie. Aucun secret n'est enregistré dans le dépôt.</p>
+  <p>L'application rejoint votre serveur depuis le réglage « home server » d'un profil, sans
+  recompilation. Sur un serveur que vous hébergez, l'IA de @helper est désactivée sauf si vous
+  lui donnez votre propre clé.</p>
+  ${code(`core/hqchat-node/build.sh                                 # le cœur, sous la forme du module que charge le serveur
+cd services && npm ci && npm run test:unit --workspaces   # les tests unitaires du serveur`)}
+  <p class="more"><a href="${ORG_URL}/blob/main/docs/runbooks/deploy.md">la procédure de déploiement (en anglais)</a></p>`,
+)}
+
+${block(
+  "contribute",
+  "Participer",
+  `
+  <ul>
+    <li><strong>Lisez-le.</strong> Un second regard sur le protocole est ce que ce projet peut
+    recevoir de plus utile. La <a href="/protocol" hreflang="en">description du protocole</a>
+    (en anglais) est le bon point de départ.</li>
+    <li><strong>Signalez ce que vous trouvez.</strong> Les bugs vont dans les
+    <a href="${ORG_URL}/issues">issues GitHub</a> ; les problèmes de sécurité dans un
+    <a href="${ORG_URL}/security/advisories/new">avis de sécurité</a> privé.</li>
+    <li><strong>Mettez une étoile au dépôt</strong> si vous voulez que d'autres le trouvent.</li>
+  </ul>`,
+)}${getBandFr()}
 `,
 );
 
@@ -6230,11 +7809,13 @@ function movedTo(path) {
 /**
  * "Download", for the device that asked: an iPhone, iPad or Mac goes to the App
  * Store, an Android phone to the Android page, and anything else to the list of
- * platforms on the front page. Temporary and never cached: the answer
+ * platforms on the front page (the French one for a button on a French page,
+ * which asks with ?lang=fr). Temporary and never cached: the answer
  * depends on who asks, and the Android address changes when the Play listing opens.
  */
 function downloadFor(request) {
-  const to = { apple: DOWNLOAD_URL, android: "/android" }[deviceOf(request)] ?? "/#get";
+  const french = new URL(request.url).searchParams.get("lang") === "fr";
+  const to = { apple: DOWNLOAD_URL, android: "/android" }[deviceOf(request)] ?? (french ? "/fr#get" : "/#get");
   return new Response(null, {
     status: 302,
     headers: { ...HEADERS, location: to, "cache-control": "no-store", vary: "user-agent", "x-robots-tag": "noindex" },
@@ -6273,6 +7854,14 @@ const PAGES = new Set([
   "/about",
   "/changelog",
   "/press",
+  "/fr",
+  "/fr/securite",
+  "/fr/open-source",
+  "/fr/comparer",
+  "/fr/faq",
+  "/fr/messagerie-post-quantique",
+  "/fr/messagerie-sans-numero-de-telephone",
+  "/fr/don",
   "/donate",
   "/android",
   "/announcement",
@@ -6351,6 +7940,22 @@ export default {
         return page(hqcPage);
       case "/harvest-now-decrypt-later":
         return page(harvestPage);
+      case "/fr":
+        return pageFor(request, homePageFr);
+      case "/fr/securite":
+        return page(securityPageFr);
+      case "/fr/open-source":
+        return page(openSourcePageFr);
+      case "/fr/comparer":
+        return page(comparePageFr);
+      case "/fr/faq":
+        return pageFor(request, faqPageFr);
+      case "/fr/messagerie-post-quantique":
+        return page(pqPageFr);
+      case "/fr/messagerie-sans-numero-de-telephone":
+        return page(noNumberPageFr);
+      case "/fr/don":
+        return page(donatePageFr);
       case "/donate":
         return page(donatePage);
       case "/privacy":
