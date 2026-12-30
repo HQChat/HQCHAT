@@ -1111,20 +1111,21 @@ const ld = (data) =>
  * Every indexable page, and the day what it says last changed. The sitemap
  * prints both, each page prints its own (in view and as dateModified), so a
  * date here is a claim: change it when the page's content changes, and only
- * then.
+ * then. test/pages.lock.json records what each page said on its date, and
+ * test/copy.test.mjs fails when the words move and the date does not.
  *
  * /supporters is NOT here, and must not be: it needs the database and is served
  * from the origin, so it is not this Worker's to list. /android is unlisted.
  */
 const SITEMAP = [
-  ["/", "2026-12-22"],
-  ["/security", "2026-12-26"],
-  ["/open-source", "2026-12-22"],
-  ["/compare", "2026-12-22"],
-  ["/faq", "2026-12-22"],
-  ["/post-quantum-messaging", "2026-12-22"],
-  ["/donate", "2026-12-22"],
-  ["/support", "2026-12-21"],
+  ["/", "2026-12-30"],
+  ["/security", "2026-12-29"],
+  ["/open-source", "2026-12-29"],
+  ["/compare", "2026-12-29"],
+  ["/faq", "2026-12-29"],
+  ["/post-quantum-messaging", "2026-12-29"],
+  ["/donate", "2026-12-30"],
+  ["/support", "2026-12-29"],
   ["/privacy", "2026-12-26"],
   ["/terms", "2026-12-26"],
   ["/eula", "2026-12-19"],
@@ -1842,7 +1843,7 @@ ${structured ? `${structured}\n` : ""}<style>${CSS}</style>
 
 const FOOTER = `<footer>
   <nav aria-label="site">
-    <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number.</p></div>
+    <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number. Called ${FORMER_NAME} until December 2026.</p></div>
     <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/security#protocol">the protocol</a></div>
     <div><b>the project</b><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/support">support</a></div>
@@ -2744,9 +2745,8 @@ ${block(
     <div>
       <p>Frncaa is a messenger for conversations that should stay between two people. There is
       no phone number to hand over, no address book to upload and no profile to fill in: you
-      pick a username, your phone makes a key pair, and that key is your identity. In the words
-      people search with, it is a secure, end-to-end encrypted chat app for private messaging
-      without a phone number or an email address.</p>
+      pick a username, your phone makes a key pair, and that key is your identity. It is an
+      end-to-end encrypted chat app you can use without a phone number or an email address.</p>
       <p>It is built and run by one independent developer, Martin Rougeron, with no company, no
       investor and no advertiser behind it. It started as a question: can a whole messenger,
       from the key exchange up to the apps, be built on post-quantum cryptography alone and be
@@ -2905,7 +2905,7 @@ ${block(
       <p class="more"><a href="/open-source">what is in the repository, and its licences</a></p>
     </div>
     <div class="scroll term"><pre><b>$</b> git clone ${ORG_URL}
-<b>$</b> ls HQCHAT
+<b>$</b> ls ${ORG_URL.split("/").pop()}
 <u>apps/</u>      <s>the iPhone, iPad, Mac and Android apps</s>
 <u>core/</u>      <s>the Rust core that does the encryption</s>
 <u>services/</u>  <s>the server</s>
@@ -4641,11 +4641,10 @@ ${sec(
   "cat donate/what-this-is",
   `
   <h1>why frncaa asks for donations</h1>
-  <p>frncaa is a post-quantum end-to-end encrypted messenger for iOS and macOS. I built it to
-  find out whether I could — an entire messaging stack, from the KEM up: the handshake, the
-  ratchet, the broker authorization, the infrastructure, the apps. It is a demonstration of
-  what I can build, and it is also a real product that really works, which is the only kind of
-  demonstration worth anything.</p>
+  <p>Frncaa is a post-quantum, end-to-end encrypted messenger for iPhone and iPad. It began as
+  a question: can one person build a whole messaging stack on post-quantum cryptography alone,
+  from the KEM up: the handshake, the ratchet, the broker authorization, the infrastructure,
+  the apps? It is now a real product that people use.</p>
   <p>A donation keeps a free, open-source, private messenger online: no ads, no investors and
   no tracking, with the servers and the hosting bill below paid by one person.</p>
 
@@ -4768,9 +4767,11 @@ const androidPage = shell(
 const ROBOTS_TXT = `User-agent: *
 Allow: /
 
-# Not pages. /donate/checkout is POST-only and mints a Stripe session; the rest
-# is the API on the same host. Crawling any of them costs someone money or
-# produces a 405, and indexes nothing either way.
+# Not pages. Most of these are on hqchat.app, where the apps' server lives; that
+# host answers /robots.txt with this file, so the rules are read for it too.
+# /donate/checkout is POST-only and mints a Stripe session; the rest is the
+# server's API. Crawling any of them costs someone money or produces a 405, and
+# indexes nothing either way.
 Disallow: /download
 Disallow: /donate/checkout
 Disallow: /donate/thanks
