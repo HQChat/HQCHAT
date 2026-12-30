@@ -1,21 +1,27 @@
-//! What a gateway holds back of a hide session's stream: the client's own
-//! presence (docs/architecture/hide-transport.md, "Presence").
+//! What a gateway takes out of a hide session's stream: the client's own
+//! presence, which it holds back, and the packets that carry files, which
+//! are for the gateway itself (docs/architecture/hide-transport.md,
+//! "Presence" and "Files").
 //!
 //! A friend is told at once when presence is published, so a friend's
 //! network shows a small frame a moment after the hide client's request
 //! left. The gateway therefore keeps a presence publish for a time it draws
 //! and lets everything else through as it came. This module is the part
 //! that reads the stream: it takes the bytes a session's requests brought,
-//! in order, and sorts them into what goes to the broker now and the
-//! presence publish to keep.
+//! in order, and sorts them into what goes to the broker now, the presence
+//! publish to keep, and the file packets ([`crate::hide_files`]).
 //!
 //! It is a filter, not a decoder. Bytes that are not a small QoS 0 publish
-//! on a presence topic pass unread and unbuffered, a stream that is not MQTT
-//! included: the broker is the one that judges it.
+//! on a presence topic or under `$hide/` pass unread and unbuffered, a
+//! stream that is not MQTT included: the broker is the one that judges it.
+//! That holds for a file packet larger than any the client makes, too: a
+//! broker lets no client publish under `$`.
 
 /// The largest presence publish kept. A larger one passes as it came: the
 /// client's own is under a hundred bytes.
 pub const HELD_MOST: usize = 512;
+
+use crate::hide_files::{PACKET_MOST, PREFIX};
 
 /// The longest topic read. A presence topic is 75 bytes.
 const TOPIC_MOST: usize = 128;
@@ -34,6 +40,16 @@ pub struct Sorted {
     /// to keep, in place of any kept before it. Presence is retained state,
     /// so only the last word counts.
     pub presence: Option<Vec<u8>>,
+    /// The file packets that ended in these bytes, whole and in order: for
+    /// the gateway, never for the broker.
+    pub aside: Vec<Vec<u8>>,
+}
+
+/// What a packet taken out of the stream is.
+#[derive(Clone, Copy)]
+enum Kept {
+    Presence,
+    File,
 }
 
 enum State {
@@ -41,8 +57,8 @@ enum State {
     Head(Vec<u8>),
     /// The rest of a packet that passes.
     Pass(usize),
-    /// A presence publish, and how much of it is still to come.
-    Hold(Vec<u8>, usize),
+    /// A packet taken out, and how much of it is still to come.
+    Hold(Vec<u8>, usize, Kept),
     /// A stream whose packet lengths cannot be read: all of it passes.
     Lost,
 }
@@ -50,7 +66,7 @@ enum State {
 enum Verdict {
     More,
     Pass(usize),
-    Hold(usize),
+    Hold(usize, Kept),
     Lost,
 }
 
@@ -75,7 +91,7 @@ fn is_presence(topic: &[u8]) -> bool {
 
 /// A packet's remaining length and the bytes its fixed header takes, once
 /// enough of `head` is there. `Err` for a length no packet has.
-fn remaining(head: &[u8]) -> Result<Option<(usize, usize)>, ()> {
+pub(crate) fn remaining(head: &[u8]) -> Result<Option<(usize, usize)>, ()> {
     let mut value = 0usize;
     for (n, byte) in head.iter().skip(1).take(4).enumerate() {
         let shift = u32::try_from(n.saturating_mul(7)).map_err(|_| ())?;
@@ -100,7 +116,7 @@ fn judge(head: &[u8]) -> Verdict {
     // How much of the packet follows what is in `head`.
     let after = |read: usize| header.saturating_add(length).saturating_sub(read);
     let whole = header.saturating_add(length);
-    if first >> 4 != PUBLISH || first & QOS_BITS != 0 || whole > HELD_MOST || length < 2 {
+    if first >> 4 != PUBLISH || first & QOS_BITS != 0 || whole > PACKET_MOST || length < 2 {
         return Verdict::Pass(after(head.len()));
     }
     let Some(size) = head.get(header..header.saturating_add(2)) else {
@@ -114,8 +130,10 @@ fn judge(head: &[u8]) -> Verdict {
     let Some(topic) = head.get(starts..starts.saturating_add(topic_len)) else {
         return Verdict::More;
     };
-    if is_presence(topic) {
-        Verdict::Hold(after(head.len()))
+    if is_presence(topic) && whole <= HELD_MOST {
+        Verdict::Hold(after(head.len()), Kept::Presence)
+    } else if topic.starts_with(PREFIX.as_bytes()) {
+        Verdict::Hold(after(head.len()), Kept::File)
     } else {
         Verdict::Pass(after(head.len()))
     }
@@ -145,7 +163,7 @@ impl PresenceSplit {
                     *left = left.saturating_sub(through.len());
                     rest = tail;
                 }
-                State::Hold(kept, left) => {
+                State::Hold(kept, left, _) => {
                     let (more, tail) = rest.split_at((*left).min(rest.len()));
                     kept.extend_from_slice(more);
                     *left = left.saturating_sub(more.len());
@@ -160,8 +178,8 @@ impl PresenceSplit {
                             sorted.now.append(head);
                             self.state = State::Pass(left);
                         }
-                        Verdict::Hold(left) => {
-                            self.state = State::Hold(std::mem::take(head), left);
+                        Verdict::Hold(left, what) => {
+                            self.state = State::Hold(std::mem::take(head), left, what);
                         }
                         Verdict::Lost => {
                             sorted.now.append(head);
@@ -173,8 +191,12 @@ impl PresenceSplit {
             // A packet that ended: the next byte starts another.
             match &mut self.state {
                 State::Pass(0) => self.state = State::Head(Vec::new()),
-                State::Hold(kept, 0) => {
-                    sorted.presence = Some(std::mem::take(kept));
+                State::Hold(kept, 0, what) => {
+                    let whole = std::mem::take(kept);
+                    match what {
+                        Kept::Presence => sorted.presence = Some(whole),
+                        Kept::File => sorted.aside.push(whole),
+                    }
                     self.state = State::Head(Vec::new());
                 }
                 _ => {}
@@ -305,6 +327,35 @@ mod tests {
                 assert_eq!(now, packet);
                 assert!(kept.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn file_packets_are_taken_aside_in_order_and_never_reach_the_broker() {
+        let head = publish("$hide/put/1/head", b"{}", QoS::AtMostOnce, false);
+        let data = publish("$hide/put/1/data", &[7; 30_000], QoS::AtMostOnce, false);
+        let stream = [ping(), head.clone(), presence(b"1"), data.clone(), ping()].concat();
+        for size in [1, 7, 4096, stream.len()] {
+            let mut split = PresenceSplit::new();
+            let (mut now, mut aside, mut kept) = (Vec::new(), Vec::new(), None);
+            for chunk in stream.chunks(size) {
+                let sorted = split.push(chunk);
+                now.extend(sorted.now);
+                aside.extend(sorted.aside);
+                kept = sorted.presence.or(kept);
+            }
+            assert_eq!(now, [ping(), ping()].concat(), "in chunks of {size}");
+            assert_eq!(aside, [head.clone(), data.clone()]);
+            assert_eq!(kept, Some(presence(b"1")));
+        }
+        // Larger than any the client makes, or asking for an acknowledgement:
+        // the broker is the one that refuses it.
+        let huge = publish("$hide/put/1/data", &[7; 40_000], QoS::AtMostOnce, false);
+        let acked = publish("$hide/put/1/data", &[7; 10], QoS::AtLeastOnce, false);
+        for packet in [huge, acked] {
+            let sorted = PresenceSplit::new().push(&packet);
+            assert_eq!(sorted.now, packet);
+            assert!(sorted.aside.is_empty());
         }
     }
 
