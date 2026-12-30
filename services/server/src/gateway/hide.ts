@@ -360,7 +360,10 @@ class HideGateway {
       req?.destroy();
       if (this.sessions.has(session.key)) this.filed(session, (files) => files.putDone(ask.job, status));
     };
-    if (!this.atMedia(ask.url)) return said(null, 0);
+    if (!this.atMedia(ask.url)) {
+      said(null, 0);
+      return;
+    }
     const headers = { ...Object.fromEntries(ask.headers), "content-length": String(ask.length) };
     const req = (ask.url.startsWith("https:") ? https : http).request(ask.url, {
       method: "PUT",

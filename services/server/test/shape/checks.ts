@@ -156,7 +156,10 @@ function fallbackSealed(events: readonly Event[]): Verdict {
 }
 
 const EVER: Span = { from: 0, to: Number.POSITIVE_INFINITY };
-const NO_HIDE: Verdict = { pass: false, seen: "the record has no client in hide mode: the stack offers no hide carrier" };
+const NO_HIDE: Verdict = {
+  pass: false,
+  seen: "the record has no client in hide mode: the stack offers no hide carrier",
+};
 const hidden = (events: readonly Event[]) => bytes(events, EVER, { flow: FLOWS.hHide }) > 0;
 
 function hideCarrierOnly(events: readonly Event[]): Verdict {
