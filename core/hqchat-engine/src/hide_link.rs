@@ -338,12 +338,13 @@ impl Core {
                 if let Some(link) = self.hide_link(conn) {
                     link.brought_down = link.brought_down.saturating_add(brought);
                     // Every answer of the burst is in: when together they
-                    // came back nearly full, there is more to bring.
+                    // came back nearly full, or a file is still on its way
+                    // down, there is more to bring.
                     let over = link.in_flight == 0 && link.sender.between_bursts();
                     let full = link.asked_down > 0
                         && link.brought_down.saturating_mul(FULL.1)
                             >= link.asked_down.saturating_mul(FULL.0);
-                    if over && full {
+                    if over && (full || link.files.expecting()) {
                         link.asked_down = 0;
                         link.sender.more_down(now, &mut OsEntropy);
                     }

@@ -20,6 +20,14 @@ const UNKNOWN_PATH: (u16, &[u8]) = (404, br#"{"error":"not found"}"#);
 /// apart from the ones a client's shell opens.
 const FIRST_CONN: u64 = 1_000_000;
 
+/// An upload passing through the fake gateway: where it goes, its headers,
+/// and what came so far, for the fake upload host to check when it is whole.
+struct Put {
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
 struct Session {
     profile: String,
     conn: u64,
@@ -35,6 +43,8 @@ struct Session {
     split: PresenceSplit,
     /// The files the gateway fetches and sends for this client.
     files: GatewayFiles,
+    /// Uploads under way: where each goes, its headers, what came so far.
+    puts: HashMap<u64, Put>,
     /// Whether the broker's stream stands between two packets.
     edge: Edge,
 }
@@ -249,6 +259,7 @@ impl FakeServer {
                 held: Vec::new(),
                 split: PresenceSplit::new(),
                 files: GatewayFiles::new(if gate.files { MEDIA_BASE } else { "" }),
+                puts: HashMap::new(),
                 edge: Edge::new(),
             },
         );
@@ -263,36 +274,90 @@ impl FakeServer {
         Some((200, answer))
     }
 
-    /// Makes the request a client's file needs, against the fake media
-    /// domain, and tells the session's files what came back.
+    /// Takes the step a client's file needs, against the fake media
+    /// domain, and tells the session's files what came back. An upload's
+    /// bytes go on as they come; the fake upload host checks the body when
+    /// it is whole.
     fn hide_fetch(&mut self, id: &SessionId, ask: Ask) {
-        let (job, put, got) = match ask {
-            Ask::Put {
+        match ask {
+            Ask::PutOpen {
                 job,
                 url,
                 headers,
-                body,
-            } => (job, Some(self.media_put(&url, &headers, &body)), None),
-            Ask::Get { job, url, max } => {
-                let (status, body) = self.media_get(&url);
-                let within = u64::try_from(body.len()).unwrap_or(u64::MAX) <= max;
-                let got = if within {
-                    (status, body)
-                } else {
-                    (0, Vec::new())
-                };
-                (job, None, Some(got))
+                length,
+            } => {
+                let empty = length == 0;
+                if let Some((_, puts)) = self.hide_files_of(id) {
+                    let put = Put {
+                        url: url.clone(),
+                        headers: headers.clone(),
+                        body: Vec::new(),
+                    };
+                    puts.insert(job, put);
+                }
+                if empty {
+                    let status = self.media_put(&url, &headers, &[]);
+                    if let Some((files, puts)) = self.hide_files_of(id) {
+                        puts.remove(&job);
+                        files.put_done(job, status);
+                    }
+                }
             }
-        };
-        let Some(s) = self.hide.as_mut().and_then(|g| g.sessions.get_mut(id)) else {
-            return;
-        };
-        if let Some(status) = put {
-            s.files.put_done(job, status);
+            Ask::PutData { job, bytes, last } => {
+                let Some((_, puts)) = self.hide_files_of(id) else {
+                    return;
+                };
+                let Some(put) = puts.get_mut(&job) else {
+                    return;
+                };
+                put.body.extend(bytes);
+                if !last {
+                    return;
+                }
+                let Some(put) = puts.remove(&job) else {
+                    return;
+                };
+                let status = self.media_put(&put.url, &put.headers, &put.body);
+                if let Some((files, _)) = self.hide_files_of(id) {
+                    files.put_done(job, status);
+                }
+            }
+            Ask::PutStop { job } => {
+                if let Some((_, puts)) = self.hide_files_of(id) {
+                    puts.remove(&job);
+                }
+            }
+            Ask::Get {
+                job,
+                url,
+                from,
+                most,
+            } => {
+                // As a media domain answers a range: the piece, and the
+                // length of the whole.
+                let (status, body) = self.media_get(&url);
+                let total = u64::try_from(body.len()).unwrap_or(u64::MAX);
+                let from = usize::try_from(from).unwrap_or(usize::MAX).min(body.len());
+                let most = usize::try_from(most).unwrap_or(usize::MAX);
+                let end = from.saturating_add(most).min(body.len());
+                let piece = body.get(from..end).unwrap_or_default().to_vec();
+                let status = if status == 200 { 206 } else { status };
+                if let Some((files, _)) = self.hide_files_of(id) {
+                    files.got(job, status, total, piece);
+                }
+            }
         }
-        if let Some((status, body)) = got {
-            s.files.got(job, status, body);
-        }
+    }
+
+    /// A session's files, and its uploads under way.
+    fn hide_files_of(
+        &mut self,
+        id: &SessionId,
+    ) -> Option<(&mut GatewayFiles, &mut HashMap<u64, Put>)> {
+        self.hide
+            .as_mut()
+            .and_then(|g| g.sessions.get_mut(id))
+            .map(|s| (&mut s.files, &mut s.puts))
     }
 
     /// Moves what the broker wrote for a session's connection into its end.

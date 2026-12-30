@@ -386,7 +386,7 @@ test("the addon sorts a session's presence out of its stream", () => {
   assert.deepEqual([none.now.length, none.presence], [0, undefined]);
 });
 
-test("the addon holds a session's files at the gateway: a PUT gathered, a GET served in slices", () => {
+test("the addon holds a session's files at the gateway: a PUT passed on, a piece served in slices", () => {
   const split = new core.HidePresenceSplit();
   const files = new core.HideFiles("https://media.example");
   const edge = new core.HideEdge();
@@ -400,25 +400,35 @@ test("the addon holds a session's files at the gateway: a PUT gathered, a GET se
   const sorted = split.push(Buffer.concat([head, data[0], message, data[1]]));
   assert.ok(sorted.now.equals(message), "only the message is the broker's");
   assert.equal(sorted.aside.length, 3);
-  const asks = sorted.aside.map((packet: Buffer) => files.take(packet, FREE));
-  assert.deepEqual(asks.slice(0, 2), [null, null]);
-  const put = asks[2];
-  assert.equal(put.job, 7n);
-  assert.equal(put.put, true);
-  assert.equal(put.url, "https://media.example/up/ab?sig=1");
-  assert.deepEqual(put.headers, [["content-length", "40000"]]);
-  assert.ok(put.body.equals(body));
-  assert.equal(files.held, 40_000);
+  const [open, first, last] = sorted.aside.map((packet: Buffer) => files.take(packet, FREE));
+  assert.deepEqual(
+    [open.kind, open.job, open.url, open.headers, open.length],
+    ["putOpen", 7n, "https://media.example/up/ab?sig=1", [["content-length", "40000"]], 40_000],
+  );
+  assert.deepEqual([first.kind, first.job, first.last], ["putData", 7n, false]);
+  assert.deepEqual([last.kind, last.last], ["putData", true]);
+  assert.ok(Buffer.concat([first.bytes, last.bytes]).equals(body));
+  assert.equal(files.held, 0, "an upload's bytes go on: none stays");
+  // One byte more than it said, and the upload is given up.
+  const [more] = split.push(publish("$hide/put/7/data", "x")).aside;
+  assert.deepEqual([files.take(more, FREE).kind, files.take(more, FREE)], ["putStop", null]);
+  assert.equal(readPublishes(files.fill(4096))[0].payload.toString(), "0");
+  const [again] = split.push(head).aside;
+  assert.equal(files.take(again, FREE).kind, "putOpen");
   files.putDone(7n, 200);
-  assert.equal(files.held, 0);
-  assert.equal(readPublishes(files.fill(4096))[0].topic, "$hide/put/7/done");
+  const done = readPublishes(files.fill(4096))[0];
+  assert.deepEqual([done.topic, done.payload.toString()], ["$hide/put/7/done", "200"]);
 
-  // A download: asked for, fetched once, written back to fit each room.
-  const [ask] = split.push(publish("$hide/get/8/head", "50000\nhttps://media.example/ff")).aside;
+  // A piece of a download: asked for, read once, written back to fit each room.
+  const [ask] = split.push(publish("$hide/get/8/head", "4096 50000\nhttps://media.example/ff")).aside;
   const get = files.take(ask, FREE);
-  assert.deepEqual([get.job, get.put, get.url, get.max], [8n, false, "https://media.example/ff", 50_000]);
+  assert.deepEqual(
+    [get.kind, get.job, get.url, get.from, get.most],
+    ["get", 8n, "https://media.example/ff", 4096, 50_000],
+  );
+  assert.equal(files.held, 50_000, "room is kept for what was asked");
   const blob = randomBytes(50_000);
-  files.got(8n, 200, blob);
+  files.got(8n, 206, 900_000, blob);
   assert.equal(files.pending, true);
   const back: Buffer[] = [];
   let headSeen = "";
@@ -430,20 +440,20 @@ test("the addon holds a session's files at the gateway: a PUT gathered, a GET se
       else back.push(p.payload);
     }
   }
-  assert.equal(headSeen, "200 50000");
+  assert.equal(headSeen, "206 50000 900000");
   assert.ok(Buffer.concat(back).equals(blob));
   assert.equal(files.held, 0);
 
   // Outside the base, or past the room the gateway has: refused, never asked.
-  const [away] = split.push(publish("$hide/get/9/head", "10\nhttps://elsewhere.example/ff")).aside;
+  const [away] = split.push(publish("$hide/get/9/head", "0 10\nhttps://elsewhere.example/ff")).aside;
   assert.equal(files.take(away, FREE), null);
-  const [large] = split.push(publish("$hide/get/10/head", "5000\nhttps://media.example/ff")).aside;
+  const [large] = split.push(publish("$hide/get/10/head", "0 5000\nhttps://media.example/ff")).aside;
   assert.equal(files.take(large, 4999), null);
   assert.deepEqual(
     readPublishes(files.fill(4096)).map((p) => [p.topic, p.payload.toString()]),
     [
-      ["$hide/get/9/head", "0 0"],
-      ["$hide/get/10/head", "0 0"],
+      ["$hide/get/9/head", "0 0 0"],
+      ["$hide/get/10/head", "0 0 0"],
     ],
   );
   // A gateway with no media base carries no file.
@@ -452,7 +462,7 @@ test("the addon holds a session's files at the gateway: a PUT gathered, a GET se
   assert.equal(none.pending, true);
   // A job is a u64.
   assert.throws(() => files.putDone(-1n, 200), /u64/);
-  assert.throws(() => files.got(2n ** 64n, 200, Buffer.alloc(1)), /u64/);
+  assert.throws(() => files.got(2n ** 64n, 200, 1, Buffer.alloc(1)), /u64/);
 
   // The broker's stream stands between two packets only at their ends.
   assert.equal(edge.whole, true);

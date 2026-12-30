@@ -117,35 +117,37 @@ export interface HidePresenceSplit {
   push(bytes: Buffer): { now: Buffer; presence?: Buffer; aside: Buffer[] };
 }
 
-/** A request the gateway makes for a client's file. */
-export interface HideAsk {
-  /** The client's job: echoed in the answer. */
-  job: bigint;
-  /** A URL under the gateway's media base. */
-  url: string;
-  /** A PUT of `body` with exactly `headers`; otherwise a GET that reads `max` bytes at most. */
-  put: boolean;
-  headers: string[][];
-  body?: Buffer;
-  max: number;
-}
+/**
+ * A step of a request the gateway makes for a client's file. A file is
+ * never whole at the gateway: an upload's bytes go on as they come, and a
+ * download is fetched a piece at a time.
+ */
+export type HideAsk =
+  /** Open a PUT to `url` with exactly `headers`, for a body of `length` bytes; one of no byte ends here. */
+  | { kind: "putOpen"; job: bigint; url: string; headers: string[][]; length: number }
+  /** The body's next bytes; `last` ends it. */
+  | { kind: "putData"; job: bigint; bytes: Buffer; last: boolean }
+  /** Give the PUT up: its client wrote more than it said, and was told. */
+  | { kind: "putStop"; job: bigint }
+  /** Read `most` bytes of `url` from `from`. */
+  | { kind: "get"; job: bigint; url: string; from: number; most: number };
 
 /**
- * One hide session's files at the gateway: uploads being gathered, requests
- * under way, downloads still to write into the client's stream. It does no
- * I/O: the gateway makes the request each `HideAsk` names and says what
- * came back.
+ * One hide session's files at the gateway: uploads passing through, pieces
+ * asked of the media domain, pieces still to write into the client's
+ * stream. It does no I/O: the gateway takes the step each `HideAsk` names
+ * and says what came back.
  */
 export interface HideFiles {
   /** One file packet out of the client's stream; `free` is the room left across all sessions. */
   take(packet: Buffer, free: number): HideAsk | null;
-  /** The upload host's answer to a PUT; status 0 when it gave none. */
+  /** The upload host's answer to a PUT, whenever it comes; status 0 when it gave none. */
   putDone(job: bigint, status: number): void;
-  /** The media domain's answer to a GET; status 0 when it gave none or more than was asked. */
-  got(job: bigint, status: number, body: Buffer): void;
+  /** The media domain's answer to a `get`: its status, the whole file's length, the bytes asked for. */
+  got(job: bigint, status: number, total: number, body: Buffer): void;
   /** Packets for the client's stream, `room` bytes of them at most. */
   fill(room: number): Buffer;
-  /** Bytes of files this session keeps in memory or may come to. */
+  /** Bytes of pieces this session keeps in memory or has asked for. */
   readonly held: number;
   /** Whether something waits to be written into the client's stream. */
   readonly pending: boolean;

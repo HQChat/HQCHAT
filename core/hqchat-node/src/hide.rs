@@ -474,28 +474,53 @@ impl HidePresenceSplit {
     }
 }
 
-/// A request the gateway makes for a client's file.
+/// A step of a request the gateway makes for a client's file.
 #[napi(object)]
 pub struct HideAsk {
+    /// `putOpen`: open a PUT to `url` with exactly `headers`, for a body of
+    /// `length` bytes; `putData`: write `bytes` into it, and end it when
+    /// `last`; `putStop`: give it up, no answer is owed; `get`: read `most`
+    /// bytes of `url` from `from`.
+    pub kind: String,
     /// The client's job: echo it in the answer.
     pub job: BigInt,
-    /// A URL under the gateway's media base.
-    pub url: String,
-    /// A PUT of `body` with exactly `headers`; otherwise a GET that reads
-    /// `max` bytes at most.
-    pub put: bool,
-    /// For a PUT: header names and values, as pairs.
-    pub headers: Vec<Vec<String>>,
-    /// For a PUT: the file, whole.
-    pub body: Option<Buffer>,
-    /// For a GET: the most to read.
-    pub max: u32,
+    /// For `putOpen` and `get`: a URL under the gateway's media base.
+    pub url: Option<String>,
+    /// For `putOpen`: header names and values, as pairs.
+    pub headers: Option<Vec<Vec<String>>>,
+    /// For `putOpen`: the body's length.
+    pub length: Option<u32>,
+    /// For `putData`: the body's next bytes.
+    pub bytes: Option<Buffer>,
+    /// For `putData`: the body ends with them.
+    pub last: Option<bool>,
+    /// For `get`: the first byte asked for.
+    pub from: Option<u32>,
+    /// For `get`: the most to read.
+    pub most: Option<u32>,
+}
+
+impl HideAsk {
+    fn of(kind: &str, job: u64) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            job: BigInt::from(job),
+            url: None,
+            headers: None,
+            length: None,
+            bytes: None,
+            last: None,
+            from: None,
+            most: None,
+        }
+    }
 }
 
 /// One hide session's files at the gateway: uploads being gathered,
-/// requests under way, downloads still to write into the client's stream
-/// (docs/architecture/hide-transport.md, "Files"). It does no I/O: the
-/// gateway makes the request each [`HideAsk`] names and says what came back.
+/// passing through, pieces asked of the media domain, pieces still to
+/// write into the client's stream (docs/architecture/hide-transport.md,
+/// "Files"). It does no I/O: the gateway takes the step each [`HideAsk`]
+/// names and says what came back.
 #[napi]
 pub struct HideFiles {
     files: GatewayFiles,
@@ -520,35 +545,43 @@ impl HideFiles {
 
     /// One file packet out of the client's stream. `free` is how many
     /// bytes the gateway can still hold across all its sessions. Returns
-    /// the request to make, once there is one.
+    /// the step to take, when there is one.
     #[napi(catch_unwind)]
     pub fn take(&mut self, packet: Buffer, free: u32) -> Option<HideAsk> {
         Some(match self.files.take(&packet, u64::from(free))? {
-            Ask::Put {
+            Ask::PutOpen {
                 job,
                 url,
                 headers,
-                body,
+                length,
             } => HideAsk {
-                job: BigInt::from(job),
-                url,
-                put: true,
-                headers: headers.into_iter().map(|(k, v)| vec![k, v]).collect(),
-                body: Some(body.into()),
-                max: 0,
+                url: Some(url),
+                headers: Some(headers.into_iter().map(|(k, v)| vec![k, v]).collect()),
+                length: Some(bytes_of(length)),
+                ..HideAsk::of("putOpen", job)
             },
-            Ask::Get { job, url, max } => HideAsk {
-                job: BigInt::from(job),
+            Ask::PutData { job, bytes, last } => HideAsk {
+                bytes: Some(bytes.into()),
+                last: Some(last),
+                ..HideAsk::of("putData", job)
+            },
+            Ask::PutStop { job } => HideAsk::of("putStop", job),
+            Ask::Get {
+                job,
                 url,
-                put: false,
-                headers: Vec::new(),
-                body: None,
-                max: bytes_of(max),
+                from,
+                most,
+            } => HideAsk {
+                url: Some(url),
+                from: Some(bytes_of(from)),
+                most: Some(bytes_of(most)),
+                ..HideAsk::of("get", job)
             },
         })
     }
 
-    /// The upload host's answer to a PUT; status 0 when it gave none.
+    /// The upload host's answer to a PUT, whenever it comes; status 0 when
+    /// it gave none.
     #[napi(catch_unwind)]
     pub fn put_done(&mut self, job: BigInt, status: u32) -> napi::Result<()> {
         self.files
@@ -556,13 +589,14 @@ impl HideFiles {
         Ok(())
     }
 
-    /// The media domain's answer to a GET; status 0 when it gave none or
-    /// more than was asked.
+    /// The media domain's answer to a `get`: its status, the whole file's
+    /// length and the bytes asked for; status 0 when it gave none.
     #[napi(catch_unwind)]
-    pub fn got(&mut self, job: BigInt, status: u32, body: Buffer) -> napi::Result<()> {
+    pub fn got(&mut self, job: BigInt, status: u32, total: u32, body: Buffer) -> napi::Result<()> {
         self.files.got(
             name_of(&job)?,
             u16::try_from(status).unwrap_or(0),
+            u64::from(total),
             body.to_vec(),
         );
         Ok(())

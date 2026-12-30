@@ -14,12 +14,18 @@
 //! and its resends, and add no record to the carrier.
 //!
 //! A job's first packet is a few lines of text. On the way up, `head` is
-//! an upload's length, its URL and its headers (`name: value`), or a
-//! download's largest size and its URL; on the way down it is the status
-//! and the length of what follows.
+//! an upload's length, its URL and its headers (`name: value`), or the
+//! piece of a download that is asked for (`from most`) and its URL; on the
+//! way down it is the status, the length of the piece that follows and the
+//! length of the whole file.
+//!
+//! No file is whole at a gateway. An upload's bytes go on to the upload
+//! host as they come out of the stream, and a download is asked for in
+//! pieces of [`PIECE_MOST`] bytes, each when the one before has arrived:
+//! what a gateway holds does not grow with the size of a file.
 //!
 //! Both ends are here, with no I/O: [`ClientFiles`] for the engine and
-//! [`GatewayFiles`] for a gateway, which is told what to fetch ([`Ask`]) and
+//! [`GatewayFiles`] for a gateway, which is told what to do ([`Ask`]) and
 //! says what came back.
 
 use std::collections::{HashMap, VecDeque};
@@ -38,6 +44,10 @@ pub const PACKET_MOST: usize = SLICE_MOST + 256;
 
 /// The largest file carried, either way.
 pub const FILE_MOST: u64 = 64 * 1024 * 1024;
+
+/// The most a download asks of the media domain at once. A larger file
+/// comes a piece at a time, so a gateway holds a piece of it and no more.
+pub const PIECE_MOST: u64 = 1024 * 1024;
 
 /// Uploads, and downloads, one session has under way at most.
 pub const JOBS_MOST: usize = 4;
@@ -122,11 +132,12 @@ fn lines(payload: &[u8]) -> std::str::Split<'_, char> {
     std::str::from_utf8(payload).unwrap_or_default().split('\n')
 }
 
-/// The head a gateway writes before a download's bytes.
-fn served_head(job: u64, status: u16, length: usize) -> Vec<u8> {
+/// The head a gateway writes before a piece's bytes: the status, the
+/// piece's length and the whole file's.
+fn served_head(job: u64, status: u16, length: usize, total: u64) -> Vec<u8> {
     packet(
         topic("get", job, "head"),
-        format!("{status} {length}").into_bytes(),
+        format!("{status} {length} {total}").into_bytes(),
     )
 }
 
@@ -147,7 +158,7 @@ pub enum Done {
         status: u16,
     },
     /// The media domain answered `status` with `body`; 0 when it was never
-    /// reached or sent more than was asked.
+    /// reached or sent something other than what was asked.
     Downloaded {
         /// The engine's job.
         job: u64,
@@ -167,10 +178,24 @@ struct Up {
 }
 
 struct Down {
+    url: String,
     max: u64,
-    /// The status and length the gateway announced.
-    told: Option<(u16, usize)>,
+    /// The most the piece under way was asked to be.
+    asked: u64,
+    /// Where in the file the piece under way ends, once the gateway
+    /// announced it.
+    piece_end: Option<usize>,
+    /// The file's length, once the gateway said it.
+    total: Option<u64>,
     body: Vec<u8>,
+}
+
+/// A request for the piece of `url` that starts at `from`.
+fn ask(job: u64, url: &str, from: u64, most: u64) -> Vec<u8> {
+    packet(
+        topic("get", job, "head"),
+        format!("{from} {most}\n{url}").into_bytes(),
+    )
 }
 
 /// The client's files on a hide session: what is still to write into the
@@ -206,17 +231,19 @@ impl ClientFiles {
         });
     }
 
-    /// Asks for `url`, of `max` bytes at most.
+    /// Asks for `url`, of `max` bytes at most. It comes a piece at a time,
+    /// each asked for when the one before is whole.
     pub fn download(&mut self, job: u64, url: &str, max: u64) {
-        self.asks.push_back(packet(
-            topic("get", job, "head"),
-            format!("{max}\n{url}").into_bytes(),
-        ));
+        let asked = max.min(PIECE_MOST);
+        self.asks.push_back(ask(job, url, 0, asked));
         self.downs.insert(
             job,
             Down {
+                url: url.to_owned(),
                 max,
-                told: None,
+                asked,
+                piece_end: None,
+                total: None,
                 body: Vec::new(),
             },
         );
@@ -225,6 +252,12 @@ impl ClientFiles {
     /// Whether bytes are still to be written into the stream.
     pub fn pending(&self) -> bool {
         !self.asks.is_empty() || !self.ups.is_empty()
+    }
+
+    /// Whether a download is under way: more of it is to come, or to be
+    /// asked for.
+    pub fn expecting(&self) -> bool {
+        !self.downs.is_empty()
     }
 
     /// Packets for the stream, `room` bytes of them at most: requests
@@ -260,6 +293,16 @@ impl ClientFiles {
         out
     }
 
+    /// Ends a download as one the media domain did not serve.
+    fn failed(&mut self, job: u64, status: u16) -> Option<Done> {
+        self.downs.remove(&job)?;
+        Some(Done::Downloaded {
+            job,
+            status,
+            body: Vec::new(),
+        })
+    }
+
     /// A file packet the gateway wrote; the job it ended, when it ended one.
     pub fn take(&mut self, topic: &str, payload: &[u8]) -> Option<Done> {
         let (way, job, what) = parts(topic)?;
@@ -276,39 +319,53 @@ impl ClientFiles {
             ("get", "head") => {
                 let down = self.downs.get_mut(&job)?;
                 let mut words = std::str::from_utf8(payload).unwrap_or_default().split(' ');
-                let status: u16 = words.next().and_then(|w| w.parse().ok()).unwrap_or(0);
-                let length: u64 = words.next().and_then(|w| w.parse().ok()).unwrap_or(0);
-                let fits = length <= down.max && down.told.is_none();
-                match usize::try_from(length) {
-                    Ok(length) if ok(status) && fits && length > 0 => {
-                        down.told = Some((status, length));
+                let mut word = || words.next().and_then(|w| w.parse::<u64>().ok());
+                let status = word().and_then(|s| u16::try_from(s).ok()).unwrap_or(0);
+                let (length, total) = (word().unwrap_or(0), word().unwrap_or(0));
+                let have = count(down.body.len());
+                let end = have.saturating_add(length);
+                // A piece is what was asked, of the file the first piece
+                // announced, and of one no larger than the engine allows.
+                let fits = down.piece_end.is_none()
+                    && length > 0
+                    && length <= down.asked
+                    && total <= down.max
+                    && end <= total
+                    && down.total.is_none_or(|t| t == total);
+                match usize::try_from(end) {
+                    Ok(end) if ok(status) && fits => {
+                        down.piece_end = Some(end);
+                        down.total = Some(total);
                         None
                     }
-                    _ => {
-                        self.downs.remove(&job);
-                        // A success that says more than was asked is none.
-                        let status = if ok(status) && !fits { 0 } else { status };
-                        Some(Done::Downloaded {
-                            job,
-                            status,
-                            body: Vec::new(),
-                        })
-                    }
+                    // A success that is not what was asked is none.
+                    _ => self.failed(job, if ok(status) { 0 } else { status }),
                 }
             }
             ("get", "data") => {
                 let down = self.downs.get_mut(&job)?;
-                let (status, length) = down.told?;
+                let end = down.piece_end?;
                 down.body.extend_from_slice(payload);
-                if down.body.len() < length {
+                if down.body.len() < end {
+                    return None;
+                }
+                if down.body.len() > end {
+                    return self.failed(job, 0);
+                }
+                down.piece_end = None;
+                let have = count(down.body.len());
+                let total = down.total.unwrap_or(have);
+                if have < total {
+                    down.asked = total.saturating_sub(have).min(PIECE_MOST);
+                    let next = ask(job, &down.url, have, down.asked);
+                    self.asks.push_back(next);
                     return None;
                 }
                 let down = self.downs.remove(&job)?;
-                let whole = down.body.len() == length;
                 Some(Done::Downloaded {
                     job,
-                    status: if whole { status } else { 0 },
-                    body: if whole { down.body } else { Vec::new() },
+                    status: 200,
+                    body: down.body,
                 })
             }
             _ => None,
@@ -339,38 +396,52 @@ impl ClientFiles {
 
 // ── The gateway ─────────────────────────────────────────────────────────────
 
-/// A request the gateway makes for a client.
+/// A step of a request the gateway makes for a client. A file is never
+/// whole at the gateway: an upload's bytes go on as they come, and a
+/// download is fetched a piece at a time.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ask {
-    /// PUT `body` to `url` with exactly these headers; answer with
-    /// [`GatewayFiles::put_done`].
-    Put {
+    /// Open a PUT to `url` with exactly these headers, for a body of
+    /// `length` bytes that follows in [`Ask::PutData`]; a body of no byte
+    /// ends here. Answer with [`GatewayFiles::put_done`], as soon as the
+    /// upload host answers or cannot be reached.
+    PutOpen {
         /// The client's job.
         job: u64,
         /// A URL under the gateway's media base.
         url: String,
         /// Names from [`UPLOAD_HEADERS`], and their values.
         headers: Vec<(String, String)>,
-        /// The file, whole.
-        body: Vec<u8>,
+        /// The body's length.
+        length: u64,
     },
-    /// GET `url`, reading `max` bytes at most; answer with
-    /// [`GatewayFiles::got`].
+    /// The next bytes of a PUT's body.
+    PutData {
+        /// The client's job.
+        job: u64,
+        /// The bytes, in order.
+        bytes: Vec<u8>,
+        /// The body ends with them.
+        last: bool,
+    },
+    /// Give a PUT up: its client wrote more than it said. It was told so,
+    /// and no answer is owed.
+    PutStop {
+        /// The client's job.
+        job: u64,
+    },
+    /// GET the bytes of `url` from `from`, `most` of them at most; answer
+    /// with [`GatewayFiles::got`].
     Get {
         /// The client's job.
         job: u64,
         /// A URL under the gateway's media base.
         url: String,
+        /// The first byte asked for.
+        from: u64,
         /// The most to read.
-        max: u64,
+        most: u64,
     },
-}
-
-struct Put {
-    url: String,
-    headers: Vec<(String, String)>,
-    length: usize,
-    body: Vec<u8>,
 }
 
 struct Served {
@@ -379,20 +450,19 @@ struct Served {
     at: usize,
 }
 
-/// One session's files at the gateway: uploads being gathered, requests
-/// under way, and downloads still to write into the stream.
+/// One session's files at the gateway: uploads passing through, pieces
+/// asked of the media domain, and pieces still to write into the stream.
 pub struct GatewayFiles {
     /// Where every URL must start: the media domain's origin and a slash.
     under: String,
-    puts: HashMap<u64, Put>,
-    /// Uploads handed over, and the bytes each holds.
-    putting: HashMap<u64, usize>,
-    /// Downloads handed over, and the bytes each may bring.
+    /// Uploads under way, and the bytes of each still to come.
+    puts: HashMap<u64, u64>,
+    /// Pieces asked for, and the bytes each may bring.
     getting: HashMap<u64, u64>,
-    /// Small packets to write: an upload's result, a download's head.
+    /// Small packets to write: an upload's result, a piece's head.
     words: VecDeque<Vec<u8>>,
     served: VecDeque<Served>,
-    /// Bytes of files in memory, and reserved for downloads under way.
+    /// Bytes of pieces in memory, and reserved for those asked for.
     held: u64,
 }
 
@@ -412,7 +482,6 @@ impl GatewayFiles {
                 format!("{base}/")
             },
             puts: HashMap::new(),
-            putting: HashMap::new(),
             getting: HashMap::new(),
             words: VecDeque::new(),
             served: VecDeque::new(),
@@ -447,12 +516,12 @@ impl GatewayFiles {
     }
 
     fn refuse_get(&mut self, job: u64, status: u16) {
-        self.words.push_back(served_head(job, status, 0));
+        self.words.push_back(served_head(job, status, 0, 0));
     }
 
     /// One file packet out of the client's stream. `free` is how many bytes
     /// the gateway can still hold across all its sessions. Returns the
-    /// request to make, once there is one.
+    /// step to take, when there is one.
     pub fn take(&mut self, packet: &[u8], free: u64) -> Option<Ask> {
         let mut decoder = Decoder::default();
         decoder.push(packet);
@@ -461,14 +530,14 @@ impl GatewayFiles {
         };
         let (way, job, what) = parts(&topic)?;
         match (way, what) {
-            ("put", "head") => self.put_head(job, &payload, free),
-            ("put", "data") => self.put_data(job, &payload),
+            ("put", "head") => self.put_head(job, &payload),
+            ("put", "data") => self.put_data(job, payload),
             ("get", "head") => self.get_head(job, &payload, free),
             _ => None,
         }
     }
 
-    fn put_head(&mut self, job: u64, payload: &[u8], free: u64) -> Option<Ask> {
+    fn put_head(&mut self, job: u64, payload: &[u8]) -> Option<Ask> {
         let read = || {
             let mut head = lines(payload);
             let length: u64 = head.next()?.parse().ok()?;
@@ -488,119 +557,108 @@ impl GatewayFiles {
             }
             Some((url.to_owned(), headers, length))
         };
-        let busy = self.puts.len().saturating_add(self.putting.len()) >= JOBS_MOST;
-        let known = self.puts.contains_key(&job) || self.putting.contains_key(&job);
-        let parsed = read().filter(|(url, _, length)| {
-            !busy && !known && self.allowed(url) && *length <= FILE_MOST && *length <= free
-        });
-        let Some((url, headers, length)) = parsed else {
-            if !known {
-                self.refuse_put(job);
-            }
+        if self.puts.contains_key(&job) {
             return None;
-        };
-        let Ok(length) = usize::try_from(length) else {
+        }
+        let busy = self.puts.len() >= JOBS_MOST;
+        let parsed =
+            read().filter(|(url, _, length)| !busy && self.allowed(url) && *length <= FILE_MOST);
+        let Some((url, headers, length)) = parsed else {
             self.refuse_put(job);
             return None;
         };
-        self.held = self.held.saturating_add(count(length));
-        if length == 0 {
-            self.putting.insert(job, 0);
-            return Some(Ask::Put {
-                job,
-                url,
-                headers,
-                body: Vec::new(),
-            });
-        }
-        self.puts.insert(
+        self.puts.insert(job, length);
+        Some(Ask::PutOpen {
             job,
-            Put {
-                url,
-                headers,
-                length,
-                body: Vec::new(),
-            },
-        );
-        None
+            url,
+            headers,
+            length,
+        })
     }
 
-    fn put_data(&mut self, job: u64, payload: &[u8]) -> Option<Ask> {
-        let put = self.puts.get_mut(&job)?;
-        put.body.extend_from_slice(payload);
-        if put.body.len() < put.length {
+    fn put_data(&mut self, job: u64, payload: Vec<u8>) -> Option<Ask> {
+        let left = self.puts.get_mut(&job)?;
+        let came = count(payload.len());
+        if came == 0 {
             return None;
         }
-        let put = self.puts.remove(&job)?;
-        if put.body.len() > put.length {
-            self.held = self.held.saturating_sub(count(put.length));
+        if came > *left {
+            self.puts.remove(&job);
             self.refuse_put(job);
-            return None;
+            return Some(Ask::PutStop { job });
         }
-        self.putting.insert(job, put.length);
-        Some(Ask::Put {
+        *left = left.saturating_sub(came);
+        Some(Ask::PutData {
             job,
-            url: put.url,
-            headers: put.headers,
-            body: put.body,
+            bytes: payload,
+            last: *left == 0,
         })
     }
 
     fn get_head(&mut self, job: u64, payload: &[u8], free: u64) -> Option<Ask> {
         let mut head = lines(payload);
-        let max: u64 = head.next().and_then(|l| l.parse().ok()).unwrap_or(u64::MAX);
+        let mut range = head.next().unwrap_or_default().split(' ');
+        let mut number = || range.next().and_then(|w| w.parse::<u64>().ok());
+        let (from, most) = (number(), number().unwrap_or(0));
         let url = head.next().unwrap_or_default();
         let known = self.getting.contains_key(&job) || self.served.iter().any(|s| s.job == job);
         if known {
             return None;
         }
         let busy = self.getting.len().saturating_add(self.served.len()) >= JOBS_MOST;
-        if busy || !self.allowed(url) || max > FILE_MOST || max > free {
+        let asked =
+            from.filter(|from| *from < FILE_MOST && most > 0 && most <= PIECE_MOST && most <= free);
+        let Some(from) = asked.filter(|_| !busy && self.allowed(url)) else {
             self.refuse_get(job, 0);
             return None;
-        }
-        self.getting.insert(job, max);
-        self.held = self.held.saturating_add(max);
+        };
+        self.getting.insert(job, most);
+        self.held = self.held.saturating_add(most);
         Some(Ask::Get {
             job,
             url: url.to_owned(),
-            max,
+            from,
+            most,
         })
     }
 
-    /// The upload host's answer to an [`Ask::Put`]; 0 when it gave none.
+    /// The upload host's answer to a PUT, whenever it comes; 0 when it gave
+    /// none. Bytes of the body that arrive after it go nowhere.
     pub fn put_done(&mut self, job: u64, status: u16) {
-        let Some(length) = self.putting.remove(&job) else {
+        if self.puts.remove(&job).is_none() {
             return;
-        };
-        self.held = self.held.saturating_sub(count(length));
+        }
         self.words.push_back(packet(
             topic("put", job, "done"),
             status.to_string().into_bytes(),
         ));
     }
 
-    /// The media domain's answer to an [`Ask::Get`]; status 0 when it gave
-    /// none or more than `max`.
-    pub fn got(&mut self, job: u64, status: u16, body: Vec<u8>) {
-        let Some(max) = self.getting.remove(&job) else {
+    /// The media domain's answer to an [`Ask::Get`]: its status, the whole
+    /// file's length, and the bytes asked for. Status 0 when it gave no
+    /// answer, or more than `most`.
+    pub fn got(&mut self, job: u64, status: u16, total: u64, body: Vec<u8>) {
+        let Some(most) = self.getting.remove(&job) else {
             return;
         };
-        self.held = self.held.saturating_sub(max);
-        if count(body.len()) > max {
+        self.held = self.held.saturating_sub(most);
+        let length = count(body.len());
+        if !ok(status) {
+            return self.refuse_get(job, status);
+        }
+        // A success with nothing in it, or with more than it was asked or
+        // than the file it names holds, is not a piece of a file.
+        if length == 0 || length > most || length > total || total > FILE_MOST {
             return self.refuse_get(job, 0);
         }
-        if !ok(status) || body.is_empty() {
-            // A success with nothing in it is not a file.
-            return self.refuse_get(job, if ok(status) { 0 } else { status });
-        }
-        self.words.push_back(served_head(job, status, body.len()));
-        self.held = self.held.saturating_add(count(body.len()));
+        self.words
+            .push_back(served_head(job, status, body.len(), total));
+        self.held = self.held.saturating_add(length);
         self.served.push_back(Served { job, body, at: 0 });
     }
 
     /// Packets for the client's stream, `room` bytes of them at most: words
-    /// first, then the download being served.
+    /// first, then the piece being served.
     pub fn fill(&mut self, room: usize) -> Vec<u8> {
         let mut out = Vec::new();
         let left = |out: &Vec<u8>| room.saturating_sub(out.len());
@@ -761,337 +819,544 @@ mod tests {
         done
     }
 
-    #[test]
-    fn an_upload_crosses_in_slices_and_is_one_put_at_the_gateway() {
-        for room in [300, 1000, 22_000, 300_000] {
-            let (mut client, mut gateway) = (ClientFiles::new(), GatewayFiles::new(BASE));
-            let body = file(100_000);
-            let url = format!("{BASE}/up/abc?sig=1");
-            client.upload(7, &url, &headers(body.len()), body.clone());
-            let asks = cross(&mut client, &mut gateway, room);
-            assert_eq!(
-                asks,
-                [Ask::Put {
-                    job: 7,
-                    url,
-                    headers: headers(body.len()),
-                    body: body.clone(),
-                }]
-            );
-            assert_eq!(gateway.held(), 100_000, "kept until the host answers");
-            gateway.put_done(7, 200);
-            assert_eq!(gateway.held(), 0);
-            assert_eq!(
-                back(&mut client, &mut gateway, room),
-                [Done::Uploaded {
-                    job: 7,
-                    status: 200
-                }]
-            );
-            assert!(!client.pending() && !gateway.pending());
+    /// A media domain on paper: what was put there, and what it was asked.
+    #[derive(Default)]
+    struct Host {
+        stored: HashMap<String, Vec<u8>>,
+        /// Where each upload under way goes.
+        opened: HashMap<u64, String>,
+        gets: Vec<(u64, u64)>,
+        /// What it answers a PUT whose body is whole.
+        answer: Option<u16>,
+    }
+
+    impl Host {
+        /// Does what the gateway is asked, and tells it what came back.
+        fn serve(&mut self, gateway: &mut GatewayFiles, asks: Vec<Ask>) {
+            let status = self.answer.unwrap_or(200);
+            for ask in asks {
+                match ask {
+                    Ask::PutOpen {
+                        job,
+                        url,
+                        headers,
+                        length,
+                    } => {
+                        let _ = headers;
+                        self.stored.insert(url.clone(), Vec::new());
+                        self.opened.insert(job, url);
+                        if length == 0 {
+                            gateway.put_done(job, status);
+                        }
+                    }
+                    Ask::PutData { job, bytes, last } => {
+                        let url = &self.opened[&job];
+                        self.stored.get_mut(url).unwrap().extend(bytes);
+                        if last {
+                            gateway.put_done(job, status);
+                        }
+                    }
+                    Ask::PutStop { job } => {
+                        let url = self.opened.remove(&job).unwrap();
+                        self.stored.remove(&url);
+                    }
+                    Ask::Get {
+                        job,
+                        url,
+                        from,
+                        most,
+                    } => {
+                        self.gets.push((from, most));
+                        match self.stored.get(&url) {
+                            Some(file) => {
+                                let from = (from as usize).min(file.len());
+                                let end = (from + most as usize).min(file.len());
+                                gateway.got(job, 206, file.len() as u64, file[from..end].to_vec());
+                            }
+                            None => gateway.got(job, 404, 0, Vec::new()),
+                        }
+                    }
+                }
+            }
         }
     }
 
+    /// What the gateway has to say, as topics and text.
+    fn said(gateway: &mut GatewayFiles) -> Vec<(String, String)> {
+        publishes(&gateway.fill(1 << 20))
+            .into_iter()
+            .map(|(topic, payload)| (topic, String::from_utf8(payload).unwrap()))
+            .collect()
+    }
+
+    fn word(way: &str, job: u64, what: &str, text: &str) -> (String, String) {
+        (topic(way, job, what), text.to_owned())
+    }
+
     #[test]
-    fn a_download_is_asked_for_fetched_once_and_comes_back_in_slices() {
-        for room in [300, 1000, 14_000, 300_000] {
-            let (mut client, mut gateway) = (ClientFiles::new(), GatewayFiles::new(BASE));
-            let body = file(70_001);
-            let url = format!("{BASE}/00ff");
-            client.download(3, &url, 70_001);
-            let asks = cross(&mut client, &mut gateway, room.max(200));
-            assert_eq!(
-                asks,
-                [Ask::Get {
-                    job: 3,
-                    url,
-                    max: 70_001
-                }]
-            );
-            assert_eq!(gateway.held(), 70_001, "room is kept for what may come");
-            gateway.got(3, 200, body.clone());
-            assert_eq!(gateway.held(), 70_001);
-            assert_eq!(
-                back(&mut client, &mut gateway, room),
-                [Done::Downloaded {
-                    job: 3,
-                    status: 200,
-                    body: body.clone(),
-                }]
-            );
-            assert_eq!(gateway.held(), 0);
+    fn an_upload_crosses_in_slices_and_goes_on_to_the_host_as_it_comes() {
+        let (mut client, mut gateway) = (ClientFiles::new(), GatewayFiles::new(BASE));
+        let url = format!("{BASE}/up/ab?sig=1");
+        let body = file(100_000);
+        client.upload(7, &url, &headers(body.len()), body.clone());
+        assert!(client.pending());
+
+        let asks = cross(&mut client, &mut gateway, 9000);
+        assert_eq!(
+            asks[0],
+            Ask::PutOpen {
+                job: 7,
+                url: url.clone(),
+                headers: headers(body.len()),
+                length: 100_000,
+            }
+        );
+        // The body goes on in the order it came, and only the last piece
+        // ends it.
+        let mut went = Vec::new();
+        for (i, ask) in asks[1..].iter().enumerate() {
+            let Ask::PutData {
+                job: 7,
+                bytes,
+                last,
+            } = ask
+            else {
+                panic!("{ask:?}");
+            };
+            assert!(bytes.len() < 9000);
+            assert_eq!(*last, i + 2 == asks.len());
+            went.extend_from_slice(bytes);
         }
+        assert_eq!(went, body);
+        // Nothing of an upload stays with the gateway.
+        assert_eq!(gateway.held(), 0);
+        assert!(
+            !gateway.pending(),
+            "nothing is said before the host answers"
+        );
+
+        gateway.put_done(7, 200);
+        assert_eq!(
+            back(&mut client, &mut gateway, 500),
+            [Done::Uploaded {
+                job: 7,
+                status: 200
+            }]
+        );
+        // Said once.
+        gateway.put_done(7, 200);
+        assert!(!gateway.pending());
+    }
+
+    #[test]
+    fn a_download_comes_a_piece_at_a_time_and_the_gateway_holds_one() {
+        let (mut client, mut gateway) = (ClientFiles::new(), GatewayFiles::new(BASE));
+        let url = format!("{BASE}/ff00");
+        let body = file(2_500_000);
+        let mut host = Host::default();
+        host.stored.insert(url.clone(), body.clone());
+
+        client.download(8, &url, 3_000_000);
+        assert!(client.expecting());
+        let mut done = Vec::new();
+        for _ in 0..10 {
+            let asks = cross(&mut client, &mut gateway, 4096);
+            host.serve(&mut gateway, asks);
+            assert!(gateway.held() <= PIECE_MOST, "{}", gateway.held());
+            done.extend(back(&mut client, &mut gateway, 20_000));
+            if !done.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(
+            done,
+            [Done::Downloaded {
+                job: 8,
+                status: 200,
+                body
+            }]
+        );
+        // Each piece was asked for where the one before ended.
+        assert_eq!(
+            host.gets,
+            [
+                (0, PIECE_MOST),
+                (PIECE_MOST, PIECE_MOST),
+                (2 * PIECE_MOST, 2_500_000 - 2 * PIECE_MOST)
+            ]
+        );
+        assert_eq!(gateway.held(), 0);
+        assert!(!client.expecting() && !client.pending() && !gateway.pending());
     }
 
     #[test]
     fn a_slice_fills_the_room_it_is_given_and_no_more() {
         let mut client = ClientFiles::new();
-        client.upload(1, &format!("{BASE}/up/x"), &headers(200_000), file(200_000));
-        let first = client.fill(50_000);
-        // The head, then slices: within a packet's own bytes of the room.
-        assert!(
-            first.len() > 50_000 - 40 && first.len() <= 50_000,
-            "{}",
-            first.len()
-        );
-        // Too small a room takes nothing rather than a sliver.
+        client.upload(1, &format!("{BASE}/up/a"), &headers(50_000), file(50_000));
+        // The head does not fit: nothing is written, and nothing is lost.
+        assert!(client.fill(40).is_empty());
+        let first = client.fill(1000);
+        assert!(first.len() > 900 && first.len() <= 1000, "{}", first.len());
+        // A room too small for a slice worth its packet takes none.
         assert!(client.fill(60).is_empty());
-        assert!(client.pending());
+        // A slice is 32 KiB at most, and a large room takes several.
+        let rest = client.fill(1 << 20);
+        let sizes: Vec<usize> = publishes(&rest).iter().map(|(_, p)| p.len()).collect();
+        assert!(sizes.iter().all(|s| *s <= SLICE_MOST), "{sizes:?}");
+        assert!(sizes.len() >= 2);
+        assert!(!client.pending());
     }
 
     #[test]
     fn requests_go_before_the_upload_under_way() {
         let mut client = ClientFiles::new();
-        client.upload(1, &format!("{BASE}/up/x"), &headers(50_000), file(50_000));
-        let _ = client.fill(10_000);
-        client.download(2, &format!("{BASE}/aa"), 10);
-        let next = publishes(&client.fill(10_000));
+        client.upload(1, &format!("{BASE}/up/a"), &headers(5000), file(5000));
+        let _ = client.fill(1000);
+        client.download(2, &format!("{BASE}/ff"), 100);
+        let next = publishes(&client.fill(1000));
         assert_eq!(next[0].0, "$hide/get/2/head");
+        assert_eq!(next[0].1, format!("0 100\n{BASE}/ff").into_bytes());
         assert_eq!(next[1].0, "$hide/put/1/data");
     }
 
     #[test]
-    fn a_gateway_fetches_only_under_its_base() {
+    fn a_gateway_asks_only_under_its_base() {
         let mut gateway = GatewayFiles::new(BASE);
-        let mut client = ClientFiles::new();
-        for (job, url) in [
-            "https://media.example.evil.test/aa",
-            "https://media.example@evil.test/aa",
-            "http://media.example/aa",
-            "https://media.example/../aa",
+        let long = format!("{BASE}/{}", "a".repeat(URL_MOST));
+        let away = [
+            "https://elsewhere.example/ff",
+            "https://media.example.elsewhere.example/ff",
+            "http://media.example/ff",
+            "https://media.example/../ff",
             "https://media.example/a\\b",
             "https://media.example/a b",
-            "https://media.example/a\r\nhost: x",
-            "",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let job = job as u64;
-            client.download(job, url, 10);
-            client.upload(100 + job, url, &headers(4), file(4));
+            "https://media.example",
+            long.as_str(),
+        ];
+        for (job, url) in (1..).zip(away) {
+            let get = ask(job, url, 0, 10);
+            assert_eq!(gateway.take(&get, FREE), None, "{url}");
+            let put = packet(topic("put", job, "head"), format!("3\n{url}").into_bytes());
+            assert_eq!(gateway.take(&put, FREE), None, "{url}");
+            assert_eq!(
+                said(&mut gateway),
+                [
+                    word("get", job, "head", "0 0 0"),
+                    word("put", job, "done", "0")
+                ],
+                "{url}"
+            );
         }
-        assert!(cross(&mut client, &mut gateway, 4000).is_empty());
-        let done = back(&mut client, &mut gateway, 4000);
-        assert_eq!(done.len(), 16, "every one is refused: {done:?}");
-        assert!(done.iter().all(|d| matches!(
-            d,
-            Done::Uploaded { status: 0, .. } | Done::Downloaded { status: 0, .. }
-        )));
         assert_eq!(gateway.held(), 0);
-
-        // A gateway with no base carries no file at all.
+        // A gateway told no base carries no file.
         let mut none = GatewayFiles::new("");
-        client.download(1, "https://media.example/aa", 10);
-        assert!(cross(&mut client, &mut none, 4000).is_empty());
-        assert_eq!(back(&mut client, &mut none, 4000).len(), 1);
+        assert_eq!(none.take(&ask(1, &format!("{BASE}/ff"), 0, 10), FREE), None);
+        assert_eq!(said(&mut none), [word("get", 1, "head", "0 0 0")]);
     }
 
     #[test]
     fn an_upload_carries_only_the_headers_an_upload_may() {
-        let url = format!("{BASE}/up/x");
-        for bad in [
-            vec![("authorization".to_owned(), "x".to_owned())],
-            vec![("Content-Type".to_owned(), "x".to_owned())],
-            vec![("content-type".to_owned(), "a\r\nb".to_owned())],
-            vec![("content-length".to_owned(), "5".to_owned())],
-            vec![("content-type".to_owned(), "x".repeat(600))],
+        let mut gateway = GatewayFiles::new(BASE);
+        let head = |lines: &str| {
+            packet(
+                topic("put", 1, "head"),
+                format!("3\n{BASE}/up/a\n{lines}").into_bytes(),
+            )
+        };
+        for lines in [
+            "authorization: Bearer x",
+            "host: elsewhere.example",
+            "content-length: 4",
+            "content-type",
+            "content-type: a\tb",
+            "Content-Type: text/plain",
         ] {
-            let (mut client, mut gateway) = (ClientFiles::new(), GatewayFiles::new(BASE));
-            client.upload(1, &url, &bad, file(4));
-            assert!(cross(&mut client, &mut gateway, 4000).is_empty(), "{bad:?}");
-            assert_eq!(
-                back(&mut client, &mut gateway, 4000),
-                [Done::Uploaded { job: 1, status: 0 }]
-            );
+            assert_eq!(gateway.take(&head(lines), FREE), None, "{lines}");
+            assert_eq!(said(&mut gateway), [word("put", 1, "done", "0")], "{lines}");
         }
+        let all = "cache-control: private, max-age=0\ncontent-disposition: attachment\n\
+                   content-length: 3\ncontent-type: application/octet-stream\n\
+                   if-none-match: *\nx-amz-content-sha256: UNSIGNED-PAYLOAD";
+        let Some(Ask::PutOpen { headers, .. }) = gateway.take(&head(all), FREE) else {
+            panic!("refused");
+        };
+        let names: Vec<&str> = headers.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, UPLOAD_HEADERS);
     }
 
     #[test]
-    fn what_a_gateway_holds_is_bounded() {
-        let url = format!("{BASE}/aa");
-        // No more than it has room for across its sessions.
-        let (mut client, mut gateway) = (ClientFiles::new(), GatewayFiles::new(BASE));
-        client.download(1, &url, 5000);
-        client.upload(2, &url, &headers(5000), file(5000));
-        for packet in aside(&client.fill(1 << 20)) {
-            assert_eq!(gateway.take(&packet, 4999), None);
-        }
-        assert_eq!(gateway.held(), 0);
-        assert_eq!(back(&mut client, &mut gateway, 4000).len(), 2);
-
-        // No file past the largest.
-        client.download(3, &url, FILE_MOST + 1);
-        assert!(cross(&mut client, &mut gateway, 4000).is_empty());
-        assert_eq!(back(&mut client, &mut gateway, 4000).len(), 1);
-
-        // No more than four of a kind at a time.
-        for job in 10..16 {
-            client.download(job, &url, 10);
-        }
-        assert_eq!(cross(&mut client, &mut gateway, 4000).len(), JOBS_MOST);
-        assert_eq!(back(&mut client, &mut gateway, 4000).len(), 2);
-        for job in 20..26 {
-            client.upload(job, &url, &headers(100_000), file(100_000));
-        }
-        // Only the first is being written; the others wait their turn.
-        let asks = cross(&mut client, &mut gateway, 1 << 20);
-        assert_eq!(asks.len(), JOBS_MOST);
-        assert_eq!(gateway.held(), 40 + 400_000);
-        assert_eq!(back(&mut client, &mut gateway, 4000).len(), 2);
-
-        // A body that says more than it announced is refused and dropped.
+    fn what_a_gateway_holds_and_has_under_way_is_bounded() {
         let mut gateway = GatewayFiles::new(BASE);
-        let head = format!("3\n{url}");
+        let url = format!("{BASE}/ff");
+        // More than a piece, more than there is room for, nothing, or from
+        // past the largest file: never asked.
+        for (job, from, most, free) in [
+            (1, 0, PIECE_MOST + 1, FREE),
+            (2, 0, 5000, 4999),
+            (3, 0, 0, FREE),
+            (4, FILE_MOST, 10, FREE),
+        ] {
+            assert_eq!(gateway.take(&ask(job, &url, from, most), free), None);
+            assert_eq!(said(&mut gateway), [word("get", job, "head", "0 0 0")]);
+        }
+        // A fifth piece under way is refused, and what was asked for counts
+        // as held until it is written.
+        for job in 1..=4 {
+            assert!(gateway.take(&ask(job, &url, 0, 1000), FREE).is_some());
+        }
+        assert_eq!(gateway.held(), 4000);
+        assert_eq!(gateway.take(&ask(5, &url, 0, 1000), FREE), None);
+        assert_eq!(said(&mut gateway), [word("get", 5, "head", "0 0 0")]);
+        // The same job asked again while it is under way changes nothing.
+        assert_eq!(gateway.take(&ask(1, &url, 0, 1000), FREE), None);
+        assert!(!gateway.pending());
+        gateway.got(1, 206, 600, file(600));
+        assert_eq!(gateway.held(), 3600);
         assert_eq!(
-            gateway.take(&packet(topic("put", 1, "head"), head.into_bytes()), FREE),
-            None
+            gateway.take(&ask(5, &url, 0, 1000), FREE),
+            None,
+            "still served"
         );
-        assert_eq!(
-            gateway.take(&packet(topic("put", 1, "data"), vec![0; 4]), FREE),
-            None
-        );
+        let _ = gateway.fill(1 << 20);
+        assert_eq!(gateway.held(), 3000);
+        for job in 2..=4 {
+            gateway.got(job, 404, 0, Vec::new());
+        }
+        let _ = gateway.fill(1 << 20);
         assert_eq!(gateway.held(), 0);
-        assert!(gateway.pending());
+
+        // A fifth upload, and one larger than any file.
+        let put = |job: u64, length: u64| {
+            packet(
+                topic("put", job, "head"),
+                format!("{length}\n{BASE}/up/{job}").into_bytes(),
+            )
+        };
+        assert_eq!(gateway.take(&put(9, FILE_MOST + 1), FREE), None);
+        for job in 1..=4 {
+            assert!(gateway.take(&put(job, 10), FREE).is_some());
+        }
+        assert_eq!(gateway.take(&put(5, 10), FREE), None);
+        // The same job opened twice is one upload.
+        assert_eq!(gateway.take(&put(1, 10), FREE), None);
+        assert_eq!(
+            said(&mut gateway),
+            [word("put", 9, "done", "0"), word("put", 5, "done", "0")]
+        );
+        gateway.put_done(1, 200);
+        assert!(gateway.take(&put(5, 10), FREE).is_some());
+        assert_eq!(gateway.held(), 0);
+    }
+
+    #[test]
+    fn a_client_that_writes_more_than_it_said_is_stopped() {
+        let mut gateway = GatewayFiles::new(BASE);
+        let head = packet(
+            topic("put", 1, "head"),
+            format!("10\n{BASE}/up/a").into_bytes(),
+        );
+        let data = |bytes: usize| packet(topic("put", 1, "data"), file(bytes));
+        assert!(gateway.take(&head, FREE).is_some());
+        assert_eq!(gateway.take(&data(0), FREE), None, "no byte is no step");
+        assert_eq!(
+            gateway.take(&data(6), FREE),
+            Some(Ask::PutData {
+                job: 1,
+                bytes: file(6),
+                last: false
+            })
+        );
+        assert_eq!(gateway.take(&data(5), FREE), Some(Ask::PutStop { job: 1 }));
+        assert_eq!(said(&mut gateway), [word("put", 1, "done", "0")]);
+        // What follows goes nowhere, and the host's word is not passed on.
+        assert_eq!(gateway.take(&data(4), FREE), None);
+        gateway.put_done(1, 200);
+        assert!(!gateway.pending());
+        // Bytes for an upload nobody opened.
+        assert_eq!(
+            gateway.take(&packet(topic("put", 2, "data"), file(3)), FREE),
+            None
+        );
     }
 
     #[test]
     fn a_host_that_fails_or_says_too_much_is_a_failure_at_the_client() {
-        let url = format!("{BASE}/aa");
         let (mut client, mut gateway) = (ClientFiles::new(), GatewayFiles::new(BASE));
-        for job in 1..=4 {
-            client.download(job, &url, 100);
-        }
-        assert_eq!(cross(&mut client, &mut gateway, 4000).len(), 4);
-        gateway.got(1, 404, b"not found".to_vec());
-        gateway.got(2, 200, file(101));
-        gateway.got(3, 0, Vec::new());
-        gateway.got(4, 200, Vec::new());
-        // An answer nobody asked for changes nothing.
-        gateway.got(9, 200, file(5));
-        gateway.put_done(9, 200);
-        assert_eq!(gateway.held(), 0);
-        let empty = |job, status| Done::Downloaded {
+        let url = format!("{BASE}/ff");
+        let failed = |job, status| Done::Downloaded {
             job,
             status,
             body: Vec::new(),
         };
+        for (job, status, total, bytes, heard) in [
+            (1, 404, 0, 0, 404),
+            (2, 0, 0, 0, 0),
+            // More than was asked, nothing at all, more than the file it
+            // names, a file larger than any.
+            (3, 206, 5000, 101, 0),
+            (4, 200, 0, 0, 0),
+            (5, 206, 50, 60, 0),
+            (6, 206, FILE_MOST + 1, 100, 0),
+        ] {
+            client.download(job, &url, 100);
+            let asks = cross(&mut client, &mut gateway, 4096);
+            assert_eq!(asks.len(), 1);
+            gateway.got(job, status, total, file(bytes));
+            assert_eq!(back(&mut client, &mut gateway, 4096), [failed(job, heard)]);
+            assert_eq!(gateway.held(), 0);
+        }
+        // An answer to a piece nobody asked for.
+        gateway.got(9, 206, 10, file(10));
+        assert!(!gateway.pending());
+
+        // The upload host's word is passed on as it is, even before the
+        // body is whole; the bytes still in the stream then go nowhere.
+        client.upload(7, &format!("{BASE}/up/a"), &headers(20_000), file(20_000));
+        let first = client.fill(5000);
+        let asks: Vec<Ask> = aside(&first)
+            .iter()
+            .filter_map(|p| gateway.take(p, FREE))
+            .collect();
+        assert!(matches!(asks[0], Ask::PutOpen { job: 7, .. }));
+        gateway.put_done(7, 403);
+        assert_eq!(cross(&mut client, &mut gateway, 5000), []);
         assert_eq!(
-            back(&mut client, &mut gateway, 4000),
-            [empty(1, 404), empty(2, 0), empty(3, 0), empty(4, 0)]
+            back(&mut client, &mut gateway, 4096),
+            [Done::Uploaded {
+                job: 7,
+                status: 403
+            }]
         );
     }
 
     #[test]
     fn a_client_believes_no_more_than_it_asked_for() {
+        let url = format!("{BASE}/ff");
+        let failed = |job| {
+            Some(Done::Downloaded {
+                job,
+                status: 0,
+                body: Vec::new(),
+            })
+        };
         let mut client = ClientFiles::new();
-        client.download(1, &format!("{BASE}/aa"), 10);
-        let _ = client.fill(4000);
-        // A head that announces more than was asked.
-        let head = "200 11";
+        // A piece longer than asked, a file larger than allowed, a piece
+        // that ends past the file, a piece of nothing.
+        for (job, head) in [
+            (1, "206 101 101"),
+            (2, "206 50 500"),
+            (3, "206 60 50"),
+            (4, "200 0 0"),
+        ] {
+            client.download(job, &url, 100);
+            assert_eq!(
+                client.take(&topic("get", job, "head"), head.as_bytes()),
+                failed(job)
+            );
+        }
+        // Bytes before any head, then more bytes than the head said.
+        client.download(5, &url, 100);
+        assert_eq!(client.take(&topic("get", 5, "data"), &file(10)), None);
+        assert_eq!(client.take(&topic("get", 5, "head"), b"206 10 10"), None);
+        // A second head while a piece is under way ends the download.
         assert_eq!(
-            client.take("$hide/get/1/head", head.as_bytes()),
-            Some(Done::Downloaded {
-                job: 1,
-                status: 0,
-                body: Vec::new()
-            })
+            client.take(&topic("get", 5, "head"), b"206 10 10"),
+            failed(5)
         );
-        // Data past the length announced.
-        client.download(2, &format!("{BASE}/aa"), 10);
-        let head = "200 4";
-        assert_eq!(client.take("$hide/get/2/head", head.as_bytes()), None);
-        // A second head changes nothing but ends the job.
-        assert!(client.take("$hide/get/2/data", &[1, 2]).is_none());
+        client.download(6, &url, 100);
+        assert_eq!(client.take(&topic("get", 6, "head"), b"206 10 10"), None);
+        assert_eq!(client.take(&topic("get", 6, "data"), &file(11)), failed(6));
+
+        // A file that changes length between two pieces.
+        client.download(7, &url, 3_000_000);
+        let _ = client.fill(4096);
         assert_eq!(
-            client.take("$hide/get/2/data", &[3, 4, 5]),
-            Some(Done::Downloaded {
-                job: 2,
-                status: 0,
-                body: Vec::new()
-            })
+            client.take(&topic("get", 7, "head"), b"206 1048576 2000000"),
+            None
         );
-        // Packets for jobs nobody started, and topics that are no file's.
-        assert_eq!(client.take("$hide/get/5/data", &[1]), None);
-        assert_eq!(client.take("$hide/put/5/done", b"200"), None);
-        assert_eq!(client.take("$hide/put/x/done", b"200"), None);
-        assert_eq!(client.take("$hide/put/5/done/more", b"200"), None);
-        assert_eq!(client.take("$hide/other/5/done", b"200"), None);
-        assert_eq!(client.take("u/abc/inbox", b"200"), None);
-        // A result that is no number is a failure.
-        client.upload(6, &format!("{BASE}/up"), &[], file(3));
-        let _ = client.fill(4000);
         assert_eq!(
-            client.take("$hide/put/6/done", b"fine"),
-            Some(Done::Uploaded { job: 6, status: 0 })
+            client.take(&topic("get", 7, "data"), &file(1_048_576)),
+            None
+        );
+        let next = publishes(&client.fill(4096));
+        assert_eq!(next[0].1, format!("1048576 951424\n{url}").into_bytes());
+        assert_eq!(
+            client.take(&topic("get", 7, "head"), b"206 951424 2000001"),
+            failed(7)
+        );
+
+        // A job that is not the client's, a word that is none, an upload's
+        // result nobody waits for.
+        assert_eq!(client.take(&topic("get", 99, "head"), b"200 1 1"), None);
+        assert_eq!(client.take("$hide/get/1/what", b""), None);
+        assert_eq!(client.take("$hide/get/1/head/more", b""), None);
+        assert_eq!(client.take("cv/abc/1", b""), None);
+        assert_eq!(client.take(&topic("put", 99, "done"), b"200"), None);
+        assert!(!client.expecting());
+
+        // A result that is no number is no success.
+        client.upload(8, &url, &headers(1), file(1));
+        assert_eq!(
+            client.take(&topic("put", 8, "done"), b"fine"),
+            Some(Done::Uploaded { job: 8, status: 0 })
         );
     }
 
     #[test]
     fn a_session_that_ends_fails_every_job_under_way() {
         let mut client = ClientFiles::new();
-        // One written whole, one half written; one download asked for,
-        // one still to ask.
-        client.upload(1, &format!("{BASE}/up"), &[], file(10));
-        client.upload(2, &format!("{BASE}/up"), &[], file(50_000));
-        client.download(4, &format!("{BASE}/aa"), 10);
-        let _ = client.fill(30_000);
-        client.download(3, &format!("{BASE}/aa"), 10);
+        let url = format!("{BASE}/up/a");
+        // One written whole, one half written, one not started, and two
+        // downloads.
+        client.upload(1, &url, &headers(100), file(100));
+        let _ = client.fill(1 << 20);
+        client.upload(2, &url, &headers(50_000), file(50_000));
+        let _ = client.fill(10_000);
+        client.upload(3, &url, &headers(100), file(100));
+        client.download(5, &url, 100);
+        client.download(4, &url, 100);
         let failed = client.fail();
-        assert_eq!(
-            failed,
-            [
-                Done::Uploaded { job: 2, status: 0 },
-                Done::Uploaded { job: 1, status: 0 },
-                Done::Downloaded {
-                    job: 3,
-                    status: 0,
-                    body: Vec::new()
-                },
-                Done::Downloaded {
-                    job: 4,
-                    status: 0,
-                    body: Vec::new()
-                },
-            ]
-        );
-        assert!(!client.pending());
+        let up = |job| Done::Uploaded { job, status: 0 };
+        let down = |job| Done::Downloaded {
+            job,
+            status: 0,
+            body: Vec::new(),
+        };
+        assert_eq!(failed, [up(2), up(3), up(1), down(4), down(5)]);
+        assert!(!client.pending() && !client.expecting());
         assert!(client.fail().is_empty());
-        assert!(client.fill(4000).is_empty());
     }
 
     #[test]
     fn a_gateway_ignores_what_is_no_file_packet() {
         let mut gateway = GatewayFiles::new(BASE);
-        assert_eq!(gateway.take(b"not a packet", FREE), None);
-        assert_eq!(
-            gateway.take(&mqtt::encode(&Packet::Pingreq).unwrap(), FREE),
-            None
-        );
-        assert_eq!(
-            gateway.take(&packet("u/abc/inbox".to_owned(), vec![1]), FREE),
-            None
-        );
-        assert_eq!(
-            gateway.take(&packet(topic("put", 1, "done"), vec![1]), FREE),
-            None
-        );
-        assert_eq!(
-            gateway.take(&packet(topic("put", 1, "data"), vec![1]), FREE),
-            None
-        );
-        assert_eq!(
-            gateway.take(&packet(topic("get", 1, "head"), b"{".to_vec()), FREE),
-            None
-        );
-        // A head that is not one is refused; the same job asked twice is asked once.
-        assert!(gateway.pending());
-        let _ = gateway.fill(4000);
-        let head = format!("5\n{BASE}/aa");
-        let ask = packet(topic("get", 2, "head"), head.into_bytes());
-        assert!(gateway.take(&ask, FREE).is_some());
-        assert_eq!(gateway.take(&ask, FREE), None);
+        for bytes in [
+            vec![0xc0, 0x00],
+            packet("cv/abc/1".to_owned(), b"sealed".to_vec()),
+            packet("$hide/put/1".to_owned(), Vec::new()),
+            packet("$hide/put/x/head".to_owned(), Vec::new()),
+            packet("$hide/put/1/done".to_owned(), b"200".to_vec()),
+            packet("$hide/get/1/data".to_owned(), b"abc".to_vec()),
+            packet("$hide/get/1/head/more".to_owned(), Vec::new()),
+            b"not a packet".to_vec(),
+        ] {
+            assert_eq!(gateway.take(&bytes, FREE), None);
+        }
         assert!(!gateway.pending());
+        // A head that says nothing readable is refused, not ignored: its
+        // client waits for a word.
+        assert_eq!(
+            gateway.take(&packet(topic("get", 1, "head"), vec![0xff]), FREE),
+            None
+        );
+        assert_eq!(
+            gateway.take(&packet(topic("put", 1, "head"), vec![0xff]), FREE),
+            None
+        );
+        assert_eq!(
+            said(&mut gateway),
+            [word("get", 1, "head", "0 0 0"), word("put", 1, "done", "0")]
+        );
     }
 
     #[test]
