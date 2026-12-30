@@ -323,7 +323,7 @@ test("the copy does not re-introduce claims that are not true", async () => {
     assert.doesNotMatch(body, /(photos|videos),? and voice/i, `${path}: there are no voice notes`);
   }
   const home = await (await get("/")).text();
-  assert.match(home, /no group chats, no calls and no voice notes/i, "the front page must say what the app lacks");
+  assert.match(home, /no calls and no voice notes/i, "the front page must say what the app lacks");
   assert.match(home, /not a hybrid/i, "the pure-HQC caveat must stay on the front page");
   assert.match(home, /no independent audit/i, "the front page must say the app is unaudited");
 });
@@ -793,17 +793,18 @@ test("no page still says the app is unreleased", async () => {
 });
 
 test("the legal pages name the listing a reviewer would actually find", async () => {
-  // The store record is still called hqChat: the product was renamed Frncaa on
-  // 2026-12-29 and a listing changes only with a new version. A licence
-  // agreement naming a different app is the kind of detail an App Review
-  // rejection is written about, so the pages name both until the record moves.
+  // A licence agreement naming a different app is the kind of detail an App
+  // Review rejection is written about. The store record carries the name
+  // Frncaa since version 4.0.0, so the pages name the product once and bridge
+  // nothing: a second name here would be the mismatch.
   for (const path of ["/privacy", "/terms", "/eula"]) {
     const body = await (await get(path)).text();
     assert.match(
       body,
-      /frncaa \(listed on the App Store as hqChat\)/,
-      `${path} must name the listing as it is published`,
+      /<p>(By using frncaa you|frncaa is an|This agreement covers your use of frncaa\.)/,
+      `${path} names the product`,
     );
+    assert.doesNotMatch(body, /listed on the App Store as/, `${path} names a listing the store does not have`);
     assert.doesNotMatch(body, /as HQChat/, `${path} names the pre-launch working title`);
   }
 });
@@ -850,7 +851,8 @@ test("the structured data is on the home page, parses, and overstates nothing", 
   // And it must not describe features the app does not have — the same claim the
   // prose is held to, in the half a human never reads.
   const features = app.featureList.join(" ");
-  assert.doesNotMatch(features, /\bcalls?\b|voice note|group/i, "featureList advertises something cut from v0");
+  assert.doesNotMatch(features, /\bcalls?\b|voice note/i, "featureList advertises something the app does not have");
+  assert.match(features, /groups of up to 32 people/, "a group's size is part of the claim");
 });
 
 /* ────────────────────────────────────────────────────────────────────────────

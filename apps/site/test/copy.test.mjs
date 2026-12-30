@@ -211,7 +211,9 @@ test("the changelog is dated, newest first, and the roadmap promises no date", a
 
   const next = strip(page.slice(page.indexOf('id="next"'), page.indexOf('id="changed"')));
   assert.match(next, /Android/);
-  assert.match(next, /[Gg]roup/);
+  // Group chats shipped in 4.0.0: they are in what changed, and off the roadmap.
+  assert.doesNotMatch(next, /[Gg]roup/);
+  assert.match(strip(log), /Group chats Version 4\.0\.0/);
   assert.match(next, /independent (?:security )?audit/);
   assert.doesNotMatch(
     next,

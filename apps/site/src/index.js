@@ -134,10 +134,10 @@ const isDevHost = (host) =>
 /* ── The app, as the App Store has it ──────────────────────────────────────
  * Shipped 2026-09-16 as "hqChat". The product was renamed Frncaa (said
  * "Franca") on 2026-12-29, and a store record changes only with a new version
- * in App Store Connect, so APP_STORE_NAME is still the old name: the legal
- * pages bridge the two in as many words. Set it to "Frncaa" the day the listing
- * changes. Where the product speaks for itself, in the prompt and the footer,
- * it is lowercase "frncaa".
+ * in App Store Connect: version 4.0.0 carries the new name, so APP_STORE_NAME
+ * is "Frncaa". Whenever the two differ, the legal pages bridge them in as many
+ * words (LISTED_AS). Where the product speaks for itself, in the prompt and the
+ * footer, it is lowercase "frncaa".
  *
  * ⚠️ The App Store listing is the iPhone and iPad app. The macOS build has its
  * own bundle id (`martin.rougeron.DissQus`) and no store record of its own, so
@@ -149,7 +149,17 @@ const isDevHost = (host) =>
  * derivable from the other.
  */
 const APP_STORE_ID = "6786412967";
-const APP_STORE_NAME = "hqChat";
+const APP_STORE_NAME = "Frncaa";
+/** Said after the product's name wherever the store calls it something else; nothing when they agree. */
+const LISTED_AS = APP_STORE_NAME === "Frncaa" ? "" : ` (listed on the App Store as ${APP_STORE_NAME})`;
+/**
+ * ⚠️ The day version 4.0.0 (group chats) reached the App Store. This is the day
+ * this text was written, not that day. Before any of it goes live, set it, the
+ * days of the pages this change touches in SITEMAP, and the dates the legal
+ * pages print (PRIVACY_UPDATED, LEGAL_UPDATED, LAST_UPDATED), then run
+ * scripts/lock-pages.mjs.
+ */
+const V4_DAY = "2026-12-30";
 // What the product was called until 2026-12-29. People still search for it, and the address still says it.
 const FORMER_NAME = "hqChat";
 const APP_MIN_IOS = "18.5";
@@ -1226,8 +1236,8 @@ const SITEMAP = [
   ["/fr/messagerie-sans-numero-de-telephone", "2026-12-30"],
   ["/fr/don", "2026-12-30"],
   ["/privacy", "2026-12-30"],
-  ["/terms", "2026-12-26"],
-  ["/eula", "2026-12-19"],
+  ["/terms", "2026-12-30"],
+  ["/eula", "2026-12-30"],
   ["/legal", "2026-12-26"],
   ["/law-enforcement", "2026-12-26"],
 ];
@@ -1283,7 +1293,7 @@ const CODE_ID = `${SITE_ORIGIN}/#code`;
 
 /** What the app does, in the words the home page uses; also the structured data's featureList. */
 const FEATURES = [
-  "end-to-end encrypted one-to-one messages",
+  "end-to-end encrypted messages, one-to-one and in groups of up to 32 people",
   "end-to-end encrypted photos and videos",
   "post-quantum HQC-256 key agreement",
   "AES-256-GCM message encryption",
@@ -1602,11 +1612,11 @@ const FIG_PQ = listFig("Post-quantum key agreement in each messenger; Frncaa use
 const mark = (x, y, has, label) =>
   `<rect class="${has ? "hot" : "no"}" x="${x}" y="${y - 9}" width="10" height="10"/><text class="${has ? "w" : ""}" x="${x + 18}" y="${y}">${label}</text>`;
 const FIG_HAS = fig(
-  "What Frncaa has and what it does not: one-to-one chats, photos and your own server; no groups, calls or audit",
+  "What Frncaa has and what it does not: chats and groups, photos and your own server; no calls, voice notes or audit",
   `<text x="20" y="26">it has</text><text x="172" y="26">it does not</text>
 <path class="rule" d="M20 36H300"/>
-${mark(20, 66, true, "one-to-one chats")}${mark(172, 66, false, "group chats")}
-${mark(20, 102, true, "photos, videos")}${mark(172, 102, false, "calls")}
+${mark(20, 66, true, "chats and groups")}${mark(172, 66, false, "calls")}
+${mark(20, 102, true, "photos, videos")}${mark(172, 102, false, "voice notes")}
 ${mark(20, 138, true, "your own server")}${mark(172, 138, false, "an outside audit")}`,
 );
 
@@ -1830,7 +1840,7 @@ const HOME_LD = ld({
       name: "Frncaa",
       alternateName: ["frncaa", FORMER_NAME],
       description:
-        "A free, open-source messenger for private one-to-one conversations: end-to-end " +
+        "A free, open-source messenger for private conversations, one-to-one and in small groups: end-to-end " +
         "encrypted with post-quantum HQC-256 key agreement, and no phone number or email address.",
       applicationCategory: "SocialNetworkingApplication",
       applicationSubCategory: "Encrypted messenger",
@@ -2259,6 +2269,11 @@ const SERVER_TABLE = scroll(`<table>
         makes it a commitment, not an anonymisation — anyone holding the key can derive it. We are
         not going to dress this up: those rows <b>are</b> the relationship, and a server compromise
         exposes them.</td></tr>
+<tr><td class="yes">✓ your groups</td>
+    <td>Stored as rows naming a group's id, its admin and each member, with the invitations not
+        yet answered: that is how the broker knows whom to let reach whom. A group's name is not
+        there; it travels inside the encrypted messages. As with contacts, these rows <b>are</b>
+        the membership, and a server compromise exposes them.</td></tr>
 <tr><td class="yes">✓ topic names, sizes and timing</td>
     <td>Cloudflare terminates TLS and sees the same. End-to-end encrypted is not the same
         claim as unobserved, and we are not making the second one.</td></tr>
@@ -2662,7 +2677,7 @@ const FAQ = [
     items: [
       {
         q: "What is Frncaa?",
-        a: `Frncaa, said “Franca” and called ${FORMER_NAME} until December 2026, is a free messaging app for private one-to-one conversations. Messages, photos and
+        a: `Frncaa, said “Franca” and called ${FORMER_NAME} until December 2026, is a free messaging app for private conversations, one-to-one or in small groups. Messages, photos and
         videos are end-to-end encrypted, the keys are agreed with HQC-256, a post-quantum algorithm,
         and you sign up with a username instead of a phone number. The server and the cryptographic
         core are open source.`,
@@ -2735,8 +2750,9 @@ const FAQ = [
       },
       {
         q: "What can the Frncaa server see?",
-        a: `Your username and public key, who your contacts are, and when and how much data moves. It
-        does not see what you write, your private keys, a phone number or an email address. The
+        a: `Your username and public key, who your contacts are, which groups you are in and who else is
+        in them, and when and how much data moves. It does not see what you write, a group's name,
+        your private keys, a phone number or an email address. The
         <a href="/security#server">security page</a> has the whole list.`,
       },
       {
@@ -2786,9 +2802,10 @@ const FAQ = [
     items: [
       {
         q: "Does Frncaa have group chats or calls?",
-        a: `No. Frncaa does one-to-one text, photos and videos. There are no group chats, no voice or
-        video calls and no voice notes. If you need those today, another messenger is a better fit;
-        the <a href="/compare">comparison</a> says which.`,
+        a: `It has group chats, for up to 32 people. You join one by accepting an invitation from its
+        admin, and each message is encrypted separately for each member, so a group has no shared
+        key to steal. There are no voice or video calls and no voice notes. If you need those today,
+        another messenger is a better fit; the <a href="/compare">comparison</a> says which.`,
       },
       {
         q: "How do photos and videos work in Frncaa?",
@@ -2826,10 +2843,10 @@ const FAQ = [
       },
       {
         q: "How does Frncaa compare with Signal?",
-        a: `Signal has group chats, calls, years of independent review and a hybrid post-quantum
+        a: `Signal has voice and video calls, years of independent review and a hybrid post-quantum
         protocol, and it needs a phone number to register. Frncaa needs only a username and lets you
-        run your own server, but it is younger, much smaller, unaudited and limited to one-to-one
-        conversations. The <a href="/compare">comparison page</a> has the full table.`,
+        run your own server, but it is younger, much smaller and unaudited, it has no calls, and its
+        groups hold 32 people at most. The <a href="/compare">comparison page</a> has the full table.`,
       },
     ],
   },
@@ -2850,7 +2867,7 @@ const homePage = shell(
   <canvas id="field" aria-hidden="true"></canvas>
   <div class="hero-copy">
     <h1>The open-source messenger with <em>post-quantum encryption</em> and <em>no phone number</em></h1>
-    <p class="lede">Frncaa is a free app for private one-to-one conversations. Messages, photos and
+    <p class="lede">Frncaa is a free app for private conversations, one-to-one or in small groups. Messages, photos and
     videos are end-to-end encrypted, you sign up with a username and nothing else, and all of the
     code is on GitHub.</p>
     <div class="caps">
@@ -2867,9 +2884,9 @@ ${block(
   "What the app does",
   `
   <ul class="feats">
-    <li><span class="tile" aria-hidden="true">&gt;_</span><h3>Messages between two people</h3>
-      <p>Encrypted on your device before they leave it. Each message shows sent and delivered;
-      there are no read receipts and no typing indicator.</p></li>
+    <li><span class="tile" aria-hidden="true">&gt;_</span><h3>Messages, one-to-one or in a group</h3>
+      <p>Encrypted on your device, once for each person. A group holds up to 32 people. No
+      read receipts, no typing indicator.</p></li>
     <li><span class="tile" aria-hidden="true">[]</span><h3>Photos and videos</h3>
       <p>Encrypted before upload. Nothing a contact sends is downloaded until you allow it for
       that contact, and each file is opened in a sandbox.</p></li>
@@ -2892,10 +2909,10 @@ ${block(
       <p>The server is open source. Run one, and the app joins it from a setting, with no
       rebuild.</p></li>
   </ul>
-  <p class="aside">not in the app: no group chats, no calls and no voice notes. no web version.
+  <p class="aside">not in the app: no calls and no voice notes. no web version.
   notifications say only "new message".</p>`,
   "Frncaa is an end-to-end encrypted chat app you can use without a phone number or an email address. " +
-    "It does one-to-one conversations, and tries to do them carefully.",
+    "It does small private conversations, and tries to do them carefully.",
 )}
 
 ${block(
@@ -2957,7 +2974,7 @@ ${block(
   <p class="aside">promised on ${PROMISED}.</p>
   <p class="who">Frncaa is built and run by <a href="/about">one independent developer, Martin Rougeron</a>, with no
   company, no investor and no advertiser behind it. It runs on donations, and
-  <a href="/donate">the bill is published line by line</a>. If you need group chats or calls
+  <a href="/donate">the bill is published line by line</a>. If you need calls
   today, it is not the right app yet, and <a href="/compare">the comparison</a> says so.</p>`,
   "Features change. These do not, and they are written down so you can hold us to them.",
 )}
@@ -3060,6 +3077,20 @@ ${block(
   <strong>post-compromise security</strong>: a conversation heals after a key has leaked.
   Cryptographers call this design a double ratchet; Frncaa's is a post-quantum ratchet, turned
   by HQC-256 where others use Diffie-Hellman.</p>`,
+)}
+
+${block(
+  "groups",
+  "Group chats",
+  `
+  <p>A group has no key of its own. Each message is sealed once for each member, on the
+  conversation you already share with that member, so a group keeps what a pair has: forward
+  secrecy, post-compromise security, and nothing one member holds that opens what was sealed for
+  another. A group holds up to 32 people.</p>
+  <p>Only a group's admin adds or removes people, anyone can leave, and you join only by
+  accepting an invitation from a contact. The server keeps the list of members to route messages, but your app believes
+  a new member only when the admin's own sealed message names them. Nothing is sealed for
+  someone you blocked and nothing they write is shown to you, in a group as elsewhere.</p>`,
 )}
 
 ${block(
@@ -3292,7 +3323,7 @@ const comparePage = shell(
   `<div class="doc">
   <h1>Frncaa compared with other messengers</h1>
   <p class="lede">This page is here to help you choose, including when the right choice is not
-  Frncaa. For many people it will not be: it is young, small and one-to-one only.</p>
+  Frncaa. For many people it will not be: it is young and small, and it has no calls.</p>
   <p class="lede">If you are looking for a Signal alternative or a WhatsApp alternative, these
   are the things worth weighing in any secure messaging app: sign-up without a phone number,
   end-to-end encryption by default, post-quantum key exchange, and open-source code.</p>
@@ -3312,7 +3343,7 @@ ${figs(
   figure(
     FIG_HAS,
     "What is missing",
-    "No group chats, no calls and no independent audit. If you need any of them, another messenger on this page is the better choice.",
+    "No calls, no voice notes and no independent audit. If you need any of them, another messenger on this page is the better choice.",
   ),
 )}
 
@@ -3339,7 +3370,7 @@ ${block(
   <td class="yes">yes</td><td class="no">no</td><td class="no">no</td><td class="no">no</td>
   <td class="no">no</td><td class="yes">yes</td></tr>
 <tr><th scope="row">Group chats</th>
-  <td class="no">no</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes</td>
+  <td class="yes">yes, up to 32 people</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes</td>
   <td class="yes">yes</td><td class="yes">yes</td></tr>
 <tr><th scope="row">Voice and video calls</th>
   <td class="no">no</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes</td>
@@ -3369,8 +3400,9 @@ ${block(
   "When another messenger is the better choice",
   `
   <ul>
-    <li><strong>You need group chats, calls or voice notes.</strong> Frncaa has none of them.
-    Signal and SimpleX have all three and are open source.</li>
+    <li><strong>You need calls or voice notes.</strong> Frncaa has neither. Signal and SimpleX
+    have calls and are open source.</li>
+    <li><strong>You need large groups.</strong> A Frncaa group holds 32 people at most.</li>
     <li><strong>You need software that outside experts have examined.</strong> Frncaa has had no
     independent audit. Signal's protocol is the most studied in the field.</li>
     <li><strong>You want a hybrid of old and new cryptography.</strong> Signal, iMessage and
@@ -3395,8 +3427,8 @@ ${block(
     post-quantum, from the first message.</li>
     <li><strong>You want an exit.</strong> The server is open source and the app can join one you
     run yourself.</li>
-    <li><strong>You want something small and plain.</strong> One-to-one conversations, no ads, no
-    feed, nothing to buy.</li>
+    <li><strong>You want something small and plain.</strong> Conversations with one person or a
+    small group, no ads, no feed, nothing to buy.</li>
   </ul>
   <div class="caps">
     <a class="cap go" href="${DOWNLOAD_URL}">get Frncaa on the app store</a>
@@ -3687,19 +3719,19 @@ ${block(
  */
 const LLMS_TXT = `# Frncaa
 
-> Frncaa (said "Franca"; called hqChat until December 2026, and still listed under that name on the App Store) is a free, open-source messenger for private one-to-one conversations. Messages, photos and videos are end-to-end encrypted with post-quantum HQC-256 key agreement and AES-256-GCM. An account is a username and a key pair on the device: no phone number, no email address. It is built and run by one independent developer, Martin Rougeron, and funded by donations.
+> Frncaa (said "Franca"; called hqChat until December 2026) is a free, open-source messenger for private conversations, one-to-one and in groups of up to 32 people. Messages, photos and videos are end-to-end encrypted with post-quantum HQC-256 key agreement and AES-256-GCM. An account is a username and a key pair on the device: no phone number, no email address. It is built and run by one independent developer, Martin Rougeron, and funded by donations.
 
 ## Key facts
 
-- Platforms: iPhone and iPad (iOS ${APP_MIN_IOS} or later), free on the App Store as "${APP_STORE_NAME}". An Android app is coming to Google Play. No web version; no released desktop app.
+- Platforms: iPhone and iPad (iOS ${APP_MIN_IOS} or later), free on the App Store${APP_STORE_NAME === "Frncaa" ? "" : ` as "${APP_STORE_NAME}"`}. An Android app is coming to Google Play. No web version; no released desktop app.
 - Price: free. No ads, no in-app purchases, no paid tier. Donations unlock nothing.
 - Sign-up: a username only. No phone number, no email address, no contact upload.
 - Encryption: end-to-end. Key agreement is HQC-256 (a post-quantum key-encapsulation mechanism selected by NIST for standardisation in March 2025), messages are AES-256-GCM, with a ratchet for forward secrecy and post-compromise security.
 - Also described as: a post-quantum (quantum-resistant, quantum-safe) messenger; an end-to-end encrypted (E2EE) chat app; private messaging without a phone number; an open-source secure messaging app.
 - Not a hybrid: the message layer uses HQC-256 alone, with no classical algorithm beside it.
-- Features: one-to-one text, photos and videos; safety numbers and QR code verification; Face ID or passcode lock; block and report; an optional @helper account whose AI replies (Claude Haiku, by Anthropic) are off until the user turns them on.
-- Not available: group chats, voice and video calls, voice notes, read receipts, several devices per account.
-- The server can see usernames, public keys, the contact graph, and the timing and size of traffic. It cannot read message content.
+- Features: text, photos and videos, one-to-one and in groups of up to 32 people (each message is encrypted separately for each member; the server holds who is in a group, not its name); safety numbers and QR code verification; Face ID or passcode lock; block and report; an optional @helper account whose AI replies (Claude Haiku, by Anthropic) are off until the user turns them on.
+- Not available: voice and video calls, voice notes, read receipts, several devices per account.
+- The server can see usernames, public keys, the contact graph, who is in each group, and the timing and size of traffic. It cannot read message content.
 - Open source: the server, the Rust cryptographic core and the infrastructure are AGPL-3.0. The apps' source is public under PolyForm Strict 1.0.0 (read and build; no redistribution). Self-hosting the server is supported.
 - Limits: no independent security audit; no account recovery if the device is lost; first contact is trust-on-first-use unless the safety number is verified.
 
@@ -4257,8 +4289,9 @@ const signalPage = shell(
   <ul>
     <li><strong>It has been examined.</strong> Signal has had independent audits and years of
     academic study. Frncaa has had no independent audit.</li>
-    <li><strong>It does more.</strong> Group chats, voice and video calls, and apps for phones
-    and desktops. Frncaa has one-to-one conversations on iPhone and iPad.</li>
+    <li><strong>It does more.</strong> Voice and video calls, and apps for phones and desktops.
+    Frncaa has text, photos and videos, with one person or a group of up to 32, on iPhone and
+    iPad.</li>
     <li><strong>Its post-quantum design is a hybrid.</strong> Signal pairs a post-quantum
     algorithm with a classical one, so both would have to fail. Frncaa relies on HQC-256
     alone, which is a deliberate bet and a real risk.</li>
@@ -4499,7 +4532,7 @@ const PROVED_TABLE = scroll(`<table>
 <tr><td>The handshake</td><td>Each side knows it is talking to the key it expected, and the two agree on what was exchanged.</td></tr>
 <tr><td>The ratchet</td><td>Earlier messages stay closed after a key is stolen, and the conversation recovers at the next exchange. Proved for three steps.</td></tr>
 <tr><td>Photos and videos</td><td>A file opens to one content only, whoever stores it. A leaked pointer reveals its file and cannot change it.</td></tr>
-<tr><td>Group chats, not released yet</td><td>No member writes as another, no message crosses groups, and a dishonest member adds nobody.</td></tr>
+<tr><td>Group chats</td><td>No member writes as another, no message crosses groups, and a dishonest member adds nobody.</td></tr>
 <tr><td>What is stored on the phone</td><td>A copy of the disk does not open messages while the device's protected storage is intact.</td></tr>
 <tr><td>Sessions and topics</td><td>A stranger cannot read or write a conversation's topic, and nobody on the network can open a session as you.</td></tr>
 </tbody></table>`);
@@ -4689,6 +4722,11 @@ const aboutPage = shell(
  */
 const CHANGES = [
   [
+    V4_DAY,
+    "Group chats",
+    "Version 4.0.0. Groups of up to 32 people: you join by accepting the admin's invitation, and each message is encrypted separately for each member. The App Store listing now carries the name Frncaa.",
+  ],
+  [
     "2026-12-30",
     "The site moves to frncaa.com",
     "hqchat.app forwards to it. The apps still talk to the server at hqchat.app.",
@@ -4733,7 +4771,7 @@ const changelogPage = shell(
     path: "changelog",
     desc:
       "What changed in Frncaa since its first release, version by version, and what comes next: " +
-      "group chats, Android, desktop apps and an independent audit.",
+      "Android, desktop apps and an independent audit.",
   },
   `<div class="doc">
   <h1>What changed, and what is next</h1>
@@ -4747,9 +4785,7 @@ const changelogPage = shell(
     `
   <ul class="group road">
     <li><h3>Built, waiting for release</h3>
-      <p><strong>Group chats</strong>, for up to 32 people, end-to-end encrypted like
-      one-to-one conversations. <strong>Android</strong>, on Google Play. The App Store listing
-      under the name Frncaa.</p></li>
+      <p><strong>Android</strong>, on Google Play.</p></li>
     <li><h3>After that</h3>
       <p><strong>Windows and Linux</strong> apps, then a released Mac app. An <strong>independent
       security audit</strong> of the protocol and the code: none has been commissioned yet, and
@@ -4980,12 +5016,12 @@ const FIG_PQ_FR = figFr(
 );
 const FIG_HAS_FR = figFr(
   FIG_HAS,
-  "Ce que Frncaa a et n'a pas : conversations à deux, photos et votre propre serveur ; ni groupes, ni appels, ni audit",
+  "Ce que Frncaa a et n'a pas : discussions et groupes, photos et votre propre serveur ; ni appels, ni messages vocaux, ni audit",
   {
     "it has": "il a",
     "it does not": "il n'a pas",
-    "one-to-one chats": "discussions à deux",
-    "group chats": "groupes",
+    "chats and groups": "messages, groupes",
+    "voice notes": "messages vocaux",
     "photos, videos": "photos, vidéos",
     calls: "appels",
     "your own server": "votre serveur",
@@ -5098,6 +5134,12 @@ const SERVER_TABLE_FR = scroll(`<table>
         <code>sha256</code> d'une clé publique : c'est un engagement, pas une anonymisation, et
         quiconque détient la clé peut le recalculer. Nous n'allons pas enjoliver : ces lignes
         <b>sont</b> la relation, et une compromission du serveur les expose.</td></tr>
+<tr><td class="yes">✓ vos groupes</td>
+    <td>Stockés sous forme de lignes qui nomment l'identifiant d'un groupe, son administrateur et
+        chaque membre, avec les invitations sans réponse : c'est ainsi que le broker sait qui peut
+        joindre qui. Le nom d'un groupe n'y figure pas ; il voyage dans les messages chiffrés.
+        Comme pour les contacts, ces lignes <b>sont</b> l'appartenance, et une compromission du
+        serveur les expose.</td></tr>
 <tr><td class="yes">✓ les noms de canaux, les tailles et les horaires</td>
     <td>Cloudflare termine TLS et voit la même chose. « Chiffré de bout en bout » ne veut pas dire
         « inobservé », et nous ne prétendons pas le second.</td></tr>
@@ -5157,7 +5199,8 @@ const FAQ_FR = [
       {
         q: "Qu'est-ce que Frncaa ?",
         a: `Frncaa, qui se prononce « Franca » et s'appelait ${FORMER_NAME} jusqu'en décembre 2026, est une
-        application de messagerie gratuite pour des conversations privées à deux. Les messages, les
+        application de messagerie gratuite pour des conversations privées, à deux ou dans un groupe
+        de 32 personnes au plus. Les messages, les
         photos et les vidéos sont chiffrés de bout en bout, les clés sont échangées avec HQC-256, un
         algorithme post-quantique, et l'on s'inscrit avec un nom d'utilisateur plutôt qu'un numéro
         de téléphone. Le serveur et le cœur cryptographique sont open source.`,
@@ -5238,8 +5281,9 @@ const FAQ_FR = [
       },
       {
         q: "Que voit le serveur de Frncaa ?",
-        a: `Votre nom d'utilisateur et votre clé publique, qui sont vos contacts, et quand et combien de
-        données circulent. Il ne voit ni ce que vous écrivez, ni vos clés privées, ni numéro de
+        a: `Votre nom d'utilisateur et votre clé publique, qui sont vos contacts, dans quels groupes
+        vous êtes et qui d'autre s'y trouve, et quand et combien de données circulent. Il ne voit
+        ni ce que vous écrivez, ni le nom d'un groupe, ni vos clés privées, ni numéro de
         téléphone, ni adresse e-mail. La <a href="/fr/securite#server">page sécurité</a> donne la
         liste complète.`,
       },
@@ -5291,10 +5335,11 @@ const FAQ_FR = [
     items: [
       {
         q: "Frncaa a-t-il des conversations de groupe ou des appels ?",
-        a: `Non. Frncaa fait du texte, des photos et des vidéos, à deux. Il n'y a pas de conversations
-        de groupe, pas d'appels audio ou vidéo, pas de messages vocaux. Si vous en avez besoin
-        aujourd'hui, une autre messagerie conviendra mieux ; le
-        <a href="/fr/comparer">comparatif</a> dit laquelle.`,
+        a: `Il a des conversations de groupe, jusqu'à 32 personnes. On y entre en acceptant
+        l'invitation de son administrateur, et chaque message est chiffré séparément pour chaque
+        membre : un groupe n'a donc pas de clé partagée à voler. Il n'y a pas d'appels audio ou
+        vidéo ni de messages vocaux. Si vous en avez besoin aujourd'hui, une autre messagerie
+        conviendra mieux ; le <a href="/fr/comparer">comparatif</a> dit laquelle.`,
       },
       {
         q: "Comment fonctionnent les photos et les vidéos dans Frncaa ?",
@@ -5334,10 +5379,11 @@ const FAQ_FR = [
       },
       {
         q: "Que vaut Frncaa face à Signal ?",
-        a: `Signal a des conversations de groupe, des appels, des années d'examen indépendant et un
-        protocole post-quantique hybride, et il faut un numéro de téléphone pour s'y inscrire.
-        Frncaa ne demande qu'un nom d'utilisateur et vous laisse héberger votre serveur, mais il est
-        plus jeune, bien plus petit, non audité et limité aux conversations à deux. La
+        a: `Signal a des appels audio et vidéo, des années d'examen indépendant et un protocole
+        post-quantique hybride, et il faut un numéro de téléphone pour s'y inscrire. Frncaa ne
+        demande qu'un nom d'utilisateur et vous laisse héberger votre serveur, mais il est plus
+        jeune, bien plus petit et non audité, il n'a pas d'appels, et ses groupes s'arrêtent à 32
+        personnes. La
         <a href="/fr/comparer">page de comparaison</a> donne le tableau complet.`,
       },
     ],
@@ -5359,7 +5405,8 @@ const homePageFr = shell(
   <canvas id="field" aria-hidden="true"></canvas>
   <div class="hero-copy">
     <h1>La messagerie open source au <em>chiffrement post-quantique</em>, <em>sans numéro de téléphone</em></h1>
-    <p class="lede">Frncaa est une application gratuite pour des conversations privées à deux. Les
+    <p class="lede">Frncaa est une application gratuite pour des conversations privées, à deux ou
+    en petit groupe. Les
     messages, les photos et les vidéos sont chiffrés de bout en bout, vous vous inscrivez avec un
     nom d'utilisateur et rien d'autre, et tout le code est sur GitHub.</p>
     <div class="caps">
@@ -5376,9 +5423,10 @@ ${block(
   "Ce que fait l'application",
   `
   <ul class="feats">
-    <li><span class="tile" aria-hidden="true">&gt;_</span><h3>Des messages entre deux personnes</h3>
-      <p>Chiffrés sur votre appareil avant de le quitter. Chaque message indique s'il est envoyé
-      et remis ; il n'y a ni accusé de lecture ni indicateur de saisie.</p></li>
+    <li><span class="tile" aria-hidden="true">&gt;_</span><h3>Des messages, à deux ou en groupe</h3>
+      <p>Chiffrés sur votre appareil avant de le quitter, pour chaque personne séparément. Un
+      groupe compte 32 personnes au plus. Il n'y a ni accusé de lecture ni indicateur de
+      saisie.</p></li>
     <li><span class="tile" aria-hidden="true">[]</span><h3>Des photos et des vidéos</h3>
       <p>Chiffrées avant l'envoi. Rien de ce qu'un contact envoie n'est téléchargé tant que vous
       ne l'avez pas autorisé pour ce contact, et chaque fichier est ouvert dans un bac à
@@ -5403,11 +5451,11 @@ ${block(
       <p>Le serveur est open source. Hébergez le vôtre, et l'application le rejoint depuis un
       réglage, sans recompilation.</p></li>
   </ul>
-  <p class="aside">ce que l'application n'a pas : pas de conversations de groupe, pas d'appels,
-  pas de messages vocaux. pas de version web. les notifications disent seulement « new
+  <p class="aside">ce que l'application n'a pas : pas d'appels, pas de messages vocaux. pas de
+  version web. les notifications disent seulement « new
   message ».</p>`,
   "Frncaa est une application de discussion chiffrée de bout en bout, utilisable sans numéro de téléphone ni adresse e-mail. " +
-    "Elle fait des conversations à deux, et s'efforce de bien les faire.",
+    "Elle fait de petites conversations privées, et s'efforce de bien les faire.",
 )}
 
 ${block(
@@ -5474,8 +5522,8 @@ ${block(
   <p class="who">Frncaa est conçu et exploité par
   <a href="/about" hreflang="en">une seule personne, Martin Rougeron</a>, sans entreprise, sans
   investisseur et sans annonceur derrière le projet. Il vit de dons, et
-  <a href="/fr/don">la facture est publiée ligne par ligne</a>. Si vous avez besoin de
-  conversations de groupe ou d'appels aujourd'hui, ce n'est pas encore la bonne application, et
+  <a href="/fr/don">la facture est publiée ligne par ligne</a>. Si vous avez besoin
+  d'appels aujourd'hui, ce n'est pas encore la bonne application, et
   <a href="/fr/comparer">le comparatif</a> le dit.</p>`,
   "Les fonctions changent. Celles-ci non, et elles sont écrites pour que vous puissiez nous y tenir.",
 )}
@@ -5580,6 +5628,22 @@ ${block(
 )}
 
 ${block(
+  "groups",
+  "Conversations de groupe",
+  `
+  <p>Un groupe n'a pas de clé à lui. Chaque message est scellé une fois pour chaque membre, sur
+  la conversation que vous partagez déjà avec ce membre : un groupe garde donc ce qu'a une
+  paire, la confidentialité persistante, la sécurité après compromission, et rien de ce que
+  détient un membre n'ouvre ce qui a été scellé pour un autre. Un groupe compte 32 personnes au
+  plus.</p>
+  <p>Seul l'administrateur d'un groupe y ajoute ou en retire quelqu'un, chacun peut le quitter,
+  et l'on n'y entre qu'en acceptant l'invitation d'un contact. Le serveur garde la liste des membres pour acheminer les
+  messages, mais votre application ne croit à un nouveau membre que si le message scellé de
+  l'administrateur le nomme. Rien n'est scellé pour une personne que vous avez bloquée et
+  rien de ce qu'elle écrit ne vous est montré, dans un groupe comme ailleurs.</p>`,
+)}
+
+${block(
   "identity",
   "Votre identité est une clé, pas un compte",
   `
@@ -5656,8 +5720,8 @@ const comparePageFr = shell(
   `<div class="doc">
   <h1>Frncaa comparé aux autres messageries</h1>
   <p class="lede">Cette page est là pour vous aider à choisir, y compris quand le bon choix n'est
-  pas Frncaa. Pour beaucoup, ce ne sera pas lui : il est jeune, petit, et limité aux
-  conversations à deux.</p>
+  pas Frncaa. Pour beaucoup, ce ne sera pas lui : il est jeune et petit, et il n'a pas
+  d'appels.</p>
   <p class="lede">Si vous cherchez une alternative à Signal ou une alternative à WhatsApp, voici
   ce qu'il vaut la peine de peser dans toute messagerie sécurisée : l'inscription sans numéro de
   téléphone, le chiffrement de bout en bout par défaut, l'échange de clés post-quantique, et un
@@ -5678,7 +5742,7 @@ ${figs(
   figure(
     FIG_HAS_FR,
     "Ce qui manque",
-    "Pas de conversations de groupe, pas d'appels, pas d'audit indépendant. Si l'un d'eux vous est nécessaire, une autre messagerie de cette page est le meilleur choix.",
+    "Pas d'appels, pas de messages vocaux, pas d'audit indépendant. Si l'un d'eux vous est nécessaire, une autre messagerie de cette page est le meilleur choix.",
   ),
 )}
 
@@ -5705,7 +5769,7 @@ ${block(
   <td class="yes">oui</td><td class="no">non</td><td class="no">non</td><td class="no">non</td>
   <td class="no">non</td><td class="yes">oui</td></tr>
 <tr><th scope="row">Conversations de groupe</th>
-  <td class="no">non</td><td class="yes">oui</td><td class="yes">oui</td><td class="yes">oui</td>
+  <td class="yes">oui, jusqu'à 32 personnes</td><td class="yes">oui</td><td class="yes">oui</td><td class="yes">oui</td>
   <td class="yes">oui</td><td class="yes">oui</td></tr>
 <tr><th scope="row">Appels audio et vidéo</th>
   <td class="no">non</td><td class="yes">oui</td><td class="yes">oui</td><td class="yes">oui</td>
@@ -5733,8 +5797,10 @@ ${block(
   "Quand une autre messagerie est le meilleur choix",
   `
   <ul>
-    <li><strong>Il vous faut des conversations de groupe, des appels ou des messages
-    vocaux.</strong> Frncaa n'en a aucun. Signal et SimpleX ont les trois et sont open source.</li>
+    <li><strong>Il vous faut des appels ou des messages vocaux.</strong> Frncaa n'a ni les uns
+    ni les autres. Signal et SimpleX ont des appels et sont open source.</li>
+    <li><strong>Il vous faut de grands groupes.</strong> Un groupe Frncaa compte 32 personnes au
+    plus.</li>
     <li><strong>Il vous faut un logiciel examiné par des experts extérieurs.</strong> Frncaa n'a
     eu aucun audit indépendant. Le protocole de Signal est le plus étudié du domaine.</li>
     <li><strong>Vous voulez un hybride d'ancienne et de nouvelle cryptographie.</strong> Signal,
@@ -5761,7 +5827,7 @@ ${block(
     <li><strong>Vous voulez une porte de sortie.</strong> Le serveur est open source et
     l'application peut rejoindre celui que vous hébergez.</li>
     <li><strong>Vous voulez quelque chose de petit et de simple.</strong> Des conversations à
-    deux, sans publicité, sans fil d'actualité, sans rien à acheter.</li>
+    deux ou en petit groupe, sans publicité, sans fil d'actualité, sans rien à acheter.</li>
   </ul>
   <div class="caps">
     <a class="cap go" href="${DOWNLOAD_URL}">obtenir Frncaa sur l'app store</a>
@@ -6391,10 +6457,9 @@ ${block(
  *     identify subscribers, and retention "for billing and tax purposes". The
  *     paywall was replaced by donations: nothing is sold at all now, and no
  *     email address — hashed or otherwise — reaches the server.
- * The product is Frncaa; the App Store listing still carries the former name
- * (APP_STORE_NAME) until a new version changes it, so these pages bridge the
- * two on first mention rather than silently renaming a product inside its own
- * terms of service.
+ * The product is Frncaa. Whenever the App Store listing carries another name
+ * (APP_STORE_NAME), these pages bridge the two on first mention (LISTED_AS)
+ * rather than silently renaming a product inside its own terms of service.
  */
 
 const privacyPage = shell(
@@ -6409,7 +6474,7 @@ const privacyPage = shell(
   <h1>privacy policy</h1>
   <p class="updated">last updated: ${PRIVACY_UPDATED}</p>
 
-  <p>frncaa (listed on the App Store as ${APP_STORE_NAME}) is an end-to-end encrypted messenger. This
+  <p>frncaa${LISTED_AS} is an end-to-end encrypted messenger. This
   policy describes what the app and its servers do and do not collect. The guiding principle:
   it is built so that we <strong>cannot</strong> read your messages.</p>
 
@@ -6424,6 +6489,11 @@ const privacyPage = shell(
     <li><strong>Your username</strong> — the handle you choose, so others can find you.</li>
     <li><strong>Your public key</strong> — needed to route encrypted messages to you.</li>
     <li><strong>Friend connections</strong> — stored so we can deliver messages and presence.</li>
+    <li><strong>Group membership</strong> — which groups you are in, who else is in them, who
+        their admin is, and invitations not yet answered, stored so a group's messages reach its
+        members. A group's name is not stored: it travels inside the encrypted messages. That
+        an account was in a group is remembered for 30 days after it leaves, so that a report can
+        still be filed, then deleted.</li>
     <li><strong>Undelivered messages</strong> — if you are offline, the encrypted message is
         held in your session on our message broker, in memory, for when your device
         reconnects. We cannot read it, and it is not written to any database. The session
@@ -6523,7 +6593,7 @@ const privacyPage = shell(
 
   <h2>deleting your account</h2>
   <p>You can permanently delete your account at any time from the app: <em>settings → delete
-  account</em>. This removes your username, public key, friend connections, push token,
+  account</em>. This removes your username, public key, friend connections, group memberships, push token,
   queued messages and your blocks from our servers, and erases the data stored on your
   device. It cannot be undone.</p>
   <p><strong>One thing does not go, and we would rather explain it than leave it out.</strong>
@@ -6622,7 +6692,7 @@ const termsPage = shell(
   <h1>terms of service</h1>
   <p class="updated">last updated: ${LEGAL_UPDATED}</p>
 
-  <p>By using frncaa (listed on the App Store as ${APP_STORE_NAME}) you agree to these terms.</p>
+  <p>By using frncaa${LISTED_AS} you agree to these terms.</p>
 
   <h2>who provides the service</h2>
   <p>frncaa is provided by ${PUBLISHER}, an individual, in France. See the
@@ -6632,7 +6702,7 @@ const termsPage = shell(
   <p>You must be at least 18 years old to use frncaa.</p>
 
   <h2>the service</h2>
-  <p>frncaa provides end-to-end encrypted one-to-one messaging. You are responsible for your device,
+  <p>frncaa provides end-to-end encrypted messaging, one-to-one and in groups. You are responsible for your device,
   your identity keys, and the people you communicate with. Because messages are encrypted
   end-to-end and the keys exist only on your device, we cannot recover lost keys or message
   history — for anyone, under any circumstances.</p>
@@ -6845,7 +6915,7 @@ const eulaPage = shell(
   <h1>end-user licence agreement</h1>
   <p class="updated">last updated: ${LAST_UPDATED}</p>
 
-  <p>This agreement covers your use of frncaa (listed on the App Store as ${APP_STORE_NAME}). You
+  <p>This agreement covers your use of frncaa${LISTED_AS}. You
   accept it in the app, before you create an identity. If you do not accept it, do not use
   the app. It sits alongside our <a href="/terms">terms of service</a> and
   <a href="/privacy">privacy policy</a>; where this page and /terms disagree about acceptable

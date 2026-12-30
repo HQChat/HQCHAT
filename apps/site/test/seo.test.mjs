@@ -354,7 +354,7 @@ test("the comparison names where Frncaa is weaker", async () => {
     assert.match(body, new RegExp(`<th>${product}</th>`), `${product} is missing from the table`);
   }
   const row = (label) => body.match(new RegExp(`<th scope="row">${label}</th>\\s*<td[^>]*>([^<]+)</td>`))?.[1];
-  assert.equal(row("Group chats"), "no");
+  assert.match(row("Group chats"), /^yes, up to 32 people$/, "a group's limit is said where groups are claimed");
   assert.equal(row("Voice and video calls"), "no");
   assert.equal(row("Independent security audit"), "no");
   assert.match(row("Post-quantum key agreement"), /alone/, "the table must say HQC-256 is not a hybrid");
