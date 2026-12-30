@@ -1,5 +1,5 @@
 /**
- * The public "people online" figure the site's front page shows
+ * The public "people online" figure the site shows on its numbers page
  * (GET /usage/online, docs/runbooks/usage.md).
  *
  * The figure is an exact count, but not a live one: it changes once per

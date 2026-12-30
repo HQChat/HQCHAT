@@ -19,9 +19,9 @@ The helper bot (`BOT_ID`) and the sim accounts (`SIM_PREFIX` + digits, `echo_01`
 are never counted. Days are UTC; Apple's reports are Pacific days and come out
 the next day, so the latest download figure is for yesterday at best.
 
-## The front page's "people online" line
+## The site's "people online" line
 
-The site's front page shows how many people are online as an exact number,
+The site's numbers page shows how many people are online as an exact number,
 not rounded. The server takes the same minute samples as "peak online today"
 and, at each quarter hour, publishes the highest sample of the quarter hour
 before (`services/server/src/server/online.ts`). The figure is a quarter-hour

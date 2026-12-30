@@ -28,6 +28,7 @@ const PAGES = [
   "/donate",
   "/support",
   "/assurance",
+  "/numbers",
   "/about",
   "/changelog",
   "/press",

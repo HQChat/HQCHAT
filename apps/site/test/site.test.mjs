@@ -40,6 +40,7 @@ const ROUTES = [
   "/donate",
   "/support",
   "/assurance",
+  "/numbers",
   "/about",
   "/changelog",
   "/press",

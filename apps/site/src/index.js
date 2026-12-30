@@ -226,7 +226,7 @@ const CLIENT_REPO = `${ORG_URL}/tree/main/apps/apple`;
 const SERVER_REPO = `${ORG_URL}/tree/main/services/server`;
 const LAST_UPDATED = "December 19, 2026";
 /** The privacy policy changes on its own: it is the page that lists what is collected. */
-const PRIVACY_UPDATED = "December 26, 2026";
+const PRIVACY_UPDATED = "December 30, 2026";
 /** The terms, the legal notice and the page for authorities: who runs the service and under which law. */
 const LEGAL_UPDATED = "December 26, 2026";
 
@@ -682,6 +682,12 @@ ul.bare li::before{content:"—"; position:absolute; left:0; color:var(--green)}
 .hero .cap{padding:0 18px; font-size:14.5px}
 .hero .note{margin:20px 0 0}
 .online{margin:14px 0 0}
+/* Figures, one to a row: what it counts, then the figure. */
+.nums{margin:18px 0 0; max-width:820px}
+.nums div{display:grid; grid-template-columns:200px minmax(0,1fr); gap:6px 28px; padding:16px 0;
+  border-top:1px solid var(--hairline)}
+.nums dt{font-family:var(--mono); font-size:13.5px; line-height:1.9; color:var(--text-faint)}
+.nums dd{margin:0; color:var(--text-primary)}
 .online i{display:inline-block; width:7px; height:7px; border-radius:50%; margin:0 8px 1px 0;
   background:var(--green-bright); box-shadow:0 0 8px rgba(27,214,118,.9); animation:beat 2.4s ease-in-out infinite}
 @keyframes beat{50%{opacity:.35}}
@@ -1012,7 +1018,7 @@ button.stop:hover,.cap.stop:hover{background:var(--danger-light); color:#1a0600;
   .trace.run .frames{min-height:470px}
   .grid,.grid.flip,.grid.even,.qa{grid-template-columns:1fr}
   .qa{gap:30px}
-  .log > li{grid-template-columns:1fr; padding:18px 0}
+  .log > li,.nums div{grid-template-columns:1fr; padding:18px 0}
   .group > li{grid-template-columns:1fr; padding:22px 20px}
   .group .cap{grid-column:1; grid-row:auto; justify-self:stretch; margin-top:14px; min-width:0;
     padding:0 14px; font-size:14px}
@@ -1142,10 +1148,11 @@ const SITEMAP = [
   ["/donate", "2026-12-30"],
   ["/support", "2026-12-29"],
   ["/assurance", "2026-12-30"],
+  ["/numbers", "2026-12-30"],
   ["/about", "2026-12-30"],
   ["/changelog", "2026-12-30"],
   ["/press", "2026-12-30"],
-  ["/privacy", "2026-12-26"],
+  ["/privacy", "2026-12-30"],
   ["/terms", "2026-12-26"],
   ["/eula", "2026-12-19"],
   ["/legal", "2026-12-26"],
@@ -1859,7 +1866,7 @@ const FOOTER = `<footer>
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number. Called ${FORMER_NAME} until December 2026.</p></div>
     <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/protocol">the protocol</a><a href="/assurance">what has been checked</a></div>
-    <div><b>the project</b><a href="/about">about</a><a href="/changelog">changelog</a><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/press">press</a><a href="/support">support</a></div>
+    <div><b>the project</b><a href="/about">about</a><a href="/numbers">numbers</a><a href="/changelog">changelog</a><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/press">press</a><a href="/support">support</a></div>
   </nav>
   <p class="legal"><a href="/privacy">privacy policy</a><a href="/terms">terms of service</a><a href="/eula">end-user licence agreement (EULA)</a><a href="${REPORT_PATH}">report abuse</a><a href="/legal">legal notice</a><a href="/law-enforcement">requests from authorities</a></p>
   <p>The server and the cryptographic core are open source under AGPL-3.0; the apps' source is
@@ -2183,7 +2190,7 @@ const LIMITS = `
 /* ── people online ───────────────────────────────────────────────────────── */
 
 /**
- * The front page's "people online" line, read from the server's
+ * The "people online" line on /numbers, read from the server's
  * GET /usage/online (services/server/src/server/online.ts) at ONLINE_URL, a
  * plain binding Terraform sets. The server publishes the most people online at
  * once in the last quarter hour, changed once per quarter hour; this only
@@ -2732,7 +2739,6 @@ const homePage = shell(
     <p class="note">free, for iPhone and iPad with iOS ${APP_MIN_IOS} or later. android is coming to
     google play.</p>
     ${LEGAL_LINE}
-    ${ONLINE_SLOT}
   </div>
 </section>
 
@@ -3588,6 +3594,7 @@ const LLMS_TXT = `# Frncaa
 - [Privacy policy](${SITE_ORIGIN}/privacy)
 - [Support](${SITE_ORIGIN}/support)
 - [Assurance](${SITE_ORIGIN}/assurance): what has been checked and by whom: machine-checked models, what they found, what is open; no independent audit yet
+- [Numbers](${SITE_ORIGIN}/numbers): the project's size as far as it is published, and the figures that are not published yet
 - [About](${SITE_ORIGIN}/about): who builds and runs Frncaa, who pays, and what stands if the developer stops
 - [Changelog and roadmap](${SITE_ORIGIN}/changelog): what changed since the first release, and what comes next
 - [Press](${SITE_ORIGIN}/press): the name, a description to quote, the facts, the logo and screenshots
@@ -4345,6 +4352,60 @@ const pressPage = shell(
 `,
 );
 
+/* ── /numbers ────────────────────────────────────────────────────────────────
+ * The project's size, as far as it is published: the figures there are, and
+ * the ones a reader would ask for that are not published yet. The "people
+ * online" line is here, beside figures that give it context.
+ *
+ * ⚠️ A figure on this page is either a constant this file already holds or the
+ * server's count. Nothing is estimated.
+ */
+const numbersPage = shell(
+  {
+    title: "Frncaa in numbers",
+    path: "numbers",
+    desc:
+      "The size of Frncaa, as far as it is published: people online, the first release, the " +
+      "monthly bill, the proofs, and the figures that are not published yet.",
+  },
+  `<div class="doc">
+  <h1>Frncaa in numbers</h1>
+  <p class="lede">Frncaa is small, and this page shows how small. These are the figures there
+  are today, and below them the ones that are not published yet.</p>
+
+  ${block(
+    "figures",
+    "The figures there are",
+    `
+  ${ONLINE_SLOT}
+  <dl class="nums">
+    <div><dt>first release</dt><dd>${longDate(FIRST_RELEASE)}, on the App Store</dd></div>
+    <div><dt>released for</dt><dd>iPhone and iPad. Android is built and waiting for Google Play.</dd></div>
+    <div><dt>people working on it</dt><dd>One. <a href="/about">Who is behind Frncaa</a>.</dd></div>
+    <div><dt>cost of the servers</dt><dd>${COSTS_TOTAL[0].toUpperCase()}${COSTS_TOTAL.slice(1)}. <a href="/donate">The bill, line by line</a>.</dd></div>
+    <div><dt>proofs</dt><dd>${PROVERIF_MODELS + CRYPTOVERIF_MODELS} machine-checked models of the protocol. <a href="/assurance">What they prove</a>.</dd></div>
+    <div><dt>audits</dt><dd>No independent audit yet.</dd></div>
+    <div><dt>revenue</dt><dd>None. No ads, nothing sold, no paid tier.</dd></div>
+  </dl>
+  <p class="note">when a count of people online shows above, it is the most accounts connected at
+  once during the last quarter hour, as the server counted them. it is a number and nothing
+  else: who is online is not published.</p>`,
+  )}
+
+  ${block(
+    "missing",
+    "Not published yet",
+    `
+  <p>Three figures a careful reader would ask for are not on this page: the number of
+  accounts, the donations received, and the server's uptime. They exist, and nothing publishes
+  them yet. Until they are here, do not take their absence for a large number.</p>
+  <p class="more"><a href="/changelog">what changed, and what is next</a> ·
+  <a href="${SUPPORTERS_URL}">the people who chose to be named</a></p>`,
+  )}
+</div>
+`,
+);
+
 /* ── legal pages ─────────────────────────────────────────────────────────────
  * Ported from the previous apps/web Worker, with three statements corrected
  * because they had stopped being true and this is a document the App Store
@@ -4429,7 +4490,7 @@ const privacyPage = shell(
     <li><strong>A daily count of active accounts</strong> — how many accounts signed in each
         day and how many were connected at once. We keep the numbers, not who: the list
         today's count is made from is deleted when the day ends.</li>
-    <li><strong>The "people online" line on the front page</strong> — a number and nothing
+    <li><strong>The "people online" line on the numbers page</strong> — a number and nothing
         else: the highest count of connected accounts in the previous quarter hour, changed
         only every 15 minutes, so it does not move at the moment one person comes online.
         It is kept in memory, not stored.</li>
@@ -5811,6 +5872,7 @@ const PAGES = new Set([
   "/legal",
   "/law-enforcement",
   "/support",
+  "/numbers",
   "/assurance",
   "/about",
   "/changelog",
@@ -5870,7 +5932,7 @@ export default {
 
     switch (url.pathname) {
       case "/":
-        return pageFor(request, homePage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
+        return pageFor(request, homePage);
       case "/security":
         return page(securityPage);
       case "/protocol":
@@ -5897,6 +5959,8 @@ export default {
         return page(legalPage);
       case "/law-enforcement":
         return page(lawPage);
+      case "/numbers":
+        return page(numbersPage.replace(ONLINE_SLOT, onlineLine(await onlineNow(env))));
       case "/assurance":
         return page(assurancePage);
       case "/about":
