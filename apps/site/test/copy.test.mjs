@@ -56,7 +56,12 @@ test("every page says what the app was called, for whoever arrives with the form
   for (const path of Object.keys(locked())) {
     const body = await text(path);
     const footer = strip(body.slice(body.indexOf("<footer"), body.indexOf("</footer>")));
-    assert.match(footer, /Called hqChat until December 2026\./, path);
+    const french = path === "/fr" || path.startsWith("/fr/");
+    assert.match(
+      footer,
+      french ? /Elle s'appelait hqChat jusqu'en décembre 2026\./ : /Called hqChat until December 2026\./,
+      path,
+    );
   }
 });
 

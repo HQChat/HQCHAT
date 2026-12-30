@@ -36,6 +36,14 @@ const PAGES = [
   "/about",
   "/changelog",
   "/press",
+  "/fr",
+  "/fr/securite",
+  "/fr/open-source",
+  "/fr/comparer",
+  "/fr/faq",
+  "/fr/messagerie-post-quantique",
+  "/fr/messagerie-sans-numero-de-telephone",
+  "/fr/don",
   "/privacy",
   "/terms",
   "/eula",
@@ -233,9 +241,16 @@ test("the logo is in every header: the mark, with no tile behind it, and the wor
   for (const path of PAGES) {
     const body = await text(path);
     const bar = body.slice(body.indexOf('<header class="bar">'), body.indexOf("</header>"));
+    // A French page's logo leads to the French front page.
+    const home =
+      path === "/fr" || path.startsWith("/fr/")
+        ? 'href="\\/fr" aria-label="Accueil de Frncaa"'
+        : 'href="\\/" aria-label="Frncaa home"';
     assert.match(
       bar,
-      /<a class="logo" href="\/" aria-label="Frncaa home"><svg class="mark" [^>]*aria-hidden="true"[^>]*>(<rect [^>]*\/>){26}<\/svg><span class="word"><b>frncaa<\/b><\/span><\/a>/,
+      new RegExp(
+        `<a class="logo" ${home}><svg class="mark" [^>]*aria-hidden="true"[^>]*>(<rect [^>]*\\/>){26}<\\/svg><span class="word"><b>frncaa<\\/b><\\/span><\\/a>`,
+      ),
       `${path}: the header lost the logo`,
     );
   }
@@ -326,7 +341,7 @@ test("pages may be cached briefly; the announcement editor and the 404 never", a
 test("pages link each other: nothing indexable is reachable only from the sitemap", async () => {
   const linked = new Set();
   for (const path of PAGES) {
-    for (const m of (await text(path)).matchAll(/href="(\/[a-z-]*)"/g)) linked.add(m[1]);
+    for (const m of (await text(path)).matchAll(/href="(\/[a-z/-]*)"/g)) linked.add(m[1]);
   }
   for (const path of PAGES) assert.ok(linked.has(path), `no page links to ${path}`);
   // The Android preview is for invited testers until the Play listing exists.

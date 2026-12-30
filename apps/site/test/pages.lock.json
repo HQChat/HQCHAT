@@ -5,7 +5,7 @@
   },
   "/security": {
     "day": "2026-12-30",
-    "words": "41d6fe7435b36482"
+    "words": "55c6e393001bfa52"
   },
   "/protocol": {
     "day": "2026-12-30",
@@ -70,6 +70,38 @@
   "/press": {
     "day": "2026-12-30",
     "words": "8d7583b4e327e3e4"
+  },
+  "/fr": {
+    "day": "2026-12-30",
+    "words": "133844630562169c"
+  },
+  "/fr/securite": {
+    "day": "2026-12-30",
+    "words": "b557c7fd27363146"
+  },
+  "/fr/open-source": {
+    "day": "2026-12-30",
+    "words": "7227ff827fdbfac1"
+  },
+  "/fr/comparer": {
+    "day": "2026-12-30",
+    "words": "79ad5196c3fecffe"
+  },
+  "/fr/faq": {
+    "day": "2026-12-30",
+    "words": "47a501948f82a19f"
+  },
+  "/fr/messagerie-post-quantique": {
+    "day": "2026-12-30",
+    "words": "89fe06d90d5cc282"
+  },
+  "/fr/messagerie-sans-numero-de-telephone": {
+    "day": "2026-12-30",
+    "words": "f2d2c7bef8073f5c"
+  },
+  "/fr/don": {
+    "day": "2026-12-30",
+    "words": "7eba961749334c03"
   },
   "/privacy": {
     "day": "2026-12-30",
