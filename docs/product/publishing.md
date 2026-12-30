@@ -28,9 +28,9 @@ owner can do.
   shipped; no binary is committed, and the release stops if the generated
   Swift bindings differ from the committed ones.
 - ✅ **Privacy manifests** (`PrivacyInfo.xcprivacy`) in both apps.
-- ⚠️ **Export-compliance flag:** `ITSAppUsesNonExemptEncryption` is `YES` on
-  macOS and **`NO` on iOS**, which is false for the target that ships. Set it to
-  `YES` before submitting (see §3, export compliance).
+- ✅ **Export-compliance flag:** `ITSAppUsesNonExemptEncryption` is `YES` on
+  macOS and iOS, and a test keeps the two from disagreeing (see §3, export
+  compliance).
 - ⚠️ **Crash reporting is always on.** The Sentry DSN is compiled into the app,
   so every build sends crash and hang reports: no performance tracing, no
   network data, no session replay, no user or install id

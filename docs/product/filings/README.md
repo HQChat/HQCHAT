@@ -12,9 +12,9 @@ technical content is verified against the code and is the part worth trusting;
 the regulatory framing is the part to have checked.
 
 Read [`../export-compliance.md`](../export-compliance.md) first: it holds the
-cryptography inventory these drafts are written from, and the Xcode setting
-(`ITSAppUsesNonExemptEncryption = NO` on iOS) that must be corrected before
-anything is sent.
+cryptography inventory these drafts are written from, the Xcode setting
+(`ITSAppUsesNonExemptEncryption`, `YES` on both targets), and what has been
+filed so far.
 
 ## Before sending either
 
