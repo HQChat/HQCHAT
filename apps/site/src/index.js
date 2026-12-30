@@ -907,7 +907,7 @@ body.home::before{background:
 
 footer{border-top:1px solid var(--hairline); margin-top:104px; padding:56px 0 64px;
   font-size:15px; color:var(--text-faint)}
-footer nav{display:grid; grid-template-columns:1.4fr repeat(3,minmax(0,1fr)); gap:28px; margin:0 0 36px}
+footer nav{display:grid; grid-template-columns:1.4fr repeat(4,minmax(0,1fr)); gap:28px; margin:0 0 36px}
 footer nav > div > b{display:block; font-family:var(--mono); font-size:13px; color:var(--text-second);
   font-weight:700; margin:0 0 12px}
 footer nav a{display:block; color:var(--text-body); text-decoration:none; padding:6px 0}
@@ -1142,9 +1142,13 @@ const SITEMAP = [
   ["/security", "2026-12-30"],
   ["/protocol", "2026-12-30"],
   ["/open-source", "2026-12-30"],
-  ["/compare", "2026-12-29"],
+  ["/compare", "2026-12-30"],
   ["/faq", "2026-12-30"],
   ["/post-quantum-messaging", "2026-12-30"],
+  ["/messenger-without-phone-number", "2026-12-30"],
+  ["/signal-alternative", "2026-12-30"],
+  ["/hqc", "2026-12-30"],
+  ["/harvest-now-decrypt-later", "2026-12-30"],
   ["/donate", "2026-12-30"],
   ["/support", "2026-12-29"],
   ["/assurance", "2026-12-30"],
@@ -1864,7 +1868,8 @@ ${structured ? `${structured}\n` : ""}<style>${CSS}</style>
 const FOOTER = `<footer>
   <nav aria-label="site">
     <div>${LOGO}<p>A free, independent messenger. Post-quantum encrypted, with no phone number. Called ${FORMER_NAME} until December 2026.</p></div>
-    <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
+    <div><b>frncaa</b><a href="/security">security</a><a href="/compare">compare</a><a href="/faq">faq</a><a href="${DOWNLOAD_URL}">app store</a></div>
+    <div><b>explained</b><a href="/post-quantum-messaging">post-quantum messaging</a><a href="/hqc">HQC</a><a href="/harvest-now-decrypt-later">harvest now, decrypt later</a><a href="/messenger-without-phone-number">no phone number</a><a href="/signal-alternative">Signal alternative</a></div>
     <div><b>the code</b><a href="${ORG_URL}">github</a><a href="/open-source">open source</a><a href="/protocol">the protocol</a><a href="/assurance">what has been checked</a></div>
     <div><b>the project</b><a href="/about">about</a><a href="/numbers">numbers</a><a href="/changelog">changelog</a><a href="/donate">donate</a><a href="${SUPPORTERS_URL}">supporters</a><a href="/press">press</a><a href="/support">support</a></div>
   </nav>
@@ -3240,7 +3245,8 @@ ${block(
 </tbody></table>`)}
   <p class="note">as we understand each product in ${COMPARED}, from what its own publisher
   says. if something here is wrong or out of date, write to
-  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and it will be corrected.</p>`,
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and it will be corrected.</p>
+  <p class="more"><a href="/signal-alternative">Frncaa and Signal, one against the other</a></p>`,
 )}
 
 ${block(
@@ -3268,7 +3274,8 @@ ${block(
   `
   <ul>
     <li><strong>You do not want to give a phone number.</strong> A username is all it takes, and
-    there is no address book upload.</li>
+    there is no address book upload. <a href="/messenger-without-phone-number">What a messenger
+    without a phone number changes</a>.</li>
     <li><strong>You care about “harvest now, decrypt later”.</strong> Every key exchange is
     post-quantum, from the first message.</li>
     <li><strong>You want an exit.</strong> The server is open source and the app can join one you
@@ -3426,8 +3433,8 @@ ${block(
   on, and recover the keys.</p>
   <p>No such computer has been shown in public, and nobody can say when one will be. But
   encrypted traffic can be copied today and kept. Whoever holds a copy only has to wait, which
-  is why this is called “harvest now, decrypt later”: the attack starts before the computer
-  exists.</p>
+  is why this is called <a href="/harvest-now-decrypt-later">“harvest now, decrypt later”</a>:
+  the attack starts before the computer exists.</p>
   <p>So the question is not whether a quantum computer exists today. It is whether what you
   write this year should still be private on the day one does.</p>
   <p>The cipher that encrypts the messages themselves is not the weak part. Against a symmetric
@@ -3477,7 +3484,7 @@ ${block(
   <ul>
     <li><strong>ML-KEM</strong>, once called Kyber, was published as the standard FIPS 203 in
     August 2024. It is built on lattices, and it is what most deployed systems use.</li>
-    <li><strong>HQC</strong> was selected in March 2025 as a second mechanism. It is built on
+    <li><strong><a href="/hqc">HQC</a></strong> was selected in March 2025 as a second mechanism. It is built on
     error-correcting codes: different mathematics, so that a discovery against lattices would
     not leave nothing standing.</li>
   </ul>
@@ -3589,6 +3596,10 @@ const LLMS_TXT = `# Frncaa
 - [Open source](${SITE_ORIGIN}/open-source): the repository, the licences, building the app, running a server
 - [Comparison](${SITE_ORIGIN}/compare): Frncaa beside Signal, WhatsApp, Telegram, iMessage and SimpleX
 - [Post-quantum messaging](${SITE_ORIGIN}/post-quantum-messaging): what post-quantum cryptography (PQC) changes in a messenger, the algorithms, hybrid or not, and which messengers use it
+- [A messenger without a phone number](${SITE_ORIGIN}/messenger-without-phone-number): why messengers ask for a number, what it gives away, and what Frncaa does instead
+- [Frncaa as a Signal alternative](${SITE_ORIGIN}/signal-alternative): where Signal is ahead and where Frncaa differs
+- [HQC, explained](${SITE_ORIGIN}/hqc): the code-based post-quantum KEM, its sizes, and how it differs from ML-KEM
+- [Harvest now, decrypt later](${SITE_ORIGIN}/harvest-now-decrypt-later): what the attack is, what stops it, and what it does not fix
 - [Questions and answers](${SITE_ORIGIN}/faq)
 - [Donate](${SITE_ORIGIN}/donate): what it costs to run, and who pays
 - [Privacy policy](${SITE_ORIGIN}/privacy)
@@ -3966,6 +3977,387 @@ ${block(
     "happen, with the protocol's real names and sizes.",
 )}
 ${PROTOCOL}${getBand()}
+`,
+);
+
+/* ── the question pages ──────────────────────────────────────────────────────
+ * Four pages, each for one question a person types into a search box. A page
+ * answers its question, says where Frncaa stands on it with the limits, and
+ * sends the reader on to the page that holds the detail.
+ *
+ * ⚠️ What these say of other products is what /compare's table says, under the
+ * same date (COMPARED). HQC's sizes are the specification's, and
+ * test/copy.test.mjs reads them there.
+ */
+const faqLd = (items) =>
+  ld({
+    "@type": "FAQPage",
+    mainEntity: items.map((item) => ({
+      "@type": "Question",
+      name: item.q,
+      acceptedAnswer: { "@type": "Answer", text: plain(item.a) },
+    })),
+  });
+const shortAnswers = (items) =>
+  block("answers", "Short answers", items.map((item) => `<h3>${item.q}</h3><p>${item.a}</p>`).join("\n  "));
+const AS_OF = `<p class="note">as we understand each product in ${COMPARED}, from what its own publisher
+  says. if something here is wrong or out of date, write to
+  <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and it will be corrected.</p>`;
+
+const NO_NUMBER_QA = [
+  {
+    q: "Can I use Frncaa without a SIM card?",
+    a: `Yes. Frncaa needs an internet connection and nothing from the phone network, so it works
+    on Wi-Fi alone and on an iPad with no SIM.`,
+  },
+  {
+    q: "Does Frncaa ask for an email address instead?",
+    a: `No. The sign-up is a username. There is no email, no password and no profile to fill in.`,
+  },
+  {
+    q: "Can someone find me on Frncaa with my phone number?",
+    a: `No. Frncaa never learns your number and does not read your address book. A person finds you
+    by typing your exact username, and you accept or refuse the request.`,
+  },
+];
+
+const noNumberPage = shell(
+  {
+    title: "A messenger without a phone number",
+    path: "messenger-without-phone-number",
+    desc:
+      "Why most messengers ask for a phone number, what a number gives away, how Frncaa works " +
+      "with a username alone, and what you give up without one.",
+    data: faqLd(NO_NUMBER_QA),
+  },
+  `<div class="doc">
+  <h1>A messenger without a phone number</h1>
+  <p class="lede">Most messaging apps ask for a phone number before anything else. Frncaa does
+  not: you pick a username, and that is the whole sign-up. This page says why the others ask,
+  what a number gives away, and what you give up without one.</p>
+
+  ${block(
+    "why",
+    "Why messengers ask for a number",
+    `
+  <p>A phone number does three jobs for a messaging service. It shows that an account belongs
+  to someone who holds a SIM, which slows down spam. It lets the app find the people you know
+  by matching address books. And it is a way back into your account when you change phones.</p>`,
+  )}
+
+  ${block(
+    "cost",
+    "What a number gives away",
+    `
+  <ul>
+    <li><strong>A link to your name.</strong> In many countries a SIM is registered to an
+    identity document, so an account opened with a number points back to a person.</li>
+    <li><strong>Whether you use the app.</strong> Anyone who has your number can usually check
+    that you have an account.</li>
+    <li><strong>Your address book.</strong> Finding friends by number means sending your
+    contacts, or something computed from them, to the service.</li>
+    <li><strong>A way in for someone else.</strong> Whoever takes over your number, by a SIM
+    swap for instance, can try to take over the account.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "how",
+    "How Frncaa works without one",
+    `
+  <p>You choose a username. Your phone makes a key pair, and that key is your identity: the
+  server holds a username and a public key. There is no phone number, no email and no address
+  book upload. A friend finds you by typing your exact username, there is no directory to
+  browse, and nobody is added until you accept.</p>
+  <p class="more"><a href="/security#identity">your identity is a key, not an account</a> ·
+  <a href="/security#server">what the server sees</a></p>`,
+  )}
+
+  ${block(
+    "lose",
+    "What you give up",
+    `
+  <ul>
+    <li><strong>Nobody finds you by accident.</strong> You have to tell people your username.</li>
+    <li><strong>No way back in.</strong> The key lives on your phone only. If you lose the
+    phone, the account is gone: there is no recovery.</li>
+    <li><strong>A smaller network.</strong> A messenger is useful where your people are, and
+    most of them are on an app that asked for their number.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "others",
+    "What other messengers ask for",
+    `
+  <p>Signal, WhatsApp and Telegram ask for a phone number. iMessage asks for an Apple Account.
+  SimpleX asks for nothing. Frncaa asks for a username.</p>
+  ${AS_OF}
+  <p class="more"><a href="/compare">Frncaa beside the messengers people already use</a></p>`,
+  )}
+
+  ${shortAnswers(NO_NUMBER_QA)}
+</div>${getBand()}
+`,
+);
+
+const SIGNAL_QA = [
+  {
+    q: "Is Frncaa safer than Signal?",
+    a: `Nobody can say that. Signal's protocol is the most studied in the field, and Frncaa has had
+    no independent audit. Frncaa asks for less about you at sign-up; that is a different thing
+    from being safer.`,
+  },
+  {
+    q: "Can Frncaa and Signal users write to each other?",
+    a: `No. They are separate networks. To talk on Frncaa, both people need Frncaa.`,
+  },
+  {
+    q: "Is Frncaa free, like Signal?",
+    a: `Yes. Every feature is free, with no ads and nothing to buy. Like Signal, it is paid for by
+    donations.`,
+  },
+];
+
+const signalPage = shell(
+  {
+    title: "A Signal alternative with no phone number",
+    path: "signal-alternative",
+    desc:
+      "Signal is the messenger most people should use. Where Frncaa differs: no phone number, a " +
+      "server you can run, post-quantum keys. And where Signal is ahead.",
+    data: faqLd(SIGNAL_QA),
+  },
+  `<div class="doc">
+  <h1>Frncaa as a Signal alternative</h1>
+  <p class="lede">Signal is the messenger most people should use, and this page does not
+  pretend otherwise. Frncaa is an alternative for someone who wants one of a few specific
+  things Signal does not offer. Here is where each one is ahead.</p>
+
+  ${block(
+    "signal",
+    "Where Signal is ahead",
+    `
+  <ul>
+    <li><strong>It has been examined.</strong> Signal has had independent audits and years of
+    academic study. Frncaa has had no independent audit.</li>
+    <li><strong>It does more.</strong> Group chats, voice and video calls, and apps for phones
+    and desktops. Frncaa has one-to-one conversations on iPhone and iPad.</li>
+    <li><strong>Its post-quantum design is a hybrid.</strong> Signal pairs a post-quantum
+    algorithm with a classical one, so both would have to fail. Frncaa relies on HQC-256
+    alone, which is a deliberate bet and a real risk.</li>
+    <li><strong>Your people are there.</strong> Signal's network is large and Frncaa's is
+    small.</li>
+    <li><strong>A foundation runs it.</strong> Frncaa is run by one independent developer.</li>
+  </ul>`,
+  )}
+
+  ${block(
+    "frncaa",
+    "Where Frncaa differs",
+    `
+  <ul>
+    <li><strong>No phone number.</strong> Signal asks for one to sign up. Frncaa asks for a
+    username, and never sees a number or an address book.
+    <a href="/messenger-without-phone-number">What that changes</a>.</li>
+    <li><strong>A server you can run.</strong> Frncaa's server is open source and the app can
+    join one you run yourself. Signal's code is open source too, and its app talks to Signal's
+    own servers.</li>
+    <li><strong>Post-quantum alone.</strong> Every key agreement is HQC-256, with no classical
+    exchange beside it. <a href="/hqc">What HQC is</a>.</li>
+  </ul>
+  ${AS_OF}`,
+  )}
+
+  ${block(
+    "pick",
+    "Which one to pick",
+    `
+  <p>If you want the safest choice most people can make today, pick Signal. If giving a phone
+  number is the thing you will not do, or you want a server of your own, Frncaa may suit you,
+  with its limits in view.</p>
+  <p class="more"><a href="/compare">the full comparison, with four other messengers</a> ·
+  <a href="/security#limits">Frncaa's limits</a></p>`,
+  )}
+
+  ${shortAnswers(SIGNAL_QA)}
+</div>${getBand()}
+`,
+);
+
+const HQC_QA = [
+  {
+    q: "What does HQC stand for?",
+    a: `Hamming Quasi-Cyclic. Hamming is the measure of how many positions two strings of bits
+    differ in, and quasi-cyclic describes the structure of the codes it uses, which keeps the
+    keys from being far larger still.`,
+  },
+  {
+    q: "Is HQC approved by NIST?",
+    a: `NIST selected HQC for standardisation in March 2025, as a second key-encapsulation
+    mechanism beside ML-KEM. Selection is a judgement by reviewers, not a proof: no algorithm of
+    this kind has one.`,
+  },
+  {
+    q: "Is HQC slower or heavier than ML-KEM?",
+    a: `Heavier. An HQC-256 public key is 7,237 bytes and a ciphertext is 14,421 bytes, several
+    times the size of ML-KEM's. That cost is paid when keys are agreed, not on every message.`,
+  },
+];
+
+const hqcPage = shell(
+  {
+    title: "HQC explained: the code-based post-quantum KEM",
+    path: "hqc",
+    desc:
+      "What HQC (Hamming Quasi-Cyclic) is, how a code-based key-encapsulation mechanism works, " +
+      "its key sizes, how it differs from ML-KEM, and how Frncaa uses it.",
+    data: faqLd(HQC_QA),
+  },
+  `<div class="doc">
+  <h1>HQC, explained</h1>
+  <p class="lede">HQC is a post-quantum way for two devices to agree on a secret key. NIST
+  selected it for standardisation in March 2025, and it is the only key agreement Frncaa uses.
+  This page says what it is, what it costs, and where its limits are.</p>
+
+  ${block(
+    "what",
+    "What HQC is",
+    `
+  <p>HQC stands for Hamming Quasi-Cyclic. It is a key-encapsulation mechanism, or KEM: one side
+  publishes a public key, the other uses it to wrap a fresh secret, and only the holder of the
+  private key can unwrap it. Anyone may watch the exchange.</p>
+  <p>It is code-based. Its security rests on how hard it is to correct errors in a code whose
+  structure you do not know: the sender adds errors on purpose, and only the private key
+  describes a code that can remove them. That problem has been studied since the 1970s, and no
+  quantum algorithm is known that solves it quickly.</p>
+  <p class="more"><a href="/protocol#hqc">HQC-256 in three pictures</a></p>`,
+  )}
+
+  ${block(
+    "cost",
+    "What it costs",
+    `
+  <p>Size. With HQC-256, the strongest parameter set, a public key is 7,237 bytes and a
+  ciphertext is 14,421 bytes. In Frncaa that makes the first message of a conversation about
+  58 kB and a message that renews the keys about 22 kB. An ordinary message is 390 bytes,
+  because the keys are already agreed.</p>`,
+  )}
+
+  ${block(
+    "mlkem",
+    "HQC and ML-KEM",
+    `
+  <p>ML-KEM, once called Kyber, is the post-quantum KEM most systems use. It is built on
+  lattices, and its keys are several times smaller. HQC is built on error-correcting codes. The
+  point of having both is that they do not share a foundation: a discovery against lattices
+  would leave codes standing, and the other way round.</p>
+  <p class="more"><a href="/post-quantum-messaging#algorithms">the algorithms, side by side</a></p>`,
+  )}
+
+  ${block(
+    "frncaa",
+    "How Frncaa uses it",
+    `
+  <p>Every key agreement in a Frncaa conversation is an HQC-256 encapsulation: the first
+  contact, the handshake, and each turn of the ratchet. The code is the reference
+  implementation, pinned to one upstream commit.</p>
+  <p>It is not a hybrid. Most post-quantum messengers pair their new algorithm with a classical
+  one, so that both would have to fail. Frncaa relies on HQC-256 alone, which is a deliberate
+  bet and a real risk, and there has been no independent audit.</p>
+  <p class="more"><a href="/protocol">the protocol, byte by byte</a> ·
+  <a href="/assurance">what has been checked, and by whom</a></p>`,
+  )}
+
+  ${shortAnswers(HQC_QA)}
+</div>${getBand()}
+`,
+);
+
+const HARVEST_QA = [
+  {
+    q: "Is harvest now, decrypt later really happening?",
+    a: `It cannot be seen from outside: copying traffic leaves no trace. Storage is cheap, and
+    standards bodies give this attack as the reason to change key exchanges before a quantum
+    computer exists.`,
+  },
+  {
+    q: "Does forward secrecy protect against it?",
+    a: `Not when the key exchange is classical. Forward secrecy protects past messages from a key
+    stolen later. An attacker who recorded the exchange itself and can break its mathematics
+    recomputes the keys.`,
+  },
+  {
+    q: "Does AES have to be replaced too?",
+    a: `No. Against a symmetric cipher a quantum computer gains far less, which is why AES-256
+    stays in post-quantum designs.`,
+  },
+];
+
+const harvestPage = shell(
+  {
+    title: "Harvest now, decrypt later, explained",
+    path: "harvest-now-decrypt-later",
+    desc:
+      "Harvest now, decrypt later: encrypted traffic is copied today and opened when a quantum " +
+      "computer exists. Who should care, what stops it, and what does not.",
+    data: faqLd(HARVEST_QA),
+  },
+  `<div class="doc">
+  <h1>Harvest now, decrypt later</h1>
+  <p class="lede">Encrypted traffic can be copied today and kept. If the key exchange that
+  protects it can be broken one day, whoever holds the copy opens it then. The attack starts
+  before the computer that finishes it exists.</p>
+
+  ${block(
+    "how",
+    "How it works",
+    `
+  <p>Almost every secure connection begins with a key exchange built on elliptic curves or RSA.
+  A large quantum computer would solve the problems those rest on. Nobody has shown one in
+  public, and nobody can say when one will exist.</p>
+  <p>The attacker does not need it today. Recording is enough: the exchange and everything
+  encrypted after it sit in storage until the mathematics gives way.</p>`,
+  )}
+
+  ${block(
+    "who",
+    "Who should care",
+    `
+  <p>The question is how long what you write must stay private. A message about dinner does not
+  need to outlive the decade. A source's name, a medical history, a legal strategy or the
+  details of someone's identity may.</p>`,
+  )}
+
+  ${block(
+    "stops",
+    "What stops it",
+    `
+  <p>A key exchange that a quantum computer does not shorten, used from the first message. That
+  is post-quantum key agreement. In Frncaa every key agreement is HQC-256, so a recording of
+  today's traffic holds nothing a quantum computer is known to open.</p>
+  <p class="more"><a href="/hqc">what HQC is</a> ·
+  <a href="/post-quantum-messaging">post-quantum messaging, explained</a></p>`,
+  )}
+
+  ${block(
+    "limits",
+    "What it does not fix",
+    `
+  <ul>
+    <li><strong>What was already recorded.</strong> Changing today protects what you send from
+    today. It does nothing for what was recorded before.</li>
+    <li><strong>Metadata.</strong> Who talks to whom, and when, is not hidden by any key
+    exchange. <a href="/security#server">What Frncaa's server sees</a>.</li>
+    <li><strong>The phone.</strong> Someone who holds your unlocked device reads what is on
+    it.</li>
+    <li><strong>An unproven algorithm.</strong> Post-quantum algorithms are newer than the ones
+    they replace. Frncaa relies on HQC-256 alone and has had no independent audit.</li>
+  </ul>`,
+  )}
+
+  ${shortAnswers(HARVEST_QA)}
+</div>${getBand()}
 `,
 );
 
@@ -5864,6 +6256,10 @@ const PAGES = new Set([
   "/compare",
   "/faq",
   "/post-quantum-messaging",
+  "/messenger-without-phone-number",
+  "/signal-alternative",
+  "/hqc",
+  "/harvest-now-decrypt-later",
   "/crypto",
   "/download",
   "/privacy",
@@ -5947,6 +6343,14 @@ export default {
         return page(pqPage);
       case "/crypto":
         return movedTo("/protocol");
+      case "/messenger-without-phone-number":
+        return page(noNumberPage);
+      case "/signal-alternative":
+        return page(signalPage);
+      case "/hqc":
+        return page(hqcPage);
+      case "/harvest-now-decrypt-later":
+        return page(harvestPage);
       case "/donate":
         return page(donatePage);
       case "/privacy":
