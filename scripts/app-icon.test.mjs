@@ -1,6 +1,7 @@
 // The app icon's drawing: its proportions, and that every copy of it in the
 // repository (the iOS images, the Android drawings, the logo both apps draw
-// themselves) carries the same numbers.
+// themselves, the site's icons and the logo in its header) carries the same
+// numbers.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -19,7 +20,9 @@ import {
   androidBackground,
   androidForeground,
   androidMonochrome,
+  mark,
   siteFavicon,
+  siteLogo,
   svg,
 } from "./app-icon.mjs";
 
@@ -189,14 +192,27 @@ function decodePng(png) {
 
 const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 
-/** That an image of the icon has the core's green at its centre and a white cell at the top of the ring. */
-function assertIsTheMark(image, name) {
+/**
+ * That an image of the mark has the core's green at its centre and a cell at the top of the ring. `box` is the side
+ * of what the image shows, in grid units: the whole tile, or the mark alone.
+ */
+function assertIsTheMark(image, name, { box = grid, face = COLORS.cell } = {}) {
   const middle = Math.floor(image.width / 2);
   assert.deepEqual(image.at(middle, middle).slice(0, 3), rgb(COLORS.core), `${name}: the centre is not the core`);
   if (image.width >= 32) {
-    const top = Math.floor((image.width * (grid / 2 - radius)) / grid);
-    assert.deepEqual(image.at(middle, top).slice(0, 3), rgb(COLORS.cell), `${name}: no cell at the top of the ring`);
+    const top = Math.floor((image.width * (box / 2 - radius)) / box);
+    assert.deepEqual(image.at(middle, top).slice(0, 3), rgb(face), `${name}: no cell at the top of the ring`);
   }
+}
+
+/** How strongly two colours differ, as WCAG counts it: 1 is none, 21 is black on white. */
+function contrast(one, other) {
+  const light = (hex) => {
+    const [r, g, b] = rgb(hex).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [high, low] = [light(one), light(other)].sort((x, y) => y - x);
+  return (high + 0.05) / (low + 0.05);
 }
 
 const site = read("apps/site/src/index.js");
@@ -207,20 +223,52 @@ test("the iOS images show the mark", () => {
   for (const name of Object.keys(IOS_IMAGES)) assertIsTheMark(decodePng(readFileSync(join(root, set, name))), name);
 });
 
-test("the site's icon is this drawing, on a tile with rounded corners", () => {
-  assert.equal(site.match(/const FAVICON_SVG = `([^`]*)`;/)[1], siteFavicon());
-  assert.match(siteFavicon(), new RegExp(`<rect width="${grid}" height="${grid}" rx="${SITE.corner}" fill="${COLORS.tile}"/>`));
-  assert.doesNotMatch(siteFavicon(), /gradient|filter|opacity|\n/i);
+const squaresOf = (drawing) => [...drawing.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="[\d.]+"/g)].map((m) => m.slice(1).map(Number));
+
+test("the mark alone fills its square, with no tile behind it", () => {
+  const reach = radius + cell / 2 + shadow;
+  assert.equal(SITE.mark, 2 * reach, "the square is the ring and its shadows, centred on the core");
+  const from = grid / 2 - reach;
+  const drawing = mark();
+  assert.match(drawing, new RegExp(`^<svg xmlns="http://www.w3.org/2000/svg" viewBox="${from} ${from} ${SITE.mark} ${SITE.mark}">`));
+  assert.doesNotMatch(drawing, new RegExp(`${COLORS.tile}|width="${grid}"|gradient|filter|opacity|\n`, "i"));
+  const all = squaresOf(drawing);
+  assert.equal(all.length, 2 * (RING.length + 1), "thirteen faces and thirteen shadows");
+  for (const [x, y, side] of all) assert.ok(x >= from && y >= from && x + side <= from + SITE.mark && y + side <= from + SITE.mark, "a square leaves the box");
 });
 
-test("the site's touch icon, which is also the logo in its header, shows the mark", () => {
+test("the site's icon is the mark with nothing behind it, dark on a light tab and light on a dark one", () => {
+  const icon = siteFavicon();
+  assert.equal(site.match(/const FAVICON_SVG = `([^`]*)`;/)[1], icon);
+  assert.equal(squaresOf(icon).length, 2 * (RING.length + 1));
+  assert.doesNotMatch(icon, new RegExp(`width="${grid}"|gradient|filter|opacity|\n`, "i"));
+  // The cells carry the dark face themselves, so a viewer that reads no style still draws the light-tab icon.
+  assert.equal(icon.split(`class="c" fill="${COLORS.tile}"`).length - 1, RING.length);
+  assert.match(icon, new RegExp(`<style>@media \\(prefers-color-scheme:dark\\)\\{\\.c\\{fill:${COLORS.cell}\\}\\}</style>`));
+});
+
+test("the logo in the site's header, and on the server's pages, is the mark alone with light cells", () => {
+  const logo = siteLogo();
+  assert.match(logo, new RegExp(`^<svg class="mark" viewBox="[\\d. ]+" width="${SITE.logo}" height="${SITE.logo}" aria-hidden="true" focusable="false">`));
+  assert.doesNotMatch(logo, /xmlns|<style|'|`|\n/, "it sits inside a page, in a quoted string");
+  assert.equal(logo.split(`fill="${COLORS.cell}"`).length - 1, RING.length);
+  assert.doesNotMatch(logo, new RegExp(COLORS.tile, "i"));
+  assert.equal(site.match(/const LOGO_MARK =\n  '([^']*)';/)?.[1], logo, "the site's header");
+  assert.equal(read("services/server/src/server/donate.ts").match(/const LOGO_MARK =\n  '([^']*)';/)?.[1], logo, "the server's pages");
+});
+
+test("the site's touch icon keeps its tile: a phone's home screen shows nothing through it", () => {
   const image = decodePng(siteImage("TOUCH_ICON_PNG"));
   assert.deepEqual([image.width, image.height], [SITE.touchIcon, SITE.touchIcon]);
   assertIsTheMark(image, "the touch icon");
   assert.deepEqual(image.at(0, 0), [...rgb(COLORS.tile), 255], "the touch icon has no corners of its own: the phone cuts them");
 });
 
-test("the site's favicon.ico holds the mark at each of its sizes", () => {
+test("the grey of favicon.ico's cells reads on a light tab and on a dark one", () => {
+  for (const ground of ["#ffffff", "#202124"]) assert.ok(contrast(COLORS.either, ground) >= 3.5, `${COLORS.either} on ${ground}`);
+});
+
+test("the site's favicon.ico holds the mark at each of its sizes, with nothing behind it", () => {
   const ico = siteImage("FAVICON_ICO");
   assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2), ico.readUInt16LE(4)], [0, 1, SITE.icoSizes.length]);
   SITE.icoSizes.forEach((size, i) => {
@@ -229,7 +277,10 @@ test("the site's favicon.ico holds the mark at each of its sizes", () => {
     const start = ico.readUInt32LE(entry + 12);
     const image = decodePng(ico.subarray(start, start + ico.readUInt32LE(entry + 8)));
     assert.deepEqual([image.width, image.height], [size, size]);
-    assertIsTheMark(image, `favicon.ico at ${size}`);
-    assert.equal(image.at(0, 0)[3], 0, `favicon.ico at ${size}: the corner is not cut`);
+    assertIsTheMark(image, `favicon.ico at ${size}`, { box: SITE.mark, face: COLORS.either });
+    assert.equal(image.at(0, 0)[3], 0, `favicon.ico at ${size}: something is drawn in the corner`);
+    // Between the core and the ring only a tile would show.
+    const between = Math.floor(size / 2 + (size * ((core / 2 + shadow + radius - cell / 2) / 2)) / SITE.mark);
+    assert.equal(image.at(between, Math.floor(size / 2))[3], 0, `favicon.ico at ${size}: a tile shows between the core and the ring`);
   });
 });

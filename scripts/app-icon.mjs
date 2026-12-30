@@ -3,8 +3,9 @@
 // a flat shadow. This file is the drawing; the images and drawings in the apps
 // are written from it.
 //
-//   node scripts/app-icon.mjs      writes the Android drawings, the iOS images and
-//                                  the site's icons (needs rsvg-convert on the PATH)
+//   node scripts/app-icon.mjs      writes the Android drawings, the iOS images, the
+//                                  site's icons and the logo of its header (needs
+//                                  rsvg-convert on the PATH)
 //
 // The drawing sits on a grid of 60 units, one per point of an iPhone
 // home-screen icon. The cells are centred on whole grid points of a circle of
@@ -37,8 +38,11 @@ export const RING = Object.freeze([
   [-8, -15],
 ]);
 
-/** The apps' own colours: screen black, primary text, bright green, deep green. */
-export const COLORS = Object.freeze({ tile: "#070809", cell: "#eef0f3", core: "#1bd676", shadow: "#0f7d49" });
+/**
+ * The apps' own colours: screen black, primary text, bright green, deep green. `either` is for a cell with nothing
+ * behind it on a ground nobody can know: a grey four times off white and four times off a dark browser tab.
+ */
+export const COLORS = Object.freeze({ tile: "#070809", cell: "#eef0f3", core: "#1bd676", shadow: "#0f7d49", either: "#7c7e88" });
 
 /** Android's adaptive icon: a 108 dp canvas of which 72 dp shows, and a circle of radius 33 dp no launcher crops. */
 export const ANDROID = Object.freeze({ canvas: 108, visible: 72, safeRadius: 33, unit: 72 / GEOMETRY.grid });
@@ -55,10 +59,16 @@ export const IOS_IMAGES = Object.freeze({
 });
 
 /**
- * The site's icons, held as text in its one file. The favicon's tile has corners of its own, a browser tab cuts
- * none; the touch icon is square, and is also the logo in the site's header, where the page rounds it.
+ * The site's icons, held as text in its files. In a browser tab and in the header the mark stands alone, with
+ * nothing behind it: `mark` is the side of the square that holds the ring and its shadows, centred on the core, and
+ * `logo` the side of the header's logo in pixels. The touch icon keeps the tile, which a phone's home screen needs.
  */
-export const SITE = Object.freeze({ corner: 13.5, touchIcon: 180, icoSizes: Object.freeze([16, 32, 48]) });
+export const SITE = Object.freeze({
+  mark: 2 * (GEOMETRY.radius + GEOMETRY.cell / 2 + GEOMETRY.shadow),
+  logo: 34,
+  touchIcon: 180,
+  icoSizes: Object.freeze([16, 32, 48]),
+});
 
 /** Every square of the mark as `{ x, y, side, core }`, top-left corner first, in units of `unit` around `centre`. */
 function squares(centre, unit) {
@@ -74,23 +84,47 @@ function squares(centre, unit) {
 
 const number = (value) => String(Number(value.toFixed(2)));
 
-/** The icon as an SVG on the 60-unit grid. `corner` rounds the tile; `oneLine` leaves out the line breaks. */
-export function svg({ corner = 0, oneLine = false } = {}) {
+const rect = (x, y, side, fill, more = "") =>
+  `<rect x="${number(x)}" y="${number(y)}" width="${number(side)}" height="${number(side)}"${more} fill="${fill}"/>`;
+
+/** The shadows, then the faces over them. `face` colours the cells; `more` is added to each cell's tag. */
+function faces(face, more = "") {
   const { grid, shadow } = GEOMETRY;
-  const rect = (x, y, side, fill) => `<rect x="${number(x)}" y="${number(y)}" width="${number(side)}" height="${number(side)}" fill="${fill}"/>`;
   const all = squares(grid / 2, 1);
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${grid} ${grid}">`,
-    corner ? `<rect width="${grid}" height="${grid}" rx="${corner}" fill="${COLORS.tile}"/>` : rect(0, 0, grid, COLORS.tile),
     ...all.map((s) => rect(s.x + shadow, s.y + shadow, s.side, COLORS.shadow)),
-    ...all.map((s) => rect(s.x, s.y, s.side, s.core ? COLORS.core : COLORS.cell)),
-    "</svg>",
-    "",
-  ].join(oneLine ? "" : "\n");
+    ...all.map((s) => (s.core ? rect(s.x, s.y, s.side, COLORS.core) : rect(s.x, s.y, s.side, face, more))),
+  ];
 }
 
-/** The site's /favicon.svg: the icon on a tile with rounded corners, on one line. */
-export const siteFavicon = () => svg({ corner: SITE.corner, oneLine: true });
+/** The icon as an SVG on the 60-unit grid: the mark on its tile. */
+export function svg() {
+  const { grid } = GEOMETRY;
+  return [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${grid} ${grid}">`, rect(0, 0, grid, COLORS.tile), ...faces(COLORS.cell), "</svg>", ""].join("\n");
+}
+
+const NAMESPACE = 'xmlns="http://www.w3.org/2000/svg"';
+
+/** The part of the grid the mark alone fills, as an SVG `viewBox`. */
+function markBox() {
+  const from = (GEOMETRY.grid - SITE.mark) / 2;
+  return `viewBox="${from} ${from} ${SITE.mark} ${SITE.mark}"`;
+}
+
+/** The mark with no tile behind it, on one line. `face` colours the cells. */
+export const mark = ({ face = COLORS.cell } = {}) => `<svg ${NAMESPACE} ${markBox()}>${faces(face).join("")}</svg>`;
+
+/**
+ * The site's /favicon.svg: the mark alone. Its cells are dark, for a light tab, and turn light where the browser
+ * says the tab is dark. The dark face is on each cell itself, so a viewer that reads no style draws the first.
+ */
+export const siteFavicon = () =>
+  `<svg ${NAMESPACE} ${markBox()}><style>@media (prefers-color-scheme:dark){.c{fill:${COLORS.cell}}}</style>` +
+  `${faces(COLORS.tile, ' class="c"').join("")}</svg>`;
+
+/** The logo in the site's header: the mark alone with light cells, as markup for a dark page. */
+export const siteLogo = () =>
+  `<svg class="mark" ${markBox()} width="${SITE.logo}" height="${SITE.logo}" aria-hidden="true" focusable="false">${faces(COLORS.cell).join("")}</svg>`;
 
 const argb = (hex) => `#FF${hex.slice(1).toUpperCase()}`;
 
@@ -174,23 +208,31 @@ function write() {
   const set = join(root, "apps/apple/HQChat/Assets.xcassets/AppIcon.appiconset");
   for (const [name, size] of Object.entries(IOS_IMAGES)) writeFileSync(join(set, name), png(svg(), size));
 
-  const worker = join(root, "apps/site/src/index.js");
+  // favicon.ico cannot ask how dark its tab is, so its cells are the grey that reads on either.
+  const anyGround = mark({ face: COLORS.either });
+  const logo = [/(const LOGO_MARK =\n  ')[^']*(';)/, siteLogo()];
   const held = {
-    FAVICON_SVG: [/(const FAVICON_SVG = `)[^`]*(`;)/, siteFavicon()],
-    FAVICON_ICO: [/(const FAVICON_ICO =\n  ")[^"]*(";)/, ico(SITE.icoSizes.map((size) => [size, png(siteFavicon(), size)])).toString("base64")],
-    TOUCH_ICON_PNG: [/(const TOUCH_ICON_PNG =\n  ")[^"]*(";)/, png(svg(), SITE.touchIcon).toString("base64")],
+    "apps/site/src/index.js": {
+      LOGO_MARK: logo,
+      FAVICON_SVG: [/(const FAVICON_SVG = `)[^`]*(`;)/, siteFavicon()],
+      FAVICON_ICO: [/(const FAVICON_ICO =\n  ")[^"]*(";)/, ico(SITE.icoSizes.map((size) => [size, png(anyGround, size)])).toString("base64")],
+      TOUCH_ICON_PNG: [/(const TOUCH_ICON_PNG =\n  ")[^"]*(";)/, png(svg(), SITE.touchIcon).toString("base64")],
+    },
+    "services/server/src/server/donate.ts": { LOGO_MARK: logo },
   };
-  let source = readFileSync(worker, "utf8");
-  for (const [name, [place, value]] of Object.entries(held)) {
-    if (!place.test(source)) {
-      console.error(`the site's file has no ${name} to replace`);
-      process.exit(1);
+  for (const [file, names] of Object.entries(held)) {
+    let source = readFileSync(join(root, file), "utf8");
+    for (const [name, [place, value]] of Object.entries(names)) {
+      if (!place.test(source)) {
+        console.error(`${file} has no ${name} to replace`);
+        process.exit(1);
+      }
+      source = source.replace(place, (_, before, after) => before + value + after);
     }
-    source = source.replace(place, (_, before, after) => before + value + after);
+    writeFileSync(join(root, file), source);
   }
-  writeFileSync(worker, source);
 
-  console.log(`wrote 3 Android drawings, ${Object.keys(IOS_IMAGES).length} iOS images and the site's 3 icons`);
+  console.log(`wrote 3 Android drawings, ${Object.keys(IOS_IMAGES).length} iOS images, the site's 3 icons and the logo of its header`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) write();

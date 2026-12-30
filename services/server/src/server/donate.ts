@@ -33,6 +33,10 @@ interface Listing {
   canonical?: string;
 }
 
+// The mark of the site's logo, the same drawing as in the site's header. Written by scripts/app-icon.mjs.
+const LOGO_MARK =
+  '<svg class="mark" viewBox="9 9 42 42" width="34" height="34" aria-hidden="true" focusable="false"><rect x="29" y="12" width="5" height="5" fill="#0f7d49"/><rect x="37" y="14" width="5" height="5" fill="#0f7d49"/><rect x="44" y="21" width="5" height="5" fill="#0f7d49"/><rect x="46" y="29" width="5" height="5" fill="#0f7d49"/><rect x="44" y="37" width="5" height="5" fill="#0f7d49"/><rect x="37" y="44" width="5" height="5" fill="#0f7d49"/><rect x="29" y="46" width="5" height="5" fill="#0f7d49"/><rect x="21" y="44" width="5" height="5" fill="#0f7d49"/><rect x="14" y="37" width="5" height="5" fill="#0f7d49"/><rect x="12" y="29" width="5" height="5" fill="#0f7d49"/><rect x="14" y="21" width="5" height="5" fill="#0f7d49"/><rect x="21" y="14" width="5" height="5" fill="#0f7d49"/><rect x="25.5" y="25.5" width="12" height="12" fill="#0f7d49"/><rect x="27.5" y="10.5" width="5" height="5" fill="#eef0f3"/><rect x="35.5" y="12.5" width="5" height="5" fill="#eef0f3"/><rect x="42.5" y="19.5" width="5" height="5" fill="#eef0f3"/><rect x="44.5" y="27.5" width="5" height="5" fill="#eef0f3"/><rect x="42.5" y="35.5" width="5" height="5" fill="#eef0f3"/><rect x="35.5" y="42.5" width="5" height="5" fill="#eef0f3"/><rect x="27.5" y="44.5" width="5" height="5" fill="#eef0f3"/><rect x="19.5" y="42.5" width="5" height="5" fill="#eef0f3"/><rect x="12.5" y="35.5" width="5" height="5" fill="#eef0f3"/><rect x="10.5" y="27.5" width="5" height="5" fill="#eef0f3"/><rect x="12.5" y="19.5" width="5" height="5" fill="#eef0f3"/><rect x="19.5" y="12.5" width="5" height="5" fill="#eef0f3"/><rect x="24" y="24" width="12" height="12" fill="#1bd676"/></svg>';
+
 /**
  * The frame of every page this server writes, in the look of the site
  * (apps/site): its ground, its type, its header and its prompt line. The fonts
@@ -64,7 +68,7 @@ ${head}
   .logo { display:flex; align-items:center; gap:12px; text-decoration:none; color:#fff;
           font-size:25px; font-weight:400; letter-spacing:-.025em; line-height:1; }
   .logo b { font-weight:700; }
-  .logo img { width:38px; height:38px; border-radius:22.5%; border:1px solid rgba(255,255,255,.16); }
+  .logo .mark { display:block; flex:none; width:34px; height:34px; }
   .bar nav { margin-left:auto; display:flex; gap:20px; }
   .bar nav a, footer a { color:#a9abb6; text-decoration:none; font-size:15px; font-weight:500; }
   .bar nav a:hover, footer a:hover { color:#fff; }
@@ -88,7 +92,7 @@ ${head}
   a:focus-visible, button:focus-visible { outline:2px solid #7fe6b0; outline-offset:3px; }
   footer { padding-top:26px; padding-bottom:48px; border-top:1px solid rgba(255,255,255,.08); display:flex; flex-wrap:wrap; gap:8px 22px; }
 </style></head>
-<body><header class="bar"><a class="logo" href="/" aria-label="Frncaa home"><img src="/apple-touch-icon.png" width="38" height="38" alt=""><span><b>frncaa</b></span></a>
+<body><header class="bar"><a class="logo" href="/" aria-label="Frncaa home">${LOGO_MARK}<span><b>frncaa</b></span></a>
 <nav aria-label="main"><a href="/donate">donate</a><a href="/security">security</a></nav></header>
 <main><p class="kicker" aria-hidden="true"><b>frncaa</b>:~/<i>${esc(listing.seg)}</i>$</p>
 ${inner}</main>
