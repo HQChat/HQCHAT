@@ -9,11 +9,13 @@ table, the broker's stream, held answers, the bounds below) is in
 `services/server/src/gateway/hide.ts`, and `hqcat-noise-gw` runs it where an
 environment names a path for it ([below](#in-a-deployment)). The engine
 speaks the carrier in hide mode (`core/hqchat-engine/src/hide_link.rs`,
-[below](#the-engine-in-hide-mode)), with a plain sending rule that stands in
-for the profile's, and the Apple and Kotlin shells post its bodies
-([below](#the-shells)); no app shows a way to choose the mode yet.** The last
-section lists
-the choices it makes that are still open to change.
+[below](#the-engine-in-hide-mode)) and decides every request by the profile's
+sending rule (`hide_sender.rs`, `hide_profile.rs`,
+[below](#the-sending-rule)); the Apple and Kotlin shells post its bodies
+([below](#the-shells)). The mode is offered by no build yet: its traffic has
+been measured on paper and on a local stack, not through the CDN and not on
+a phone.** The last section lists the choices it makes that are still open
+to change, and what the mode does not hide.
 
 Hide mode is one of the two modes a person can choose (the other is speed,
 [hqn/1](transport.md)). In hide mode the app's traffic is ordinary HTTPS
@@ -22,11 +24,12 @@ requests to a zone behind the CDN, made by the platform's own networking
 when it leaves are decided by a sending rule and a profile, never by what the
 person does.
 
-This document specifies only the carrier: how one MQTT byte stream crosses
-request and response bodies, in any order, with filler. It does not say how
-large a body is or when it is sent. It gives the sending rule the two things
-it needs: any body can be made any size, and the two sides never guess what
-is real.
+Most of this document specifies the carrier: how one MQTT byte stream
+crosses request and response bodies, in any order, with filler. The carrier
+does not say how large a body is or when it is sent. It gives the sending
+rule the two things it needs: any body can be made any size, and the two
+sides never guess what is real. The rule itself, and the profile it draws
+from, are described [further down](#the-sending-rule).
 
 ## Who sees what
 
@@ -210,18 +213,19 @@ bytes to send, and no longer than `hold` seconds. `hold` is at most the bound
 the transport description gives (60 seconds to begin with, under the CDN's
 own limit on a silent request).
 
-The carrier only makes this possible. Whether any request is held, and which,
-belongs to the profile: an answer that leaves when a message arrives ties one
-moment on the wire to one event, as the client's own rule does when it pulls
-a burst forward for a message the person just wrote.
+The carrier only makes this possible. The apps' sending rule holds no
+request: an answer that leaves when a message arrives ties one moment on the
+wire to something another person did. Every request asks for its answer at
+once, and what arrives for the client waits for the next request the rule
+was going to make anyway.
 
 ## Ending a session
 
 - **Idle.** The gateway forgets a session `idle` seconds after its last
   request ended, and closes the broker stream. A held request counts as
   activity until it is answered.
-- **Close.** Either side may say `close`. The gateway then closes the broker
-  stream and forgets the session; the client stops using it. When the broker
+- **Close.** Either side may say `close`. The gateway then forgets the
+  session and closes the broker stream; the client stops using it. When the broker
   closes the stream, the gateway says `close` in its next answer. A `close`
   takes two bytes: a body with no room for them leaves at its size without
   it, and the next one with room says it. The gateway's reason is 1, the
@@ -233,6 +237,10 @@ a burst forward for a message the person just wrote.
   is from then on.
 - **After that,** a request with the session's id is answered as an unknown
   path. The client opens a new session.
+
+After an end that follows something the client did or stopped doing (its
+`close`, its silence, a protocol error), the gateway closes the broker stream
+a drawn time later, not at once ([Presence](#presence)).
 
 There is no way to resume a session. A new one costs one handshake: about
 14.7 kB up and one decapsulation, sent in a burst that has that much room.
@@ -325,29 +333,122 @@ The description is held to the build's own bounds whatever the server says:
 hour. One with a `body` under 16 KiB (no opening fits), no window, or a
 `path` that is not a plain path on the home server is refused.
 
-The sending rule in the engine today is the one a carrier needs to work at
-all. It imitates nothing and ties moments on the wire to what the person
-does; the profile's rule takes its place before any build offers the mode.
+What the link does around the rule:
 
-- The opening is 16 KiB; every answer is asked at 16 KiB; request bodies are
-  whole kibibytes, as large as what they carry needs.
-- One request waits at the gateway (`hold` as described) for what the broker
-  sends. When it comes back another leaves, no sooner than a second after
-  the one before when that one brought nothing.
-- What the client writes leaves at once, in requests answered at once
-  (`hold` 0): at most four requests under way with the one that waits, and
-  never more stream bytes than the window past the last acknowledgement. A
-  PINGREQ is the exception: it waits for a request that leaves anyway.
-- A request with no answer by its deadline (15 s, or `hold` plus 15 s) is
-  reported lost in the next request, which leaves a second later; until an
-  answer comes, one request at a time. Three in a row end the link. An
-  answer that nothing opens counts the same.
+- At most twelve requests are under way, and never more stream bytes than
+  the window past the last acknowledgement.
+- A request with no answer 15 s after it left is reported lost in the next
+  request; until an answer comes, one request at a time. Three in a row end
+  the link. An answer that nothing opens counts the same.
 - An unknown-path answer, or the gateway's `close`, ends the link at once.
   A new session is opened a backoff step later.
-- On a change of network the engine says `close` in one last request and
-  opens a new session.
-- The two pauses above are a second at most. One that seems longer is a
-  device clock that stepped back, and the link does not wait for it.
+- On a change of network the engine says `close` in one last request, the
+  size of a fetch, and opens a new session.
+
+## The sending rule
+
+Hide mode imitates a person using a media-feed app: pages that open, a feed
+that is scrolled, an app left alone that fetches now and then, a post going
+up. An observer who sees every packet sees bursts of requests with the
+sizes, counts and pauses of such an app. The rule that makes them
+(`core/hqchat-engine/src/hide_sender.rs`) knows nothing of what a request
+carries: it decides when a request leaves, how large its body is and how
+large its answer is, and the link fills that size with what is waiting, then
+with filler.
+
+### The profile
+
+A profile (`hide_profile.rs`) is a set of distributions, each given as nine
+values at evenly spaced quantiles, from the lowest seen to the highest. A
+draw picks a stretch between two neighbouring values and a place inside it.
+
+| | what it is |
+|---|---|
+| `open`, `scroll`, `fetch`, `post` | the four kinds of burst; each has `requests` (how many), `up` and `down` (the burst's bytes each way) and `lasts` (ms from its first request to its last) |
+| `pause` | ms between two bursts while the person is there |
+| `rest` | ms between two bursts once the person has left |
+| `more` | ms before a burst that follows another as "load more" |
+| `dwell` | ms the person stays after each thing they do |
+| `pace`, `weight` | what makes one session differ from another, per cent: a pace for its pauses, a weight for what its feed brings |
+| `deadline` | ms within which what the person writes has begun to leave (3000) |
+
+The apps are built with one profile, `core/hqchat-engine/profiles/feed-site.json`.
+It is fitted from recordings of a real feed site by
+`services/server/test/shape/profile.ts`, which reads a recording's burst
+table (`test/shape/reference/`), sorts bursts into the four kinds and takes
+the quantiles. A kind recorded fewer than four times is spread by 30 % each
+way around what was seen, and the file says so in its `notes`; `rest`,
+`more`, `dwell`, `pace`, `weight` and `deadline` are set, not fitted. A test
+keeps the file, the tool and the constants in the core equal.
+
+A server may serve another profile in `hide.profile` of the transport
+description (`HIDE_PROFILE_FILE`), so the behaviour can be retuned, or moved
+to another reference app, without a release. Every value of a served profile
+is held to bounds the build carries (a burst of at most 12 requests, 4 MiB
+up, 16 MiB down, 10 s; pauses between half a second and two minutes; a
+deadline between half a second and ten), and a profile that is not whole is
+ignored for the built-in one. What a server serves changes what a session
+looks like, never how much a phone can be made to send.
+
+### The rule
+
+- **A next burst is always scheduled.** Its kind is `scroll` while the
+  person is there and `fetch` once they have left; its moment is the end of
+  the burst before plus a draw from `pause` or `rest`, at the session's
+  pace. Nothing the app has to send is needed for a burst to happen, and
+  nothing it has to send prevents one.
+- **A burst is drawn whole when it starts**: how long it lasts, its bytes
+  each way, how many requests, each request's share (unequal) and its moment
+  inside the burst. Sizes are drawn before anyone looks at what is waiting.
+- **The session opens with an `open` burst.** Its first request is the
+  carrier's opening, at least 16 KiB.
+- **The person is there** for a draw from `dwell` after each thing they do:
+  opening the app, bringing it to the front, writing a message. The app
+  going to the background ends it.
+- **What the person writes** (a message, a subscription) leaves in the next
+  request. When that one is further away than the deadline, it is brought to
+  a moment drawn inside the deadline, as a tap would bring one. When what
+  waits is more than a scroll sends, the next burst is a `post`.
+- **What nobody waits for** (a receipt, an acknowledgement, presence, a
+  keep-alive) rides the requests that come and causes none.
+- **Load more.** When the burst is over and something the person wrote has
+  not all left, or an answer came back nearly full of stream bytes, the next
+  burst follows after a draw from `more`.
+- **No request is held.** What arrives for the client comes in the answers
+  of requests that were leaving anyway: within the next `pause` while the
+  person is there, within the next `rest` once they have left.
+
+Whatever the profile says, a minute costs at most 32 MiB both ways: past
+that, bursts are made of 1 KiB requests until the minute is over. A moment
+more than five minutes ahead is a device clock that stepped back, and counts
+as reached.
+
+`hqchat_engine::shape::simulate` runs the rule on paper, against a seeded
+generator and a list of writes, and gives every request of a session. The
+Node addon exposes it as `shapeSimulate`: the shape tests study thousands of
+sessions without waiting for a person's pauses.
+
+### Presence
+
+The broker tells a client's friends at once when its presence changes. A
+friend in speed mode then receives a small frame a moment after the hide
+client's request left, and an observer who sees both networks can tie the
+two. Three things keep the moments apart:
+
+- The client's own presence publish is never urgent: it rides the next
+  request.
+- The gateway keeps a hide session's presence publish back for a time it
+  draws, anything up to 10 s. A later one takes the place of one still kept
+  and goes no earlier than that one would have. Everything else in the
+  stream goes to the broker as it comes
+  (`core/hqchat-protocol/src/hide_presence.rs` reads the stream).
+- After a session ends on the client's side, the gateway closes the broker
+  stream, which is what makes the broker say the client left, a drawn time
+  later, up to 10 s. Presence it still kept is not said.
+
+A receipt reaches a sender in speed mode later than it would from a speed
+client, by as much as the next request is away: delivered ticks lag. That
+is the cost of the receipt not making a request of its own.
 
 ## The shells
 
@@ -422,6 +523,9 @@ its answers are the ones it gave before.
   passes them on in `GET /auth/transport` when `HIDE_ENABLED=1`. The server
   drops a description that is not a plain path of its own with bounds inside
   what any build accepts. Keys set by hand describe no carrier.
+- **The profile** is the one the apps are built with unless the server is
+  given another (`HIDE_PROFILE_FILE`, a file in the format above, read again
+  every minute). A file that is not a whole profile is not served.
 - **nginx** matches the path exactly. Its `POST` requests go to the gateway
   over WireGuard, every other method to the API. A phone makes its requests
   in bursts, so the path has a rate zone of its own: 40 requests a second
@@ -435,7 +539,8 @@ its answers are the ones it gave before.
   is not known until a phone has made one through it.
 
 `/health` on the gateway's private page counts the carrier's sessions, held
-requests and refusals by reason.
+requests, broker streams of ended sessions that are not closed yet, and
+refusals by reason.
 
 ## Shared with hqn/1
 
@@ -456,9 +561,34 @@ TypeScript sides, as hqn/1's are.
    price is the rule for a `lost` that outruns its request: without it,
    stream bytes could leave in an answer nobody waits for and never be
    asked for again.
-3. **Answers can be held** (`hold`). The mechanism is here; the profile may
-   leave it unused, which makes every incoming message wait for the next
-   request the client was going to make anyway.
+3. **Answers can be held** (`hold`), and the apps hold none. Every incoming
+   message waits for the next request the client was going to make anyway:
+   seconds while the person is there, up to the longest `rest` once they
+   have left.
 4. **No resume.** A handshake for every session.
 5. **The gateway, not the broker, notices a dead phone**, after `idle`
    seconds rather than the keep-alive's 90.
+6. **The profile rests on one recording**, of one feed site in a desktop
+   browser. Two of its four kinds were seen once or twice and one not at
+   all. Recordings of the app a phone would be expected to run are what it
+   should be fitted from.
+7. **A session costs what a feed costs**: with the built-in profile, several
+   megabytes a minute while the person is there, whatever is said. The
+   pace is the profile's to set.
+
+## What hide mode does not hide
+
+- **That the device talks to this service's zone.** The server name of the
+  requests is in clear wherever the platform does not use ECH.
+- **The other calls an app makes.** Reading the friend list, registering a
+  lane, asking for a media slot and the media itself are requests of their
+  own, outside the rule, at the moment the app needs them.
+- **A client that comes back before its last session is forgotten.** The
+  broker ends the older connection itself when the new one arrives, and says
+  the client left at that moment; the gateway cannot delay what the broker
+  does on its own. A friend's network may show a frame as the new session
+  opens.
+- **The start of a message from its end.** A message begins to leave within
+  the deadline; a long one takes the bursts it needs.
+- **A device that is switched off.** A session that stops making requests
+  stopped.
