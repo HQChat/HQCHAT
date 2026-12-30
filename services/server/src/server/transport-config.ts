@@ -62,6 +62,8 @@ export interface HideDescription {
   body: number;
   /** What a session imitates, when this server retunes it. */
   profile?: HideProfile;
+  /** The gateway sends and fetches its clients' files: without it, hide mode has none. */
+  files?: true;
 }
 
 /** Nine values of a distribution, at evenly spaced quantiles. */
@@ -180,7 +182,9 @@ export function validHide(parsed: unknown, taken: string[]): HideDescription | n
   if (!isPlainPath(path) || taken.includes(path)) return null;
   if (!within(idle, 1, 3600) || !within(hold, 0, 60)) return null;
   if (!within(window, 1, KIB * KIB) || !within(body, 16 * KIB, KIB * KIB)) return null;
-  return { path, idle, window, hold, body };
+  // Said only by a gateway that carries files; anything but `true` is not said.
+  const files = (h as Record<string, unknown>).files === true;
+  return { path, idle, window, hold, body, ...(files ? { files: true as const } : {}) };
 }
 
 const POINTS = 9;

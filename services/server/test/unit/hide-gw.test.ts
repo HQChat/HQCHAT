@@ -98,6 +98,8 @@ interface Options {
   broker?: BrokerOptions;
   decapsulate?: (ct: Buffer) => Promise<HqnSecret>;
   upstreamPort?: number;
+  /** The media domain's origin: with it, the gateway carries files. */
+  media?: string;
 }
 
 async function gateway(o: Options = {}) {
@@ -113,6 +115,7 @@ async function gateway(o: Options = {}) {
     limits: { windowBytes: WINDOW, connackWaitMs: 200, presenceDelayMs: 0, ...(o.limits ?? {}) },
     onEvent: (e) => events.push(e),
     ...(o.draw ? { draw: o.draw } : {}),
+    ...(o.media ? { mediaBase: o.media } : {}),
   });
   await new Promise<void>((r) => gw.server.listen(0, "127.0.0.1", r));
   toClose.push({
@@ -198,7 +201,7 @@ test("a session opens with the CONNACK in its answer and carries the stream both
   assert.match(String(answer.headers["x-request-id"]), /^[A-Za-z0-9_.:-]{1,64}$/);
   assert.ok(client.take().equals(CONNACK), "the CONNACK rode the opening's answer");
   assert.equal(gw.broker.text(), CONNECT.toString());
-  assert.deepEqual(gw.stats(), { sessions: 1, halfOpen: 0, held: 0, leaving: 0, refused: {} });
+  assert.deepEqual(gw.stats(), { sessions: 1, halfOpen: 0, held: 0, leaving: 0, filesBytes: 0, refused: {} });
   const established = gw.events.find((e) => e.t === "established");
   assert.equal(established?.ip, "127.0.0.1");
 
@@ -456,7 +459,7 @@ test("a client that is cut off in the middle of a body costs nothing", async () 
   await sleep(30);
   socket.resetAndDestroy();
   await sleep(30);
-  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, leaving: 0, refused: {} });
+  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, leaving: 0, filesBytes: 0, refused: {} });
   const { client } = await open(gw);
   assert.equal((await exchange(gw, client)).status, 200);
 });
@@ -623,7 +626,7 @@ test("a session the client ends leaves its broker stream open a drawn time, and 
   const ended = Date.now();
   await exchange(gw, client);
   assert.deepEqual(gw.ended(), ["client"]);
-  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, leaving: 1, refused: {} });
+  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, leaving: 1, filesBytes: 0, refused: {} });
   const up = gw.broker.sockets.at(-1)!;
   // What the broker still sends is for nobody.
   gw.broker.write("PUBLISH for a client that left");
@@ -682,7 +685,7 @@ test("a broker that closes, or a process that stops, is not waited for", async (
   await exchange(gw, lingering.client);
   assert.equal(gw.stats().leaving, 1);
   gw.close();
-  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, leaving: 0, refused: {} });
+  assert.deepEqual(gw.stats(), { sessions: 0, halfOpen: 0, held: 0, leaving: 0, filesBytes: 0, refused: {} });
   assert.deepEqual(gw.ended(), ["broker", "client", "client", "shutdown"]);
   await until(() => gw.broker.sockets.every((s) => s.destroyed), "every stream is closed");
   assert.deepEqual(asked, [10_001, 10_001, 10_001], "two closes and one presence were drawn for");
@@ -695,4 +698,289 @@ test("the delay is drawn from the system's generator when none is given", async 
   client.send(online);
   await exchange(gw, client);
   await until(() => afterConnect(gw).equals(online), "within the bound");
+});
+
+// ── Files ───────────────────────────────────────────────────────────────────
+
+/** A QoS 0 PUBLISH of any length. */
+function packet(topic: string, payload: string | Buffer): Buffer {
+  const body = Buffer.concat([Buffer.from([0, topic.length]), Buffer.from(topic), Buffer.from(payload)]);
+  const length: number[] = [];
+  let left = body.length;
+  do {
+    const byte = left % 128;
+    left = Math.floor(left / 128);
+    length.push(left > 0 ? byte | 0x80 : byte);
+  } while (left > 0);
+  return Buffer.concat([Buffer.from([0x30, ...length]), body]);
+}
+
+/** The PUBLISH packets of a stream that holds nothing else, and what is left of a last one cut short. */
+function packets(stream: Buffer): { read: { topic: string; payload: Buffer }[]; rest: Buffer } {
+  const read = [];
+  let at = 0;
+  for (;;) {
+    let [length, shift, used, whole] = [0, 0, 1, false];
+    while (at + used < stream.length && !whole) {
+      const byte = stream[at + used++]!;
+      length += (byte & 0x7f) << shift;
+      shift += 7;
+      whole = !(byte & 0x80);
+    }
+    if (!whole || at + used + length > stream.length) return { read, rest: stream.subarray(at) };
+    const body = stream.subarray(at + used, at + used + length);
+    const topic = body.subarray(2, 2 + body.readUInt16BE(0));
+    read.push({ topic: topic.toString(), payload: Buffer.from(body.subarray(2 + topic.length)) });
+    at += used + length;
+  }
+}
+
+interface Seen {
+  method: string;
+  url: string;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+}
+
+/** A fake media domain: says what it was asked, answers what a test tells it to. */
+async function mediaOrigin() {
+  const requests: Seen[] = [];
+  const routes = new Map<string, (res: http.ServerResponse) => void>();
+  let dropped = 0;
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    res.on("close", () => {
+      if (!res.writableEnded) dropped++;
+    });
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const url = req.url ?? "";
+      requests.push({ method: req.method ?? "", url, headers: req.headers, body: Buffer.concat(chunks) });
+      const route = routes.get(url.split("?")[0]!);
+      if (route) route(res);
+      else res.writeHead(404).end("no such blob");
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  toClose.push({
+    close: () => {
+      server.close();
+      server.closeAllConnections();
+    },
+  });
+  const base = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`;
+  return {
+    base,
+    requests,
+    routes,
+    dropped: () => dropped,
+    stop: () => {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}
+
+/** A hide session on a gateway that carries files, its CONNACK read. */
+async function filing(o: Options & { origin?: Awaited<ReturnType<typeof mediaOrigin>> } = {}) {
+  const origin = o.origin ?? (await mediaOrigin());
+  const gw = await gateway({ media: origin.base, ...o });
+  const { client } = await open(gw);
+  client.take();
+  let stream: Buffer = Buffer.alloc(0);
+  /** One exchange; the packets its answer completed. */
+  const turn = async (want = 2000, size = 300) => {
+    const answer = await exchange(gw, client, { want, size });
+    assert.equal(answer.status, 200);
+    const { read, rest } = packets(Buffer.concat([stream, client.take()]));
+    stream = rest;
+    return read;
+  };
+  /** What came back while the client was sending: a refusal rides the very request that asked. */
+  let early: { topic: string; payload: Buffer }[] = [];
+  /** Exchanges until a packet on `topic` came; every packet read since the last send. */
+  const await_ = async (topic: string, want = 2000) => {
+    const all = early;
+    early = [];
+    for (let i = 0; i < 400; i++) {
+      if (all.some((p) => p.topic === topic)) return all;
+      all.push(...(await turn(want)));
+      await sleep(5);
+    }
+    throw new Error(`nothing came on ${topic}`);
+  };
+  /** Writes into the client's stream and sends it in as many requests as it takes. */
+  const send = async (bytes: Buffer) => {
+    client.send(bytes);
+    while (client.unsent > 0) early.push(...(await turn(400, 16_000)));
+  };
+  const text = (all: { topic: string; payload: Buffer }[], topic: string) =>
+    all.find((p) => p.topic === topic)?.payload.toString();
+  return { gw, origin, client, turn, send, text, until: await_ };
+}
+
+test("a file goes up through the gateway: one PUT with exactly the headers given, its answer back in the stream", async () => {
+  const f = await filing();
+  f.origin.routes.set("/up/ab12", (res) => res.writeHead(200).end("stored"));
+  const body = crypto.randomBytes(40_000);
+  const url = `${f.origin.base}/up/ab12?exp=9&sig=c0ffee`;
+  const head = [
+    "40000",
+    url,
+    "content-type: application/octet-stream",
+    "content-length: 40000",
+    "if-none-match: *",
+    "x-amz-content-sha256: UNSIGNED-PAYLOAD",
+  ].join("\n");
+  const message = packet("cv/abc/1", "sealed");
+  await f.send(
+    Buffer.concat([
+      packet("$hide/put/7/head", head),
+      packet("$hide/put/7/data", body.subarray(0, 15_000)),
+      message,
+      packet("$hide/put/7/data", body.subarray(15_000)),
+    ]),
+  );
+  const all = await f.until("$hide/put/7/done");
+  assert.equal(f.text(all, "$hide/put/7/done"), "200");
+  assert.equal(f.origin.requests.length, 1);
+  const put = f.origin.requests[0]!;
+  assert.deepEqual([put.method, put.url], ["PUT", "/up/ab12?exp=9&sig=c0ffee"]);
+  assert.ok(put.body.equals(body));
+  assert.equal(put.headers["content-type"], "application/octet-stream");
+  assert.equal(put.headers["content-length"], "40000");
+  assert.equal(put.headers["if-none-match"], "*");
+  assert.equal(put.headers["x-amz-content-sha256"], "UNSIGNED-PAYLOAD");
+  // Nothing of the client's own: no cookie, no address, no name of the app.
+  assert.deepEqual(
+    Object.keys(put.headers).filter((h) => /cookie|forwarded|authorization|x-real-ip|referer/.test(h)),
+    [],
+  );
+  // The broker got the message and nothing of the file.
+  assert.ok(afterConnect(f.gw).equals(message));
+  assert.equal(f.gw.stats().filesBytes, 0, "nothing is kept once the answer is in");
+});
+
+test("a file comes down in the room the answers have left, between two of the broker's packets", async () => {
+  const f = await filing();
+  const blob = crypto.randomBytes(50_000);
+  f.origin.routes.set("/ff00", (res) => res.writeHead(200).end(blob));
+  await f.send(packet("$hide/get/8/head", `60000\n${f.origin.base}/ff00`));
+  await until(() => f.gw.stats().filesBytes === 50_000, "the blob is with the gateway");
+  assert.deepEqual([f.origin.requests[0]!.method, f.origin.requests[0]!.url], ["GET", "/ff00"]);
+
+  // The broker is in the middle of a packet: no slice may go between its halves.
+  const message = packet("cv/abc/0", crypto.randomBytes(900));
+  f.gw.broker.write(message.subarray(0, 400));
+  await sleep(30);
+  assert.deepEqual(await f.turn(9000), [], "half a packet, and nothing of the file beside it");
+  f.gw.broker.write(message.subarray(400));
+  await sleep(30);
+  const first = await f.turn(9000);
+  assert.equal(first[0]!.topic, "cv/abc/0", "the broker's packet goes first");
+  assert.ok(first[0]!.payload.equals(message.subarray(message.length - 900)));
+  assert.equal(first[1]!.topic, "$hide/get/8/head");
+  assert.equal(first[1]!.payload.toString(), "200 50000");
+
+  const got: Buffer[] = first.slice(2).map((p) => p.payload);
+  for (let i = 0; i < 40 && Buffer.concat(got).length < blob.length; i++) {
+    const more = await f.turn(9000);
+    assert.ok(more.every((p) => p.topic === "$hide/get/8/data"));
+    got.push(...more.map((p) => p.payload));
+  }
+  assert.ok(Buffer.concat(got).equals(blob));
+  assert.equal(f.gw.stats().filesBytes, 0);
+  assert.deepEqual(f.gw.ended(), []);
+});
+
+test("the gateway asks the media domain and no one else, follows nothing, and reads no more than was asked", async () => {
+  const f = await filing();
+  const elsewhere = await mediaOrigin();
+  elsewhere.routes.set("/ff", (res) => res.writeHead(200).end("not for the gateway"));
+  f.origin.routes.set("/away", (res) => res.writeHead(302, { location: `${elsewhere.base}/ff` }).end());
+  f.origin.routes.set("/long", (res) => res.writeHead(200).end(crypto.randomBytes(5000)));
+  f.origin.routes.set("/up/full", (res) => res.writeHead(403).end("no"));
+  const get = (job: number, url: string, max = 1000) => f.send(packet(`$hide/get/${job}/head`, `${max}\n${url}`));
+
+  await get(1, `${elsewhere.base}/ff`);
+  assert.equal(f.text(await f.until("$hide/get/1/head"), "$hide/get/1/head"), "0 0");
+  await get(2, `${f.origin.base}/away`);
+  assert.equal(f.text(await f.until("$hide/get/2/head"), "$hide/get/2/head"), "0 0");
+  await get(3, `${f.origin.base}/long`);
+  assert.equal(f.text(await f.until("$hide/get/3/head"), "$hide/get/3/head"), "0 0");
+  await get(4, `${f.origin.base}/gone`);
+  assert.equal(f.text(await f.until("$hide/get/4/head"), "$hide/get/4/head"), "404 0");
+  // The base as a prefix of another host is not the base.
+  await get(5, `${f.origin.base}.example/ff`);
+  assert.equal(f.text(await f.until("$hide/get/5/head"), "$hide/get/5/head"), "0 0");
+  assert.deepEqual(elsewhere.requests, [], "nothing was asked of another host");
+
+  await f.send(
+    Buffer.concat([
+      packet("$hide/put/6/head", `3\n${f.origin.base}/up/full\ncontent-length: 3`),
+      packet("$hide/put/6/data", "abc"),
+    ]),
+  );
+  assert.equal(f.text(await f.until("$hide/put/6/done"), "$hide/put/6/done"), "403");
+
+  // A media domain that does not answer at all.
+  f.origin.stop();
+  await get(7, `${f.origin.base}/ff00`);
+  assert.equal(f.text(await f.until("$hide/get/7/head"), "$hide/get/7/head"), "0 0");
+  assert.equal(f.gw.stats().filesBytes, 0);
+});
+
+test("a media domain that is slow is given up on, and a session that ends takes its requests with it", async () => {
+  const f = await filing({ limits: { fileTimeoutMs: 80, presenceDelayMs: 0 } });
+  f.origin.routes.set("/slow", () => {});
+  await f.send(packet("$hide/get/1/head", `1000\n${f.origin.base}/slow`));
+  assert.equal(f.text(await f.until("$hide/get/1/head"), "$hide/get/1/head"), "0 0");
+  assert.equal(f.origin.dropped(), 1);
+
+  const g = await filing({ origin: f.origin });
+  await g.send(packet("$hide/get/2/head", `1000\n${f.origin.base}/slow`));
+  await until(() => f.origin.requests.length === 2, "the request is under way");
+  assert.equal(g.gw.stats().filesBytes, 1000, "room is kept for what may come");
+  g.client.close(0);
+  await exchange(g.gw, g.client);
+  await until(() => f.origin.dropped() === 2, "the request stops with the session");
+  assert.equal(g.gw.stats().filesBytes, 0);
+  assert.deepEqual(g.gw.ended(), ["client"]);
+});
+
+test("past what the gateway may hold a file is refused, and a gateway told no media domain carries none", async () => {
+  const f = await filing({ limits: { filesBytes: 10_000, presenceDelayMs: 0 } });
+  f.origin.routes.set("/ff00", (res) => res.writeHead(200).end(crypto.randomBytes(6000)));
+  await f.send(packet("$hide/get/1/head", `20000\n${f.origin.base}/ff00`));
+  assert.equal(f.text(await f.until("$hide/get/1/head"), "$hide/get/1/head"), "0 0");
+  await f.send(packet("$hide/put/2/head", `20000\n${f.origin.base}/up/ab\ncontent-length: 20000`));
+  assert.equal(f.text(await f.until("$hide/put/2/done"), "$hide/put/2/done"), "0");
+  assert.deepEqual(f.origin.requests, []);
+  // One that fits is served, and a second session shares the same room.
+  await f.send(packet("$hide/get/3/head", `8000\n${f.origin.base}/ff00`));
+  await until(() => f.gw.stats().filesBytes === 6000, "held");
+  const other = await open(f.gw);
+  other.client.take();
+  other.client.send(packet("$hide/get/4/head", `8000\n${f.origin.base}/ff00`));
+  await exchange(f.gw, other.client, { size: 600 });
+  let refused: Buffer = Buffer.alloc(0);
+  for (let i = 0; i < 50 && !refused.length; i++) {
+    await exchange(f.gw, other.client, { want: 600 });
+    refused = other.client.take();
+  }
+  assert.equal(packets(refused).read[0]!.payload.toString(), "0 0", "the first session's file fills the room");
+  assert.equal(f.origin.requests.length, 1);
+
+  const none = await gateway();
+  const bare = await open(none);
+  bare.client.take();
+  bare.client.send(packet("$hide/get/1/head", `10\n${f.origin.base}/ff00`));
+  await exchange(none, bare.client, { size: 600 });
+  let answer: Buffer = Buffer.alloc(0);
+  for (let i = 0; i < 50 && !answer.length; i++) {
+    await exchange(none, bare.client, { want: 600 });
+    answer = bare.client.take();
+  }
+  assert.equal(packets(answer).read[0]!.payload.toString(), "0 0");
+  assert.equal(f.origin.requests.length, 1);
 });

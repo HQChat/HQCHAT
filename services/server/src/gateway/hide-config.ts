@@ -30,8 +30,30 @@ export function hideListenerFromEnv(env: Env): { port: number; host: string; pat
   return { port, host: (env.NOISE_GW_HIDE_HOST || "").trim() || "127.0.0.1", path };
 }
 
-/** The carrier as `GET /auth/transport` describes it: its path and a session's bounds. */
-export function hideDescription(path: string, limits: Partial<HideLimits> = {}) {
+/**
+ * The media domain's origin, where the carrier sends and fetches its
+ * clients' files, or null when it carries none (nothing set). Anything but
+ * a bare `https://host` stops the process: a file's URL is held to start
+ * with it, so a path or a plain-text scheme here would widen what the
+ * gateway can be made to request.
+ */
+export function hideMediaBaseFromEnv(env: Env): string | null {
+  const set = (env.NOISE_GW_HIDE_MEDIA_BASE || "").trim();
+  if (!set) return null;
+  let url: URL | null = null;
+  try {
+    url = new URL(set);
+  } catch {}
+  if (url?.protocol !== "https:" || url.origin !== set)
+    throw new Error("NOISE_GW_HIDE_MEDIA_BASE must be an origin: https://host, nothing after it");
+  return set;
+}
+
+/**
+ * The carrier as `GET /auth/transport` describes it: its path, a session's
+ * bounds, and whether it carries files.
+ */
+export function hideDescription(path: string, limits: Partial<HideLimits> = {}, files = false) {
   const l = { ...DEFAULT_HIDE_LIMITS, ...limits };
   return {
     path,
@@ -39,6 +61,7 @@ export function hideDescription(path: string, limits: Partial<HideLimits> = {}) 
     window: l.windowBytes,
     hold: l.maxHoldSeconds,
     body: l.bodyBytes,
+    ...(files ? { files: true } : {}),
   };
 }
 

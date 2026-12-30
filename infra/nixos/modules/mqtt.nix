@@ -240,6 +240,11 @@ lib.mkIf (cfg.role == "mqtt") {
       NOISE_GW_HIDE_HOST = wg.mqtt;
       NOISE_GW_HIDE_PORT = "8085";
       NOISE_GW_HIDE_PATH = env.hidePath;
+    }
+    // lib.optionalAttrs (env ? hidePath && (env.media or null) != null) {
+      # A hide session's files: the gateway sends and fetches them at the
+      # media domain, so that nothing of a client leaves the carrier.
+      NOISE_GW_HIDE_MEDIA_BASE = "https://${env.media.domain}";
     };
     serviceConfig = cfg.hardenedService // {
       ExecStart = lib.getExe' server "hqcat-noise-gw";
