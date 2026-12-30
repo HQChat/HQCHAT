@@ -48,6 +48,9 @@ const FURTHEST_MS: i64 = 300_000;
 /// says, a phone cannot be made to flood.
 pub(crate) const MINUTE_BYTES: u64 = 32 * 1024 * 1024;
 const MINUTE_MS: i64 = 60_000;
+/// The furthest apart two requests of a burst are drawn, so that a burst
+/// reads as one: a recording is cut where the wire is quiet for a second.
+const STEP_MS: u64 = 600;
 
 /// The kinds of burst.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +192,31 @@ impl Sender {
         lean
     }
 
+    /// When each of a burst's `n` requests leaves: the first at `at`, the
+    /// last `lasts` later, the others near even steps between the two, each
+    /// off its step by up to a quarter of one.
+    fn times(at: i64, lasts: i64, n: usize, entropy: &mut impl Entropy) -> Vec<i64> {
+        let steps = i64::try_from(n.saturating_sub(1)).unwrap_or(1).max(1);
+        let step = lasts.checked_div(steps).unwrap_or(0);
+        let quarter = step.checked_div(4).unwrap_or(0);
+        let mut times: Vec<i64> = (0..n)
+            .map(|i| {
+                let i = i64::try_from(i).unwrap_or(0);
+                if i == 0 {
+                    return at;
+                }
+                if i == steps {
+                    return at.saturating_add(lasts);
+                }
+                let off = between(0, quarter.saturating_mul(2), entropy).saturating_sub(quarter);
+                at.saturating_add(step.saturating_mul(i))
+                    .saturating_add(off)
+            })
+            .collect();
+        times.sort_unstable();
+        times
+    }
+
     /// Draws the burst that starts at `at`, and the moment of the one after.
     fn start(&mut self, burst: Burst, at: i64, entropy: &mut impl Entropy) {
         let kind = self.kind(burst);
@@ -196,19 +224,21 @@ impl Sender {
         let lasts = i64::from(kind.lasts.draw(entropy));
         let up = u64::from(kind.up.draw(entropy));
         let down = per_cent(u64::from(kind.down.draw(entropy)), self.weight);
-        // Enough requests for what is asked, each answer within a body.
+        // Enough requests for what is asked, each answer within a body, and
+        // for no quiet stretch inside the burst.
         let needed = down.div_ceil(body);
+        let spaced = u64::try_from(lasts)
+            .unwrap_or(0)
+            .div_ceil(STEP_MS)
+            .saturating_add(1);
         let requests = u64::from(kind.requests.draw(entropy))
             .max(needed)
+            .max(spaced)
             .clamp(u64::from(REQUESTS.0), u64::from(REQUESTS.1));
         let n = usize::try_from(requests).unwrap_or(1);
         let ups = parts(up, n, entropy);
         let downs = parts(down, n, entropy);
-        let mut times: Vec<i64> = (1..n)
-            .map(|_| at.saturating_add(between(0, lasts, entropy)))
-            .collect();
-        times.push(at);
-        times.sort_unstable();
+        let times = Self::times(at, lasts, n, entropy);
         let size = |bytes: u64| {
             usize::try_from(bytes.min(body))
                 .unwrap_or(0)
@@ -530,6 +560,33 @@ mod tests {
             let rest = run(&mut sender, &mut entropy, 1000, 1000 + 3120);
             // A page is three requests at least, all inside its 3.1 s.
             assert!(rest.len() >= 2, "seed {seed}: {rest:?}");
+        }
+    }
+
+    #[test]
+    fn a_bursts_requests_span_what_it_lasts_with_no_quiet_second_between_them() {
+        let mut entropy = Seeded(1);
+        for lasts in [0, 1, 100, 900, 1425, 3120] {
+            for n in [1, 2, 4, 7, 12] {
+                let times = Sender::times(5000, lasts, n, &mut entropy);
+                assert_eq!(times.len(), n);
+                assert_eq!(times[0], 5000);
+                assert!(times.windows(2).all(|w| w[0] <= w[1]), "{times:?}");
+                if n > 1 {
+                    assert_eq!(times[n - 1], 5000 + lasts, "{times:?}");
+                }
+            }
+        }
+        // A page as the profile draws it: cut where the wire is quiet for a
+        // second, as a recording is, it does not come out in pieces.
+        for seed in 0..200 {
+            let (sender, _) = session(seed);
+            let mut times = vec![0];
+            times.extend(sender.plan.iter().map(|shot| shot.at));
+            assert!(
+                times.windows(2).all(|w| w[1] - w[0] <= 900),
+                "seed {seed}: {times:?}"
+            );
         }
     }
 
