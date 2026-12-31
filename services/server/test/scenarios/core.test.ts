@@ -320,6 +320,10 @@ test("after /ai on, the helper answers free text with AI, and /ai off stops it",
   const bot = await helperOf(core);
   const from = (prefix: string) => () => core.messages.some((m) => m.peer === bot && m.text.startsWith(prefix));
 
+  // Where the bot welcomes at once, its welcome is read first: a first
+  // message that crosses it opens the session from both ends, and the one
+  // that yields comes late.
+  if (WELCOME_AT_ONCE) await until(from("welcome to frncaa"), "the bot's welcome", 60_000);
   core.client.send(bot, "what is frncaa?");
   await until(from("i can answer that with AI"), "the nudge before /ai on");
   core.client.send(bot, "/ai on");
