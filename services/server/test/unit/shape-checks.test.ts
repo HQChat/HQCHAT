@@ -197,7 +197,8 @@ test("each hide check fails on the one thing it watches", () => {
 
   // A message that leaves in a scroll's worth, a page that comes late, and
   // one larger than the profile draws.
-  const page = (pages: { at: number; bytes: number }[]) => verdict("hide-tap-is-a-page", [...fixed, ...hide(20, pages)]);
+  const page = (pages: { at: number; bytes: number }[]) =>
+    verdict("hide-tap-is-a-page", [...fixed, ...hide(20, pages)]);
   const none = page([PAGES[0]!, { at: 422_900, bytes: 24_000 }]);
   assert.equal(none.pass, false);
   assert.match(none.seen, /no page opened in the step "hide long text h>a"/);

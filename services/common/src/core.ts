@@ -525,7 +525,9 @@ export interface CoreAddon {
   HideGatewayEnd: unknown;
   HidePresenceSplit: new () => HidePresenceSplit;
   /** `base` is the media domain's origin; an empty one carries no file. */
-  HideFiles: new (base: string) => HideFiles;
+  HideFiles: new (
+    base: string,
+  ) => HideFiles;
   HideEdge: new () => HideEdge;
   /**
    * The requests of one hide session on paper: the apps' sending rule run

@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../reference/client";
-import { BASE_URL, BOT_USERNAME, friends, newClient, pause, signedUp, signIn, stackUp, tag } from "./stack";
+import {
+  BASE_URL,
+  BOT_USERNAME,
+  friends,
+  newClient,
+  pause,
+  signedUp,
+  signIn,
+  stackUp,
+  tag,
+  WELCOME_AT_ONCE,
+} from "./stack";
 
 const rejectsWith = (status: number, code?: string) => (e: unknown) =>
   e instanceof ApiError && e.status === status && (code === undefined || e.code === code);
@@ -114,14 +125,24 @@ test("a new account is befriended to the helper bot, which greets it and answers
   await client.sync();
   assert.ok(client.conversations.peer(botId), "the bot is a friend from the start");
   await client.connect();
-  const welcome = await client.next(botId, 30_000);
-  assert.equal(welcome.from, botId);
-  assert.match(welcome.text, /welcome to frncaa/);
+  // Where the bot welcomes at once, the welcome comes unasked. A deployed bot
+  // holds it back for minutes, or until the account writes: there the hello
+  // brings both, in either order.
+  let welcomed = false;
+  if (WELCOME_AT_ONCE) {
+    const welcome = await client.next(botId, 30_000);
+    assert.equal(welcome.from, botId);
+    assert.match(welcome.text, /welcome to frncaa/);
+    welcomed = true;
+  }
   await client.send(botId, "hello");
-  for (let i = 0; i < 3; i++) {
-    const m = await client.next(botId, 15_000);
-    if (/I'm a bot/.test(m.text)) return;
+  let answered = false;
+  for (let i = 0; i < 4 && !(welcomed && answered); i++) {
+    const m = await client.next(botId, 30_000);
+    if (/welcome to frncaa/.test(m.text)) welcomed = true;
+    if (/I'm a bot/.test(m.text)) answered = true;
     await pause(10);
   }
-  assert.fail("the bot did not answer hello");
+  assert.ok(welcomed, "the bot welcomed the account");
+  assert.ok(answered, "the bot answered hello");
 });

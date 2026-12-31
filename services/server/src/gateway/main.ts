@@ -114,7 +114,9 @@ if (require.main === module) {
   const info = gatewayInfoHandler({
     keys,
     health: () => ({ ...stats(), decapQueued: pool.queued }),
-    ...(hide && hideAt ? { hide: { description: hideDescription(hideAt.path, {}, mediaBase !== null), stats: hide.stats } } : {}),
+    ...(hide && hideAt
+      ? { hide: { description: hideDescription(hideAt.path, {}, mediaBase !== null), stats: hide.stats } }
+      : {}),
   });
   listenOn(() => http.createServer(info), healthPort, parseHosts(process.env.NOISE_GW_HEALTH_HOST));
 

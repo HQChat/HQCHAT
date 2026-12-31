@@ -72,7 +72,10 @@ test("someone who is written to is not told from someone nobody writes to", () =
   // No tap at all: only what the app writes on its own, for what arrives.
   const answering = (random: () => number): ShapeWrite[] =>
     taps(random, RECEIPT_BYTES, false).map((w) => ({ ...w, urgent: false }));
-  const share = told(sessions(300_000, answering), sessions(400_000, () => []));
+  const share = told(
+    sessions(300_000, answering),
+    sessions(400_000, () => []),
+  );
   assert.ok(share <= COIN && share >= 1 - COIN, `told apart ${share} of the time`);
 });
 
@@ -156,7 +159,15 @@ test("the classifier learns what is there to learn, and nothing from nothing", (
   const share = told(near(0), near(0));
   assert.ok(share > 0.4 && share < 0.6, `${share}`);
   // A number that never varies does not break the scaling.
-  const flat = train([[1, 5], [2, 5], [3, 5], [4, 5]], [0, 0, 1, 1]);
+  const flat = train(
+    [
+      [1, 5],
+      [2, 5],
+      [3, 5],
+      [4, 5],
+    ],
+    [0, 0, 1, 1],
+  );
   assert.equal(guess(flat, [0, 5]), 0);
   assert.equal(guess(flat, [5, 5]), 1);
   // With few samples of one kind, each is left out in turn.

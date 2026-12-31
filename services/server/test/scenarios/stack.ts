@@ -8,6 +8,10 @@
  *   SCENARIOS_REQUIRED  "1" to fail, rather than skip, when the stack is unreachable
  *   TEST_BOT_AI         "stub" when the bot's AI replies come from anthropic-stub.ts
  *                       (run-local.sh), which runs the /ai scenario
+ *   TEST_BOT_WELCOME    "now" when the bot welcomes a new account at once
+ *                       (run-local.sh). A deployed bot holds its welcome back
+ *                       for minutes, or until the account writes: there the
+ *                       scenarios write first
  *
  * Every account a scenario signs up is deleted when the file's tests finish.
  */
@@ -23,6 +27,8 @@ export const HQN_WS_URL = process.env.TEST_HQN_WS_URL || "";
 /** The origin of the gateway's hide carrier, where the stack runs one with no web server in front; empty otherwise. */
 export const HIDE_URL = (process.env.TEST_HIDE_URL || "").replace(/\/$/, "");
 export const BOT_USERNAME = process.env.TEST_BOT_USERNAME || "helper";
+/** Whether the bot welcomes a new account at once, unasked. Elsewhere it waits minutes, or for the account to write. */
+export const WELCOME_AT_ONCE = process.env.TEST_BOT_WELCOME === "now";
 
 const created: Client[] = [];
 

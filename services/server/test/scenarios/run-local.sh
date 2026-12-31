@@ -15,6 +15,8 @@
 # wait for the welcome do not wait minutes. A run of the shape alone
 # (SCENARIOS=0) holds the welcome back past its own end, the way a deployed
 # bot holds it back for minutes: it must not land in the middle of the run.
+# HELD_WELCOME=1 holds it back for the scenarios too, which then write first:
+# what a deployment's check after a release meets.
 #
 # Needs Docker and the core's Node addon (built with Nix when HQCHAT_NODE is
 # unset); the Swift client builds the core's Apple package with Nix and Xcode.
@@ -175,10 +177,11 @@ printf 'stub-key' >"$WORK/anthropic_key"
 export TEST_BOT_AI=stub
 
 step "Helper bot"
-if [ "${SCENARIOS:-1}" = 0 ] && [ -n "${SHAPE:-}" ]; then
+if { [ "${SCENARIOS:-1}" = 0 ] && [ -n "${SHAPE:-}" ]; } || [ -n "${HELD_WELCOME:-}" ]; then
   WELCOME_MIN_S=1800 WELCOME_MAX_S=3600
 else
   WELCOME_MIN_S=0 WELCOME_MAX_S=0
+  export TEST_BOT_WELCOME=now
 fi
 setsid env BASE_URL="$TEST_BASE_URL" MQTT_URL="$TEST_MQTT_URL" BOT_STATE_DIR="$WORK/bot" \
   BOT_USERNAME=helper LOG_LEVEL=debug \

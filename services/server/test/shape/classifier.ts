@@ -91,7 +91,12 @@ export function sessionFeatures(shots: readonly Shot[]): number[] {
     gaps.filter((g) => g < 3000).length,
     mean(bursts.map((b) => b.lasts)),
     log(mean(shots.map((s) => s.up))),
-    log(at(shots.map((s) => s.up), 1)),
+    log(
+      at(
+        shots.map((s) => s.up),
+        1,
+      ),
+    ),
   ];
 }
 
@@ -158,10 +163,10 @@ export function guess(model: Model, sample: readonly number[]): 0 | 1 {
  */
 export function told(a: readonly number[][], b: readonly number[][]): number {
   const half = Math.floor(Math.min(a.length, b.length) / 2);
-  const model = train([...a.slice(0, half), ...b.slice(0, half)], [
-    ...new Array<number>(half).fill(0),
-    ...new Array<number>(half).fill(1),
-  ]);
+  const model = train(
+    [...a.slice(0, half), ...b.slice(0, half)],
+    [...new Array<number>(half).fill(0), ...new Array<number>(half).fill(1)],
+  );
   const unseen: [readonly number[], number][] = [
     ...a.slice(half, half * 2).map((s): [readonly number[], number] => [s, 0]),
     ...b.slice(half, half * 2).map((s): [readonly number[], number] => [s, 1]),
@@ -186,10 +191,10 @@ export function toldLeavingOneOut(
     const drawn = few.map(() => many[Math.floor(random() * many.length)] ?? []);
     for (let out = 0; out < few.length; out++) {
       const keep = <T>(list: readonly T[]) => list.filter((_, i) => i !== out);
-      const model = train([...keep(few), ...keep(drawn)], [
-        ...new Array<number>(few.length - 1).fill(0),
-        ...new Array<number>(few.length - 1).fill(1),
-      ]);
+      const model = train(
+        [...keep(few), ...keep(drawn)],
+        [...new Array<number>(few.length - 1).fill(0), ...new Array<number>(few.length - 1).fill(1)],
+      );
       right += guess(model, few[out] ?? []) === 0 ? 1 : 0;
       right += guess(model, drawn[out] ?? []) === 1 ? 1 : 0;
       asked += 2;
