@@ -62,6 +62,15 @@ class LiveStackTest {
 
     /** How long a step that failed is watched on, to say whether it was only late. */
     private val lateWaitSeconds = 60
+
+    /**
+     * How long a message to an app in hide mode may take: an app nobody
+     * touches fetches every 8 to 25 s, and a message waits for the next fetch.
+     */
+    private val idleWaitSeconds = 60
+
+    /** For what only arrives when its sender tries again, 60 s after the first time. */
+    private val resentWaitSeconds = 120
     private val users = mutableListOf<User>()
 
     private class Opened {
@@ -116,6 +125,11 @@ class LiveStackTest {
         /** The person's switch: hide, or speed. */
         suspend fun choose(hide: Boolean) {
             shell.perform { engine, now -> engine.setMode(hide, now) }
+        }
+
+        /** The person is in the app, as after bringing it to the front. */
+        suspend fun there() {
+            shell.perform { engine, now -> engine.setPresence(true, now) }
         }
 
         fun contact(username: String): Contact? = store.state.value.contacts.firstOrNull { it.username == username }
@@ -308,17 +322,23 @@ class LiveStackTest {
         until("dave has bob as a friend, his key pinned") { dave.contact(bobName).let { it?.kind == Contact.Kind.FRIEND && it.hasKey } }
         val bobForDave = assertNotNull(dave.contact(bobName)).id
         val daveId = assertNotNull(bob.contact(daveName)).id
-        until("bob's greeting arrives in a held request") { dave.contact(bobName)?.lastMessage != null }
+        // Bob's store greets the moment it accepts. Dave hears of the
+        // friendship with his next request and only then follows its topic,
+        // so the broker has nobody to give that greeting to: it comes with
+        // bob's next try, a minute on. Dave is in the app, so a page fetches it.
+        dave.there()
+        until("bob's greeting arrives with his second try", seconds = resentWaitSeconds) { dave.contact(bobName)?.lastMessage != null }
         dave.store.send("from hide", bobForDave)
         until("dave's message reaches bob") { bob.contact(daveName)?.lastMessage?.text == "from hide" }
         bob.store.send("to hide", daveId)
-        until("bob's reply reaches dave") { dave.contact(bobName)?.lastMessage?.text == "to hide" }
+        until("bob's reply reaches dave", seconds = idleWaitSeconds) { dave.contact(bobName)?.lastMessage?.text == "to hide" }
         // Longer than the gateway holds a request (60 s): one was held to its
         // end and another took its place, and the link never dropped.
         delay(65_000)
         check("the link outlives a request the gateway held to its end", dave.store.state.value.connection == ConnState.CONNECTED && dave.connects.get() == 1)
         bob.store.send("after the quiet", daveId)
-        until("and still delivers") { dave.contact(bobName)?.lastMessage?.text == "after the quiet" }
+        // Nobody touched dave's app for a minute: it reads at the pace of its fetches.
+        until("and still delivers, at an idle app's pace", seconds = idleWaitSeconds) { dave.contact(bobName)?.lastMessage?.text == "after the quiet" }
         check("with no connection of his own, raw or WebSocket", dave.opened.tcp.get() == 0 && dave.opened.wss.get() == 0)
         dave.choose(hide = false)
         until("choosing speed opens a connection over hqn/1") {
@@ -329,7 +349,7 @@ class LiveStackTest {
         dave.choose(hide = true)
         until("choosing hide again closes it and connects through bodies") { dave.store.state.value.connection == ConnState.CONNECTED }
         bob.store.send("to hide again", daveId)
-        until("where messages arrive too") { dave.contact(bobName)?.lastMessage?.text == "to hide again" }
+        until("where messages arrive too", seconds = idleWaitSeconds) { dave.contact(bobName)?.lastMessage?.text == "to hide again" }
         check("still on the one connection he opened in speed mode", dave.opened.tcp.get() == 1 && dave.opened.wss.get() == 0)
         println("\n✅ the Android app's store live over hqn/1, WSS and the hide carrier, and with the helper bot")
     }
