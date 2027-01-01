@@ -94,12 +94,18 @@ test("a write replaces the file whole: owner-only, and nothing else is left besi
     assert.equal(quota.take("a", NOON), null);
     assert.equal(quota.take("b", NOON + 1), null);
     assert.deepEqual(fs.readdirSync(dir), ["quota.json"]);
-    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), {
-      day: "2026-10-25",
-      global: 2,
-      peers: { a: 1, b: 1 },
-    });
+    // One open file for both looks: its mode and what it holds.
+    const fd = fs.openSync(file, "r");
+    try {
+      assert.equal(fs.fstatSync(fd).mode & 0o777, 0o600);
+      assert.deepEqual(JSON.parse(fs.readFileSync(fd, "utf8")), {
+        day: "2026-10-25",
+        global: 2,
+        peers: { a: 1, b: 1 },
+      });
+    } finally {
+      fs.closeSync(fd);
+    }
   });
 });
 
