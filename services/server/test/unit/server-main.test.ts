@@ -44,7 +44,7 @@ test("/usage/online answers the public feed, and only to GET", async () => {
 });
 
 test("auth paths and the broker hooks go to the auth service", async () => {
-  for (const path of ["/auth/init", "/auth/transport", "/mqtt/authn", "/mqtt/authn/internal"]) {
+  for (const path of ["/auth/init", "/auth/transport", "/mqtt/authn", "/mqtt/authn/internal", "/mqtt/authz"]) {
     assert.equal((await get(handler, "POST", path)).body.handledBy, "auth", path);
   }
 });
