@@ -53,3 +53,15 @@ test("only so many routes are told apart and named", () => {
   assert.match(line, /GET \/r0 n=2 avg=31ms max=60ms/);
   assert.equal(line.split("; ").length, 14);
 });
+
+test("requests that came without the edge's certificate are counted, by route, and only when there are some", () => {
+  const t = new Timings();
+  t.note("GET /friends", 10);
+  assert.doesNotMatch(t.line() as string, /certificate/);
+  t.note("GET /friends", 10);
+  t.note("GET /usage/online", 5, true);
+  t.note("GET /usage/online", 5, true);
+  t.note("GET /supporters", 5, true);
+  t.note("GET /supporters", 5);
+  assert.match(t.line() as string, /; 3 without the edge's certificate: GET \/usage\/online 2, GET \/supporters 1$/);
+});

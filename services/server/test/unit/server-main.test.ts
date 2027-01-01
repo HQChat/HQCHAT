@@ -119,3 +119,18 @@ test("the line on durations is written once a minute, and only when there were r
     setLogLevel("silent");
   }
 });
+
+test("a request the web host could not tie to the edge is counted as such", async () => {
+  const timings = new Timings();
+  const timed = createServerHandler({ auth: tagged("auth"), api: tagged("api"), brokerProblems: () => [], timings });
+  await get(timed, "GET", "/friends", { "x-edge-cert": "SUCCESS" });
+  await get(timed, "GET", "/friends");
+  await get(timed, "GET", "/friends", { "x-edge-cert": "" });
+  await get(timed, "GET", "/usage/online", { "x-edge-cert": "NONE" });
+  await get(timed, "GET", "/supporters", { "x-edge-cert": "FAILED:self-signed certificate" });
+  for (let i = 0; i < 100 && counted(timings) < 5; i++) await new Promise((r) => setTimeout(r, 5));
+  const line = String(timings.line());
+  assert.match(line, /; 2 without the edge's certificate: /);
+  assert.ok(line.includes("GET /usage/online 1") && line.includes("GET /supporters 1"), line);
+  assert.ok(!/certificate: .*GET \/friends/.test(line), line);
+});

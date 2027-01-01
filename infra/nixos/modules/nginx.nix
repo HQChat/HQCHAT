@@ -14,11 +14,19 @@ let
   wg = cfg.wg.addresses;
   certDir = "/etc/ssl/cloudflare";
 
+  # Whether the edge shows this origin a certificate of its own, and what the
+  # origin does about it (infra/terraform/cloudflare.tf): "off", "ask" (the
+  # server's journal counts the requests that came without one) or "require".
+  originPulls = env.cloudflare.originPulls or "off";
+  pullCa = "${certDir}/origin-pull-ca.pem";
+
   fwd = ''
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
+    # What this host made of the edge's certificate; never a caller's word for it.
+    proxy_set_header X-Edge-Cert ${if originPulls == "off" then "\"\"" else "$ssl_client_verify"};
   '';
 
   upstream = "http://127.0.0.1:8090";
@@ -45,6 +53,17 @@ let
   };
 in
 lib.mkIf (cfg.role == "app") {
+  assertions = [
+    {
+      assertion = builtins.elem originPulls [
+        "off"
+        "ask"
+        "require"
+      ];
+      message = "cloudflare.originPulls is off, ask or require";
+    }
+  ];
+
   services.nginx = {
     enable = true;
     recommendedOptimisation = true;
@@ -97,6 +116,13 @@ lib.mkIf (cfg.role == "app") {
         ssl_protocols TLSv1.3;
         ssl_ecdh_curve X25519MLKEM768:X25519;
         ssl_prefer_server_ciphers off;
+        ${lib.optionalString (originPulls != "off") ''
+          ssl_client_certificate ${pullCa};
+          # "ask" turns nobody away: a certificate this host cannot verify
+          # is recorded as failed and the request goes on.
+          ssl_verify_client ${if originPulls == "require" then "on" else "optional_no_ca"};
+          ssl_verify_depth 1;
+        ''}
         client_max_body_size 1m;
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Content-Type-Options "nosniff" always;
@@ -223,6 +249,20 @@ lib.mkIf (cfg.role == "app") {
         chmod 0644 ${certDir}/origin.pem
         chmod 0640 ${certDir}/origin.key
       fi
+      ${lib.optionalString (originPulls != "off") ''
+        # The authority the edge's certificate is checked against. Until the
+        # bundle has it, one nobody holds a certificate from: nginx starts,
+        # and no request counts as the edge's.
+        if [ -s ${cfg.secretsDir}/origin_pull_ca ]; then
+          install -m 0644 -g ssl-cert ${cfg.secretsDir}/origin_pull_ca ${pullCa}
+        elif [ ! -s ${pullCa} ]; then
+          echo "no origin-pull authority yet: generating a placeholder"
+          openssl req -x509 -nodes -newkey rsa:2048 -days 30 -subj "/CN=placeholder" \
+            -addext "basicConstraints=critical,CA:TRUE" -keyout /dev/null -out ${pullCa} 2>/dev/null
+          chown root:ssl-cert ${pullCa}
+          chmod 0644 ${pullCa}
+        fi
+      ''}
     '';
   };
 }

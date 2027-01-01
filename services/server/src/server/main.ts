@@ -45,8 +45,11 @@ export function createServerHandler(parts: {
     if (parts.timings) {
       const started = performance.now();
       const route = routeOf(req.method || "", url);
+      // What the web host made of the edge's certificate, when it asks for one: absent or empty, it does not.
+      const edge = req.headers["x-edge-cert"];
+      const unverified = typeof edge === "string" && edge !== "" && edge !== "SUCCESS";
       // "close" comes whether the answer was sent whole or the caller left.
-      res.once("close", () => parts.timings?.note(route, performance.now() - started));
+      res.once("close", () => parts.timings?.note(route, performance.now() - started, unverified));
     }
     if (req.method === "GET" && url === "/health") {
       res.writeHead(200, { "content-type": "application/json" });

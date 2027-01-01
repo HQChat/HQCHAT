@@ -48,6 +48,9 @@ output "bundle" {
           presharedKey  = random_bytes.wireguard_psk.base64
         })
         },
+        # The authority the origin checks the edge's certificate against,
+        # once the environment turns origin pulls on (cloudflare.tf).
+        local.origin_pulls ? { origin_pull_ca = tls_self_signed_cert.pull_ca[0].cert_pem } : {},
         # The media bucket's S3 key pair and the key upload slots are signed
         # with (media.tf), once the environment has media.
         local.media == null ? {} : {

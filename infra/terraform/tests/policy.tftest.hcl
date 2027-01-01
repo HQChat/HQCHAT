@@ -156,6 +156,10 @@ run "production" {
     error_message = "TLS to the origin must be verified (strict), and 0-RTT stays off."
   }
   assert {
+    condition     = length(cloudflare_authenticated_origin_pulls_certificate.zone) + length(cloudflare_authenticated_origin_pulls_settings.zone) + length(tls_private_key.pull) == 0 && !contains(keys(output.bundle.app), "origin_pull_ca")
+    error_message = "An environment that does not turn origin pulls on has no certificate for them, at the edge or in the bundle."
+  }
+  assert {
     condition     = cloudflare_zone_setting.this["min_tls_version"].value == "1.3"
     error_message = "The edge speaks TLS 1.3 only."
   }
@@ -403,5 +407,42 @@ run "media_bucket" {
       [for b in cloudflare_workers_script.media_upload[0].bindings : nonsensitive(b.text) if b.name == "UPLOAD_KEY"] == [nonsensitive(output.bundle.app.media_upload_key)]
     )
     error_message = "The server and the upload Worker hold the same 32-byte key."
+  }
+}
+
+
+run "origin_pulls" {
+  command = apply
+
+  variables {
+    environment  = "production"
+    origin_pulls = "ask"
+  }
+
+  assert {
+    condition     = cloudflare_authenticated_origin_pulls_settings.zone[0].enabled && cloudflare_authenticated_origin_pulls_certificate.zone[0].certificate == tls_locally_signed_cert.pull[0].cert_pem
+    error_message = "With origin pulls on, the edge holds the zone's own certificate and presents it."
+  }
+  assert {
+    condition     = !tls_locally_signed_cert.pull[0].is_ca_certificate && contains(tls_locally_signed_cert.pull[0].allowed_uses, "client_auth") && tls_locally_signed_cert.pull[0].ca_cert_pem == tls_self_signed_cert.pull_ca[0].cert_pem
+    error_message = "What the edge presents is a client certificate signed by the environment's own authority, and not an authority itself."
+  }
+  assert {
+    condition     = output.bundle.app.origin_pull_ca == tls_self_signed_cert.pull_ca[0].cert_pem && alltrue([for role in keys(output.bundle) : alltrue([for v in values(output.bundle[role]) : v != tls_private_key.pull[0].private_key_pem && v != tls_private_key.pull_ca[0].private_key_pem])])
+    error_message = "The origin gets the authority's certificate to check against, and neither key."
+  }
+}
+
+run "origin_pulls_need_the_zone" {
+  command = plan
+
+  variables {
+    environment  = "rescue"
+    origin_pulls = "require"
+  }
+
+  assert {
+    condition     = length(cloudflare_authenticated_origin_pulls_certificate.zone) == 0
+    error_message = "Only the environment that owns the zone changes what the edge presents."
   }
 }
