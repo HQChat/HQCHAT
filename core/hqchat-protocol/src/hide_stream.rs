@@ -699,7 +699,7 @@ mod tests {
 
     /// Where the piece held at `offset` keeps its bytes.
     fn place(inbox: &Inbox, offset: u64) -> *const u8 {
-        inbox.held.get(&offset).unwrap().as_ptr()
+        inbox.held[&offset].as_ptr()
     }
 
     #[test]
@@ -739,7 +739,7 @@ mod tests {
             at = now;
         }
         assert!(moves <= 4, "{moves} copies of the piece for 2000 records");
-        let piece = inbox.held.get(&1).unwrap();
+        let piece = &inbox.held[&1];
         assert_eq!(piece.len(), held + 2000);
         assert!(piece[..held].iter().all(|b| *b == 7));
         assert!(
@@ -757,10 +757,10 @@ mod tests {
         // From inside the first piece to inside the last, over the middle one.
         inbox.on_data(5, b"FghIJklM").unwrap();
         assert_eq!(inbox.held.len(), 1);
-        assert_eq!(inbox.held.get(&4).unwrap(), b"efghijklmnop");
+        assert_eq!(&inbox.held[&4], b"efghijklmnop");
         // A record that begins before every piece and ends inside one.
         inbox.on_data(2, b"cdEF").unwrap();
-        assert_eq!(inbox.held.get(&2).unwrap(), b"cdefghijklmnop");
+        assert_eq!(&inbox.held[&2], b"cdefghijklmnop");
         // One that touches a piece's end, and one that ends where the next begins.
         inbox.on_data(20, b"uv").unwrap();
         inbox.on_data(16, b"qr").unwrap();

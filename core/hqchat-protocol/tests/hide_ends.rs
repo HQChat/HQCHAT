@@ -509,7 +509,7 @@ fn a_gateway_ends_the_session_of_a_client_that_breaks_the_rules() {
 
 #[test]
 fn a_body_with_more_data_records_than_an_honest_one_carries_ends_the_session() {
-    let bytes = vec![b'x'; 2 * MAX_DATA_RECORDS];
+    let bytes = [b'x'; 2 * MAX_DATA_RECORDS];
     // One byte a record, in order: nothing is held out of order.
     let data = |from: usize, to: usize| -> Vec<Record<'_>> {
         (from..to)
