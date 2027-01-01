@@ -40,6 +40,7 @@ import kotlinx.coroutines.runBlocking
 import java.net.URI
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -81,6 +82,12 @@ class LiveStackTest {
 
         /** How many times the engine came online. */
         val connects = AtomicInteger()
+
+        /**
+         * The broker confirmed this user's topics: the engine then tells the
+         * server it follows the lanes, the first thing it does that shows.
+         */
+        val heard = AtomicBoolean()
         private val id = UUID.randomUUID().toString()
         private val engine = Engine(Config(base, id, Device.ANDROID, emptyList(), hide = hide), SoftwareVault(), FileStore(root.resolve(id)))
         private val client = httpClient(PinPolicy.SystemTrust, URI(base).host)
@@ -109,6 +116,7 @@ class LiveStackTest {
                 askToUnlock = { store.unlock(it); false },
                 onEffect = {
                     if (it is Effect.Connection && it.state == ConnState.CONNECTED) connects.incrementAndGet()
+                    if (it is Effect.Http && it.path == "/lanes") heard.set(true)
                     store.apply(it)
                 },
             )
@@ -313,6 +321,12 @@ class LiveStackTest {
         val daveName = "kt_d$tag"
         val dave = user(daveName, hide = true)
         until("a store in hide mode signs in and connects") { dave.store.state.value.connection == ConnState.CONNECTED }
+        // Connected is the broker's answer to the session, not to his topics.
+        // In hide mode the subscriptions ride the requests of the opening
+        // page, about a second, and what is published to him before the
+        // broker has them reaches nobody: a new account has no earlier
+        // session to hold it. A person takes longer than that to invite.
+        until("the broker confirmed his topics") { dave.heard.get() }
         dave.store.setUsername(daveName)
         dave.store.invite(bobName)
         until("his request reaches bob, who is in speed mode") { bob.contact(daveName)?.kind == Contact.Kind.INVITE_RECEIVED }
