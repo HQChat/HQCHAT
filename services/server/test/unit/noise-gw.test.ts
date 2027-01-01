@@ -507,6 +507,23 @@ test("half-open handshakes are capped per network, not only per address", async 
   assert.equal(v6.refusalFor("2001:db8:aa:bbff:ffff::9"), null, "a finished handshake frees its network's slot");
 });
 
+test("established streams are capped per network where a cap is given, and only there", async () => {
+  const { Admission } = await import("../../src/gateway/admission");
+  const { DEFAULT_LIMITS } = await import("../../src/gateway/gateway");
+  const capped = new Admission({ ...DEFAULT_LIMITS, perPrefixConnections: 2 }, Date.now);
+  capped.connectionOpened("2001:db8:aa:bb01::1");
+  capped.connectionOpened("2001:db8:aa:bb02::1");
+  assert.equal(capped.refusalFor("2001:db8:aa:bbff::9"), "prefix-connections", "a third stream in the /56");
+  assert.equal(capped.refusalFor("2001:db8:aa:cc00::1"), null, "another /56");
+  capped.connectionClosed("2001:db8:aa:bb01::1");
+  assert.equal(capped.refusalFor("2001:db8:aa:bbff::9"), null, "a closed stream frees its network's slot");
+
+  // hqn/1 gives none: carrier NAT puts a whole network's phones behind a few addresses.
+  const open = new Admission(DEFAULT_LIMITS, Date.now);
+  for (let i = 1; i <= 200; i++) open.connectionOpened(`198.51.100.${i}`);
+  assert.equal(open.refusalFor("198.51.100.201"), null);
+});
+
 test("addressPrefix names the /24 or /56 an address is in", async () => {
   const { addressPrefix } = await import("../../src/gateway/admission");
   assert.equal(addressPrefix("203.0.113.77"), "203.0.113.0/24");
