@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import * as http from "node:http";
 import { test } from "node:test";
-import { createServerHandler } from "../../src/server/main";
+import { setLogLevel } from "@hqchat/common/logger";
+import { createServerHandler, reportTimings } from "../../src/server/main";
 import { Timings } from "../../src/server/timings";
 
 function tagged(name: string): http.RequestListener {
@@ -94,3 +95,27 @@ function counted(timings: Timings): number {
   const routes = (timings as unknown as { routes: Map<string, { n: number }> }).routes;
   return [...routes.values()].reduce((n, t) => n + t.n, 0);
 }
+
+test("the line on durations is written once a minute, and only when there were requests", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const lines: string[] = [];
+  const saved = console.log;
+  setLogLevel("info");
+  console.log = (...a: unknown[]) => lines.push(a.map(String).join(" "));
+  const timings = new Timings();
+  const timer = reportTimings(timings);
+  try {
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(lines, [], "a minute with no request writes nothing");
+    timings.note("GET /friends", 12);
+    t.mock.timers.tick(59_999);
+    assert.deepEqual(lines, []);
+    t.mock.timers.tick(1);
+    assert.equal(lines.length, 1);
+    assert.match(String(lines[0]), /\[http\] 1 requests, 0 of a second or more; GET \/friends n=1 avg=12ms max=12ms$/);
+  } finally {
+    clearInterval(timer);
+    console.log = saved;
+    setLogLevel("silent");
+  }
+});

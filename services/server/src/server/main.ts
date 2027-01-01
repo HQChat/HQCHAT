@@ -64,6 +64,15 @@ export function createServerHandler(parts: {
   };
 }
 
+/** Writes the journal's line on request durations once a minute, when there were requests. */
+export function reportTimings(timings: Timings, everyMs = 60_000): NodeJS.Timeout {
+  const timer = setInterval(() => {
+    const line = timings.line();
+    if (line) logger.info(line);
+  }, everyMs);
+  return timer.unref();
+}
+
 function main(): void {
   initObservability("server");
   assertServerConfig();
@@ -76,10 +85,7 @@ function main(): void {
     brokerProblems: () => watchStatus().unhealthy,
     timings,
   });
-  setInterval(() => {
-    const line = timings.line();
-    if (line) logger.info(line);
-  }, 60_000).unref();
+  reportTimings(timings);
 
   listenOn(
     () => http.createServer(handler),
