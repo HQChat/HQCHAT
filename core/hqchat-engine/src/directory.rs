@@ -12,7 +12,7 @@ use hqc::KeyPair;
 use hqchat_protocol::PeerId;
 use hqchat_protocol::identity::IdentityRecord;
 use hqchat_protocol::mqtt::QoS;
-use hqchat_protocol::topics::TopicId;
+use hqchat_protocol::topics::{self, TopicId};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -293,6 +293,8 @@ impl Core {
             self.on_topics_changed(subscribe, unsubscribe);
         }
         self.fetch_missing_keys();
+        // A new friend's greeting may have come ahead of this list.
+        self.open_early_inits(&topics::inbox_topic(&me), now);
         // Who is a friend is settled: the groups are read against it.
         self.sync_groups();
     }

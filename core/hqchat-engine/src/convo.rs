@@ -61,6 +61,16 @@ const MAX_HELD_BYTES: usize = 2 * 1024 * 1024;
 /// contacts: an inbox init is the one frame a stranger can make.
 const MAX_PENDING_FRAMES: usize = 1000;
 const MAX_PENDING_INITS: usize = 64;
+/// First contacts kept from someone who is not a friend yet, and their bytes
+/// in all: a friend's app greets the moment it accepts a request, which can
+/// come before this client has read its list of friends again. Anyone can
+/// publish a first contact naming anyone, so the room is small, nothing in
+/// it makes way for a newcomer, and what is refused comes again with
+/// `UNANSWERED_RESEND`.
+const MAX_EARLY_INITS: usize = 8;
+const MAX_EARLY_BYTES: usize = 1024 * 1024;
+/// How long such a frame waits for the list of friends to name its sender.
+const EARLY_INIT_TTL_MS: i64 = 120_000;
 /// While the friend is online and our first messages go unanswered (a lost
 /// or refused challenge), they go again: after a minute, then doubling.
 const UNANSWERED_RESEND_MS: i64 = 60_000;
@@ -99,6 +109,15 @@ struct Challenge {
     mt_index: u32,
     /// The frames of that init, held until the proof, in arrival order.
     held: Vec<(Frame, Vec<u8>)>,
+    expires_at: i64,
+}
+
+/// A first contact that arrived ahead of the friendship: its sender was not
+/// in the list of friends yet.
+struct EarlyInit {
+    sender: PeerId,
+    /// The frame as it came.
+    payload: Vec<u8>,
     expires_at: i64,
 }
 
@@ -159,6 +178,9 @@ pub(crate) struct Convo {
     declined_resets: HashSet<[u8; 32]>,
     /// Keys kept past a schedule advance for outstanding challenges.
     held_keys: Vec<HeldKey>,
+    /// First contacts from people the list of friends does not name yet, in
+    /// arrival order (in memory: the friend sends again while unanswered).
+    early_inits: Vec<EarlyInit>,
 }
 
 /// A friend's request to start the conversation's session again.
@@ -287,11 +309,60 @@ fn sender_record(h: &Header) -> Option<IdentityRecord> {
     h.sender.matches_record(&record).then_some(record)
 }
 
+/// An `init` addressed to `me` on `me`'s inbox: the one frame that can come
+/// from someone who is not a friend yet.
+fn is_first_contact(header: &Header, topic: &str, me: &PeerId) -> bool {
+    header.kind == Kind::Init && header.to == *me && topic == topics::inbox_topic(me)
+}
+
 impl Core {
     fn drop_frame(&mut self, reason: impl Into<String>) {
         self.emit(Effect::Dropped {
             reason: reason.into(),
         });
+    }
+
+    /// Keeps a first contact whose sender is not a friend yet, for
+    /// `open_early_inits`.
+    fn keep_early_init(&mut self, sender: PeerId, payload: Vec<u8>, now: i64) {
+        self.expire_early_inits(now);
+        let kept: usize = self.convo.early_inits.iter().map(|e| e.payload.len()).sum();
+        if self.convo.early_inits.len() >= MAX_EARLY_INITS
+            || kept.saturating_add(payload.len()) > MAX_EARLY_BYTES
+        {
+            return self.drop_frame(format!(
+                "first contact from {}, not a friend, and no room to keep it",
+                topics::short(&sender)
+            ));
+        }
+        self.convo.early_inits.push(EarlyInit {
+            sender,
+            payload,
+            expires_at: now.saturating_add(EARLY_INIT_TTL_MS),
+        });
+    }
+
+    fn expire_early_inits(&mut self, now: i64) {
+        let before = self.convo.early_inits.len();
+        self.convo.early_inits.retain(|e| e.expires_at > now);
+        for _ in self.convo.early_inits.len()..before {
+            self.drop_frame("first contact from someone who did not become a friend in time");
+        }
+    }
+
+    /// The list of friends was read: a first contact kept from someone it
+    /// now names is handled as if it had just come, on this user's `inbox`.
+    /// The others wait on, each for what is left of its time.
+    pub(crate) fn open_early_inits(&mut self, inbox: &str, now: i64) {
+        self.expire_early_inits(now);
+        let (named, waiting): (Vec<EarlyInit>, Vec<EarlyInit>) =
+            std::mem::take(&mut self.convo.early_inits)
+                .into_iter()
+                .partition(|e| self.peers.contains_key(&e.sender));
+        self.convo.early_inits = waiting;
+        for early in named {
+            self.on_frame(inbox, early.payload, now);
+        }
     }
 
     fn me_or_err(&self) -> Result<PeerId, CoreError> {
@@ -877,6 +948,9 @@ impl Core {
         // friends is stale writes on the one this user has left.
         let convo = friend.map(|p| p.convo_in(&me)).unwrap_or_default();
         if shut || (friend.is_none() && !self.shares_group(&sender)) {
+            if !shut && is_first_contact(&frame.header, topic, &me) {
+                return self.keep_early_init(sender, payload, now);
+            }
             return self.drop_frame(format!(
                 "frame from {}, not a friend",
                 topics::short(&sender)
@@ -930,9 +1004,11 @@ impl Core {
                 return self.drop_frame(format!("not a frame on {}", topics::redacted(topic)));
             };
             let friend = self.peers.get(&f.header.sender);
-            if friend.is_some_and(Peer::is_read_only)
-                || (friend.is_none() && !self.shares_group(&f.header.sender))
-            {
+            let shut = friend.is_some_and(Peer::is_read_only);
+            if shut || (friend.is_none() && !self.shares_group(&f.header.sender)) {
+                if !shut && is_first_contact(&f.header, topic, &me) {
+                    return self.keep_early_init(f.header.sender, payload, now);
+                }
                 return self.drop_frame("frame from someone who is not a friend");
             }
             // A mailbox vouches as a conversation topic does: only the
