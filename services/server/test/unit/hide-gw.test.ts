@@ -709,6 +709,33 @@ test("presence that asks for an acknowledgement is kept back too, and the gatewa
   assert.deepEqual(gw.ended(), []);
 });
 
+test("presence kept back goes to the broker between two of the client's packets, never inside one", async () => {
+  const message = publish("cv/abc/0", "x".repeat(100));
+  const word = '{"s":"online"}';
+  // Kept for a drawn time, and due while a packet of the client's is half sent.
+  const { draw } = drawing(100);
+  const kept = await gateway({ limits: { presenceDelayMs: 10_000 }, draw });
+  // Kept for no time at all, and read in the same bytes as the packet's start.
+  const unkept = await gateway({ limits: { presenceDelayMs: 0 } });
+  for (const [gw, first] of [
+    [kept, asked(word, 7)],
+    [unkept, presence(word)],
+  ] as const) {
+    const { client } = await open(gw);
+    client.take();
+    client.send(Buffer.concat([first, message.subarray(0, 40)]));
+    await exchange(gw, client, { size: 700 });
+    await until(() => afterConnect(gw).length > 0, "the packet's start goes at once");
+    await sleep(250);
+    assert.ok(afterConnect(gw).equals(message.subarray(0, 40)), "the presence waits for the packet to end");
+    client.send(message.subarray(40));
+    await exchange(gw, client, { size: 700 });
+    await until(() => afterConnect(gw).length > message.length, "the presence follows");
+    assert.ok(afterConnect(gw).equals(Buffer.concat([message, presence(word)])), "the packet whole, then the presence");
+    assert.deepEqual(gw.ended(), []);
+  }
+});
+
 test("acknowledgements wait for the broker's packet to end, and a client that piles them up ends its session", async () => {
   const gw = await gateway({ limits: { presenceDelayMs: 10_000 }, draw: () => 5000 });
   const { client } = await open(gw);

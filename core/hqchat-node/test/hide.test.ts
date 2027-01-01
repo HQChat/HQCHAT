@@ -488,6 +488,13 @@ test("the addon acknowledges presence that asked, lets a piece go, and knows a s
   assert.ok(sorted.presence.equals(online));
   assert.ok(sorted.acks.equals(Buffer.from([0x40, 0x02, 0x01, 0x02])));
   assert.equal(split.push(online).acks.length, 0, "presence that asked for nothing is given nothing");
+  // The broker's stream is inside a packet only while one passes through.
+  const message = publish("cv/abc/1", "sealed");
+  assert.equal(split.between, true);
+  split.push(message.subarray(0, 12));
+  assert.equal(split.between, false);
+  split.push(message.subarray(12));
+  assert.equal(split.between, true);
 
   // A piece that was read and is let go: its room comes back, its download ends as failed.
   const files = new core.HideFiles("https://media.example");

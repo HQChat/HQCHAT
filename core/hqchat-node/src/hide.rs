@@ -477,6 +477,12 @@ impl HidePresenceSplit {
             acks: sorted.acks.into(),
         }
     }
+
+    /// Whether what went to the broker so far ends between two packets.
+    #[napi(getter)]
+    pub fn between(&self) -> bool {
+        self.split.between()
+    }
 }
 
 /// A step of a request the gateway makes for a client's file.

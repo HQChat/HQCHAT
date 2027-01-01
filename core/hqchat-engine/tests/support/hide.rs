@@ -49,6 +49,9 @@ struct Session {
     edge: Edge,
     /// Acknowledgements of the client's presence, still to write.
     acks: Vec<u8>,
+    /// The presence taken out of the stream, until the stream stands
+    /// between two packets.
+    word: Option<Vec<u8>>,
 }
 
 /// The media domain the fake gateway fetches under, and the room it has.
@@ -194,7 +197,7 @@ impl FakeServer {
             }
         };
         let (owner, conn, up) = (s.profile.clone(), s.conn, s.end.take());
-        // File packets are the gateway's; presence is not kept back here.
+        // File packets are the gateway's.
         let sorted = s.split.push(&up);
         let asks: Vec<Ask> = sorted
             .aside
@@ -205,7 +208,11 @@ impl FakeServer {
         gate.acked += sorted.acks.len() / 4;
         s.acks.extend(sorted.acks);
         gate.presence.extend(sorted.presence.clone());
-        up.extend(sorted.presence.unwrap_or_default());
+        // Presence is not delayed here, but it goes between two packets only.
+        s.word = sorted.presence.or(s.word.take());
+        if s.split.between() {
+            up.extend(s.word.take().unwrap_or_default());
+        }
         self.mqtt_bytes(&owner, conn, &up);
         for ask in asks {
             self.hide_fetch(&id, ask);
@@ -276,6 +283,7 @@ impl FakeServer {
                 puts: HashMap::new(),
                 edge: Edge::new(),
                 acks: Vec::new(),
+                word: None,
             },
         );
         gate.opened += 1;

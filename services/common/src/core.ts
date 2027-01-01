@@ -117,6 +117,11 @@ export interface HidePresenceSplit {
    * asked for one, for the client's stream.
    */
   push(bytes: Buffer): { now: Buffer; presence?: Buffer; aside: Buffer[]; acks: Buffer };
+  /**
+   * Whether what `now` gave so far ends between two packets: the only place
+   * where the presence kept back may be written into the broker's stream.
+   */
+  readonly between: boolean;
 }
 
 /**

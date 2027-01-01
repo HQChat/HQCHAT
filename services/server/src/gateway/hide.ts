@@ -239,8 +239,8 @@ interface Session {
   up: net.Socket;
   /** Sorts the client's stream into what the broker gets now and its presence. */
   split: HidePresenceSplit;
-  /** The presence publish being kept back, and when it goes. */
-  presence: { at: number; timer: NodeJS.Timeout } | null;
+  /** The presence publish being kept back, and when it goes. No clock runs once it is due. */
+  presence: { at: number; timer: NodeJS.Timeout | null; packet: Buffer } | null;
   /** Acknowledgements of the client's presence, waiting for an answer with room. */
   acks: Buffer;
   /** The broker accepted the CONNECT: the session is an account's. */
@@ -334,10 +334,8 @@ class HideGateway {
   private upward(session: Session, bytes: Buffer): boolean {
     const sorted = session.split.push(bytes);
     if (sorted.now.length) session.up.write(sorted.now);
-    if (sorted.presence) {
-      if (this.limits.presenceDelayMs > 0) this.keep(session, sorted.presence);
-      else session.up.write(sorted.presence);
-    }
+    if (sorted.presence) this.keep(session, sorted.presence);
+    this.say(session);
     if (sorted.acks.length) session.acks = Buffer.concat([session.acks, sorted.acks]);
     if (session.acks.length > ACKS_MOST * ACK_BYTES) return false;
     if (sorted.aside.length && !session.accepted) return false;
@@ -499,12 +497,26 @@ class HideGateway {
   private keep(session: Session, packet: Buffer): void {
     const now = this.now();
     const at = Math.max(session.presence?.at ?? 0, now + this.delay());
-    if (session.presence) clearTimeout(session.presence.timer);
-    const timer = setTimeout(() => {
-      session.presence = null;
-      session.up.write(packet);
+    if (session.presence?.timer) clearTimeout(session.presence.timer);
+    const kept: Session["presence"] = { at, timer: null, packet };
+    session.presence = kept;
+    if (at <= now) return;
+    kept.timer = setTimeout(() => {
+      kept.timer = null;
+      this.say(session);
     }, at - now);
-    session.presence = { at, timer };
+  }
+
+  /**
+   * Writes the presence that is due into the broker's stream. Other packets
+   * pass as their bytes come, so the stream may be inside one: the presence
+   * then waits for that packet's last byte.
+   */
+  private say(session: Session): void {
+    const kept = session.presence;
+    if (!kept || kept.timer || !session.split.between) return;
+    session.presence = null;
+    session.up.write(kept.packet);
   }
 
   /**
@@ -695,7 +707,7 @@ class HideGateway {
     if (session.idle) clearTimeout(session.idle);
     if (session.unaccepted) clearTimeout(session.unaccepted);
     // Presence still kept back is not said: the close says the client left.
-    if (session.presence) clearTimeout(session.presence.timer);
+    if (session.presence?.timer) clearTimeout(session.presence.timer);
     session.presence = null;
     // Its files go with it: the requests under way stop, what was held is let go.
     session.fetches.abort();

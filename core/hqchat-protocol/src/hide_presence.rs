@@ -208,6 +208,13 @@ impl PresenceSplit {
         }
     }
 
+    /// Whether what went to the broker so far ends between two packets: the
+    /// only place where the publish kept back may be written. A packet whose
+    /// first bytes are still read here, or that is taken out, has not gone.
+    pub fn between(&self) -> bool {
+        matches!(self.state, State::Head(_) | State::Hold(..))
+    }
+
     /// Sorts the stream's next bytes.
     pub fn push(&mut self, bytes: &[u8]) -> Sorted {
         let mut sorted = Sorted::default();
@@ -398,6 +405,32 @@ mod tests {
             assert_eq!(kept, [presence(b"{\"s\":\"online\"}")], "in runs of {size}");
             assert_eq!(acks, puback(0x1234), "in runs of {size}");
         }
+    }
+
+    #[test]
+    fn the_stream_stands_between_two_packets_except_inside_one_that_passes() {
+        let message = publish("cv/abc/1", &[9u8; 300], QoS::AtLeastOnce, false);
+        let word = presence(b"{}");
+        let mut split = PresenceSplit::new();
+        assert!(split.between());
+        // A packet that passes: its bytes go as they come, so the broker is
+        // inside it until its last one.
+        let (start, end) = message.split_at(100);
+        assert_eq!(split.push(start).now, start);
+        assert!(!split.between());
+        assert_eq!(split.push(end).now, end);
+        assert!(split.between());
+        // Bytes still read, and a packet taken out, have not gone anywhere.
+        assert!(split.push(&word[..1]).now.is_empty());
+        assert!(split.between());
+        assert!(split.push(&word[1..word.len() - 1]).now.is_empty());
+        assert!(split.between());
+        assert_eq!(split.push(&word[word.len() - 1..]).presence, Some(word));
+        assert!(split.between());
+        // A stream whose lengths cannot be read never stands between two.
+        let mut lost = PresenceSplit::new();
+        lost.push(&[0x30, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        assert!(!lost.between());
     }
 
     #[test]

@@ -467,7 +467,10 @@ two. Three things keep the moments apart:
   draws, anything up to 10 s. A later one takes the place of one still kept
   and goes no earlier than that one would have. Everything else in the
   stream goes to the broker as it comes
-  (`core/hqchat-protocol/src/hide_presence.rs` reads the stream).
+  (`core/hqchat-protocol/src/hide_presence.rs` reads the stream), a packet's
+  bytes as each request brings them. So the broker may be inside a packet
+  when the kept publish is due: the gateway then writes it after that
+  packet's last byte, never inside it.
 - The app publishes presence at QoS 1, and a publish kept back would keep
   its acknowledgement back with it. So the gateway acknowledges a presence
   publish itself, in the client's stream between two of the broker's
