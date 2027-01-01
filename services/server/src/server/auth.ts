@@ -106,6 +106,17 @@ function sourceOf(req: http.IncomingMessage): string {
   return crypto.createHash("sha256").update(clientIp(req)).digest("hex").slice(0, 16);
 }
 
+const LOG_TAG_KEY = crypto.randomBytes(32);
+
+/**
+ * The caller's address as the journal may hold it: a keyed digest under a key
+ * this process made and never stores. Lines from one address carry one tag
+ * until the next restart, and no tag gives an address back.
+ */
+function sourceTag(req: http.IncomingMessage): string {
+  return crypto.createHmac("sha256", LOG_TAG_KEY).update(clientIp(req)).digest("hex").slice(0, 12);
+}
+
 /**
  * Which of the open challenges `proof` answers, or null. With a challenge id
  * only that one is considered; without one (the current clients) every open
@@ -231,7 +242,7 @@ async function handleVerify(req: http.IncomingMessage, res: http.ServerResponse)
     const failures = await DB.bumpCounter(`verify:fail:${id}`, 15 * 60);
     if (failures === VERIFY_FAILURE_ALERT) {
       // The alert carries nothing per key or address, so its throttle is global.
-      logger.warn(`[auth] repeated failed proofs for one public key from ip=${clientIp(req)}`);
+      logger.warn(`[auth] repeated failed proofs for one public key from source ${sourceTag(req)}`);
       logger.error(`[auth] ${failures} failed key-possession proofs in 15m for one public key`);
     }
     return send(res, 401, { error: "auth failed" });

@@ -532,6 +532,33 @@ test("a run of failed proofs raises exactly one alert, and a success clears it",
   assert.equal(counter.rows.length, 0, "a success must clear the failure run");
 });
 
+test("the journal line for a run of failed proofs names its source by a tag, never by an address", async () => {
+  const lines: string[] = [];
+  const savedWarn = console.warn;
+  setLogLevel("warn");
+  console.warn = (...a: unknown[]) => lines.push(a.map(String).join(" "));
+
+  const me = identity();
+  created.push(me.id);
+  try {
+    for (let i = 0; i < 5; i++) {
+      await call("/auth/verify", {
+        mqttSigningKey: SIGNING_KEY,
+        ...me.rec,
+        solution: crypto.randomBytes(32).toString("base64"),
+      });
+    }
+  } finally {
+    console.warn = savedWarn;
+    setLogLevel("silent");
+  }
+
+  const line = lines.find((l) => /repeated failed proofs/.test(l));
+  assert.ok(line, lines.join("\n"));
+  assert.match(line, /from source [0-9a-f]{12}$/);
+  assert.doesNotMatch(line, /127\.0\.0\.1|::1|ip=/, "the line carries the caller's address");
+});
+
 test("one key cannot open unlimited challenges from one address", async () => {
   const me = identity();
   created.push(me.id);
