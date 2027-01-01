@@ -30,6 +30,7 @@ import { setLanes } from "./lanes";
 import { setting } from "./limits";
 import { mediaDelete, mediaUpload } from "./media";
 import { StripeService, type SupporterEvent, supporterFromEvent } from "./stripe";
+import { Turns } from "./turns";
 
 const HQC_PUBLIC_KEY_BYTES = 7237;
 const MAX_ONETIME_PER_UPLOAD = 8;
@@ -68,6 +69,16 @@ const MAX_REPORT_EVIDENCE_BYTES = 64 * 1024 * 1024 + 64 * 1024;
 const REPORT_EVIDENCE_MAGIC = Buffer.from("HQCR\x01", "latin1");
 /** Only /report takes a body this large, and only after its daily limit. */
 const MAX_REPORT_BODY_BYTES = Math.ceil(MAX_REPORT_EVIDENCE_BYTES / 3) * 4 + MAX_BODY_BYTES;
+/**
+ * A report with a file in it is held in memory whole while it is read, at
+ * several times its size, and this process has a memory limit: such bodies
+ * are read one at a time, one per account, and the next waits its turn.
+ */
+const reportBodies = new Turns(setting("REPORT_BODIES_AT_ONCE", 1), setting("REPORT_BODY_WAIT_MS", 20_000));
+/** Reported files one account may have stored in a day, in bytes: two of the largest. */
+const REPORT_EVIDENCE_BYTES_PER_DAY = setting("REPORT_EVIDENCE_BYTES_PER_DAY", 2 * MAX_REPORT_EVIDENCE_BYTES);
+/** Reported files stored in all, in bytes. They sit in the database until their report lapses. */
+const REPORT_EVIDENCE_BYTES_KEPT = setting("REPORT_EVIDENCE_BYTES_KEPT", 1024 * 1024 * 1024);
 const DAY_SECONDS = 24 * 60 * 60;
 /** The deployment's helper bot, the only identity allowed a reserved username. */
 const BOT_ID = (process.env.BOT_ID || "").toLowerCase() || null;
@@ -232,6 +243,80 @@ function reportMessageId(body: Record<string, unknown>): string | null {
 const USERNAME_REFUSALS = new Set(["USERNAME_RESERVED", "INVALID_USERNAME", "UNKNOWN_IDENTITY"]);
 
 /** Routes that need a session, keyed by "METHOD path". */
+/** Files the report in `req`, whose body is at most `maxBytes`. */
+async function fileReport({ req, res, id }: Request, maxBytes: number): Promise<void> {
+  if (!(await withinDailyLimit(`report:day:${id}`, REPORTS_PER_DAY))) {
+    return send(res, 429, { error: "RATE_LIMITED", limit: REPORTS_PER_DAY });
+  }
+  const body = await readJson(req, maxBytes);
+  const inGroup = body.group !== undefined && body.group !== null;
+  if (inGroup && body.conversation !== undefined && body.conversation !== null) {
+    throw new HttpError(400, "INVALID_FIELD", "a report names a conversation or a group, not both");
+  }
+  const peer = requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase();
+  // Before the place is looked at: a request that could never file a report
+  // learns nothing about who is where.
+  const category = requireString(body, "category", { max: 32 }).toLowerCase();
+  if (!(REPORT_CATEGORIES as readonly string[]).includes(category)) {
+    throw new HttpError(400, "INVALID_FIELD", `category must be one of: ${REPORT_CATEGORIES.join(", ")}`);
+  }
+  let reportedId: string;
+  let conversation: string | null = null;
+  let group: string | null = null;
+  if (inGroup) {
+    group = groupArg(body);
+    // Whoever left or was taken out still counts for a while, so neither removing
+    // someone nor leaving makes abuse unreportable. From outside, a group that
+    // exists and one that does not are the same answer.
+    const peers = await DB.reportableGroupPeers(group, id);
+    if (!peers) return send(res, 404, { error: "NO_GROUP" });
+    // Someone who was never in the group and someone who was never in it
+    // with the reporter are one answer.
+    if (!peers.includes(peer)) {
+      return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not another member of that group" });
+    }
+    reportedId = peer;
+  } else {
+    conversation = requireHex(body, "conversation", 32).toLowerCase();
+    // An ended friendship still counts for a while, so unfriending first does not make abuse unreportable.
+    const members = await DB.reportableMembers(conversation);
+    if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
+    if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
+    reportedId = members[0] === id ? members[1]! : members[0]!;
+    // A conversation from before the reported account moved to protocol v3
+    // is the reporter's read-only contact, which still names the old id.
+    if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
+      return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
+    }
+  }
+  let evidence = reportEvidence(body);
+  const room = evidence
+    ? await DB.evidenceRoom(id, evidence.length, REPORT_EVIDENCE_BYTES_PER_DAY, REPORT_EVIDENCE_BYTES_KEPT)
+    : "ok";
+  if (room !== "ok") evidence = null;
+  const reportId = await DB.createReport({
+    reporterId: id,
+    reportedId,
+    conversationId: conversation,
+    groupId: group,
+    category: category as ReportCategory,
+    note: reportNote(body),
+    excerpt: reportExcerpt(body),
+    frame: optionalBase64(body, "frame", MAX_REPORT_FRAME_BYTES),
+    messageId: reportMessageId(body),
+    evidence,
+  });
+  // The report stands without its file; the operator is told when the
+  // store is full, since no report can hand in a file until it is not.
+  if (room === "reporter") logger.warn(`[report] file not kept for ${reportId}: its reporter's day is spent`);
+  if (room === "store") logger.error(`[report] file not kept for ${reportId}: the store of reported files is full`);
+  // Every report is a journal line, which the operator's alert emails on:
+  // the report id and category only, never who or what. Sentry gets the
+  // first and then a count per window.
+  logger.eventBatched("[report] reports filed", `[report] report.created ${reportId} ${category}`);
+  ok(res, { id: reportId });
+}
+
 const authenticated: Record<string, Route> = {
   "POST /username": async ({ req, res, id }) => {
     const username = requireString(await readJson(req), "username", { min: 3, max: 32 });
@@ -423,68 +508,17 @@ const authenticated: Record<string, Route> = {
     ok(res, { version: done.version });
   },
 
-  "POST /report": async ({ req, res, id }) => {
-    if (!(await withinDailyLimit(`report:day:${id}`, REPORTS_PER_DAY))) {
-      return send(res, 429, { error: "RATE_LIMITED", limit: REPORTS_PER_DAY });
+  "POST /report": async (ctx) => {
+    // A body that states no length is taken for a large one.
+    if (Number(ctx.req.headers["content-length"]) <= MAX_BODY_BYTES) return fileReport(ctx, MAX_BODY_BYTES);
+    const turn = await reportBodies.take(ctx.id);
+    if (turn === "held") return send(ctx.res, 429, { error: "RATE_LIMITED", limit: 1 });
+    if (turn === "busy") return send(ctx.res, 503, { error: "BUSY" });
+    try {
+      await fileReport(ctx, MAX_REPORT_BODY_BYTES);
+    } finally {
+      turn();
     }
-    const body = await readJson(req, MAX_REPORT_BODY_BYTES);
-    const inGroup = body.group !== undefined && body.group !== null;
-    if (inGroup && body.conversation !== undefined && body.conversation !== null) {
-      throw new HttpError(400, "INVALID_FIELD", "a report names a conversation or a group, not both");
-    }
-    const peer = requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase();
-    // Before the place is looked at: a request that could never file a report
-    // learns nothing about who is where.
-    const category = requireString(body, "category", { max: 32 }).toLowerCase();
-    if (!(REPORT_CATEGORIES as readonly string[]).includes(category)) {
-      throw new HttpError(400, "INVALID_FIELD", `category must be one of: ${REPORT_CATEGORIES.join(", ")}`);
-    }
-    let reportedId: string;
-    let conversation: string | null = null;
-    let group: string | null = null;
-    if (inGroup) {
-      group = groupArg(body);
-      // Whoever left or was taken out still counts for a while, so neither removing
-      // someone nor leaving makes abuse unreportable. From outside, a group that
-      // exists and one that does not are the same answer.
-      const peers = await DB.reportableGroupPeers(group, id);
-      if (!peers) return send(res, 404, { error: "NO_GROUP" });
-      // Someone who was never in the group and someone who was never in it
-      // with the reporter are one answer.
-      if (!peers.includes(peer)) {
-        return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not another member of that group" });
-      }
-      reportedId = peer;
-    } else {
-      conversation = requireHex(body, "conversation", 32).toLowerCase();
-      // An ended friendship still counts for a while, so unfriending first does not make abuse unreportable.
-      const members = await DB.reportableMembers(conversation);
-      if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
-      if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
-      reportedId = members[0] === id ? members[1]! : members[0]!;
-      // A conversation from before the reported account moved to protocol v3
-      // is the reporter's read-only contact, which still names the old id.
-      if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
-        return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
-      }
-    }
-    const reportId = await DB.createReport({
-      reporterId: id,
-      reportedId,
-      conversationId: conversation,
-      groupId: group,
-      category: category as ReportCategory,
-      note: reportNote(body),
-      excerpt: reportExcerpt(body),
-      frame: optionalBase64(body, "frame", MAX_REPORT_FRAME_BYTES),
-      messageId: reportMessageId(body),
-      evidence: reportEvidence(body),
-    });
-    // Every report is a journal line, which the operator's alert emails on:
-    // the report id and category only, never who or what. Sentry gets the
-    // first and then a count per window.
-    logger.eventBatched("[report] reports filed", `[report] report.created ${reportId} ${category}`);
-    ok(res, { id: reportId });
   },
 
   "POST /prekeys": async ({ req, res, id }) => {
