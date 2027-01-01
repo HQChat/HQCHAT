@@ -1,5 +1,5 @@
 /**
- * The announcement (src/index.js): the fixed-format feed the apps read, the
+ * The announcement (src/announcement.js): the fixed-format feed the apps read, the
  * page, and the password-protected editor that publishes or clears it.
  */
 
@@ -91,6 +91,14 @@ test("a published announcement reaches the feed and the page as plain text", asy
 
   await edit(env, { password: PASSWORD, action: "clear" });
   assert.equal((await feed(env)).announcement, null);
+});
+
+test("a stored announcement that cannot be read is treated as none", async () => {
+  const env = await announceEnv();
+  for (const stored of ["{not json", JSON.stringify({ id: "x", text: 7, publishedAt: "2026-12-21T10:00:00Z" })]) {
+    await env.ANNOUNCEMENTS.put("current", stored);
+    assert.deepEqual(await feed(env), { version: 1, announcement: null });
+  }
 });
 
 test("a wrong password changes nothing, and five lock the address out", async () => {

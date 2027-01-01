@@ -187,7 +187,7 @@ resource "random_password" "report_form_key" {
 # the imports.
 locals {
   site_source  = "${path.module}/../../apps/site/src"
-  site_modules = ["limits.js"]
+  site_modules = ["announcement.js", "limits.js"]
 }
 
 resource "cloudflare_workers_script" "site" {
