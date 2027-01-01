@@ -11,6 +11,7 @@ import { assertServerConfig } from "./config";
 import { requestId } from "./http";
 import { onlineWindow } from "./online";
 import { startPushBridge } from "./push";
+import { routeOf, Timings } from "./timings";
 import { startWatch, watchStatus } from "./watch";
 
 /**
@@ -34,11 +35,19 @@ export function createServerHandler(parts: {
   auth: http.RequestListener;
   api: http.RequestListener;
   brokerProblems: () => string[];
+  /** Where each request's duration is counted, when given. */
+  timings?: Timings;
 }): http.RequestListener {
   return (req, res) => {
     // Echoed on every response, so a user can quote it in a report.
     res.setHeader("x-request-id", requestId(req));
     const url = req.url || "";
+    if (parts.timings) {
+      const started = performance.now();
+      const route = routeOf(req.method || "", url);
+      // "close" comes whether the answer was sent whole or the caller left.
+      res.once("close", () => parts.timings?.note(route, performance.now() - started));
+    }
     if (req.method === "GET" && url === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, version: VERSION, broker: parts.brokerProblems() }));
@@ -60,11 +69,17 @@ function main(): void {
   assertServerConfig();
 
   const internalMqttSecret = crypto.randomBytes(32).toString("hex");
+  const timings = new Timings();
   const handler = createServerHandler({
     auth: createAuthHandler({ internalMqttSecret }),
     api: createApiHandler(),
     brokerProblems: () => watchStatus().unhealthy,
+    timings,
   });
+  setInterval(() => {
+    const line = timings.line();
+    if (line) logger.info(line);
+  }, 60_000).unref();
 
   listenOn(
     () => http.createServer(handler),

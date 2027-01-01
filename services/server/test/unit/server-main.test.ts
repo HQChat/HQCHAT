@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as http from "node:http";
 import { test } from "node:test";
 import { createServerHandler } from "../../src/server/main";
+import { Timings } from "../../src/server/timings";
 
 function tagged(name: string): http.RequestListener {
   return (_req, res) => {
@@ -65,3 +66,31 @@ test("every response carries a request id, the caller's when well-formed", async
     /^[0-9a-f-]{36}$/,
   );
 });
+
+test("each request's duration is counted under its route, whichever part answered", async () => {
+  const timings = new Timings();
+  const timed = createServerHandler({
+    auth: tagged("auth"),
+    api: tagged("api"),
+    brokerProblems: () => [],
+    timings,
+  });
+  await get(timed, "GET", "/health");
+  await get(timed, "POST", "/auth/init");
+  await get(timed, "GET", `/peer/${"ab".repeat(32)}/key?x=1`);
+  await get(timed, "GET", "/friends");
+  await get(timed, "GET", "/friends");
+  // The count is taken when the connection's answer is done, a moment after the caller has it.
+  for (let i = 0; i < 100 && counted(timings) < 5; i++) await new Promise((r) => setTimeout(r, 5));
+  const line = timings.line() as string;
+  assert.match(line, /^\[http\] 5 requests, 0 of a second or more; /);
+  for (const route of ["GET /health n=1", "POST /auth/init n=1", "GET /peer/:x/key n=1", "GET /friends n=2"]) {
+    assert.ok(line.includes(route), `${route} is missing from: ${line}`);
+  }
+});
+
+/** Requests counted so far. */
+function counted(timings: Timings): number {
+  const routes = (timings as unknown as { routes: Map<string, { n: number }> }).routes;
+  return [...routes.values()].reduce((n, t) => n + t.n, 0);
+}
