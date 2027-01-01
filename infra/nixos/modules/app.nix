@@ -1,7 +1,7 @@
 # The app host's services as hardened systemd units, run from pkgs.hqcat-server
 # and, for the bot, pkgs.hqcat-bot:
 #
-#   nginx ─► 127.0.0.1:8090 hqcat-server ◄── wg: the broker's authn hooks
+#   nginx ─► 127.0.0.1:8090 hqcat-server ◄── wg: the broker's authn and authz hooks
 #            hqcat-server ──► wg: EMQX admin API (18083), internal listener (1884)
 #            hqcat-bot ──► hqcat-server (loopback), EMQX WebSocket (wg)
 #   root's SSH tunnel ─► /run/hqcat-admin/admin.sock hqcat-admin ──► wg: EMQX admin API

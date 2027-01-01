@@ -128,7 +128,7 @@ docker run -d --name "$NAME_MQ" \
   -v "$WORK/api-bootstrap:/opt/emqx/etc/api-bootstrap:ro" \
   -v "$WORK/emqx.conf:/opt/emqx/etc/emqx.conf:ro" \
   -v "$ROOT/infra/emqx/acl.conf:/opt/emqx/etc/hqchat-acl.conf:ro" \
-  emqx/emqx:5.8 >/dev/null
+  emqx/emqx:5.8.9 >/dev/null
 for _ in $(seq 1 40); do
   docker exec "$NAME_MQ" emqx ctl status >/dev/null 2>&1 && break
   sleep 2

@@ -19,7 +19,7 @@ import { startWatch, watchStatus } from "./watch";
  *
  *   GET  /health             { ok, version, broker: [unhealthy checks] }
  *   GET  /usage/online       the site's people-online count (online.ts)
- *   /auth/*, /mqtt/authn*    the auth service (src/server/auth.ts)
+ *   /auth/*, /mqtt/auth*     the auth service (src/server/auth.ts)
  *   everything else          the REST API (src/server/api.ts)
  *
  * The internal MQTT secret is generated at boot and shared only between the
@@ -50,7 +50,7 @@ export function createServerHandler(parts: {
       res.end(JSON.stringify(onlineWindow.feed(Date.now())));
       return;
     }
-    if (url.startsWith("/auth/") || url.startsWith("/mqtt/authn")) return void parts.auth(req, res);
+    if (url.startsWith("/auth/") || url.startsWith("/mqtt/auth")) return void parts.auth(req, res);
     return void parts.api(req, res);
   };
 }

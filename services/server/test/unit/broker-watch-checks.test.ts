@@ -98,7 +98,10 @@ function healthy() {
     nodes: reply(200, [{ node: "emqx@node1", node_status: "running", connections: 42 }]),
     authentication: reply(200, [{ mechanism: "password_based", backend: "http", enable: true, status: "connected" }]),
     "authorization/sources": reply(200, {
-      sources: [{ type: "file", enable: true, status: "connected" }],
+      sources: [
+        { type: "file", enable: true, status: "connected" },
+        { type: "http", enable: true, status: "connected" },
+      ],
     }),
     "authorization/settings": reply(200, { no_match: "deny", deny_action: "ignore", cache: { enable: false } }),
     "configs/global_zone": reply(200, { mqtt: { wildcard_subscription: false } }),
@@ -237,6 +240,32 @@ test("a broker enforcing something other than the file ACL is an alarm", async (
   const c = byName(await bw.checkEmqx(), "emqx.authz")!;
   assert.equal(c.ok, false);
   assert.match(c.detail, /static file ACL is not loaded/);
+});
+
+test("a broker without the inbox hook is an alarm: the file leaves that question to it", async () => {
+  routes["authorization/sources"] = reply(200, { sources: [{ type: "file", enable: true }] });
+  const c = byName(await bw.checkEmqx(), "emqx.authz")!;
+  assert.equal(c.ok, false);
+  assert.match(c.detail, /inbox hook is not loaded/);
+  routes["authorization/sources"] = reply(200, {
+    sources: [
+      { type: "file", enable: true },
+      { type: "http", enable: false },
+    ],
+  });
+  assert.equal(byName(await bw.checkEmqx(), "emqx.authz")!.ok, false, "a disabled hook is no hook");
+});
+
+test("a hook the broker cannot reach is reported with its reason", async () => {
+  routes["authorization/sources"] = reply(200, {
+    sources: [
+      { type: "file", enable: true },
+      { type: "http", enable: true, status: "disconnected", node_error: ["econnrefused"] },
+    ],
+  });
+  const c = byName(await bw.checkEmqx(), "emqx.authz.http")!;
+  assert.equal(c.ok, false);
+  assert.match(c.detail, /econnrefused/);
 });
 
 // --- the nodes ------------------------------------------------------------------------
