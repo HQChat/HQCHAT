@@ -749,15 +749,90 @@ test("a member who leaves is gone, and those who stay get new mailboxes", async 
   assert.deepEqual(nudged(), ids(a, b, c));
 });
 
-test("an admin cannot leave while others remain", async () => {
-  const [a, b] = [await account(), await account()];
-  const gid = await groupOf(a, b);
-  const before = await view(a, gid);
+test("an admin who leaves while others remain leaves the group with no admin", async () => {
+  const [a, b, c, d] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(a, b, c);
+  await DB.createFriendship(a.id, d.id);
+  const sent = await call("POST", "/groups/invite", { group: gid, to: d.id, version: 3 }, a.token);
+  assert.equal(sent.status, 200, sent.text);
+  const before = (await view(b, gid))!;
+  emqxCalls.length = 0;
+
   const res = await call("POST", "/groups/leave", { group: gid }, a.token);
-  assert.equal(res.status, 409, res.text);
-  assert.deepEqual(res.body, { error: "ADMIN_MUST_HAND_OVER" });
-  assert.deepEqual(await view(a, gid), before);
-  assert.deepEqual(emqxCalls, []);
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, { ok: true });
+
+  assert.equal(await view(a, gid), undefined);
+  const after = (await view(b, gid))!;
+  assert.deepEqual([after.admin, after.version], [null, 4]);
+  assert.deepEqual(after.members.map((m) => m.id).sort(), ids(b, c));
+  const old = new Set(before.members.map((m) => m.mailbox_id));
+  assert.ok(
+    after.members.every((m) => !old.has(m.mailbox_id)),
+    "whoever left still knows the old ids",
+  );
+  assert.deepEqual(revoked(), before.members.map((m) => `${m.id} ${m.mailbox_id}`).sort());
+  assert.deepEqual((await listed(d)).invites, [], "an invitation nobody can honour is withdrawn");
+  assert.deepEqual(nudged(), ids(a, b, c, d));
+
+  // Nobody is admin: the members stay, write and leave, and no one is added or removed.
+  const invite = await call("POST", "/groups/invite", { group: gid, to: d.id, version: 4 }, b.token);
+  assert.deepEqual([invite.status, invite.body], [409, { error: "GROUP_FROZEN" }]);
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, b.token)).status, 200);
+});
+
+test("someone made admin without asking can leave", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b, c);
+  const handed = await call("POST", "/groups/handover", { group: gid, to: b.id, version: 3 }, a.token);
+  assert.equal(handed.status, 200, handed.text);
+  const res = await call("POST", "/groups/leave", { group: gid }, b.token);
+  assert.equal(res.status, 200, res.text);
+  assert.equal(await view(b, gid), undefined);
+  assert.equal((await view(a, gid))!.admin, null);
+});
+
+test("an invitation waits for the invitee's account, and none is left for an account that went", async () => {
+  const { tx } = require("../../src/server/db/pg") as typeof import("../../src/server/db/pg");
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, c.id);
+
+  // An account on its way out holds its own row, as every path that removes one does.
+  let held = () => {};
+  let go = () => {};
+  const holding = new Promise<void>((r) => {
+    held = r;
+  });
+  const released = new Promise<void>((r) => {
+    go = r;
+  });
+  const leaving = tx(async (t) => {
+    await t.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [c.id]);
+    held();
+    await released;
+    for (const sql of [
+      `DELETE FROM group_invites WHERE to_id = $1`,
+      `DELETE FROM sessions WHERE id = $1`,
+      `DELETE FROM friendships WHERE id_lo = $1 OR id_hi = $1`,
+      `DELETE FROM users WHERE id = $1`,
+    ]) {
+      await t.query(sql, [c.id]);
+    }
+  });
+  await holding;
+
+  const inviting = DB.inviteToGroup(a.id, gid, c.id, await version(gid), 32);
+  const first = await Promise.race([
+    inviting.then(() => "answered"),
+    new Promise<string>((r) => setTimeout(() => r("waiting"), 300)),
+  ]);
+  // Whatever is found, the held row is let go: a failed check must not keep it.
+  go();
+  await leaving;
+  assert.equal(first, "waiting", "the invitation must not be written behind the account's back");
+  assert.equal((await inviting).outcome, "not-friends");
+  assert.equal((await q(`SELECT 1 FROM group_invites WHERE to_id = $1`, [c.id])).rows.length, 0);
 });
 
 test("the last member leaving deletes the group and its invitations", async () => {
