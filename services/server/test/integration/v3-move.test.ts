@@ -192,9 +192,14 @@ test("rows that name both of an account's ids go with the move, a report without
     assert.ok(await DB.ensureUser(id, record), "the account moved");
 
     assert.equal(await count(`SELECT 1 FROM ended_friendships WHERE convo_id = $1`, [convo]), 0);
-    assert.equal(await count(`SELECT 1 FROM invites WHERE to_id = ANY($1::text[]) OR from_id = ANY($1::text[])`, [[old, id]]), 0);
     assert.equal(
-      await count(`SELECT 1 FROM blocks WHERE blocker_id = ANY($1::text[]) OR blocked_id = ANY($1::text[])`, [[old, id]]),
+      await count(`SELECT 1 FROM invites WHERE to_id = ANY($1::text[]) OR from_id = ANY($1::text[])`, [[old, id]]),
+      0,
+    );
+    assert.equal(
+      await count(`SELECT 1 FROM blocks WHERE blocker_id = ANY($1::text[]) OR blocked_id = ANY($1::text[])`, [
+        [old, id],
+      ]),
       0,
     );
     assert.equal(await count(`SELECT 1 FROM reports WHERE reported_id = $1 AND reporter_id IS NULL`, [id]), 2);

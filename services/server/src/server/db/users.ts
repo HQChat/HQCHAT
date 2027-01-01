@@ -96,10 +96,10 @@ async function dropRowsBetween(c: PoolClient, a: string, b: string): Promise<voi
     ["blocks", "blocker_id", "blocked_id"],
   ];
   for (const [table, one, other] of pairs) {
-    await c.query(
-      `DELETE FROM ${table} WHERE (${one} = $1 AND ${other} = $2) OR (${one} = $2 AND ${other} = $1)`,
-      [a, b],
-    );
+    await c.query(`DELETE FROM ${table} WHERE (${one} = $1 AND ${other} = $2) OR (${one} = $2 AND ${other} = $1)`, [
+      a,
+      b,
+    ]);
   }
   await c.query(
     `UPDATE reports SET reporter_id = NULL

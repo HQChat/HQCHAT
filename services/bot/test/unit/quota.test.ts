@@ -7,6 +7,7 @@ import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
+import { getLogLevel, setLogLevel } from "@hqchat/common/logger";
 import { Quota } from "../../src/quota";
 
 const LIMITS = { perMinute: 2, perDay: 3, globalPerDay: 100 };
@@ -59,6 +60,22 @@ test("a quota file that cannot be read is an empty day, said once", () => {
     const quota = new Quota(file, LIMITS, (m) => said.push(m));
     assert.equal(said.length, 1);
     assert.equal(quota.left("a", NOON), LIMITS.perDay);
+  });
+});
+
+test("left to itself, the quota says it in the bot's log", (t) => {
+  withFile((file) => {
+    fs.writeFileSync(file, "{");
+    const warned = t.mock.method(console, "warn", () => {});
+    const level = getLogLevel();
+    setLogLevel("warn");
+    try {
+      new Quota(file, LIMITS);
+    } finally {
+      setLogLevel(level);
+    }
+    assert.equal(warned.mock.callCount(), 1);
+    assert.match(String(warned.mock.calls[0]?.arguments[0]), /^\[bot\] the quota file/);
   });
 });
 
