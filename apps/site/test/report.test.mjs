@@ -10,7 +10,7 @@ import { afterEach, mock, test } from "node:test";
 
 import * as site from "../src/index.js";
 import { take } from "../src/limits.js";
-import { memoryCounters, memoryKv } from "./counters.mjs";
+import { memoryCounters } from "./counters.mjs";
 
 const worker = site.default;
 
@@ -45,7 +45,6 @@ function reportEnv({ answer = 200, ...bindings } = {}) {
   return {
     sent,
     calls,
-    ANNOUNCEMENTS: memoryKv(),
     COUNTERS: memoryCounters(site.Counters),
     REPORT_FORM_KEY: "a key only the Worker holds",
     RESEND_API_KEY: KEY,

@@ -68,6 +68,11 @@
  *     written and drawn in sentence case.
  */
 
+import { clear, take } from "./limits.js";
+
+// The Durable Object class the COUNTERS binding names has to be an export of the main module.
+export { Counters } from "./limits.js";
+
 /* ── Where this site lives, and the one host it admits to ──────────────────
  * frncaa.com is the site's address. Everything that states an address — the
  * canonical, og:url, every <loc> in the sitemap, the Sitemap: line in
@@ -7197,15 +7202,17 @@ const notFoundPage = shell(
  *
  * /announcement/edit publishes or clears it, behind a password. The Worker
  * holds only its PBKDF2 hash (the ANNOUNCE_PASSWORD_HASH secret, made by
- * apps/site/scripts/hash-password.mjs); without it, editing is off. Wrong
- * passwords are counted per address in the same KV namespace: past
- * ANNOUNCE_MAX_FAILURES in ANNOUNCE_LOCKOUT_S, that address is refused before
- * any hashing.
+ * apps/site/scripts/hash-password.mjs); without it, editing is off. Password
+ * attempts are counted per address (limits.js): each one is counted before the
+ * password is looked at, and past ANNOUNCE_MAX_FAILURES in ANNOUNCE_LOCKOUT_S
+ * that address is refused before any hashing. The right password starts the
+ * count again.
  */
 const ANNOUNCE_KEY = "current";
 const ANNOUNCE_MAX = 2000;
 const ANNOUNCE_MAX_FAILURES = 5;
 const ANNOUNCE_LOCKOUT_S = 15 * 60;
+const ANNOUNCE_SCOPE = "editor";
 const ANNOUNCE_CACHE_S = 60;
 
 const html = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -7347,17 +7354,13 @@ function fromThisSite(request) {
 
 async function editAnnouncement(request, env) {
   const store = env?.ANNOUNCEMENTS;
-  if (!store || !env?.ANNOUNCE_PASSWORD_HASH) return editPage(null, "editing is not set up on this deployment.", 503);
+  if (!store || !env?.COUNTERS || !env?.ANNOUNCE_PASSWORD_HASH)
+    return editPage(null, "editing is not set up on this deployment.", 503);
   const current = await currentAnnouncement(env);
   if (request.method === "GET") return editPage(current, "");
   if (request.method !== "POST") return editPage(current, "use the form.", 405);
   // The form is only ever posted from this page.
   if (!fromThisSite(request)) return editPage(current, "refused: another site sent this.", 403);
-
-  const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const failKey = `fail:${ip}`;
-  const failures = Number((await store.get(failKey)) || 0);
-  if (failures >= ANNOUNCE_MAX_FAILURES) return editPage(current, "too many wrong passwords; try again later.", 429);
 
   let form;
   try {
@@ -7365,11 +7368,18 @@ async function editAnnouncement(request, env) {
   } catch {
     return editPage(current, "the form could not be read.", 400);
   }
-  if (!(await passwordMatches(String(form.get("password") ?? ""), env.ANNOUNCE_PASSWORD_HASH))) {
-    await store.put(failKey, String(failures + 1), { expirationTtl: ANNOUNCE_LOCKOUT_S });
+
+  // The attempt is counted first; only a counted attempt reaches the hash.
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const failKey = `fail:${ip}`;
+  const attempt = await take(env, ANNOUNCE_SCOPE, [
+    { key: failKey, limit: ANNOUNCE_MAX_FAILURES, ttlS: ANNOUNCE_LOCKOUT_S },
+  ]);
+  if (attempt.over === 0) return editPage(current, "too many wrong passwords; try again later.", 429);
+  if (!attempt.ok) return editPage(current, "the editor cannot count attempts just now; try again later.", 503);
+  if (!(await passwordMatches(String(form.get("password") ?? ""), env.ANNOUNCE_PASSWORD_HASH)))
     return editPage(current, "wrong password.", 403);
-  }
-  await store.delete(failKey);
+  await clear(env, ANNOUNCE_SCOPE, failKey);
 
   const action = String(form.get("action") ?? "");
   if (action === "clear") {
@@ -7415,8 +7425,12 @@ async function editAnnouncement(request, env) {
  *     accepted once;
  *   - an address sends REPORT_PER_ADDRESS reports per REPORT_WINDOW_S, and the
  *     whole form REPORT_PER_DAY a day, so a flood cannot bury the mailbox.
- * The counters live in the announcement store under `report:` keys. An address
- * is counted under a keyed hash, never stored as it is.
+ * The three counts (the token, the address, the day) are taken together
+ * (limits.js): a report is counted under all of them or under none, so one
+ * that is turned away uses up nothing. An address is counted under a keyed
+ * hash, never stored as it is. When the day's limit is reached, and each time
+ * it turns a report away, the log gets the line REPORT_DAY_REACHED, for an
+ * alert to watch.
  *
  * The email goes out through Resend's API (https://resend.com/docs/api-reference/emails/send-email),
  * so the sender's domain has to be one verified in the Resend account.
@@ -7447,6 +7461,8 @@ const REPORT_MAX_AGE_S = 2 * 60 * 60;
 const REPORT_PER_ADDRESS = 3;
 const REPORT_WINDOW_S = 60 * 60;
 const REPORT_PER_DAY = 40;
+const REPORT_SCOPE = "report";
+const REPORT_DAY_REACHED = "report form: daily limit reached";
 
 /** HMAC-SHA256 of `text` under the form key, base64url. */
 async function reportMac(env, text) {
@@ -7643,8 +7659,7 @@ async function reportSend(env, mail, once) {
 }
 
 async function reportAbuse(request, env) {
-  const store = env?.ANNOUNCEMENTS;
-  if (!store || !env?.RESEND_API_KEY || !env?.REPORT_FORM_KEY)
+  if (!env?.COUNTERS || !env?.RESEND_API_KEY || !env?.REPORT_FORM_KEY)
     return reportClosed("The report form is not set up on this deployment.", 503);
 
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
@@ -7675,22 +7690,25 @@ async function reportAbuse(request, env) {
   if (tokenProblem === "early") problems.push("that was very fast; check the report and send it again.");
   if (problems.length) return reportForm(await fresh(), values, problems, 400);
 
-  const usedKey = `report:used:${token.split(".")[1]}`;
-  if (await store.get(usedKey)) return reportAnswer(REPORT_SENT, 200);
-
-  const fromKey = `report:from:${(await reportMac(env, `address|${ip}`)).slice(0, 22)}`;
-  const dayKey = `report:day:${new Date(now).toISOString().slice(0, 10)}`;
-  const [fromCount, dayCount] = (await Promise.all([store.get(fromKey), store.get(dayKey)])).map((n) => Number(n || 0));
-  if (fromCount >= REPORT_PER_ADDRESS)
-    return reportClosed("You have sent several reports in the last hour; the form takes more later.", 429);
-  if (dayCount >= REPORT_PER_DAY) return reportClosed("The form has taken all the reports it can today.", 429);
-
   // Counted before sending, so a failing mail service cannot be hammered either.
-  await Promise.all([
-    store.put(usedKey, "1", { expirationTtl: REPORT_MAX_AGE_S }),
-    store.put(fromKey, String(fromCount + 1), { expirationTtl: REPORT_WINDOW_S }),
-    store.put(dayKey, String(dayCount + 1), { expirationTtl: 2 * 24 * 60 * 60 }),
+  const counted = await take(env, REPORT_SCOPE, [
+    { key: `used:${token.split(".")[1]}`, limit: 1, ttlS: REPORT_MAX_AGE_S },
+    {
+      key: `from:${(await reportMac(env, `address|${ip}`)).slice(0, 22)}`,
+      limit: REPORT_PER_ADDRESS,
+      ttlS: REPORT_WINDOW_S,
+    },
+    { key: `day:${new Date(now).toISOString().slice(0, 10)}`, limit: REPORT_PER_DAY, ttlS: 2 * 24 * 60 * 60 },
   ]);
+  if (counted.over === 0) return reportAnswer(REPORT_SENT, 200);
+  if (counted.over === 1)
+    return reportClosed("You have sent several reports in the last hour; the form takes more later.", 429);
+  if (counted.over === 2) {
+    console.warn(REPORT_DAY_REACHED);
+    return reportClosed("The form has taken all the reports it can today.", 429);
+  }
+  if (!counted.ok) return reportClosed("The report could not be sent just now.", 503);
+  if (counted.counts[2] === REPORT_PER_DAY) console.warn(REPORT_DAY_REACHED);
   try {
     await reportSend(env, { ...reportEmail(values, now), replyTo: values.email }, token.split(".")[1]);
   } catch (error) {

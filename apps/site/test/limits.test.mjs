@@ -5,12 +5,14 @@
  */
 
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { Counters, clear, take } from "../src/limits.js";
 import { memoryCounters } from "./counters.mjs";
 
 const START = Date.UTC(2026, 11, 21, 10, 0, 0);
+const repo = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 const env = () => ({ COUNTERS: memoryCounters(Counters) });
 
 /** Runs a test with the clock held. */
@@ -143,4 +145,31 @@ test("when the object cannot be reached, the answer is a refusal that names no l
   } finally {
     errors.mock.restore();
   }
+});
+
+test("the deployment uploads every module the Worker imports, and binds the counters to their class", async () => {
+  const tf = repo("infra/terraform/cloudflare.tf");
+  const uploaded = [...tf.match(/site_modules\s*=\s*\[([^\]]*)\]/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const sources = readdirSync(new URL("../src/", import.meta.url)).filter((name) => name.endsWith(".js"));
+  assert.deepEqual([...uploaded].sort(), sources.filter((name) => name !== "index.js").sort());
+  for (const name of sources) {
+    const imports = [...repo(`apps/site/src/${name}`).matchAll(/^(?:import|export) [^;]*? from "([^"]+)";$/gm)];
+    for (const [, from] of imports) {
+      assert.match(
+        from,
+        /^\.\/[a-z-]+\.js$/,
+        `${name} imports ${from}: a module beside it, by the name it is uploaded under`,
+      );
+      assert.ok(uploaded.includes(from.slice(2)), `${from} is not in Terraform's site_modules`);
+    }
+  }
+
+  // The binding, its class, and the class's first migration, in both configurations.
+  const worker = await import("../src/index.js");
+  assert.equal(worker.Counters, Counters, "the main module exports the class the binding names");
+  assert.match(tf, /type\s*=\s*"durable_object_namespace"\s*name\s*=\s*"COUNTERS"\s*class_name\s*=\s*"Counters"/);
+  assert.match(tf, /migrations = \{\s*new_tag\s*=\s*"v1"\s*new_sqlite_classes\s*=\s*\["Counters"\]/);
+  const wrangler = repo("apps/site/wrangler.toml");
+  assert.match(wrangler, /\[\[durable_objects\.bindings\]\]\nname = "COUNTERS"\nclass_name = "Counters"/);
+  assert.match(wrangler, /\[\[migrations\]\]\ntag = "v1"\nnew_sqlite_classes = \["Counters"\]/);
 });
