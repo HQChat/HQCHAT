@@ -139,8 +139,7 @@ function groupPeerArg(body: JsonBody, field: string): Promise<string | null> {
 
 type GroupRefusal =
   | AdminRefusal
-  | { outcome: "not-friends" | "already-member" | "full" | "limit" | "no-invitation" | "no-member" }
-  | { outcome: "admin-must-hand-over" };
+  | { outcome: "not-friends" | "already-member" | "full" | "limit" | "no-invitation" | "no-member" };
 
 /**
  * Answers a group request that was not carried out. An unknown group and a
@@ -173,8 +172,6 @@ function groupRefusal(refusal: GroupRefusal): [status: number, body: object] {
       return [404, { error: "NO_INVITATION" }];
     case "no-member":
       return [404, { error: "NO_SUCH_MEMBER" }];
-    case "admin-must-hand-over":
-      return [409, { error: "ADMIN_MUST_HAND_OVER" }];
   }
 }
 

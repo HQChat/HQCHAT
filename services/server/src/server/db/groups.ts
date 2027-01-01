@@ -184,8 +184,8 @@ async function withdrawInvites(c: PoolClient, groupId: string): Promise<string[]
  * Takes `userId` out of a group whose row the caller locked. Whoever leaves
  * knows every member's mailbox id, and knowing one is the permission to
  * publish there, so each remaining member gets a new one. The last member
- * out deletes the group. When the one leaving was the admin (their account is
- * going), the group stays without one and its invitations are withdrawn:
+ * out deletes the group. When the one leaving was the admin (they left, or
+ * their account is going), the group stays without one and its invitations are withdrawn:
  * nobody is left to send an invitee their first roster.
  *
  * Null when `userId` was not a member; else the effects and the new version
@@ -394,9 +394,13 @@ export const groups = {
     cap: number,
   ): Promise<Changed<"invited"> | AdminRefusal | { outcome: "not-friends" | "already-member" | "full" }> {
     return tx(async (c) => {
+      // The invitee's account first, the group second, the order every path
+      // that holds both uses: an account that is going takes its invitations
+      // with it, and none is written behind it.
+      const invitee = toId ? await c.query(`SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, [toId]) : null;
       const refused = await lockAsAdmin(c, groupId, adminId, expected);
       if (refused) return refused;
-      if (!toId) return { outcome: "not-friends" };
+      if (!toId || !invitee?.rows.length) return { outcome: "not-friends" };
       if (await isMember(c, groupId, toId)) return { outcome: "already-member" };
       const reach = await c.query<{ ok: boolean }>(`SELECT ${REACHABLE("$1::text", "$2::text")} AS ok`, [
         adminId,
@@ -513,21 +517,21 @@ export const groups = {
   },
 
   /**
-   * Takes `myId` out of a group. An admin with other members hands the role
-   * over first; anyone may leave a frozen group; the last member out deletes it.
+   * Takes `myId` out of a group. When its admin leaves others behind, the
+   * group stays without one, as when an admin's account goes; the last
+   * member out deletes it.
    */
   async leaveGroup(
     myId: string,
     groupId: string,
-  ): Promise<(GroupEffects & { outcome: "left" }) | { outcome: "not-found" | "admin-must-hand-over" }> {
+  ): Promise<(GroupEffects & { outcome: "left" }) | { outcome: "not-found" }> {
     return tx(async (c) => {
       const g = await c.query<{ admin_id: string | null }>(`SELECT admin_id FROM groups WHERE id = $1 FOR UPDATE`, [
         groupId,
       ]);
-      const members = g.rows[0] ? await memberIds(c, groupId) : [];
-      if (!members.includes(myId)) return { outcome: "not-found" };
-      if (g.rows[0]?.admin_id === myId && members.length > 1) return { outcome: "admin-must-hand-over" };
-      const left = await depart(c, groupId, myId, false);
+      // An admin may leave like anyone: the role can be handed to a member
+      // who did not ask for it, and nobody is kept in a group by it.
+      const left = g.rows[0] ? await depart(c, groupId, myId, g.rows[0].admin_id === myId) : null;
       if (!left) return { outcome: "not-found" };
       return { outcome: "left", notify: left.notify, retired: left.retired };
     });
