@@ -2,6 +2,7 @@ import { logger } from "@hqchat/common/logger";
 import { ping, sweepExpired } from "./db/pg";
 import { usage } from "./db/usage";
 import { EMQX, emqxApi, emqxApiConfigured } from "./emqx";
+import { setting } from "./limits";
 import { onlineWindow } from "./online";
 
 /**
@@ -12,11 +13,11 @@ import { onlineWindow } from "./online";
  * and the usage counts (db/usage.ts) are rolled up and sampled on theirs.
  */
 
-const INTERVAL_MS = Number(process.env.BROKER_WATCH_INTERVAL_MS || 30_000);
-const REALERT_MS = Number(process.env.BROKER_WATCH_REALERT_MS || 30 * 60_000);
-const SWEEP_MS = Number(process.env.PG_SWEEP_INTERVAL_MS || 5 * 60_000);
+const INTERVAL_MS = setting("BROKER_WATCH_INTERVAL_MS", 30_000);
+const REALERT_MS = setting("BROKER_WATCH_REALERT_MS", 30 * 60_000);
+const SWEEP_MS = setting("PG_SWEEP_INTERVAL_MS", 5 * 60_000);
 /** How often the online count is sampled for today's peak. */
-const PEAK_SAMPLE_MS = Number(process.env.USAGE_PEAK_SAMPLE_MS || 60_000);
+const PEAK_SAMPLE_MS = setting("USAGE_PEAK_SAMPLE_MS", 60_000);
 
 /** One health check result. */
 export interface Check {

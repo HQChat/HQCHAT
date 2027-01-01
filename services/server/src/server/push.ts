@@ -4,6 +4,7 @@ import { keyProblem } from "./apns";
 import { apnsGaps, apnsIntended, apnsSummary } from "./apns-config";
 import { DB } from "./db/api";
 import { fcmGaps, fcmIntended, fcmSummary } from "./fcm-config";
+import { setting } from "./limits";
 import { sendWake, type WakeOutcome } from "./push-send";
 
 /**
@@ -43,7 +44,7 @@ export interface PushOptions {
   maxTracked?: number;
 }
 
-const WAKE_INTERVAL_MS = Number(process.env.PUSH_WAKE_INTERVAL_MS) || 60_000;
+const WAKE_INTERVAL_MS = setting("PUSH_WAKE_INTERVAL_MS", 60_000);
 const UNKNOWN_TTL_MS = 5 * 60_000;
 const MAX_TRACKED = 100_000;
 

@@ -6,6 +6,7 @@ import { DB, type IdentityRecord } from "./db/api";
 import { EMQX } from "./emqx";
 import { bearer, clientIp, HttpError, type JsonBody, readJson, send, textField } from "./http";
 import { setLanes } from "./lanes";
+import { setting } from "./limits";
 import { PerMinute } from "./per-minute";
 import { resolveTransportInfo } from "./transport-config";
 
@@ -26,13 +27,13 @@ import { resolveTransportInfo } from "./transport-config";
  *   POST /mqtt/authz       EMQX hook: whether a client may publish into another's inbox
  */
 
-const INIT_PER_IP_PER_MIN = Number(process.env.AUTH_INIT_IP_LIMIT || 20);
+const INIT_PER_IP_PER_MIN = setting("AUTH_INIT_IP_LIMIT", 20);
 /** Inits for one key from one address. Per address, so a stranger cannot spend the owner's budget. */
-const INIT_PER_PK_PER_MIN = Number(process.env.AUTH_INIT_PK_LIMIT || 6);
+const INIT_PER_PK_PER_MIN = setting("AUTH_INIT_PK_LIMIT", 6);
 /** Inits for one key from every address together: an alert, never a refusal. */
-const INIT_PER_PK_ALERT = Number(process.env.AUTH_INIT_PK_ALERT || 60);
-const VERIFY_PER_IP_PER_MIN = Number(process.env.AUTH_VERIFY_IP_LIMIT || 30);
-const VERIFY_FAILURE_ALERT = Number(process.env.AUTH_VERIFY_FAILURE_ALERT || 5);
+const INIT_PER_PK_ALERT = setting("AUTH_INIT_PK_ALERT", 60);
+const VERIFY_PER_IP_PER_MIN = setting("AUTH_VERIFY_IP_LIMIT", 30);
+const VERIFY_FAILURE_ALERT = setting("AUTH_VERIFY_FAILURE_ALERT", 5);
 /** The internal MQTT identity's username; the push bridge connects as it. */
 export const INTERNAL_MQTT_USER = "svc-internal";
 /** The deployment's helper bot; every new account is befriended to it. */
@@ -103,6 +104,17 @@ function presentedProof(body: JsonBody): string {
 /** A short, stable stand-in for the caller's address, so challenge rows hold no address. */
 function sourceOf(req: http.IncomingMessage): string {
   return crypto.createHash("sha256").update(clientIp(req)).digest("hex").slice(0, 16);
+}
+
+const LOG_TAG_KEY = crypto.randomBytes(32);
+
+/**
+ * The caller's address as the journal may hold it: a keyed digest under a key
+ * this process made and never stores. Lines from one address carry one tag
+ * until the next restart, and no tag gives an address back.
+ */
+function sourceTag(req: http.IncomingMessage): string {
+  return crypto.createHmac("sha256", LOG_TAG_KEY).update(clientIp(req)).digest("hex").slice(0, 12);
 }
 
 /**
@@ -230,7 +242,7 @@ async function handleVerify(req: http.IncomingMessage, res: http.ServerResponse)
     const failures = await DB.bumpCounter(`verify:fail:${id}`, 15 * 60);
     if (failures === VERIFY_FAILURE_ALERT) {
       // The alert carries nothing per key or address, so its throttle is global.
-      logger.warn(`[auth] repeated failed proofs for one public key from ip=${clientIp(req)}`);
+      logger.warn(`[auth] repeated failed proofs for one public key from source ${sourceTag(req)}`);
       logger.error(`[auth] ${failures} failed key-possession proofs in 15m for one public key`);
     }
     return send(res, 401, { error: "auth failed" });

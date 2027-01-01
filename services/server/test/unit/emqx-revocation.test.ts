@@ -265,6 +265,21 @@ test("a nudge carries no graph content — only that something changed", async (
   assert.equal(JSON.parse(JSON.parse(raw).payload).t, "graph");
 });
 
+test("nudges to one account inside a second are one now and one when the second is over", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const id = peerId(crypto.randomBytes(HQC_PUBLIC_KEY_BYTES).toString("hex"));
+  bodies.length = 0;
+  await EMQX.notifyGraphChanged([id, id]);
+  assert.equal(bodies.length, 1, "an account named twice is told once");
+  for (let i = 0; i < 20; i++) await EMQX.notifyGraphChanged([id]);
+  assert.equal(bodies.length, 1, "a burst inside the second sends nothing more yet");
+  t.mock.timers.tick(1000);
+  // The held nudge is a request of its own, which nobody awaits: give it time to land.
+  for (let i = 0; i < 20_000 && bodies.length < 2; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(bodies.length, 2, "the last change is told once the second is over");
+  assert.equal(JSON.parse(bodies[1]!).topic, `u/${id}/graph`);
+});
+
 test("an empty or blank list publishes nothing", async () => {
   seen.length = 0;
   await EMQX.notifyGraphChanged([]);

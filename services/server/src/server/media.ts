@@ -13,6 +13,7 @@ import * as crypto from "node:crypto";
 import type * as http from "node:http";
 import { DB } from "./db/api";
 import { HttpError, readJson, requireHex, send } from "./http";
+import { positive } from "./limits";
 import { deleteObject, type R2Config } from "./r2";
 import { uploadRequest } from "./upload-host";
 
@@ -43,14 +44,6 @@ const SETTINGS = [
   "MEDIA_PUBLIC_BASE",
   "MEDIA_UPLOAD_KEY",
 ] as const;
-
-function positive(env: Record<string, string | undefined>, name: string, fallback: number): number {
-  const raw = env[name];
-  if (raw === undefined || raw === "") return fallback;
-  const n = /^[0-9]+$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`${name} must be a positive integer`);
-  return n;
-}
 
 function httpsBase(name: string, value: string): string {
   let url: URL;

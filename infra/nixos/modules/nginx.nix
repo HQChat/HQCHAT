@@ -64,6 +64,9 @@ lib.mkIf (cfg.role == "app") {
       # every opening costs the auth service a database lookup.
       limit_req_zone $binary_remote_addr zone=mqtt:10m rate=2r/s;
       limit_conn_zone $binary_remote_addr zone=mqtt_conn:10m;
+      # A report with a file in it is tens of megabytes, which this host
+      # holds on disk until the whole body is here: two at a time per address.
+      limit_conn_zone $binary_remote_addr zone=report_conn:1m;
       ${lib.optionalString (hidePath != null) ''
         # The hide carrier: a phone makes its requests in bursts, several at
         # once, so its zone lets a burst through that the API's would refuse.
@@ -147,9 +150,13 @@ lib.mkIf (cfg.role == "app") {
         };
 
         # A report can hand in one sealed file (64 MiB, base64 in JSON); the
-        # server checks its daily limit before it reads the body.
+        # server checks its daily limit before it reads the body, and reads
+        # one such body at a time.
         "= /report" = apiLocation // {
-          extraConfig = apiLocation.extraConfig + "client_max_body_size 90m;\n";
+          extraConfig = apiLocation.extraConfig + ''
+            client_max_body_size 90m;
+            limit_conn report_conn 2;
+          '';
         };
 
         "/" = apiLocation;

@@ -41,6 +41,28 @@ export const reports = {
     return row.id;
   },
 
+  /**
+   * Whether `bytes` more of reported files may be stored for `reporterId`:
+   * "ok", or the allowance that is spent, the reporter's for the day or the
+   * store's. The lengths come from the rows' headers; no file is read.
+   */
+  async evidenceRoom(
+    reporterId: string,
+    bytes: number,
+    perDay: number,
+    kept: number,
+  ): Promise<"ok" | "reporter" | "store"> {
+    const row = await one<{ mine: string; stored: string }>(
+      `SELECT COALESCE(SUM(octet_length(media_evidence))
+                FILTER (WHERE reporter_id = $1 AND created_at > now() - interval '1 day'), 0)::text AS mine,
+              COALESCE(SUM(octet_length(media_evidence)), 0)::text AS stored
+         FROM reports WHERE media_evidence IS NOT NULL`,
+      [reporterId],
+    );
+    if (Number(row?.mine) + bytes > perDay) return "reporter";
+    return Number(row?.stored) + bytes > kept ? "store" : "ok";
+  },
+
   /** Unhandled reports, oldest first, after purging expired ones. */
   async listOpenReports(limit = 100): Promise<
     Array<{

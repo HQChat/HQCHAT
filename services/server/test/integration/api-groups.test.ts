@@ -1251,6 +1251,89 @@ test("someone removed, or who left, is reportable and can report until the windo
   assert.deepEqual(await report(ana, gid, cy), [400, "PEER_MISMATCH"]);
 });
 
+test("someone who left reports only who was in the group while they were", async () => {
+  const [ana, ben, cy, dee] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben, cy);
+  const left = await call("POST", "/groups/leave", { group: gid }, ben.token);
+  assert.equal(left.status, 200, left.text);
+  await join(ana, gid, dee);
+
+  assert.deepEqual(await report(ben, gid, cy), [200, undefined], "cy was there with ben");
+  // To ben, dee is the same answer as someone who was never in the group.
+  assert.deepEqual(await report(ben, gid, dee), [400, "PEER_MISMATCH"]);
+  assert.deepEqual(await reportsAbout(dee), []);
+  assert.deepEqual(await report(dee, gid, ben), [400, "PEER_MISMATCH"], "nor did dee ever see ben there");
+  assert.deepEqual(await report(dee, gid, cy), [200, undefined]);
+});
+
+test("two who left are reportable to each other when their times in the group met", async () => {
+  const [ana, ben, cy, dee] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben, cy);
+  for (const who of [ben, cy]) {
+    const left = await call("POST", "/groups/leave", { group: gid }, who.token);
+    assert.equal(left.status, 200, left.text);
+  }
+  assert.deepEqual(await report(ben, gid, cy), [200, undefined]);
+  assert.deepEqual(await report(cy, gid, ben), [200, undefined]);
+
+  // dee joins and leaves after both were gone: their times never met.
+  await join(ana, gid, dee);
+  const left = await call("POST", "/groups/leave", { group: gid }, dee.token);
+  assert.equal(left.status, 200, left.text);
+  assert.deepEqual(await report(dee, gid, ben), [400, "PEER_MISMATCH"]);
+  assert.deepEqual(await report(ben, gid, dee), [400, "PEER_MISMATCH"]);
+  assert.deepEqual(await report(dee, gid, ana), [200, undefined]);
+});
+
+test("someone who came back is judged on both of their times in the group", async () => {
+  const [ana, ben, cy] = [await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben, cy);
+  let left = await call("POST", "/groups/leave", { group: gid }, cy.token);
+  assert.equal(left.status, 200, left.text);
+  left = await call("POST", "/groups/leave", { group: gid }, ben.token);
+  assert.equal(left.status, 200, left.text);
+  await join(ana, gid, ben);
+  // ben is a member again, and cy left before that: what they shared was ben's first time.
+  assert.deepEqual(await report(ben, gid, cy), [200, undefined]);
+  assert.deepEqual(await report(cy, gid, ben), [200, undefined]);
+});
+
+test("a row from before a departure kept its times counts as having always been there", async () => {
+  const [ana, ben, cy] = [await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben);
+  const left = await call("POST", "/groups/leave", { group: gid }, ben.token);
+  assert.equal(left.status, 200, left.text);
+  await q(`UPDATE ended_group_members SET joined_at = NULL WHERE group_id = $1`, [gid]);
+  await join(ana, gid, cy);
+  assert.deepEqual(await report(ben, gid, ana), [200, undefined]);
+  assert.deepEqual(await report(ben, gid, cy), [400, "PEER_MISMATCH"], "cy joined after ben left");
+});
+
+test("a report's category is checked before the group is looked at", async () => {
+  const [ana, ben, outsider] = [await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben);
+  // With a category the server has no procedure for, a member and a stranger
+  // get one answer, whoever they name.
+  for (const [from, about] of [
+    [ben, ana],
+    [ben, outsider],
+    [outsider, ana],
+  ] as const) {
+    assert.deepEqual(await report(from, gid, about, { category: "nonsense" }), [400, "INVALID_FIELD"]);
+  }
+  const friendship = await q<{ convo_id: string }>(
+    `SELECT convo_id FROM friendships WHERE id_lo = LEAST($1, $2) AND id_hi = GREATEST($1, $2)`,
+    [ana.id, ben.id],
+  );
+  const res = await call(
+    "POST",
+    "/report",
+    { conversation: friendship.rows[0]!.convo_id, peer: ana.id, category: "nonsense" },
+    outsider.token,
+  );
+  assert.deepEqual([res.status, res.body?.error], [400, "INVALID_FIELD"]);
+});
+
 test("a group its last member left is reportable until the window closes, and then leaves nothing", async () => {
   const [ana, ben] = [await account(), await account()];
   const gid = await groupOf(ana, ben);
