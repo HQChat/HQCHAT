@@ -48,6 +48,8 @@ const ONETIME_CLAIM_WINDOW_SECONDS = 10 * 60;
 const MAX_PEER_IDENTIFIER = 128;
 export const FRIEND_CAP = setting("FRIEND_CAP", 150);
 const INVITES_PER_DAY = setting("INVITES_PER_DAY", 20);
+/** A new name is told to everyone the account is shown to, so names are not changed by the minute. */
+const USERNAME_CHANGES_PER_DAY = setting("USERNAME_CHANGES_PER_DAY", 20);
 /** Members of a group, pending invitations included. */
 const GROUP_MEMBER_CAP = 32;
 /**
@@ -233,6 +235,13 @@ const USERNAME_REFUSALS = new Set(["USERNAME_RESERVED", "INVALID_USERNAME", "UNK
 const authenticated: Record<string, Route> = {
   "POST /username": async ({ req, res, id }) => {
     const username = requireString(await readJson(req), "username", { min: 3, max: 32 });
+    // Asking for the name already held changes nothing and costs nothing.
+    if (
+      username !== (await DB.getUsername(id)) &&
+      !(await withinDailyLimit(`username:day:${id}`, USERNAME_CHANGES_PER_DAY))
+    ) {
+      return send(res, 429, { error: "RATE_LIMITED", limit: USERNAME_CHANGES_PER_DAY });
+    }
     let changed: boolean;
     try {
       changed = await DB.setUsername(id, username, BOT_ID && (await DB.currentId(BOT_ID)));
