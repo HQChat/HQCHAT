@@ -148,6 +148,10 @@ run "production" {
     error_message = "Origin records must be proxied; the origin's address is never published."
   }
   assert {
+    condition     = cloudflare_dns_record.dmarc[0].name == "_dmarc.hqchat.app" && strcontains(cloudflare_dns_record.dmarc[0].content, "p=reject; sp=reject")
+    error_message = "Receivers are told to refuse mail in the zone's name, and its subdomains', that they cannot verify."
+  }
+  assert {
     condition     = !cloudflare_dns_record.hqn.proxied && cloudflare_dns_record.hqn.content != digitalocean_droplet.host["app"].ipv4_address
     error_message = "The hqn/1 record is DNS-only and must not name the origin."
   }
