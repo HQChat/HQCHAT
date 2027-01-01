@@ -1,8 +1,10 @@
 # The broker's topic policy
 
-`infra/emqx/acl.conf` is the whole authorization policy for clients. It is a
-static file: no database lookup, no cache, and no per-user rows. The push
-bridge, a superuser on the internal listener, bypasses it.
+`infra/emqx/acl.conf` is the authorization policy for clients, but for one
+question: who may publish into somebody else's inbox, which the broker asks
+the auth service ([below](#publishing-into-an-inbox)). The file is static: no
+database lookup, no cache, and no per-user rows. The push bridge, a superuser
+on the internal listener, bypasses both.
 
 ## The rules
 
@@ -14,20 +16,55 @@ client id, which the CONNECT proof forces to equal the username.
 | publish | `u/${clientid}/presence` | the owner (retained, at most 1 KB, and as the Last-Will) |
 | subscribe | `u/+/presence` | any client |
 | subscribe | `u/${clientid}/inbox`, `u/${clientid}/graph` | the owner |
-| publish, never retained | `u/+/inbox`, `cv/+`, `hs/+`, `cv/+/+`, `hs/+/+`, `gm/+` | any client |
-| subscribe | `cv/+`, `hs/+`, `cv/+/+`, `hs/+/+`, `gm/+` | any client |
+| publish, never retained | `u/${clientid}/inbox`, `cv/+`, `hs/+`, `cv/+/0`, `cv/+/1`, `hs/+/0`, `hs/+/1`, `gm/+` | any client |
+| subscribe | `cv/+`, `hs/+`, `cv/+/0`, `cv/+/1`, `hs/+/0`, `hs/+/1`, `gm/+` | any client |
+| publish, never retained | `u/{id}/inbox` of another client | whoever the auth service says reaches its owner |
 | anything else | | denied |
 
 `no_match = deny`, and `deny_action = ignore`: a refused packet is dropped and
-the connection stays up.
+the connection stays up. The broker still acknowledges a refused publish, so
+a client cannot tell a refusal from a delivery.
 
-`cv/+/+` and `hs/+/+` are the two lanes of a friendship (`cv/{id}/0` and
+`cv/+/0|1` and `hs/+/0|1` are the two lanes of a friendship (`cv/{id}/0` and
 `/1`, see [message flow](message-flow.md#the-lanes-of-a-friendship)): each
 member writes on one and reads the other. The broker does not check which
 member holds which lane, since that takes the friendship and the broker knows
 none. Whoever holds the id could already write on the shared topic, and a
 frame is sealed to its reader and authenticated by the ratchet, so a member
 writing on the other's lane gains nothing over writing on the shared one.
+
+## Publishing into an inbox
+
+An inbox takes one kind of frame, the first of a session, and a session
+starts from the other side's prekeys. So the rule for writing there is the
+rule for claiming prekeys (`POST /prekeys/claim`): the sender is a friend of
+the owner, or a member of a group the two share with no block either way.
+The broker knows no friendship, so it asks: the file has no rule that matches
+a publish to another client's `u/{id}/inbox`, and a request no rule matches
+goes to the second authorization source, `POST /mqtt/authz` on the auth
+service, with the client id, the topic and the action.
+
+A rule cannot say "anything but that topic". The file therefore ends with the
+refusals spelled out (every other subscription, every other retained publish,
+every publish that is not three levels deep or sits under `cv/`, `hs/`, `gm/`,
+a presence or a graph topic) instead of one rule that refuses the rest. What
+reaches the hook is a publish to a three-level topic the file has no rule
+for; the hook allows an inbox and refuses anything else without a lookup.
+
+- Nothing is cached in the broker: a block or the end of a friendship holds
+  from the next frame.
+- The service caps the lookups one client can cause in a minute, in memory;
+  past the cap it refuses without asking the database.
+- With no answer from the service (a restart, a failed query) the broker
+  refuses the publish like any unmatched request. A first frame that gets no
+  reply is sent again by the client after a minute, then at growing
+  intervals, so a restart delays a first contact and loses none.
+- `/health` reports the hook as `emqx.authz.http`, and a broker without it as
+  `emqx.authz`.
+
+Only the inbox depends on the service. Conversations, handshakes and group
+mailboxes stay on ids, which the broker checks alone, so a message in an
+open session never waits on the auth service.
 
 ## Why `cv/+` open to everyone is safe
 
@@ -72,10 +109,10 @@ friends and to members of one group with no block either way.
 ## What the policy does not hide
 
 - **Presence:** any signed-in client can subscribe to any `u/{id}/presence`.
-- **Inboxes:** any signed-in client can publish into any inbox, because a first
-  contact has nowhere else to go. Clients drop frames from non-contacts and
-  bound what forged first contacts can make them hold, and each connection is
-  limited to 50 messages per second; the push bridge wakes an inbox's owner
+- **Inboxes:** a friend, or a member of a shared group, can publish into an
+  inbox whatever they like, at up to 50 messages per second per connection.
+  Clients drop what is no first frame from a contact and bound what forged
+  first contacts can make them hold; the push bridge wakes an inbox's owner
   at most once per interval.
 - **Graph nudges** carry no information: the client's answer is an
   authenticated `GET /friends`.
@@ -87,4 +124,5 @@ curl -s 127.0.0.1:8090/health | jq .broker    # on the app host; [] is healthy
 ```
 
 An empty list means every node runs, authentication answers, the file source
-is loaded with `no_match = deny`, and client wildcards are off.
+and the inbox hook are loaded with `no_match = deny`, and client wildcards
+are off.

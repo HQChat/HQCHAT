@@ -114,6 +114,15 @@ test("the broker refuses wildcards and other clients' private topics", async (t)
     "+/+",
     `u/${b.id}/inbox`,
     `u/${b.id}/graph`,
+    // The same topics behind a shared subscription, and the broker's own.
+    `$share/g/u/${b.id}/inbox`,
+    `$queue/u/${b.id}/inbox`,
+    "$share/g/#",
+    "$share/g/cv/+",
+    "$SYS/#",
+    // A friendship has two lanes and no third.
+    `cv/${crypto.randomBytes(32).toString("hex")}/2`,
+    `hs/${crypto.randomBytes(32).toString("hex")}/2`,
   ];
   for (const filter of refused) {
     assert.deepEqual(await stranger.subscribe([filter]), [filter], `${filter} was granted`);
@@ -121,6 +130,54 @@ test("the broker refuses wildcards and other clients' private topics", async (t)
   await stranger.publish(inboxTopic(b.id), "not a frame");
   await a.send(b.id, "still working");
   assert.equal((await b.next(a.id)).text, "still working");
+});
+
+test("an inbox takes a friend's publish and nobody else's", async (t) => {
+  // The broker acknowledges a publish it refuses, so what tells the two apart
+  // is what reaches the owner: each frame that arrives and is no frame is one
+  // entry in the client's drops.
+  if (!(await stackUp(t))) return;
+  const { a, b } = await friends();
+  const { client: stranger } = await signedUp("sy");
+  await stranger.connect();
+  const arrived = () => b.drops.filter((d) => d.includes(inboxTopic(b.id))).length;
+  const before = arrived();
+  for (let i = 0; i < 5; i++) await stranger.publish(inboxTopic(b.id), "not a frame");
+  await a.publish(inboxTopic(b.id), "not a frame");
+  for (let i = 0; i < 60 && arrived() === before; i++) await pause(50);
+  await pause(500);
+  assert.equal(arrived() - before, 1, "only the friend's publish reached the inbox");
+});
+
+test("what a stranger publishes to the inbox of someone offline is not kept for them", async (t) => {
+  // An offline client's queue has a length, and a full one loses its oldest
+  // entry: only who may reach the owner may take room in it.
+  if (!(await stackUp(t))) return;
+  const { a, b } = await friends();
+  const { client: stranger } = await signedUp("sz");
+  await stranger.connect();
+  await b.close();
+  for (let i = 0; i < 5; i++) await stranger.publish(inboxTopic(b.id), "not a frame");
+  await a.publish(inboxTopic(b.id), "not a frame");
+  await b.auth.renew();
+  await b.connect();
+  const arrived = () => b.drops.filter((d) => d.includes(inboxTopic(b.id))).length;
+  for (let i = 0; i < 60 && arrived() === 0; i++) await pause(50);
+  await pause(500);
+  assert.equal(arrived(), 1, "only the friend's publish waited in the queue");
+});
+
+test("someone who was blocked no longer reaches the inbox", async (t) => {
+  if (!(await stackUp(t))) return;
+  const { a, b } = await friends();
+  const arrived = () => b.drops.filter((d) => d.includes(inboxTopic(b.id))).length;
+  await a.publish(inboxTopic(b.id), "not a frame");
+  for (let i = 0; i < 60 && arrived() === 0; i++) await pause(50);
+  assert.equal(arrived(), 1, "a friend's publish arrives");
+  await b.api.block(a.id);
+  await a.publish(inboxTopic(b.id), "not a frame");
+  await pause(1000);
+  assert.equal(arrived(), 1, "a publish after the block arrived");
 });
 
 test("a group mailbox delivers to whoever subscribes by its id, from whoever publishes by it", async (t) => {

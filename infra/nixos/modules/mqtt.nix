@@ -5,7 +5,7 @@
 #   app host ── wg0  ──► 8083 WebSocket, 1884 internal, 18083 admin API, 8081 gateway keys
 #   app host ── wg0  ──► 8084 noise-gw's WebSocket: hqn/1 for a network with no raw TCP
 #   app host ── wg0  ──► 8085 noise-gw's hide carrier: hqh/1 in the bodies of POST requests
-#   EMQX     ── wg0  ──► app host :8090 authn hooks
+#   EMQX     ── wg0  ──► app host :8090 authn and authz hooks
 {
   config,
   lib,

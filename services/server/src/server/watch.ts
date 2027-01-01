@@ -103,6 +103,14 @@ async function authzChecks(): Promise<Check[]> {
     });
   } else if (!sources.some((s) => s.type === "file" && s.enable !== false)) {
     checks.unshift({ name: "emqx.authz", ok: false, detail: "the static file ACL is not loaded" });
+  } else if (!sources.some((s) => s.type === "http" && s.enable !== false)) {
+    // The file leaves a publish into an inbox to the auth service's hook:
+    // without it every first contact is refused.
+    checks.unshift({
+      name: "emqx.authz",
+      ok: false,
+      detail: "the inbox hook is not loaded — no session can be opened",
+    });
   }
   checks.push(
     await probe("emqx.authz.no_match", async () => {
@@ -124,7 +132,7 @@ function wildcardCheck(): Promise<Check> {
   });
 }
 
-/** Nodes, authentication, the file ACL, `no_match = deny` and client wildcards off. */
+/** Nodes, authentication, the file ACL and the inbox hook, `no_match = deny` and client wildcards off. */
 export async function checkEmqx(): Promise<Check[]> {
   return [...(await nodeChecks()), ...(await authnChecks()), ...(await authzChecks()), await wildcardCheck()];
 }
