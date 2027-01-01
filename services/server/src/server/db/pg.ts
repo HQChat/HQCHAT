@@ -7,8 +7,8 @@
  */
 
 import { logger } from "@hqchat/common/logger";
-import { setting } from "../limits";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
+import { setting } from "../limits";
 import { tls, withoutSslMode } from "./ssl";
 
 /** Client connections per process; keep within the pooler's `pool_size`. */

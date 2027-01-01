@@ -195,7 +195,8 @@ test("past an account's allowance for the day the report is filed without its fi
 test("the store of reported files has a size, whoever hands them in", async () => {
   const p = await pair();
   const before = Number(
-    (await q<{ n: string }>(`SELECT COALESCE(SUM(octet_length(media_evidence)), 0)::text AS n FROM reports`)).rows[0]!.n,
+    (await q<{ n: string }>(`SELECT COALESCE(SUM(octet_length(media_evidence)), 0)::text AS n FROM reports`)).rows[0]!
+      .n,
   );
   const day = 10 * MIB;
   assert.equal(await DB.evidenceRoom(p.a.id, MIB, day, before + MIB), "ok");
@@ -204,7 +205,7 @@ test("the store of reported files has a size, whoever hands them in", async () =
   assert.equal(await stored(filed.body.id), MIB);
   assert.equal(await DB.evidenceRoom(p.b.id, MIB, day, before + MIB), "store", "another account meets the same wall");
   assert.equal(await DB.evidenceRoom(p.a.id, MIB, MIB, before + 10 * MIB), "reporter");
-  // A file from more than a day ago no longer counts against its reporter.
+  // A file handed in more than a day ago is not counted against its reporter.
   await q(`UPDATE reports SET created_at = now() - interval '25 hours' WHERE id = $1::uuid`, [filed.body.id]);
   assert.equal(await DB.evidenceRoom(p.a.id, MIB, MIB, before + 10 * MIB), "ok");
 });
