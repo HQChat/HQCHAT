@@ -657,6 +657,23 @@ impl GatewayFiles {
         self.served.push_back(Served { job, body, at: 0 });
     }
 
+    /// Bytes of pieces that came from the media domain and are not written
+    /// into the stream yet.
+    pub fn fetched(&self) -> u64 {
+        let left = |served: &Served| count(served.body.len().saturating_sub(served.at));
+        self.served.iter().map(left).fold(0, u64::saturating_add)
+    }
+
+    /// Lets go of every piece that came and is not written yet, and tells
+    /// the client each of those downloads failed: nobody was taking them.
+    /// Pieces still asked of the media domain are not touched.
+    pub fn let_go(&mut self) {
+        for served in std::mem::take(&mut self.served) {
+            self.held = self.held.saturating_sub(count(served.body.len()));
+            self.refuse_get(served.job, 0);
+        }
+    }
+
     /// Packets for the client's stream, `room` bytes of them at most: words
     /// first, then the piece being served.
     pub fn fill(&mut self, room: usize) -> Vec<u8> {
@@ -697,7 +714,14 @@ pub struct Edge {
     left: usize,
     /// A stream whose lengths cannot be read: it never stands between two.
     lost: bool,
+    /// The stream's first bytes, as many as a broker's answer to a CONNECT
+    /// has.
+    first: Vec<u8>,
 }
+
+/// A CONNACK that accepts: its type, its length, and a return code of 0
+/// after the flags (MQTT 3.1.1, the one version the apps speak).
+const ACCEPTED: [u8; 4] = [0x20, 2, 0, 0];
 
 impl Edge {
     /// A stream at its first byte.
@@ -707,6 +731,8 @@ impl Edge {
 
     /// The stream's next bytes.
     pub fn push(&mut self, bytes: &[u8]) {
+        let wanted = ACCEPTED.len().saturating_sub(self.first.len());
+        self.first.extend(bytes.iter().take(wanted));
         let mut rest = bytes;
         while !self.lost {
             if self.left > 0 {
@@ -736,6 +762,19 @@ impl Edge {
     /// Whether the stream stands between two packets.
     pub fn whole(&self) -> bool {
         !self.lost && self.left == 0 && self.head.is_empty()
+    }
+
+    /// Whether the broker accepted the session this stream answers: its
+    /// first packet is a CONNACK with return code 0. `None` until that
+    /// packet is whole; `Some(false)` for a refusal or anything else.
+    pub fn accepted(&self) -> Option<bool> {
+        // The flags say whether a session was kept: either is an acceptance.
+        let same = |(at, (byte, want)): (usize, (&u8, &u8))| at == 2 || byte == want;
+        let so_far = self.first.iter().zip(&ACCEPTED).enumerate().all(same);
+        if !so_far {
+            return Some(false);
+        }
+        (self.first.len() == ACCEPTED.len()).then_some(true)
     }
 }
 
@@ -1372,6 +1411,92 @@ mod tests {
             said(&mut gateway),
             [word("get", 1, "head", "0 0 0"), word("put", 1, "done", "0")]
         );
+    }
+
+    #[test]
+    fn pieces_nobody_takes_are_let_go_and_their_downloads_end_as_failed() {
+        let (mut client, mut gateway) = (ClientFiles::new(), GatewayFiles::new(BASE));
+        let url = format!("{BASE}/ff");
+        for job in 1..=3 {
+            client.download(job, &url, 5000);
+        }
+        let asks = cross(&mut client, &mut gateway, 4096);
+        assert_eq!(asks.len(), 3);
+        assert_eq!((gateway.held(), gateway.fetched()), (15_000, 0));
+        // Two pieces came; the third is still asked for.
+        gateway.got(1, 206, 3000, file(3000));
+        gateway.got(2, 206, 800, file(800));
+        assert_eq!((gateway.held(), gateway.fetched()), (8800, 3800));
+        // The client takes the heads and the start of the first piece.
+        let first = gateway.fill(1000);
+        assert!(gateway.fetched() < 3800 && gateway.fetched() > 2800);
+        for (topic, payload) in publishes(&first) {
+            assert_eq!(client.take(&topic, &payload), None);
+        }
+        // Nobody takes the rest: both pieces go, what is asked for stays.
+        gateway.let_go();
+        assert_eq!((gateway.held(), gateway.fetched()), (5000, 0));
+        let failed = |job| Done::Downloaded {
+            job,
+            status: 0,
+            body: Vec::new(),
+        };
+        assert_eq!(
+            back(&mut client, &mut gateway, 4096),
+            [failed(1), failed(2)]
+        );
+        // The piece still asked for comes as any does, and nothing is let
+        // go where nothing is held.
+        gateway.let_go();
+        gateway.got(3, 206, 700, file(700));
+        assert_eq!(
+            back(&mut client, &mut gateway, 4096),
+            [Done::Downloaded {
+                job: 3,
+                status: 200,
+                body: file(700)
+            }]
+        );
+        assert_eq!((gateway.held(), gateway.fetched()), (0, 0));
+    }
+
+    #[test]
+    fn an_edge_knows_whether_the_broker_accepted_the_session() {
+        let connack = |code: u8| {
+            mqtt::encode(&Packet::Connack {
+                session_present: code == 0,
+                code,
+            })
+            .unwrap()
+        };
+        let ping = mqtt::encode(&Packet::Pingresp).unwrap();
+        // Accepted once the broker's first packet is whole and says so,
+        // however its bytes come, and from then on.
+        for cut in 1..=5 {
+            let mut edge = Edge::new();
+            assert_eq!(edge.accepted(), None);
+            let stream = [connack(0), ping.clone()].concat();
+            let mut fed = 0;
+            for chunk in stream.chunks(cut) {
+                edge.push(chunk);
+                fed += chunk.len();
+                assert_eq!(edge.accepted(), (fed >= 4).then_some(true), "cut {cut}");
+            }
+        }
+        // A refusal, a first packet that is no answer to a CONNECT, and an
+        // answer of another length: none is an acceptance, ever.
+        let not = [
+            connack(5),
+            ping.clone(),
+            vec![0x20, 3, 0, 0, 0],
+            vec![0x20, 0x82, 0, 0, 0],
+        ];
+        for first in not {
+            let mut edge = Edge::new();
+            edge.push(&first);
+            edge.push(&connack(0));
+            assert_eq!(edge.accepted(), Some(false), "{first:?}");
+        }
     }
 
     #[test]
