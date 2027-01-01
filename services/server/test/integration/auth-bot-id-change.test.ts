@@ -157,14 +157,12 @@ test("a bot befriended to its own next id, and whose friends already have it, si
   assert.deepEqual(await friendsOf(late.id), [BOT.id]);
 });
 
-test(
-  "a bot under a new key takes its reserved handle from the account that had it",
-  { todo: "waits on what becomes of the earlier bot's account and its friendships" },
-  async () => {
-    const earlier = await createUser(randomKey(), "founder");
-    const next = await createUser(randomKey());
-    created.push(earlier, next);
-    assert.equal(await DB.setUsername(next, "founder", next), true);
-    assert.equal(await DB.getIdByUsername("founder"), next);
-  },
-);
+test("a bot under a new key takes its reserved handle from the account that had it", {
+  todo: "waits on what becomes of the earlier bot's account and its friendships",
+}, async () => {
+  const earlier = await createUser(randomKey(), "founder");
+  const next = await createUser(randomKey());
+  created.push(earlier, next);
+  assert.equal(await DB.setUsername(next, "founder", next), true);
+  assert.equal(await DB.getIdByUsername("founder"), next);
+});
