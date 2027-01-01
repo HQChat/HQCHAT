@@ -285,6 +285,10 @@ export const users = {
 
   /** Case-insensitive username lookup. */
   async getIdByUsername(username: string): Promise<string | null> {
+    // No username holds a control character, and the database refuses a NUL
+    // in a text parameter outright.
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+    if (/[\u0000-\u001f\u007f]/.test(username)) return null;
     const row = await one<{ id: string }>(`SELECT id FROM users WHERE username = $1`, [username]);
     return row?.id ?? null;
   },
