@@ -69,8 +69,6 @@ class LiveStackTest {
      */
     private val idleWaitSeconds = 60
 
-    /** For what only arrives when its sender tries again, 60 s after the first time. */
-    private val resentWaitSeconds = 120
     private val users = mutableListOf<User>()
 
     private class Opened {
@@ -322,12 +320,12 @@ class LiveStackTest {
         until("dave has bob as a friend, his key pinned") { dave.contact(bobName).let { it?.kind == Contact.Kind.FRIEND && it.hasKey } }
         val bobForDave = assertNotNull(dave.contact(bobName)).id
         val daveId = assertNotNull(bob.contact(daveName)).id
-        // Bob's store greets the moment it accepts. Dave hears of the
-        // friendship with his next request and only then follows its topic,
-        // so the broker has nobody to give that greeting to: it comes with
-        // bob's next try, a minute on. Dave is in the app, so a page fetches it.
+        // Bob's store greets the moment it accepts, and the greeting can reach
+        // dave before his list of friends names bob. His engine keeps it
+        // until the list does, then has bob prove it, which takes one more of
+        // dave's requests. Dave is in the app, so his requests follow closely.
         dave.there()
-        until("bob's greeting arrives with his second try", seconds = resentWaitSeconds) { dave.contact(bobName)?.lastMessage != null }
+        until("bob's greeting arrives, though it came ahead of the friendship", seconds = idleWaitSeconds) { dave.contact(bobName)?.lastMessage != null }
         dave.store.send("from hide", bobForDave)
         until("dave's message reaches bob") { bob.contact(daveName)?.lastMessage?.text == "from hide" }
         bob.store.send("to hide", daveId)
