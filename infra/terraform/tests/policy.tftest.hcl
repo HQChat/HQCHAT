@@ -203,6 +203,18 @@ run "production" {
     error_message = "Worker routes are exact paths; a glob would route the API to the site."
   }
   assert {
+    condition = (
+      contains([for b in cloudflare_workers_script.site[0].bindings : "${b.type} ${b.name} ${b.class_name}" if b.type == "durable_object_namespace"], "durable_object_namespace COUNTERS Counters") &&
+      cloudflare_workers_script.site[0].migrations.new_sqlite_classes == tolist(["Counters"]) &&
+      cloudflare_workers_script.site[0].migrations.new_tag != null
+    )
+    error_message = "The site's limits count in a Durable Object: the script binds COUNTERS to the class its migration creates."
+  }
+  assert {
+    condition     = alltrue([for name, f in cloudflare_workers_script.site[0].files : f.content_type == "application/javascript+module" && fileexists(f.content_file)])
+    error_message = "Every module the site imports is uploaded with it, as a module."
+  }
+  assert {
     condition     = toset(cloudflare_origin_ca_certificate.origin.hostnames) == toset(["hqchat.app", "www.hqchat.app", "api.hqchat.app"])
     error_message = "The origin certificate must cover every proxied hostname, the apps' API host included."
   }

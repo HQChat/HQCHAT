@@ -166,8 +166,7 @@ resource "cloudflare_ruleset" "rate_limit" {
   }]
 }
 
-# The current announcement (/announcement, /announcement.json), the editor's
-# wrong-password counters, and the report form's counters.
+# The current announcement (/announcement, /announcement.json).
 resource "cloudflare_workers_kv_namespace" "announcements" {
   count      = local.env.cloudflare.site ? 1 : 0
   account_id = local.env.cloudflare.accountId
@@ -183,13 +182,42 @@ resource "random_password" "report_form_key" {
   special = false
 }
 
+# The Worker's modules: index.js is the main one, and it imports the others by
+# these names. A site test (apps/site/test/limits.test.mjs) holds this list to
+# the imports.
+locals {
+  site_source  = "${path.module}/../../apps/site/src"
+  site_modules = ["announcement.js", "limits.js"]
+}
+
 resource "cloudflare_workers_script" "site" {
-  count              = local.env.cloudflare.site ? 1 : 0
-  account_id         = local.env.cloudflare.accountId
-  script_name        = "hqchat-site"
-  content            = file("${path.module}/../../apps/site/src/index.js")
+  count       = local.env.cloudflare.site ? 1 : 0
+  account_id  = local.env.cloudflare.accountId
+  script_name = "hqchat-site"
+  # The main module ends with a comment that names the other modules' hashes,
+  # so a change in any module is a change in this content: the provider plans
+  # the upload from it.
+  content = join("", [
+    file("${local.site_source}/index.js"),
+    "\n// modules: ${join(" ", [for name in local.site_modules : filesha256("${local.site_source}/${name}")])}\n",
+  ])
   main_module        = "index.js"
   compatibility_date = "2025-01-01"
+
+  files = {
+    for name in local.site_modules : name => {
+      content_file = "${local.site_source}/${name}"
+      content_type = "application/javascript+module"
+    }
+  }
+
+  # The class that counts for the site's limits (apps/site/src/limits.js): the
+  # editor's password attempts and the report form's reports. It keeps its
+  # counts in the object's own SQLite store.
+  migrations = {
+    new_tag            = "v1"
+    new_sqlite_classes = ["Counters"]
+  }
 
   bindings = concat(
     [
@@ -197,6 +225,11 @@ resource "cloudflare_workers_script" "site" {
         type         = "kv_namespace"
         name         = "ANNOUNCEMENTS"
         namespace_id = cloudflare_workers_kv_namespace.announcements[0].id
+      },
+      {
+        type       = "durable_object_namespace"
+        name       = "COUNTERS"
+        class_name = "Counters"
       },
       # The numbers page's people-online line (GET /usage/online on the server).
       # The API host never reaches the Worker, so the subrequest goes to the origin.

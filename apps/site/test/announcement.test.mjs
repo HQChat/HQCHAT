@@ -1,29 +1,18 @@
 /**
- * The announcement (src/index.js): the fixed-format feed the apps read, the
+ * The announcement (src/announcement.js): the fixed-format feed the apps read, the
  * page, and the password-protected editor that publishes or clears it.
  */
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
-import worker from "../src/index.js";
+import * as site from "../src/index.js";
+import { memoryCounters, memoryKv } from "./counters.mjs";
+
+const worker = site.default;
 
 const ORIGIN = "https://frncaa.com";
 const PASSWORD = "correct horse battery staple";
-
-/** A Workers KV namespace in memory. */
-function memoryKv() {
-  const map = new Map();
-  return {
-    get: async (k) => map.get(k) ?? null,
-    put: async (k, v) => {
-      map.set(k, v);
-    },
-    delete: async (k) => {
-      map.delete(k);
-    },
-  };
-}
 
 /** A hash in the format scripts/hash-password.mjs prints. */
 async function hashOf(password) {
@@ -35,7 +24,11 @@ async function hashOf(password) {
 }
 
 async function announceEnv() {
-  return { ANNOUNCEMENTS: memoryKv(), ANNOUNCE_PASSWORD_HASH: await hashOf(PASSWORD) };
+  return {
+    ANNOUNCEMENTS: memoryKv(),
+    COUNTERS: memoryCounters(site.Counters),
+    ANNOUNCE_PASSWORD_HASH: await hashOf(PASSWORD),
+  };
 }
 
 function edit(env, fields, headers = {}) {
@@ -100,6 +93,14 @@ test("a published announcement reaches the feed and the page as plain text", asy
   assert.equal((await feed(env)).announcement, null);
 });
 
+test("a stored announcement that cannot be read is treated as none", async () => {
+  const env = await announceEnv();
+  for (const stored of ["{not json", JSON.stringify({ id: "x", text: 7, publishedAt: "2026-12-21T10:00:00Z" })]) {
+    await env.ANNOUNCEMENTS.put("current", stored);
+    assert.deepEqual(await feed(env), { version: 1, announcement: null });
+  }
+});
+
 test("a wrong password changes nothing, and five lock the address out", async () => {
   const env = await announceEnv();
   for (let i = 0; i < 5; i++) {
@@ -116,6 +117,80 @@ test("a wrong password changes nothing, and five lock the address out", async ()
     { "cf-connecting-ip": "203.0.113.9" },
   );
   assert.equal(elsewhere.status, 200, "the lockout is per address");
+});
+
+test("wrong passwords sent together are counted one by one: five are checked and the rest wait", async () => {
+  const env = await announceEnv();
+  const answers = await Promise.all(
+    Array.from({ length: 60 }, (_, i) => edit(env, { password: `guess ${i}`, action: "publish", text: "owned" })),
+  );
+  const statuses = answers.map((res) => res.status);
+  assert.equal(statuses.filter((status) => status === 403).length, 5, "five passwords were checked");
+  assert.equal(statuses.filter((status) => status === 429).length, 55, "the others were refused unchecked");
+  const locked = await edit(env, { password: PASSWORD, action: "publish", text: "now?" });
+  assert.equal(locked.status, 429, "and the address is locked out");
+  assert.equal((await feed(env)).announcement, null);
+});
+
+test("the right password starts the count again", async () => {
+  const env = await announceEnv();
+  for (let i = 0; i < 4; i++) assert.equal((await edit(env, { password: "guess", action: "clear" })).status, 403);
+  assert.equal((await edit(env, { password: PASSWORD, action: "publish", text: "ours" })).status, 200);
+  for (let i = 0; i < 5; i++) assert.equal((await edit(env, { password: "guess", action: "clear" })).status, 403);
+  assert.equal((await edit(env, { password: PASSWORD, action: "clear" })).status, 429);
+  assert.equal((await feed(env)).announcement.text, "ours");
+});
+
+test("the lockout ends fifteen minutes after the last wrong password", async () => {
+  mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-21T10:00:00Z") });
+  try {
+    const env = await announceEnv();
+    for (let i = 0; i < 5; i++) await edit(env, { password: "guess", action: "clear" });
+    mock.timers.tick(14 * 60 * 1000);
+    assert.equal((await edit(env, { password: PASSWORD, action: "publish", text: "early" })).status, 429);
+    mock.timers.tick(61 * 1000);
+    assert.equal((await edit(env, { password: PASSWORD, action: "publish", text: "on time" })).status, 200);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a form that cannot be read is answered as before, and is not a wrong password", async () => {
+  const env = await announceEnv();
+  const unreadable = () =>
+    worker.fetch(
+      new Request(`${ORIGIN}/announcement/edit`, {
+        method: "POST",
+        headers: { "content-type": "multipart/form-data", origin: ORIGIN, "cf-connecting-ip": "198.51.100.7" },
+        body: "not a form",
+      }),
+      env,
+    );
+  for (let i = 0; i < 6; i++) assert.equal((await unreadable()).status, 400);
+  assert.equal((await edit(env, { password: PASSWORD, action: "publish", text: "still open" })).status, 200);
+});
+
+test("when the attempts cannot be counted, the editor checks no password", async () => {
+  const errors = mock.method(console, "error", () => {});
+  try {
+    for (const fetch of [
+      async () => {
+        throw new TypeError("the object is not reachable");
+      },
+      async () => new Response("overloaded", { status: 503 }),
+    ]) {
+      const env = await announceEnv();
+      env.COUNTERS = { idFromName: (name) => name, get: () => ({ fetch }) };
+      const res = await edit(env, { password: PASSWORD, action: "publish", text: "uncounted" });
+      assert.equal(res.status, 503);
+      assert.match(await res.text(), /cannot count attempts just now/);
+      assert.equal((await feed(env)).announcement, null, "nothing was published");
+    }
+    assert.equal(errors.mock.callCount(), 2, "each failure leaves a line in the log");
+    for (const call of errors.mock.calls) assert.equal(call.arguments[0], "counters unavailable");
+  } finally {
+    errors.mock.restore();
+  }
 });
 
 test("the editor refuses another site's post and an overlong or empty text", async () => {
@@ -162,15 +237,17 @@ test("a post another site sends is refused, however it presents itself", async (
   assert.equal((await feed(env)).announcement, null);
 });
 
-test("the editor runs only when the deployment gives it a store and a password hash", async () => {
+test("the editor runs only when the deployment gives it a store, its counters and a password hash", async () => {
   const env = await announceEnv();
+  const { ANNOUNCEMENTS, COUNTERS, ANNOUNCE_PASSWORD_HASH } = env;
   for (const missing of [
     undefined,
-    { ANNOUNCEMENTS: memoryKv() },
-    { ANNOUNCE_PASSWORD_HASH: env.ANNOUNCE_PASSWORD_HASH },
+    { ANNOUNCEMENTS, COUNTERS },
+    { ANNOUNCEMENTS, ANNOUNCE_PASSWORD_HASH },
+    { COUNTERS, ANNOUNCE_PASSWORD_HASH },
   ]) {
     const res = await worker.fetch(new Request(`${ORIGIN}/announcement/edit`), missing);
-    assert.equal(res.status, 503, "no store or no hash: editing is off");
+    assert.equal(res.status, 503, "no store, no counters or no hash: editing is off");
   }
   const form = await (await worker.fetch(new Request(`${ORIGIN}/announcement/edit`), env)).text();
   assert.match(form, /<form method="post" action="\/announcement\/edit">/);

@@ -8,7 +8,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, mock, test } from "node:test";
 
-import worker from "../src/index.js";
+import * as site from "../src/index.js";
+import { take } from "../src/limits.js";
+import { memoryCounters } from "./counters.mjs";
+
+const worker = site.default;
 
 const ORIGIN = "https://frncaa.com";
 const PATH = "/report-abuse";
@@ -17,21 +21,6 @@ const KEY = "re_test_key_for_these_tests";
 const ADDRESS = "198.51.100.7";
 const START = Date.UTC(2026, 11, 21, 10, 0, 0);
 const repo = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
-
-/** A Workers KV namespace in memory, with its keys open to the test. */
-function memoryKv() {
-  const map = new Map();
-  return {
-    map,
-    get: async (k) => map.get(k) ?? null,
-    put: async (k, v) => {
-      map.set(k, v);
-    },
-    delete: async (k) => {
-      map.delete(k);
-    },
-  };
-}
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -56,7 +45,7 @@ function reportEnv({ answer = 200, ...bindings } = {}) {
   return {
     sent,
     calls,
-    ANNOUNCEMENTS: memoryKv(),
+    COUNTERS: memoryCounters(site.Counters),
     REPORT_FORM_KEY: "a key only the Worker holds",
     RESEND_API_KEY: KEY,
     REPORT_TO: TO,
@@ -116,7 +105,12 @@ const clocked = (name, fn) =>
   });
 
 test("without its bindings the form is off, and says where to write", async () => {
-  for (const env of [{}, reportEnv({ RESEND_API_KEY: undefined }), reportEnv({ REPORT_FORM_KEY: "" })]) {
+  for (const env of [
+    {},
+    reportEnv({ RESEND_API_KEY: undefined }),
+    reportEnv({ REPORT_FORM_KEY: "" }),
+    reportEnv({ COUNTERS: undefined }),
+  ]) {
     const res = await open(env);
     assert.equal(res.status, 503);
     const body = await res.text();
@@ -351,13 +345,100 @@ clocked("an address sends three reports an hour; the next waits, and others are 
   assert.equal((await fileReport(env, {}, { address: "203.0.113.50" })).status, 200);
   assert.equal(env.sent.length, 4);
   // The address is counted under a keyed hash, never kept as it is.
-  for (const key of env.ANNOUNCEMENTS.map.keys()) assert.ok(!key.includes(ADDRESS), `${key} holds a network address`);
+  const keys = [...env.COUNTERS.stores.get("report").keys()];
+  assert.equal(keys.filter((key) => key.startsWith("from:")).length, 2, "one count per address");
+  for (const key of keys) assert.ok(!key.includes(ADDRESS), `${key} holds a network address`);
+});
+
+/** Opens the form `count` times, a moment apart so each is its own form, and gives the tokens. */
+async function formsFor(env, count, address = (_) => ADDRESS) {
+  const forms = [];
+  for (let i = 0; i < count; i++) {
+    forms.push({ address: address(i), t: await tokenFor(env, address(i)) });
+    mock.timers.tick(1);
+  }
+  mock.timers.tick(30_000);
+  return forms;
+}
+
+clocked("one form sent many times together makes one email, and every copy gets the same page", async () => {
+  const env = reportEnv();
+  const [{ t }] = await formsFor(env, 1);
+  const answers = await Promise.all(Array.from({ length: 20 }, () => send(env, { ...GOOD, t })));
+  for (const res of answers) assert.equal(res.status, 200);
+  assert.equal(env.sent.length, 1);
+});
+
+clocked("reports sent together from one address are counted one by one: three go out", async () => {
+  const env = reportEnv();
+  const forms = await formsFor(env, 20);
+  const answers = await Promise.all(forms.map(({ t }) => send(env, { ...GOOD, t })));
+  const statuses = answers.map((res) => res.status);
+  assert.equal(statuses.filter((status) => status === 200).length, 3);
+  assert.equal(statuses.filter((status) => status === 429).length, 17);
+  assert.equal(env.sent.length, 3);
+});
+
+clocked(
+  "reports sent together from many addresses stop at the day's limit, and the log says it was reached",
+  async () => {
+    const warnings = mock.method(console, "warn", () => {});
+    try {
+      const env = reportEnv();
+      const forms = await formsFor(env, 60, (i) => `203.0.113.${i + 1}`);
+      const answers = await Promise.all(forms.map(({ t, address }) => send(env, { ...GOOD, t }, { address })));
+      const statuses = answers.map((res) => res.status);
+      assert.equal(statuses.filter((status) => status === 200).length, 40);
+      assert.equal(statuses.filter((status) => status === 429).length, 20);
+      assert.equal(env.sent.length, 40);
+      // Once for the report that reached the limit, once for each one turned away.
+      assert.equal(warnings.mock.callCount(), 21);
+      for (const call of warnings.mock.calls) assert.deepEqual(call.arguments, ["report form: daily limit reached"]);
+      // A report turned away for the day is not held against its address.
+      const counted = [...env.COUNTERS.stores.get("report").keys()].filter((key) => key.startsWith("from:"));
+      assert.equal(counted.length, 40);
+    } finally {
+      warnings.mock.restore();
+    }
+  },
+);
+
+clocked("when the reports cannot be counted, none is sent and the page gives the address", async () => {
+  const errors = mock.method(console, "error", () => {});
+  try {
+    const env = reportEnv();
+    const [{ t }] = await formsFor(env, 1);
+    env.COUNTERS = {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async () => {
+          throw new TypeError("the object is not reachable");
+        },
+      }),
+    };
+    const res = await send(env, { ...GOOD, t });
+    assert.equal(res.status, 503);
+    const body = await res.text();
+    assert.match(body, /could not be sent just now/);
+    assert.match(body, /mailto:support@/);
+    assert.equal(env.calls.length, 0);
+    assert.deepEqual(
+      errors.mock.calls.map((call) => call.arguments[0]),
+      ["counters unavailable"],
+    );
+  } finally {
+    errors.mock.restore();
+  }
 });
 
 clocked("the form stops for the day at its limit, and says where to write instead", async () => {
+  const warnings = mock.method(console, "warn", () => {});
   const env = reportEnv();
-  env.ANNOUNCEMENTS.map.set("report:day:2026-12-21", "40");
+  const day = [{ key: "day:2026-12-21", limit: 40, ttlS: 2 * 24 * 60 * 60 }];
+  for (let i = 0; i < 40; i++) assert.equal((await take(env, "report", day)).ok, true);
   const res = await fileReport(env);
+  warnings.mock.restore();
+  assert.equal(warnings.mock.callCount(), 1, "the log says the limit turned a report away");
   assert.equal(res.status, 429);
   const body = await res.text();
   assert.match(body, /all the reports it can today/);
