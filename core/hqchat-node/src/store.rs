@@ -360,6 +360,16 @@ mod tests {
     }
 
     #[test]
+    fn a_store_whose_directory_is_gone_lists_nothing() {
+        let scratch = Scratch::new();
+        let store = populated(&scratch);
+        fs::remove_dir_all(scratch.0.join("store")).unwrap();
+        for prefix in ["", "msg", "msg/", "msg/c1/"] {
+            assert_eq!(store.list(prefix.to_owned()), Vec::<String>::new());
+        }
+    }
+
+    #[test]
     fn a_conversation_is_listed_oldest_first() {
         let scratch = Scratch::new();
         let store = populated(&scratch);
