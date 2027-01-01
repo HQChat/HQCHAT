@@ -102,6 +102,14 @@ its handle and friendships:
   about the two ids: a row naming both is dropped (a report keeps all but
   its reporter), and where both have the same friendship, invite or block,
   the new id's row stays.
+- With a new key the bot is a new account, and there is nothing to move.
+  The server keeps which account the bot signed in as (`bot_account`,
+  `020_bot_account.sql`). When `BOT_ID` names another account, at the bot's
+  sign-in or at start, the one recorded is deleted as an account deletion
+  does: its handle is free for the bot, and its friends no longer list it;
+  each gets the new bot at their next sign-in. An earlier account with a
+  handle that is not a reserved one is left, so a `BOT_ID` set to somebody's
+  id by mistake does not cost them their account.
 
 ### Identities from before HQC v5.1
 

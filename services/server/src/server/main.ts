@@ -6,7 +6,7 @@ import { logger } from "@hqchat/common/logger";
 import { initObservability } from "@hqchat/common/observability";
 import { listenOn, parseHosts } from "../common/listen";
 import { createApiHandler } from "./api";
-import { createAuthHandler, INTERNAL_MQTT_USER } from "./auth";
+import { createAuthHandler, INTERNAL_MQTT_USER, settleBotAccount } from "./auth";
 import { assertServerConfig } from "./config";
 import { requestId } from "./http";
 import { onlineWindow } from "./online";
@@ -72,6 +72,8 @@ function main(): void {
     parseHosts(process.env.LISTEN_HOST),
     (host) => logger.startup(`server ${VERSION} listening on ${host}:${PORT}`),
   );
+
+  void settleBotAccount();
 
   startPushBridge({
     brokerUrl: process.env.EMQX_INTERNAL_URL || "mqtt://127.0.0.1:1884",

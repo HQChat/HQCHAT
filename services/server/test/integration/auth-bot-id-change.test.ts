@@ -1,8 +1,15 @@
-// The helper bot's id changes with the protocol revision (src/server/auth.ts,
-// users.ensureUser): the deployment names the new id before the bot has
-// signed in under it, and the bot's account moves at that sign-in. Whatever
-// the database holds about the two ids by then, the sign-in must succeed:
-// a bot that cannot sign in greets and answers nobody.
+// The helper bot's id changes (src/server/auth.ts, users.ensureUser,
+// users.recordBot), and the deployment names the new id before the bot has
+// signed in under it.
+//
+// With the protocol revision the key stays: the bot's account moves at that
+// sign-in, and whatever the database holds about the two ids by then, the
+// sign-in must succeed: a bot that cannot sign in greets and answers nobody.
+//
+// With a new key there is no account to move. The server keeps which account
+// the bot signed in as (020_bot_account.sql); when BOT_ID names another one,
+// the earlier account is deleted as an account deletion does, so its handle
+// is free for the bot and nobody keeps a bot that never answers.
 //
 // BOT_ID is read when auth.ts loads, so this file sets it first and loads
 // the handler afterwards; that is also why it is a file of its own.
@@ -42,16 +49,32 @@ const BOT = testIdentity(BOT_PK);
 /** The id its account still has. */
 const OLD_BOT = v2Id(BOT_PK);
 process.env.BOT_ID = BOT.id;
-const { createAuthHandler } = require("../../src/server/auth") as typeof import("../../src/server/auth");
+const { createAuthHandler, settleBotAccount } =
+  require("../../src/server/auth") as typeof import("../../src/server/auth");
 const handler = createAuthHandler();
 
-const realNudge = EMQX.notifyGraphChanged;
-const realRevoke = EMQX.revokeMailboxes;
+const real = {
+  notifyGraphChanged: EMQX.notifyGraphChanged,
+  revokeMailboxes: EMQX.revokeMailboxes,
+  revokeFriendshipTopics: EMQX.revokeFriendshipTopics,
+  kick: EMQX.kick,
+};
 const nudges: string[][] = [];
+const kicked: string[] = [];
+const revoked: string[][] = [];
+let brokerDown = false;
 EMQX.notifyGraphChanged = async (ids: string[]) => {
+  if (brokerDown) throw new Error("the broker is away");
   nudges.push(ids);
 };
 EMQX.revokeMailboxes = async () => {};
+EMQX.revokeFriendshipTopics = async (a: string, b: string) => {
+  revoked.push([a, b]);
+};
+EMQX.kick = async (id: string) => {
+  kicked.push(id);
+  return true;
+};
 
 const SIGNING_KEY = (() => {
   const spki = crypto.generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }) as Buffer;
@@ -80,10 +103,35 @@ async function signIn(key: Key): Promise<{ id: string; status: number }> {
 }
 
 const friendsOf = async (id: string): Promise<string[]> => (await DB.getFriendsList(id)).map((f) => f.id).sort();
+const recorded = async (): Promise<string[]> =>
+  (await q<{ id: string }>(`SELECT id FROM bot_account`)).rows.map((r) => r.id);
+const exists = async (id: string): Promise<boolean> => (await one(`SELECT 1 FROM users WHERE id = $1`, [id])) !== null;
+/** Says the bot last signed in as `id`, or with no id that it never did. */
+async function record(id?: string): Promise<void> {
+  await q(`DELETE FROM bot_account`);
+  if (id) await q(`INSERT INTO bot_account (id) VALUES ($1)`, [id]);
+}
+/** An account the bot had before, under another key, with `handle`. */
+async function earlierBot(handle: string): Promise<string> {
+  await q(`UPDATE users SET username = NULL WHERE username = $1`, [handle]);
+  const id = await createUser(randomKey(), handle);
+  created.push(id);
+  return id;
+}
+
+test.beforeEach(async () => {
+  nudges.length = 0;
+  kicked.length = 0;
+  revoked.length = 0;
+  brokerDown = false;
+  await record();
+  // One address signs in throughout: its attempts are not what is tested.
+  await q(`DELETE FROM rate_counters WHERE key LIKE 'init:%' OR key LIKE 'verify:%'`);
+});
 
 test.after(async () => {
-  EMQX.notifyGraphChanged = realNudge;
-  EMQX.revokeMailboxes = realRevoke;
+  Object.assign(EMQX, real);
+  await q(`DELETE FROM bot_account`);
   for (const sql of [
     `DELETE FROM mqtt_session_keys WHERE id = ANY($1::text[])`,
     `DELETE FROM sessions WHERE id = ANY($1::text[])`,
@@ -106,6 +154,7 @@ test("a bot befriended to its own next id, and whose friends already have it, si
   created.push(longTimeFriend, friendOfBoth);
   await DB.createFriendship(OLD_BOT, longTimeFriend);
   await DB.createFriendship(OLD_BOT, friendOfBoth);
+  await record(OLD_BOT);
 
   // The server is told the next id while the account still has the old one.
   // An account made meanwhile gets no bot yet: there is none under that id.
@@ -130,6 +179,8 @@ test("a bot befriended to its own next id, and whose friends already have it, si
   assert.equal(await one(`SELECT 1 FROM users WHERE id = $1`, [OLD_BOT]), null, "the old id is gone");
   assert.equal(await DB.getUsername(BOT.id), name, "the handle followed");
   assert.equal(await DB.currentId(OLD_BOT), BOT.id);
+  assert.deepEqual(await recorded(), [BOT.id], "the bot's account is known under its next id");
+  assert.deepEqual(kicked, [], "a moved account is not a retired one");
   assert.deepEqual(await friendsOf(BOT.id), [longTimeFriend, friendOfBoth].sort(), "each friend once, and not itself");
   assert.equal(
     (await DB.getFriendsList(friendOfBoth)).find((f) => f.id === BOT.id)?.convo_id,
@@ -157,12 +208,151 @@ test("a bot befriended to its own next id, and whose friends already have it, si
   assert.deepEqual(await friendsOf(late.id), [BOT.id]);
 });
 
-test("a bot under a new key takes its reserved handle from the account that had it", {
-  todo: "waits on what becomes of the earlier bot's account and its friendships",
-}, async () => {
-  const earlier = await createUser(randomKey(), "founder");
-  const next = await createUser(randomKey());
-  created.push(earlier, next);
-  assert.equal(await DB.setUsername(next, "founder", next), true);
-  assert.equal(await DB.getIdByUsername("founder"), next);
+test("the bot's first sign-in says which account it is, and retires nothing", async () => {
+  const bot = await signIn(BOT_KEY);
+  assert.equal(bot.status, 200);
+  assert.deepEqual(await recorded(), [BOT.id]);
+  assert.deepEqual(kicked, []);
+
+  assert.equal((await signIn(BOT_KEY)).status, 200);
+  assert.deepEqual(await recorded(), [BOT.id]);
+  assert.deepEqual(kicked, []);
+
+  const other = await signIn(newKey());
+  assert.equal(other.status, 200);
+  assert.deepEqual(await recorded(), [BOT.id], "no other sign-in touches it");
+});
+
+test("a bot under a new key: its earlier account is deleted, and the handle is free for it", async () => {
+  const earlier = await earlierBot("founder");
+  const friend = await createUser(randomKey());
+  const inviter = await createUser(randomKey());
+  const admin = await createUser(randomKey());
+  created.push(friend, inviter, admin);
+  await DB.createFriendship(earlier, friend);
+  await q(`INSERT INTO invites (to_id, from_id) VALUES ($1, $2)`, [earlier, inviter]);
+  await DB.createFriendship(admin, earlier);
+  const group = await DB.createGroup(admin, 50);
+  assert.ok(group !== "limit");
+  try {
+    assert.equal((await DB.inviteToGroup(admin, group.id, earlier, 1, 32)).outcome, "invited");
+    assert.equal((await DB.acceptGroupInvite(earlier, group.id, 50)).outcome, "accepted");
+    await record(earlier);
+
+    const bot = await signIn(BOT_KEY);
+    assert.equal(bot.status, 200);
+
+    assert.equal(await exists(earlier), false, "the earlier account is gone");
+    assert.deepEqual(await recorded(), [BOT.id]);
+    assert.deepEqual(await friendsOf(friend), [], "nobody keeps a bot that never answers");
+    assert.equal(
+      (await one<{ n: number }>(`SELECT count(*)::int AS n FROM invites WHERE to_id = $1 OR from_id = $1`, [earlier]))
+        ?.n,
+      0,
+    );
+    assert.deepEqual(
+      (await DB.listGroups(admin)).groups.find((g) => g.id === group.id)?.members.map((m) => m.id),
+      [admin],
+      "it left its groups as a deleted account does",
+    );
+    assert.deepEqual(kicked, [earlier], "its connection is closed");
+    assert.deepEqual(
+      revoked.map((pair) => [...pair].sort()).sort(),
+      [[earlier, friend].sort(), [admin, earlier].sort()].sort(),
+    );
+    assert.deepEqual(
+      [...new Set(nudges.flat())].sort(),
+      [admin, friend].sort(),
+      "those who listed it read their lists again",
+    );
+
+    assert.equal(await DB.setUsername(BOT.id, "founder", BOT.id), true, "the bot takes the handle");
+    assert.equal(await DB.getIdByUsername("founder"), BOT.id);
+
+    // The friend's next sign-in gives it the bot there is now.
+    kicked.length = 0;
+    assert.equal((await signIn(BOT_KEY)).status, 200);
+    assert.deepEqual(kicked, [], "and the bot's next sign-in retires nothing");
+    assert.equal(await exists(BOT.id), true);
+  } finally {
+    await q(`DELETE FROM groups WHERE id = $1`, [group.id]);
+    await q(`UPDATE users SET username = NULL WHERE id = $1`, [BOT.id]);
+  }
+});
+
+test("the broker being away does not stop the bot's sign-in: the earlier account is deleted all the same", async () => {
+  const earlier = await earlierBot("founder");
+  await record(earlier);
+  brokerDown = true;
+  assert.equal((await signIn(BOT_KEY)).status, 200);
+  assert.equal(await exists(earlier), false);
+  assert.deepEqual(await recorded(), [BOT.id]);
+});
+
+test("an earlier account with a handle of its own is somebody's: it is left", async () => {
+  const somebody = await createUser(randomKey(), `user_${tag()}`);
+  const friend = await createUser(randomKey());
+  created.push(somebody, friend);
+  await DB.createFriendship(somebody, friend);
+  await record(somebody);
+
+  assert.equal((await signIn(BOT_KEY)).status, 200);
+  assert.equal(await exists(somebody), true);
+  assert.deepEqual(await friendsOf(somebody), [friend]);
+  assert.deepEqual(kicked, []);
+  assert.deepEqual(await recorded(), [BOT.id], "the bot's account is the one it signed in as");
+});
+
+test("an earlier account with no handle is retired too", async () => {
+  const earlier = await createUser(randomKey());
+  created.push(earlier);
+  await record(earlier);
+  assert.equal((await signIn(BOT_KEY)).status, 200);
+  assert.equal(await exists(earlier), false);
+});
+
+test("an earlier account that is already gone leaves nothing to do", async () => {
+  await record("ab".repeat(32));
+  assert.equal((await signIn(BOT_KEY)).status, 200);
+  assert.deepEqual(await recorded(), [BOT.id]);
+  assert.deepEqual(kicked, []);
+});
+
+test("at start the server does the same for the account BOT_ID names", async () => {
+  assert.equal((await signIn(BOT_KEY)).status, 200);
+  const earlier = await earlierBot("founder");
+  const friend = await createUser(randomKey());
+  created.push(friend);
+  await DB.createFriendship(earlier, friend);
+  await record(earlier);
+  nudges.length = 0;
+
+  await settleBotAccount();
+  assert.equal(await exists(earlier), false);
+  assert.deepEqual(await recorded(), [BOT.id]);
+  assert.deepEqual(kicked, [earlier]);
+  assert.deepEqual(nudges, [[friend]]);
+
+  await settleBotAccount();
+  assert.deepEqual(kicked, [earlier], "once");
+});
+
+test("at start, before the bot has an account under BOT_ID, nothing is recorded or retired", async () => {
+  const earlier = await earlierBot("founder");
+  await record(earlier);
+  await q(`DELETE FROM friendships WHERE id_lo = $1 OR id_hi = $1`, [BOT.id]);
+  await q(`DELETE FROM mqtt_session_keys WHERE id = $1`, [BOT.id]);
+  await q(`DELETE FROM sessions WHERE id = $1`, [BOT.id]);
+  await q(`DELETE FROM users WHERE id = $1`, [BOT.id]);
+
+  await settleBotAccount();
+  assert.equal(await exists(earlier), true, "the earlier bot stays until the next one signs in");
+  assert.deepEqual(await recorded(), [earlier]);
+});
+
+test("at start, a database that is away is said and does not stop the server", async (t) => {
+  t.mock.method(DB, "currentId", async () => {
+    throw new Error("the database is away");
+  });
+  await settleBotAccount();
 });

@@ -206,6 +206,17 @@ async function moveAccount(c: PoolClient, from: string, to: string): Promise<Omi
   return { friends: moved.rows.map((r) => r.friend), groups };
 }
 
+/** The helper bot's earlier account, once `recordBot` found the bot under another one. */
+export type EarlierBot =
+  | {
+      id: string;
+      retired: true;
+      /** Its friends, with the topics each friendship had. */
+      friends: Array<{ id: string; convo_id: string; handshake_id: string }>;
+      groups: GroupEffects;
+    }
+  | { id: string; retired: false };
+
 /** Accounts: identities, usernames, account deletion and bans. */
 export const users = {
   /**
@@ -236,6 +247,42 @@ export const users = {
       const from = legacy.rows[0]?.id;
       if (!from) return null;
       return { from, ...(await moveAccount(c, from, id)) };
+    });
+  },
+
+  /**
+   * Records `bot`, an account there is, as the one the helper bot signs in
+   * as (`020_bot_account.sql`). When the record named another account, that
+   * one is the bot's from before its key changed: it is deleted as
+   * `deleteUser` does, in the same transaction, and returned with what the
+   * broker has to be told. Null when there is nothing to do: a first record,
+   * the same account, or an earlier one that is gone or moved to `bot`.
+   *
+   * An earlier account with a handle that is not a reserved one is not a
+   * bot's (a bot has its reserved handle, or none yet): it is left, so a
+   * BOT_ID set by mistake to somebody's id never costs them their account.
+   */
+  async recordBot(bot: string): Promise<EarlierBot | null> {
+    return tx(async (c) => {
+      const first = await c.query(`INSERT INTO bot_account (id) VALUES ($1) ON CONFLICT (single) DO NOTHING`, [bot]);
+      if (first.rowCount) return null;
+      const known = await c.query<{ id: string }>(`SELECT id FROM bot_account FOR UPDATE`);
+      const id = known.rows[0]?.id;
+      if (!id || id === bot) return null;
+      await c.query(`UPDATE bot_account SET id = $1`, [bot]);
+      const account = await c.query<{ username: string | null }>(
+        `SELECT username::text AS username FROM users WHERE id = $1 FOR UPDATE`,
+        [id],
+      );
+      const earlier = account.rows[0];
+      if (!earlier) return null;
+      if (earlier.username && !RESERVED_USERNAMES.has(earlier.username.toLowerCase())) return { id, retired: false };
+      const friends = await c.query<{ id: string; convo_id: string; handshake_id: string }>(
+        `SELECT CASE WHEN id_lo = $1 THEN id_hi ELSE id_lo END AS id, convo_id, handshake_id
+           FROM friendships WHERE id_lo = $1 OR id_hi = $1`,
+        [id],
+      );
+      return { id, retired: true, friends: friends.rows, groups: await deleteAccountRows(c, id) };
     });
   },
 

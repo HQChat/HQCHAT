@@ -142,6 +142,25 @@ export const EMQX = {
   },
 
   /**
+   * What the broker is told once an account is deleted: its connection is
+   * closed, it and each former friend are taken off the topics they shared,
+   * the mailboxes of the groups it left are retired, and everyone who listed
+   * it reads their lists again (clients read the directory when told to).
+   */
+  async accountDeleted(
+    id: string,
+    friends: ReadonlyArray<{ id: string; convo_id: string; handshake_id: string }>,
+    groups: { notify: string[]; retired: ReadonlyArray<{ userId: string; mailboxId: string }> },
+  ): Promise<void> {
+    await EMQX.kick(id);
+    await Promise.all(
+      friends.map((f) => EMQX.revokeFriendshipTopics(id, f.id, { convoId: f.convo_id, handshakeId: f.handshake_id })),
+    );
+    await EMQX.revokeMailboxes(groups.retired);
+    await EMQX.notifyGraphChanged([...new Set([...friends.map((f) => f.id), ...groups.notify])]);
+  },
+
+  /**
    * Each owner off a group mailbox that was retired because someone left the
    * group: whoever left knows the id, and knowing it is the permission to
    * publish there.

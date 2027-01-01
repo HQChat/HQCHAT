@@ -55,6 +55,7 @@ export const TABLES_READ = [
 /** Tables no row of which belongs to an account, and why. */
 export const TABLES_WITHOUT_ACCOUNT_ROWS: Record<string, string> = {
   app_downloads: "store download counts per day",
+  bot_account: "which account the operator's helper bot signs in as",
   mqtt_nonces: "random connection nonces, kept for seconds",
   schema_migrations: "which migrations ran",
   sim_reports: "the sim node's hourly measurements",

@@ -104,17 +104,53 @@ function matchChallenge(
   return match;
 }
 
+/**
+ * The helper bot's part of a sign-in. Any other account gets the bot as a
+ * friend; the bot's own sign-in says which account the bot is now
+ * (`settleBotAccount`). Neither fails the sign-in.
+ */
 async function befriendBot(id: string): Promise<void> {
   if (!BOT_ID) return;
   try {
     // BOT_ID may still name the bot's v2 id after the bot moved to v3.
     const bot = await DB.currentId(BOT_ID);
-    if (!bot || bot === id) return;
+    if (!bot) return;
+    if (bot === id) return await settleBotAccount(bot);
     await DB.createFriendship(id, bot);
     // As for an accepted invite: the bot greets now, on the nudge.
     await EMQX.notifyGraphChanged([bot, id]);
   } catch (e) {
     logger.warn(`[auth] befriending the bot failed for ${id.slice(0, 12)}…: ${(e as Error).message}`);
+  }
+}
+
+/**
+ * Records the account BOT_ID names as the one the helper bot signs in as:
+ * at each of the bot's sign-ins (`bot` given), and at start when the account
+ * is already there. A bot under a new key is a new account: the one recorded
+ * before is deleted (its handle is free for the bot, and nobody keeps a bot
+ * that never answers), and the broker is told as for any deleted account.
+ *
+ * Before the bot has signed in under a new id there is nothing to record,
+ * and the earlier account stays until it does. A failure is said and left
+ * for the bot's next sign-in.
+ */
+export async function settleBotAccount(bot?: string): Promise<void> {
+  if (!BOT_ID) return;
+  try {
+    const account = bot ?? (await DB.currentId(BOT_ID));
+    if (!account) return;
+    const earlier = await DB.recordBot(account);
+    if (!earlier) return;
+    const name = `${earlier.id.slice(0, 12)}…`;
+    if (!earlier.retired) {
+      logger.warn(`[auth] the bot's earlier account ${name} has a handle of its own: it is left as it is`);
+      return;
+    }
+    logger.info(`[auth] the bot has a new account: the earlier one, ${name}, is deleted`);
+    await EMQX.accountDeleted(earlier.id, earlier.friends, earlier.groups);
+  } catch (e) {
+    logger.warn(`[auth] the bot's account was not settled: ${(e as Error).message}`);
   }
 }
 
