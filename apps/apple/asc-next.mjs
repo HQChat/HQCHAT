@@ -9,7 +9,10 @@
 // Prints "<version> <build>". Without a requested version, the patch of the
 // highest version goes up by one, unless the project already names a higher
 // one. A requested version must be higher than every version in App Store
-// Connect. The build number is one above the highest build of any version.
+// Connect, with one exception: it may be the highest one when that is an App
+// Store version still open, created by hand to prepare the release and waiting
+// for its build. The build number is one above the highest build of any
+// version.
 import { createPrivateKey, sign } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
@@ -35,12 +38,35 @@ function highest(versions) {
   return versions.filter((v) => parseVersion(v)).sort(compareVersions).at(-1) ?? null;
 }
 
-export function nextVersion({ existing, project, requested }) {
+/**
+ * States in which an App Store version still takes a new build. One that is
+ * with Apple (waiting for review, in review) or has gone out takes none.
+ */
+const OPEN_STATES = new Set([
+  "PREPARE_FOR_SUBMISSION",
+  "READY_FOR_REVIEW",
+  "DEVELOPER_REJECTED",
+  "REJECTED",
+  "METADATA_REJECTED",
+  "INVALID_BINARY",
+]);
+
+/** The version strings of the App Store versions that still take a build. */
+export function openVersions(storeVersions) {
+  return storeVersions
+    .filter((v) => OPEN_STATES.has(v?.attributes?.appVersionState ?? v?.attributes?.appStoreState))
+    .map((v) => v.attributes.versionString);
+}
+
+export function nextVersion({ existing, open = [], project, requested }) {
   const top = highest(existing);
   if (requested) {
     if (!parseVersion(requested)) throw new Error(`"${requested}" is not a version (1 to 3 integers, e.g. 3.1.0)`);
-    if (top && compareVersions(requested, top) <= 0) {
-      throw new Error(`version ${requested} must be higher than ${top}, the highest in App Store Connect`);
+    const order = top ? compareVersions(requested, top) : 1;
+    const waiting = order === 0 && open.some((v) => parseVersion(v) && compareVersions(v, top) === 0);
+    if (order < 0 || (order === 0 && !waiting)) {
+      const why = order === 0 ? `; ${top} is not an open App Store version, so it takes no more builds` : "";
+      throw new Error(`version ${requested} must be higher than ${top}, the highest in App Store Connect${why}`);
     }
     return parseVersion(requested).join(".");
   }
@@ -95,11 +121,12 @@ async function main([bundleId, platform, projectVersion, projectBuild, requested
 
   const [trains, storeVersions, builds] = await Promise.all([
     getAll(jwt, `/v1/preReleaseVersions?filter[app]=${app.id}&filter[platform]=${platform}&fields[preReleaseVersions]=version&limit=200`),
-    getAll(jwt, `/v1/apps/${app.id}/appStoreVersions?filter[platform]=${platform}&fields[appStoreVersions]=versionString&limit=200`),
+    getAll(jwt, `/v1/apps/${app.id}/appStoreVersions?filter[platform]=${platform}&fields[appStoreVersions]=versionString,appVersionState,appStoreState&limit=200`),
     getAll(jwt, `/v1/builds?filter[app]=${app.id}&filter[preReleaseVersion.platform]=${platform}&fields[builds]=version&limit=200`),
   ]);
   const version = nextVersion({
     existing: [...trains.map((t) => t.attributes.version), ...storeVersions.map((v) => v.attributes.versionString)],
+    open: openVersions(storeVersions),
     project: projectVersion,
     requested: requested || undefined,
   });

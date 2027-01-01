@@ -10,10 +10,11 @@
 #          (nothing kept on the runner) and to upload; asc-next.mjs uses it to
 #          read what is already uploaded.
 # VERSION  optional CFBundleShortVersionString; must be higher than every
-#          version of this platform in App Store Connect. Without it, the patch
-#          of the highest one goes up (asc-next.mjs). The build number is always
-#          one above every build already uploaded, so each run ships a newer
-#          version.
+#          version of this platform in App Store Connect, or be the highest one
+#          when that is an App Store version still open and waiting for its
+#          build. Without it, the patch of the highest one goes up
+#          (asc-next.mjs). The build number is always one above every build
+#          already uploaded, so each run ships a newer build.
 #
 # Submitting the uploaded build for review stays a decision made in App Store Connect.
 set -euo pipefail
