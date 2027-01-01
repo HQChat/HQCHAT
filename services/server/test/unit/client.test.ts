@@ -295,7 +295,7 @@ test("payload sealing binds the AAD and refuses a short tag", () => {
 });
 
 test("the client delivers a released burst before a later frame whose receipt is quicker", async () => {
-  const { Client } = await import("../reference/client/client");
+  const { Client } = await import("../reference/client/client.js");
   const identity = identityFromSeed(newSeed());
   const c = new Client({ baseUrl: "https://hqchat.invalid", endpoint: { url: "wss://hqchat.invalid/mqtt" }, identity });
   const receipt = (topic: string) => ({ topic, payload: Buffer.alloc(0) });

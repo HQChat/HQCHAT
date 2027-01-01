@@ -307,7 +307,8 @@ export class CoreClient {
       failed = true;
     };
     ws.onclose = () => closed(failed ? "failed" : "remote");
-    this.conns.set(id, { write: (b) => ws.send(b), close: () => ws.close() });
+    // A Buffer's bytes are an ArrayBuffer's here; its type allows a shared one, which a socket does not take.
+    this.conns.set(id, { write: (b) => ws.send(b as Uint8Array<ArrayBuffer>), close: () => ws.close() });
   }
 
   private schedule(at: number): void {

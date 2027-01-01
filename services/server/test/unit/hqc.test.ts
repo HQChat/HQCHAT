@@ -6,9 +6,9 @@ import * as crypto from "node:crypto";
 import { test } from "node:test";
 
 test("HQC KEM wrapper", async (t) => {
-  let hqc: typeof import("../reference/protocol/hqc");
+  let hqc: typeof import("../reference/protocol/hqc.js");
   try {
-    hqc = await import("../reference/protocol/hqc");
+    hqc = await import("../reference/protocol/hqc.js");
   } catch {
     return t.skip("HQC native lib unavailable on this platform");
   }
@@ -155,9 +155,9 @@ const KAT = {
 };
 
 test("the native library matches the committed known-answer test", async (t) => {
-  let hqc: typeof import("../reference/protocol/hqc");
+  let hqc: typeof import("../reference/protocol/hqc.js");
   try {
-    hqc = await import("../reference/protocol/hqc");
+    hqc = await import("../reference/protocol/hqc.js");
   } catch {
     return t.skip("HQC native lib unavailable on this platform");
   }
@@ -205,7 +205,7 @@ test("the native library loads on a platform that ships one", async (t) => {
     return t.skip(`no HQC library is built for ${process.platform} — see native/hqc/package.nix`);
   }
   try {
-    const { loadedLibrary } = await import("../reference/protocol/hqc");
+    const { loadedLibrary } = await import("../reference/protocol/hqc.js");
     t.diagnostic(`HQC library: ${loadedLibrary()}`);
     assert.ok(loadedLibrary().length > 0, "a library loaded but did not report which");
   } catch (e) {
