@@ -16,6 +16,8 @@ interface Tally {
   totalMs: number;
   maxMs: number;
   slow: number;
+  /** Requests the web host passed on without the edge's certificate verified. */
+  unverified: number;
 }
 
 /**
@@ -34,14 +36,19 @@ export function routeOf(method: string, url: string): string {
 export class Timings {
   private routes = new Map<string, Tally>();
 
-  /** Counts one request of `route` that took `ms`. */
-  note(route: string, ms: number): void {
+  /**
+   * Counts one request of `route` that took `ms`. `unverified` says the web
+   * host asked the edge for its certificate and did not get one it could
+   * verify (infra/nixos/modules/nginx.nix).
+   */
+  note(route: string, ms: number, unverified = false): void {
     const key = this.routes.has(route) || this.routes.size < MAX_ROUTES ? route : "other";
-    const t = this.routes.get(key) ?? { n: 0, totalMs: 0, maxMs: 0, slow: 0 };
+    const t = this.routes.get(key) ?? { n: 0, totalMs: 0, maxMs: 0, slow: 0, unverified: 0 };
     t.n++;
     t.totalMs += ms;
     t.maxMs = Math.max(t.maxMs, ms);
     if (ms >= SLOW_MS) t.slow++;
+    if (unverified) t.unverified++;
     this.routes.set(key, t);
   }
 
@@ -56,6 +63,15 @@ export class Timings {
       .slice(0, SHOWN)
       .map(([route, t]) => `${route} n=${t.n} avg=${Math.round(t.totalMs / t.n)}ms max=${Math.round(t.maxMs)}ms`);
     const rest = all.length > SHOWN ? `; and ${all.length - SHOWN} more routes` : "";
-    return `[http] ${requests} requests, ${slow} of a second or more; ${shown.join("; ")}${rest}`;
+    // Said only when there were some: which routes are reached by something
+    // other than the edge with its certificate.
+    const bare = all.filter(([, t]) => t.unverified).sort((a, b) => b[1].unverified - a[1].unverified);
+    const unverified = bare.length
+      ? `; ${bare.reduce((n, [, t]) => n + t.unverified, 0)} without the edge's certificate: ${bare
+          .slice(0, SHOWN)
+          .map(([route, t]) => `${route} ${t.unverified}`)
+          .join(", ")}`
+      : "";
+    return `[http] ${requests} requests, ${slow} of a second or more; ${shown.join("; ")}${rest}${unverified}`;
   }
 }

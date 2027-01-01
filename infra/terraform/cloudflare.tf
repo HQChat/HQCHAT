@@ -488,3 +488,73 @@ resource "cloudflare_origin_ca_certificate" "origin" {
   request_type       = "origin-ecc"
   requested_validity = 5475
 }
+
+# The edge's own certificate towards the origin. The origin's port admits
+# Cloudflare's addresses, which every Cloudflare customer's traffic comes
+# from; a client certificate only this zone holds tells this zone's traffic
+# from theirs. cloudflare.originPulls in the environment:
+#   "ask"      the edge presents the certificate; the origin asks for it and
+#              the server's journal counts the requests that came without
+#   "require"  the origin refuses a connection without it
+# Absent, none of this exists. The origin trusts the authority below and no
+# other, and the authority signs this one certificate.
+locals {
+  origin_pulls = local.zone_owner && coalesce(var.origin_pulls, try(local.env.cloudflare.originPulls, "off")) != "off"
+}
+
+resource "tls_private_key" "pull_ca" {
+  count     = local.origin_pulls ? 1 : 0
+  algorithm = "RSA"
+  rsa_bits  = 4096
+}
+
+resource "tls_self_signed_cert" "pull_ca" {
+  count           = local.origin_pulls ? 1 : 0
+  private_key_pem = tls_private_key.pull_ca[0].private_key_pem
+  subject {
+    common_name = "${local.name} origin pulls"
+  }
+  is_ca_certificate     = true
+  validity_period_hours = 15 * 8760
+  allowed_uses          = ["cert_signing", "crl_signing"]
+}
+
+resource "tls_private_key" "pull" {
+  count     = local.origin_pulls ? 1 : 0
+  algorithm = "RSA"
+  rsa_bits  = 4096
+}
+
+resource "tls_cert_request" "pull" {
+  count           = local.origin_pulls ? 1 : 0
+  private_key_pem = tls_private_key.pull[0].private_key_pem
+  subject {
+    common_name = local.env.cloudflare.zone
+  }
+}
+
+# Issued again a year before it lapses, by whichever apply comes first: the
+# authority stays, so the origin accepts the new one as it did the old.
+resource "tls_locally_signed_cert" "pull" {
+  count                 = local.origin_pulls ? 1 : 0
+  cert_request_pem      = tls_cert_request.pull[0].cert_request_pem
+  ca_private_key_pem    = tls_private_key.pull_ca[0].private_key_pem
+  ca_cert_pem           = tls_self_signed_cert.pull_ca[0].cert_pem
+  validity_period_hours = 5 * 8760
+  early_renewal_hours   = 8760
+  allowed_uses          = ["digital_signature", "client_auth"]
+}
+
+resource "cloudflare_authenticated_origin_pulls_certificate" "zone" {
+  count       = local.origin_pulls ? 1 : 0
+  zone_id     = local.zone_id
+  certificate = tls_locally_signed_cert.pull[0].cert_pem
+  private_key = tls_private_key.pull[0].private_key_pem
+}
+
+resource "cloudflare_authenticated_origin_pulls_settings" "zone" {
+  count      = local.origin_pulls ? 1 : 0
+  zone_id    = local.zone_id
+  enabled    = true
+  depends_on = [cloudflare_authenticated_origin_pulls_certificate.zone]
+}
