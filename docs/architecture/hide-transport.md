@@ -202,6 +202,8 @@ path, without opening it.
 
 Neither side remembers without bound. A receiver holds at most 64 pieces out
 of order; an honest sender leaves one a body, so more is a protocol error.
+A body carries at most 64 `data` records: a sender writes no more, what is
+left waits for the next body, and a body with more is a protocol error.
 The gateway remembers which stream bytes left in which of its last 64
 unacknowledged answers; when one more leaves, it sends the oldest's bytes
 again, as it would on a `lost`.
@@ -285,6 +287,7 @@ replayed msg1. In addition:
 | Requests in flight per session | 16 |
 | Stream bytes held out of order | `window`, 256 KiB |
 | Stream pieces held out of order | 64 |
+| `data` records in one body | 64 |
 | Answers whose stream bytes are remembered | 64 |
 | Chunk numbers remembered against replay | 4096 |
 | A session with no request after its opening | 30 s |
