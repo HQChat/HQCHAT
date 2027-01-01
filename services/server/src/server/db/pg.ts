@@ -7,11 +7,12 @@
  */
 
 import { logger } from "@hqchat/common/logger";
+import { setting } from "../limits";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 import { tls, withoutSslMode } from "./ssl";
 
 /** Client connections per process; keep within the pooler's `pool_size`. */
-const POOL_MAX = Number(process.env.PG_POOL_MAX) || 3;
+const POOL_MAX = setting("PG_POOL_MAX", 3);
 
 export const pool = new Pool({
   connectionString: withoutSslMode(process.env.DATABASE_URL),

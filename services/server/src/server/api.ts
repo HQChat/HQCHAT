@@ -27,6 +27,7 @@ import {
   send,
 } from "./http";
 import { setLanes } from "./lanes";
+import { setting } from "./limits";
 import { mediaDelete, mediaUpload } from "./media";
 import { StripeService, type SupporterEvent, supporterFromEvent } from "./stripe";
 
@@ -39,14 +40,14 @@ const PREKEY_COUNT = 512;
 const PREKEY_PATH_LENGTH = 9;
 /** Largest one-time prekey id: the column is a Postgres integer. */
 const MAX_PREKEY_ID = 2 ** 31 - 1;
-const PREKEY_UPLOADS_PER_DAY = Number(process.env.PREKEY_UPLOADS_PER_DAY || 30);
-const PREKEY_CLAIMS_PER_HOUR = Number(process.env.PREKEY_CLAIMS_PER_HOUR || 120);
+const PREKEY_UPLOADS_PER_DAY = setting("PREKEY_UPLOADS_PER_DAY", 30);
+const PREKEY_CLAIMS_PER_HOUR = setting("PREKEY_CLAIMS_PER_HOUR", 120);
 /** One-time prekeys one friend may take from another per window; later claims get the medium-term key. */
 const ONETIME_CLAIMS_PER_PAIR = 1;
 const ONETIME_CLAIM_WINDOW_SECONDS = 10 * 60;
 const MAX_PEER_IDENTIFIER = 128;
-export const FRIEND_CAP = Number(process.env.FRIEND_CAP || 150);
-const INVITES_PER_DAY = Number(process.env.INVITES_PER_DAY || 20);
+export const FRIEND_CAP = setting("FRIEND_CAP", 150);
+const INVITES_PER_DAY = setting("INVITES_PER_DAY", 20);
 /** Members of a group, pending invitations included. */
 const GROUP_MEMBER_CAP = 32;
 /**
@@ -54,7 +55,7 @@ const GROUP_MEMBER_CAP = 32;
  * three per friend, and the broker allows 512: 150 friends leave room for 50.
  */
 export const GROUP_CAP = 50;
-const REPORTS_PER_DAY = Number(process.env.REPORTS_PER_DAY || 20);
+const REPORTS_PER_DAY = setting("REPORTS_PER_DAY", 20);
 const MAX_REPORT_NOTE = 2000;
 const MAX_REPORT_EXCERPT = 4000;
 const MAX_REPORT_FRAME_BYTES = 96 * 1024;
