@@ -120,6 +120,16 @@ of the same `init` are opened directly, a new `init` is challenged again.
 Until Alice hears back, every frame she sends is an `init` on Bob's inbox, so
 any of them can open the session if earlier ones were lost.
 
+An app greets the moment its user accepts a request, so that `init` can reach
+the inviter before their list of friends names the sender: they read the list
+on the server's nudge, three requests later, and in hide mode those wait for
+the app's next page. A frame from someone who is not a friend is dropped, with
+this one exception: a first contact on the inbox is kept, at most 8 frames and
+1 MiB in all, each for two minutes, and handled once `/friends` names its
+sender (challenged like any other, so a forged one opens nothing). Anyone can
+publish such a frame, so nothing kept makes way for a newcomer; what found no
+room comes again with the sender's resend.
+
 ## 3. Ordinary messages
 
 The sender seals with the next message key (stepping first when the policy
