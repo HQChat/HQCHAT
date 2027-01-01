@@ -95,7 +95,12 @@ export interface HideLimits extends GatewayLimits {
   sessionsPerIp: number;
   /** Sessions from one IPv4 /24 or IPv6 /56: addresses are plentiful inside one. */
   sessionsPerPrefix: number;
-  /** A session whose CONNECT the broker has not accepted this long after its opening is forgotten. */
+  /**
+   * A session whose CONNECT the broker has not accepted this long after its
+   * opening is forgotten. The CONNECT goes to the broker with the opening, so
+   * the wait is the broker's own check with the auth service, which the
+   * broker gives 5 s: twice that.
+   */
   acceptMs: number;
   /** Sessions across the whole process. */
   maxSessions: number;
@@ -130,7 +135,7 @@ export const DEFAULT_HIDE_LIMITS: HideLimits = {
   maxHoldSeconds: 60,
   sessionsPerIp: 8,
   sessionsPerPrefix: 64,
-  acceptMs: 5000,
+  acceptMs: 10_000,
   maxSessions: 20_000,
   upstreamBufferBytes: 1024 * 1024,
   connackWaitMs: 1000,

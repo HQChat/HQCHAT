@@ -4,11 +4,19 @@
 
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
+import * as fs from "node:fs";
 import * as http from "node:http";
 import * as net from "node:net";
+import * as path from "node:path";
 import { after, test } from "node:test";
 import { core, type HideClientEnd, type HqnSecret } from "@hqchat/common/core";
-import { CLOSE_BROKER, createHideListener, type HideEvent, type HideLimits } from "../../src/gateway/hide";
+import {
+  CLOSE_BROKER,
+  createHideListener,
+  DEFAULT_HIDE_LIMITS,
+  type HideEvent,
+  type HideLimits,
+} from "../../src/gateway/hide";
 import { createApiHandler } from "../../src/server/api";
 import { createServerHandler } from "../../src/server/main";
 import {
@@ -377,6 +385,16 @@ test("a session ends when the broker closes its stream, and a request in hand sa
 
 /** A CONNACK that refuses: the return code of a client that is not authorized. */
 const REFUSAL = Buffer.from([0x20, 0x02, 0x00, 0x05]);
+
+test("the broker has twice the time its own check of a CONNECT may take before a session is forgotten", () => {
+  // The CONNECT travels in the opening and goes to the broker before the
+  // opening is answered: the wait is the broker's check with the auth
+  // service, and that check has its own limit in the broker's configuration.
+  const conf = fs.readFileSync(path.join(__dirname, "../../../../infra/emqx/emqx.conf"), "utf8");
+  const checks = [...conf.matchAll(/request_timeout = "(\d+)s"/g)].map((m) => Number(m[1]) * 1000);
+  assert.ok(checks.length > 0, "the broker's configuration gives its check a limit");
+  assert.ok(DEFAULT_HIDE_LIMITS.acceptMs >= 2 * Math.max(...checks), `${DEFAULT_HIDE_LIMITS.acceptMs} ms`);
+});
 
 test("a session the broker has not accepted lives a few seconds and no longer", async () => {
   const { draw } = drawing(5000);

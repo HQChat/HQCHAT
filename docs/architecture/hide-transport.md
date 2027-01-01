@@ -240,8 +240,13 @@ was going to make anyway.
   one for a session that is not there, which tells it the same.
 - **A session the broker has not accepted.** The broker is the one that
   knows an account. Until its answer to the session's CONNECT says it
-  accepted, the session is given no file, and 5 seconds after its opening
+  accepted, the session is given no file, and 10 seconds after its opening
   it is forgotten. A file packet from such a session is a protocol error.
+  The CONNECT travels in the opening and the gateway hands it to the broker
+  before it answers the opening, so the wait is not the client's network or
+  its pace: it is the broker's check of the CONNECT with the auth service,
+  which the broker gives 5 seconds. The gateway waits twice that, so the
+  broker is always the first to answer.
 - **A broker that stops reading.** Bodies cannot be made to wait as a socket
   can. When 1 MiB of the client's stream waits for the broker to read it, the
   gateway forgets the session.
@@ -301,7 +306,7 @@ address. In addition:
 | `data` records in one body | 64 |
 | Answers whose stream bytes are remembered | 64 |
 | Chunk numbers remembered against replay | 4096 |
-| A session the broker has not accepted | 5 s |
+| A session the broker has not accepted | 10 s |
 | A session with no request after its opening | 30 s |
 | `idle` | 300 s |
 | The client's stream not yet read by the broker | 1 MiB |
