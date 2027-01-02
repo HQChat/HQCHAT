@@ -149,7 +149,8 @@ fn while_locked_a_frame_out_of_place_neither_notifies_nor_is_stored() {
             NOW,
         );
     }
-    // First contacts are vouched for by no one: no name, and a quota.
+    // First contacts are vouched for by no one: no name, and a quota for
+    // the name they claim.
     for i in 0..100u16 {
         let forged = ForgedInit::new(&friend_pk, &victim_pk);
         inject(
@@ -177,10 +178,10 @@ fn while_locked_a_frame_out_of_place_neither_notifies_nor_is_stored() {
         .filter(|k| k.starts_with("pending/"))
         .count();
     assert_eq!(
-        anonymous, 64,
-        "first contacts notify without a name, up to the quota"
+        anonymous, 4,
+        "first contacts notify without a name, up to what one name may have"
     );
-    assert_eq!(pending, 64, "only those are kept");
+    assert_eq!(pending, 4, "only those are kept");
     assert_eq!(victim.engine.friends()[0].unread, 0);
 }
 

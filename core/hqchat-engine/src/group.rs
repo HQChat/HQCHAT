@@ -1713,6 +1713,149 @@ mod tests {
     }
 
     #[test]
+    fn one_writer_ahead_of_a_roster_does_not_push_out_what_another_wrote() {
+        let me = peer("01");
+        let early = |from: &PeerId, id: String| Early {
+            from: from.clone(),
+            version: 2,
+            record: StoredMessage::of_group(
+                id,
+                false,
+                from,
+                GroupMessage::Text("early".into()),
+                1,
+                NOW,
+                None,
+            )
+            .unwrap(),
+        };
+        let held_by = |g: &Group, who: &PeerId| g.early.iter().filter(|e| e.from == *who).count();
+        let mut g = group_of(gid(1), "trip", &[&me]);
+        let (yan, zed) = (peer("0e"), peer("0f"));
+
+        // One message from Yan, then many from Zed: Yan's stays.
+        g.hold_early(early(&yan, "y0".into()));
+        for i in 0..70 {
+            g.hold_early(early(&zed, format!("z{i}")));
+        }
+        assert_eq!(g.early.len(), 1 + MAX_EARLY_EACH);
+        assert_eq!(g.early[0].record.msg_id, "y0");
+        assert_eq!(g.early[1].record.msg_id, "z54", "Zed's own oldest went");
+
+        // The room fills with several writers: whoever holds the most gives
+        // way, and nobody who wrote is left with nothing.
+        let more: Vec<PeerId> = ["1a", "1b", "1c", "1d"].iter().map(|b| peer(b)).collect();
+        for who in &more {
+            for i in 0..MAX_EARLY_EACH {
+                g.hold_early(early(who, format!("{who}-{i}")));
+            }
+        }
+        assert_eq!(g.early.len(), MAX_EARLY);
+        assert_eq!(held_by(&g, &yan), 1);
+        for who in more.iter().chain([&zed]) {
+            assert!(held_by(&g, who) >= MAX_EARLY_EACH - 5, "{who}");
+        }
+    }
+
+    #[test]
+    fn what_waited_for_a_roster_is_not_kept_under_an_id_another_member_took() {
+        let (ana, bo, zed) = (peer("0a"), peer("0b"), peer("0f"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        core.groups
+            .get_mut(&gid(1))
+            .unwrap()
+            .mailboxes
+            .insert(zed.clone(), mailbox("77"));
+        let (version, roster) = next(held(&core), |r| r.members.push(zed.clone()));
+        let early = GroupBody {
+            gid: gid(1),
+            version,
+            roster_hash: roster_hash(&gid(1), version, &roster).unwrap(),
+            seq: 1,
+            content: words("from zed"),
+        };
+        core.take_group_body(&zed, "m1", early, None, NOW).unwrap();
+        // Ana's message takes the id while Zed's waits.
+        let said = body_of(held(&core), 1, words("from ana"));
+        core.take_group_body(&ana, "m1", said, None, NOW).unwrap();
+
+        let sealed = GroupBody::of_roster(gid(1), version, 0, roster).unwrap();
+        core.take_group_body(&ana, "r1", sealed, None, NOW).unwrap();
+        core.group_moved(&gid(1), NOW);
+        assert!(held(&core).early_ids().is_empty());
+        assert_eq!(
+            texts(&core, &gid(1)),
+            vec![(ana.to_string(), "from ana".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_kept_message_that_cannot_be_read_is_not_replaced() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        let said = body_of(held(&core), 1, words("hello"));
+        core.take_group_body(&bo, "m1", said, None, NOW).unwrap();
+        let slot = core.message_slot_of(&gid(1), "m1").unwrap();
+        core.store.put(slot.clone(), vec![0; 40]).unwrap();
+
+        for from in [&bo, &ana] {
+            let again = body_of(held(&core), 1, words("hello"));
+            let taken = core.take_group_body(from, "m1", again, None, NOW).unwrap();
+            assert!(taken.added.is_none() && taken.receipt.is_some());
+        }
+        assert_eq!(core.message_slots(&gid(1)), vec![slot]);
+    }
+
+    #[test]
+    fn one_message_is_removed_from_the_store_and_from_the_search() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        said(&core, &gid(1), "m1", &ana, "one", 10);
+        said(&core, &gid(1), "m2", &bo, "two", 20);
+        let slot = core.message_slot_of(&gid(1), "m1").unwrap();
+        core.delete_message(&gid(1), slot.clone());
+        assert!(core.message_slot_of(&gid(1), "m1").is_none());
+        assert_eq!(core.message_slots(&gid(1)).len(), 1);
+        assert!(core.store.get(slot).is_none());
+
+        // Before a chat was ever listed, the store alone changes.
+        core.groups.insert(gid(2), group_of(gid(2), "two", &[&ana]));
+        said(&core, &gid(2), "x1", &ana, "elsewhere", 10);
+        let names = core.names.as_ref().unwrap();
+        let other = names.message(&gid(2), 10, "x1");
+        core.delete_message(&gid(2), other);
+        assert!(core.message_slots(&gid(2)).is_empty());
+
+        // With no identity there are no names, and nothing to remove.
+        let (vault, store) = (
+            Arc::new(SoftwareVault::default()),
+            Arc::new(MemoryStore::default()),
+        );
+        let blank = Core::new(config(), vault, store.clone());
+        blank.delete_messages(&gid(1));
+        blank.delete_message(&gid(1), "msg/none".into());
+        assert_eq!(store.listings(), 0);
+    }
+
+    #[test]
+    fn a_lock_while_kept_frames_are_opened_keeps_the_rest_for_the_next_unlock() {
+        let (mut core, vault, store) = core();
+        core.store_pending("hs/a/b", vec![1, 2, 3], NOW).unwrap();
+        core.store_pending("hs/a/b", vec![4, 5, 6], NOW).unwrap();
+        // One more had no room and stayed with the broker.
+        core.convo.pending.leave();
+        vault.lock();
+        core.drain_pending(NOW);
+        assert_eq!(store.list("pending/".into()).len(), 2, "they wait");
+
+        // The next unlock opens them, and only then is the rest asked for.
+        vault.unlock();
+        core.drain_pending(NOW);
+        assert!(store.list("pending/".into()).is_empty());
+        assert!(!core.convo.pending.drained(), "asked for once");
+    }
+
+    #[test]
     fn a_roster_whose_hash_is_not_the_one_its_body_names_is_not_taken() {
         let (ana, bo) = (peer("0a"), peer("0b"));
         let (mut core, _me) = in_group(&[&ana, &bo]);

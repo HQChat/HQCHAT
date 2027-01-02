@@ -922,6 +922,15 @@ impl Core {
         self.schedule(now);
     }
 
+    /// Opens the connection anew: the broker sends again, on the new one,
+    /// every frame it was not acknowledged.
+    pub(crate) fn connect_anew(&mut self, now: i64) {
+        if let Some(conn) = self.net.conn.as_ref().map(|c| c.id) {
+            self.drop_conn(conn, now, false);
+            self.connect(now);
+        }
+    }
+
     /// The next attempt, one backoff step later (2 s doubling to 30 s).
     fn back_off(&mut self, now: i64) {
         self.net.backoff_ms = self

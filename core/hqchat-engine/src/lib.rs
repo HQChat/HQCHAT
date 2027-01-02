@@ -26,6 +26,7 @@ mod import;
 mod jitter;
 mod media;
 mod net;
+mod pending;
 mod persist;
 mod ports;
 mod roster;
