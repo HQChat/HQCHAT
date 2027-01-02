@@ -13,13 +13,25 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
+# Gradle writes down only what it fetches, and leaves out the parents of files
+# it already holds. An empty home for each build makes it fetch everything, as
+# CI does.
+home="$(mktemp -d)"
+trap 'rm -rf "$home"' EXIT
+
 # The tasks are those whose tools Gradle fetches only when they run.
 write() {
   local build="$1"
   shift
   rm -f "$root/$build/gradle/verification-metadata.xml"
+  export GRADLE_USER_HOME="$home/$build"
+  mkdir -p "$GRADLE_USER_HOME"
   gradle -p "$root/$build" --console=plain --no-configuration-cache --write-locks \
     --write-verification-metadata sha256 "$@"
+  # The daemon takes a moment to let go of its home.
+  gradle --stop >/dev/null
+  sleep 5
+  rm -rf "$GRADLE_USER_HOME"
 }
 
 write core/kotlin :hqchatcore:testClasses :hqchatcore-desktop:testClasses :hqchatcore-android:assembleRelease \
