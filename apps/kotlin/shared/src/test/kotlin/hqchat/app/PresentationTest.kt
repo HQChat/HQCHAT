@@ -159,6 +159,18 @@ class PresentationTest {
     }
 
     @Test
+    fun aNewGroupSaysWhichOfItsFirstInvitationsDidNotGo() {
+        assertEquals(
+            "2 of 3 invitations didn't go: this group is full. invite them again from the group's page.",
+            Presentation.notInvited(2, 3, "This group is full."),
+        )
+        assertEquals(
+            "the invitation didn't go: can't reach the server. check your connection and try again. invite them again from the group's page.",
+            Presentation.notInvited(1, 1, "Can't reach the server. Check your connection and try again."),
+        )
+    }
+
+    @Test
     fun aGroupsMessageSaysHowManyItReached() {
         assertEquals("delivered to 6 of 8", Presentation.groupDelivery(6u, 8u))
         assertEquals("delivered to 0 of 8", Presentation.groupDelivery(0u, 8u))
