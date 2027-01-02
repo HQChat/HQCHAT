@@ -1329,14 +1329,22 @@ impl Core {
         if !answerable {
             return self.drop_frame("init to a prekey period this client does not open");
         }
-        let held_bytes: usize = self
-            .convo
-            .challenges
-            .values()
-            .flat_map(|c| &c.held)
-            .map(|(f, a)| f.payload.len().saturating_add(a.len()))
-            .sum();
-        if held_bytes.saturating_add(frame.payload.len()) > MAX_HELD_BYTES {
+        let (mut held, mut held_for_peer) = (0_usize, 0_usize);
+        for c in self.convo.challenges.values() {
+            let bytes: usize = c
+                .held
+                .iter()
+                .map(|(f, a)| f.payload.len().saturating_add(a.len()))
+                .sum();
+            held = held.saturating_add(bytes);
+            if c.peer == *peer {
+                held_for_peer = held_for_peer.saturating_add(bytes);
+            }
+        }
+        let size = frame.payload.len();
+        if held_for_peer.saturating_add(size) > MAX_HELD_BYTES_EACH
+            || held.saturating_add(size) > MAX_HELD_BYTES
+        {
             return self.drop_frame("too much held for unproven inits");
         }
         if let Some(open) = self.convo.challenges.get_mut(&transcript) {
