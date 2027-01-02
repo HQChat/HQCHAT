@@ -15,7 +15,7 @@
     "test:unit": "node --import tsx --test test/unit/*.test.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.16.0",
+    "@anthropic-ai/sdk": "1.25.0",
     "@hqchat/common": "*",
     "tsx": "^4.23.17"
   },
