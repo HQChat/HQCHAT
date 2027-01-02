@@ -97,7 +97,8 @@ resource "cloudflare_ruleset" "media_headers" {
   }]
 }
 
-# The server's credential, for its own deletes: object read and write on this
+# The server's credential, for its own deletes and its read of a file a
+# report names: object read and write on this
 # bucket and nothing else (no group is narrower). Its S3 key pair is the token's id and the SHA-256 of its value; both
 # reach the app host in its bundle (outputs.tf). The permission group is
 # "Workers R2 Storage Bucket Item Write", whose id is the same on every

@@ -14,7 +14,7 @@ import type * as http from "node:http";
 import { DB } from "./db/api";
 import { HttpError, readJson, requireHex, send } from "./http";
 import { positive } from "./limits";
-import { deleteObject, type R2Config } from "./r2";
+import { deleteObject, getObject, type R2Config } from "./r2";
 import { uploadRequest } from "./upload-host";
 
 export interface MediaConfig {
@@ -94,13 +94,15 @@ export function parseMediaConfig(env: Record<string, string | undefined>): Media
   };
 }
 
-/** The live settings and the one call that leaves for R2; tests replace both. */
+/** The live settings and the calls that leave for R2; tests replace them. */
 export const MEDIA: {
   config: MediaConfig | null;
   deleteObject: (config: R2Config, key: string) => Promise<boolean>;
+  getObject: (config: R2Config, key: string, bytes: number) => Promise<Buffer | "missing" | null>;
 } = {
   config: parseMediaConfig(process.env),
   deleteObject: (config, key) => deleteObject(config, key),
+  getObject: (config, key, bytes) => getObject(config, key, bytes),
 };
 
 const sha256 = (b: Buffer) => crypto.createHash("sha256").update(b).digest();

@@ -1,4 +1,5 @@
-// AWS Signature Version 4 for R2's S3 API: the server's own deletes. A few
+// AWS Signature Version 4 for R2's S3 API: the server's own deletes, and its
+// read of a file a report hands in. A few
 // dozen lines over node:crypto rather than an SDK, so what the server can ask
 // of the bucket is all here to read. Clients never meet this endpoint: they
 // upload to the media domain (upload-host.ts).
@@ -105,4 +106,45 @@ export async function deleteObject(config: R2Config, key: string, now = new Date
     signal: AbortSignal.timeout(10_000),
   });
   return res.status === 204 || res.status === 404;
+}
+
+/**
+ * Reads one blob that is `bytes` long: its bytes, "missing" when the bucket
+ * has none under the key, `null` when the storage did not answer or what it
+ * sent is not that long. The buffer is allotted once, at `bytes`.
+ */
+export async function getObject(
+  config: R2Config,
+  key: string,
+  bytes: number,
+  now = new Date(),
+): Promise<Buffer | "missing" | null> {
+  const { host, path } = target(config, key);
+  const headers = authorizationHeaders({
+    method: "GET",
+    host,
+    path,
+    region: R2_REGION,
+    accessKeyId: config.accessKeyId,
+    secretAccessKey: config.secretAccessKey,
+    headers: {},
+    payloadHash: sha256Hex(""),
+    now,
+  });
+  try {
+    const res = await fetch(`https://${host}${path}`, { headers, signal: AbortSignal.timeout(60_000) });
+    if (res.status === 404) return "missing";
+    if (res.status !== 200 || !res.body) return null;
+    const out = Buffer.allocUnsafe(bytes);
+    let at = 0;
+    // Leaving the loop early cancels the rest of the body.
+    for await (const chunk of res.body) {
+      if (at + chunk.length > bytes) return null;
+      out.set(chunk, at);
+      at += chunk.length;
+    }
+    return at === bytes ? out : null;
+  } catch {
+    return null;
+  }
 }
