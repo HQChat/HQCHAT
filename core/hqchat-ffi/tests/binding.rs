@@ -435,6 +435,12 @@ fn a_group_is_created_written_to_and_read_through_the_binding() {
     assert_eq!(attached(&whole), Some(3133));
     assert!(
         engine
+            .send_group_file("no such group".into(), clip.file(vec![5; 3000]), NOW)
+            .is_err(),
+        "nor is one for a group this user is not in"
+    );
+    assert!(
+        engine
             .send_group_file(gid.clone(), clip.gone().file(Vec::new()), NOW)
             .is_err(),
         "a file that is not there is not sent"
