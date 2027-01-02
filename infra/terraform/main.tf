@@ -44,6 +44,12 @@ variable "admin_ssh_sources" {
   default     = []
 }
 
+variable "origin_pulls" {
+  description = "Stands in for the environment's cloudflare.originPulls (off, ask or require) when set. The policy tests set it; a deploy leaves it alone, since the hosts read the environment file."
+  type        = string
+  default     = null
+}
+
 variable "age_identities" {
   description = "role → the host's age post-quantum identity (AGE-SECRET-KEY-PQ-1…), which opens its secret bundle; handed to a new droplet in user data."
   type        = map(string)

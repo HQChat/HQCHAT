@@ -9,8 +9,9 @@ app: a planned outage, a required update, a change in what the app does.
   app do not read it: they never show it.
 - **Write it:** `https://hqchat.app/announcement/edit`, behind a password.
 
-All three are served by the site Worker (`apps/site/src/index.js`); the text
-lives in the Workers KV namespace `<environment>-announcements`.
+All three are served by the site Worker (`apps/site/src/announcement.js`,
+routed from `index.js`); the text lives in the Workers KV namespace
+`<environment>-announcements`.
 
 ## Set the password
 
@@ -39,6 +40,9 @@ removes it. The page, the feed and the apps follow within about a minute (the
 feed is cached for 60 s).
 
 Five wrong passwords from one address lock that address out for 15 minutes.
+The attempts are counted in the Worker's `Counters` Durable Object
+(`apps/site/src/limits.js`), one by one even when they arrive together. If
+the count cannot be reached, the editor answers 503 and checks no password.
 
 ## The feed (version 1)
 

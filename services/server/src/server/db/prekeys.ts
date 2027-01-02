@@ -1,4 +1,5 @@
 import { logger } from "@hqchat/common/logger";
+import { setting } from "../limits";
 import { one, tx } from "./pg";
 
 /** One-time prekeys kept per account; an upload past it drops the oldest. */
@@ -7,7 +8,7 @@ const ONETIME_POOL_MAX = 32;
  * One-time prekeys kept across every account (each is about 14.5 kB). Past
  * it, uploads still store medium-term keys but no one-time keys.
  */
-const ONETIME_TOTAL_MAX = Number(process.env.PREKEY_ONETIME_TOTAL_MAX) || 250_000;
+const ONETIME_TOTAL_MAX = setting("PREKEY_ONETIME_TOTAL_MAX", 250_000);
 
 let storageCheck = { at: 0, full: false };
 

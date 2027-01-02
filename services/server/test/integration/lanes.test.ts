@@ -172,6 +172,21 @@ test("a row says split once both follow the lanes, and both are told each time i
   assert.equal(await split(b.token, a.id), false);
 });
 
+test("past a few changes in an hour the change still holds, and only the account itself is told", async () => {
+  const [a, b] = await friends();
+  const both = [[a.id, b.id].sort()];
+  for (let i = 0; i < 6; i++) {
+    nudges.length = 0;
+    await tell(a.token, { follows: i % 2 === 0 });
+    assert.deepEqual(nudges, both, `change ${i + 1} is told to the friend`);
+  }
+  nudges.length = 0;
+  assert.deepEqual(await tell(a.token, { follows: true }), { status: 200, lanes: true });
+  assert.deepEqual(nudges, [[a.id]], "the seventh change in the hour");
+  await tell(b.token, { follows: true });
+  assert.equal(await split(b.token, a.id), true, "the word itself was recorded");
+});
+
 test("only a plain yes is taken as following the lanes", async () => {
   const [a, b] = await friends();
   await tell(b.token, { follows: true });

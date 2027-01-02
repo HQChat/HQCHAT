@@ -6,6 +6,8 @@ import { DB, type IdentityRecord } from "./db/api";
 import { EMQX } from "./emqx";
 import { bearer, clientIp, HttpError, type JsonBody, readJson, send, textField } from "./http";
 import { setLanes } from "./lanes";
+import { setting } from "./limits";
+import { PerMinute } from "./per-minute";
 import { resolveTransportInfo } from "./transport-config";
 
 /**
@@ -22,19 +24,37 @@ import { resolveTransportInfo } from "./transport-config";
  *   GET  /auth/transport                                   → the hqn/1 gateway, when enabled
  *   POST /mqtt/authn       EMQX hook: verifies a signed, single-use CONNECT proof
  *   POST /mqtt/authn/internal  EMQX hook for the internal listener (push bridge)
+ *   POST /mqtt/authz       EMQX hook: whether a client may publish into another's inbox
  */
 
-const INIT_PER_IP_PER_MIN = Number(process.env.AUTH_INIT_IP_LIMIT || 20);
+const INIT_PER_IP_PER_MIN = setting("AUTH_INIT_IP_LIMIT", 20);
 /** Inits for one key from one address. Per address, so a stranger cannot spend the owner's budget. */
-const INIT_PER_PK_PER_MIN = Number(process.env.AUTH_INIT_PK_LIMIT || 6);
+const INIT_PER_PK_PER_MIN = setting("AUTH_INIT_PK_LIMIT", 6);
 /** Inits for one key from every address together: an alert, never a refusal. */
-const INIT_PER_PK_ALERT = Number(process.env.AUTH_INIT_PK_ALERT || 60);
-const VERIFY_PER_IP_PER_MIN = Number(process.env.AUTH_VERIFY_IP_LIMIT || 30);
-const VERIFY_FAILURE_ALERT = Number(process.env.AUTH_VERIFY_FAILURE_ALERT || 5);
+const INIT_PER_PK_ALERT = setting("AUTH_INIT_PK_ALERT", 60);
+const VERIFY_PER_IP_PER_MIN = setting("AUTH_VERIFY_IP_LIMIT", 30);
+const VERIFY_FAILURE_ALERT = setting("AUTH_VERIFY_FAILURE_ALERT", 5);
 /** The internal MQTT identity's username; the push bridge connects as it. */
 export const INTERNAL_MQTT_USER = "svc-internal";
 /** The deployment's helper bot; every new account is befriended to it. */
 const BOT_ID = (process.env.BOT_ID || "").toLowerCase();
+
+/**
+ * Inbox lookups one client may cause in a minute. A client writes to an inbox
+ * once per session it opens, so a real one stays far below this even when it
+ * opens one with every friend and every member of every group at once.
+ */
+const INBOX_CHECKS_PER_MIN = 3000;
+const CLIENT_ID = /^[0-9a-f]{64}$/;
+/** Another client's inbox, as the broker names the topic of a publish. */
+const INBOX_TOPIC = /^u\/([0-9a-f]{64})\/inbox$/;
+
+export interface AuthOptions {
+  internalMqttSecret?: string;
+  /** Whether `a` may open a session with `b`. The database's rule unless a test gives its own. */
+  canReach?: (a: string, b: string) => Promise<boolean>;
+  inboxChecksPerMinute?: number;
+}
 
 function safeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
@@ -84,6 +104,17 @@ function presentedProof(body: JsonBody): string {
 /** A short, stable stand-in for the caller's address, so challenge rows hold no address. */
 function sourceOf(req: http.IncomingMessage): string {
   return crypto.createHash("sha256").update(clientIp(req)).digest("hex").slice(0, 16);
+}
+
+const LOG_TAG_KEY = crypto.randomBytes(32);
+
+/**
+ * The caller's address as the journal may hold it: a keyed digest under a key
+ * this process made and never stores. Lines from one address carry one tag
+ * until the next restart, and no tag gives an address back.
+ */
+function sourceTag(req: http.IncomingMessage): string {
+  return crypto.createHmac("sha256", LOG_TAG_KEY).update(clientIp(req)).digest("hex").slice(0, 12);
 }
 
 /**
@@ -211,7 +242,7 @@ async function handleVerify(req: http.IncomingMessage, res: http.ServerResponse)
     const failures = await DB.bumpCounter(`verify:fail:${id}`, 15 * 60);
     if (failures === VERIFY_FAILURE_ALERT) {
       // The alert carries nothing per key or address, so its throttle is global.
-      logger.warn(`[auth] repeated failed proofs for one public key from ip=${clientIp(req)}`);
+      logger.warn(`[auth] repeated failed proofs for one public key from source ${sourceTag(req)}`);
       logger.error(`[auth] ${failures} failed key-possession proofs in 15m for one public key`);
     }
     return send(res, 401, { error: "auth failed" });
@@ -266,8 +297,10 @@ async function verifyConnect(id: string, clientid: string, password: string): Pr
  * is the password the internal listener's hook accepts for INTERNAL_MQTT_USER;
  * empty refuses everyone there.
  */
-export function createAuthHandler(opts: { internalMqttSecret?: string } = {}): http.RequestListener {
+export function createAuthHandler(opts: AuthOptions = {}): http.RequestListener {
   const internalSecret = opts.internalMqttSecret ?? process.env.INTERNAL_MQTT_SECRET ?? "";
+  const canReach = opts.canReach ?? DB.canReach;
+  const inboxChecks = new PerMinute(opts.inboxChecksPerMinute ?? INBOX_CHECKS_PER_MIN);
   return async (req, res) => {
     const url = req.url || "";
     const method = req.method || "GET";
@@ -310,6 +343,25 @@ export function createAuthHandler(opts: { internalMqttSecret?: string } = {}): h
         const password = textField(body, "password");
         const expireAt = id && password ? await verifyConnect(id, textField(body, "clientid"), password) : null;
         return send(res, 200, expireAt === null ? { result: "deny" } : { result: "allow", expire_at: expireAt });
+      }
+
+      // The broker's rule file decides everything but a publish into somebody
+      // else's inbox (infra/emqx/acl.conf), which only the first frame of a
+      // session goes to. So the rule is the one for claiming prekeys, and
+      // anything else that arrives here is refused. A failure is a 500: the
+      // broker then has no answer and refuses by its own default.
+      if (method === "POST" && url === "/mqtt/authz") {
+        const body = await readJson(req);
+        const sender = textField(body, "clientid");
+        const owner = INBOX_TOPIC.exec(textField(body, "topic"))?.[1];
+        if (!owner || !CLIENT_ID.test(sender) || textField(body, "action") !== "publish") {
+          return send(res, 200, { result: "deny" });
+        }
+        if (!inboxChecks.take(sender)) {
+          if (inboxChecks.justPassed(sender)) logger.warn(`[auth] inbox checks capped for ${sender.slice(0, 12)}…`);
+          return send(res, 200, { result: "deny" });
+        }
+        return send(res, 200, { result: (await canReach(sender, owner)) ? "allow" : "deny" });
       }
 
       return send(res, 404, { error: "not found" });

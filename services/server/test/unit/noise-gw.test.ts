@@ -411,7 +411,7 @@ test("the key file is validated strictly", () => {
 // --- the real decapsulation pool ------------------------------------------------
 
 test("the pool decapsulates with the core's HQC, and the handshake completes on the handle", async () => {
-  const { DecapPool } = await import("../../src/gateway/decap-pool");
+  const { DecapPool } = await import("../../src/gateway/decap-pool.js");
   const pool = new DecapPool(new Map([[KEY.keyId, KEY]]), 2, 8);
   const broker = await fakeBroker();
   toClose.push(broker.server);
@@ -435,7 +435,7 @@ test("the pool decapsulates with the core's HQC, and the handshake completes on 
 });
 
 test("a full pool queue refuses at once rather than growing", async () => {
-  const { DecapPool } = await import("../../src/gateway/decap-pool");
+  const { DecapPool } = await import("../../src/gateway/decap-pool.js");
   const pool = new DecapPool(new Map(), 1, 0);
   try {
     await assert.rejects(pool.decapsulate(1, Buffer.alloc(HQC_CIPHERTEXT_BYTES)), /queue full/);
@@ -449,7 +449,7 @@ test("noise-gw-keys fills an empty seed file, and appends rather than overwrites
   const os = await import("node:os");
   const path = await import("node:path");
   const { execFileSync } = await import("node:child_process");
-  const { readKeySeeds, loadServerKeys, publicKeys } = await import("../../src/gateway/keys");
+  const { readKeySeeds, loadServerKeys, publicKeys } = await import("../../src/gateway/keys.js");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "noise-keys-"));
   const secret = path.join(dir, "keys.json");
   const run = (id: number) =>
@@ -489,8 +489,8 @@ test("a socket that never sends its header gives its slot back at the header dea
 });
 
 test("half-open handshakes are capped per network, not only per address", async () => {
-  const { Admission } = await import("../../src/gateway/admission");
-  const { DEFAULT_LIMITS } = await import("../../src/gateway/gateway");
+  const { Admission } = await import("../../src/gateway/admission.js");
+  const { DEFAULT_LIMITS } = await import("../../src/gateway/gateway.js");
   const a = new Admission({ ...DEFAULT_LIMITS, perIpHandshakes: 8, perPrefixHandshakes: 3 }, Date.now);
   for (const ip of ["198.51.100.1", "198.51.100.2", "::ffff:198.51.100.3"]) {
     assert.equal(a.refusalFor(ip), null, ip);
@@ -507,8 +507,25 @@ test("half-open handshakes are capped per network, not only per address", async 
   assert.equal(v6.refusalFor("2001:db8:aa:bbff:ffff::9"), null, "a finished handshake frees its network's slot");
 });
 
+test("established streams are capped per network where a cap is given, and only there", async () => {
+  const { Admission } = await import("../../src/gateway/admission.js");
+  const { DEFAULT_LIMITS } = await import("../../src/gateway/gateway.js");
+  const capped = new Admission({ ...DEFAULT_LIMITS, perPrefixConnections: 2 }, Date.now);
+  capped.connectionOpened("2001:db8:aa:bb01::1");
+  capped.connectionOpened("2001:db8:aa:bb02::1");
+  assert.equal(capped.refusalFor("2001:db8:aa:bbff::9"), "prefix-connections", "a third stream in the /56");
+  assert.equal(capped.refusalFor("2001:db8:aa:cc00::1"), null, "another /56");
+  capped.connectionClosed("2001:db8:aa:bb01::1");
+  assert.equal(capped.refusalFor("2001:db8:aa:bbff::9"), null, "a closed stream frees its network's slot");
+
+  // hqn/1 gives none: carrier NAT puts a whole network's phones behind a few addresses.
+  const open = new Admission(DEFAULT_LIMITS, Date.now);
+  for (let i = 1; i <= 200; i++) open.connectionOpened(`198.51.100.${i}`);
+  assert.equal(open.refusalFor("198.51.100.201"), null);
+});
+
 test("addressPrefix names the /24 or /56 an address is in", async () => {
-  const { addressPrefix } = await import("../../src/gateway/admission");
+  const { addressPrefix } = await import("../../src/gateway/admission.js");
   assert.equal(addressPrefix("203.0.113.77"), "203.0.113.0/24");
   assert.equal(addressPrefix("::ffff:203.0.113.77"), "203.0.113.0/24");
   assert.equal(addressPrefix("2001:db8::1"), "20010db8000000/56");
@@ -519,7 +536,7 @@ test("addressPrefix names the /24 or /56 an address is in", async () => {
 });
 
 test("no more than `size` decapsulations run at once; the rest wait in order", async () => {
-  const { DecapPool } = await import("../../src/gateway/decap-pool");
+  const { DecapPool } = await import("../../src/gateway/decap-pool.js");
   let running = 0;
   let peak = 0;
   const slow = {

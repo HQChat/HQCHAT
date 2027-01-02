@@ -227,6 +227,24 @@ test("a first username with nobody to tell sends no nudge", async () => {
   assert.equal(called("notifyGraphChanged").length, 0, "an empty nudge would be a broker call for nothing");
 });
 
+test("a name is changed a set number of times a day, and asking for the one held costs nothing", async () => {
+  const [a] = await friends();
+  const fresh = () => `q${crypto.randomBytes(6).toString("hex")}`;
+  let last = a.username;
+  for (let i = 0; i < 20; i++) {
+    last = fresh();
+    const res = await call("POST", "/username", { username: last }, a.token);
+    assert.equal(res.status, 200, `change ${i + 1}: ${res.text}`);
+  }
+  emqxCalls.length = 0;
+  const over = await call("POST", "/username", { username: fresh() }, a.token);
+  assert.equal(over.status, 429, over.text);
+  assert.deepEqual(over.body, { error: "RATE_LIMITED", limit: 20 });
+  assert.equal(called("notifyGraphChanged").length, 0, "a refused change tells nobody");
+  const held = await call("POST", "/username", { username: last }, a.token);
+  assert.equal(held.status, 200, "the name already held is not a change");
+});
+
 // --- inviting -----------------------------------------------------------------------------
 
 test("an invite reaches the recipient, and they are told it happened", async () => {

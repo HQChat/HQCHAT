@@ -25,17 +25,19 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT="$(cd ../.. && pwd)"
 
-PG_PORT="${PG_PORT:-55432}"
-MQTT_PORT="${MQTT_PORT:-58083}"
-SERVER_PORT="${SERVER_PORT:-58080}"
-MQTT_INTERNAL_PORT="${MQTT_INTERNAL_PORT:-51884}"
-MQTT_TCP_PORT="${MQTT_TCP_PORT:-51883}"
-EMQX_API_PORT="${EMQX_API_PORT:-58084}"
-HQN_PORT="${HQN_PORT:-58443}"
-HQN_HEALTH_PORT="${HQN_HEALTH_PORT:-58444}"
-HQN_WS_PORT="${HQN_WS_PORT:-58446}"
-HIDE_PORT="${HIDE_PORT:-58447}"
-ANTHROPIC_STUB_PORT="${ANTHROPIC_STUB_PORT:-58445}"
+# Every port is below the range a system gives out for outgoing connections
+# (from 32768 on Linux, from 49152 on macOS), so none can be taken by chance.
+PG_PORT="${PG_PORT:-25432}"
+MQTT_PORT="${MQTT_PORT:-28083}"
+SERVER_PORT="${SERVER_PORT:-28080}"
+MQTT_INTERNAL_PORT="${MQTT_INTERNAL_PORT:-21884}"
+MQTT_TCP_PORT="${MQTT_TCP_PORT:-21883}"
+EMQX_API_PORT="${EMQX_API_PORT:-28084}"
+HQN_PORT="${HQN_PORT:-28443}"
+HQN_HEALTH_PORT="${HQN_HEALTH_PORT:-28444}"
+HQN_WS_PORT="${HQN_WS_PORT:-28446}"
+HIDE_PORT="${HIDE_PORT:-28447}"
+ANTHROPIC_STUB_PORT="${ANTHROPIC_STUB_PORT:-28445}"
 NAME_PG="hqchat-scenarios-pg"
 NAME_MQ="hqchat-scenarios-emqx"
 WORK="$(mktemp -d)"
@@ -128,7 +130,7 @@ docker run -d --name "$NAME_MQ" \
   -v "$WORK/api-bootstrap:/opt/emqx/etc/api-bootstrap:ro" \
   -v "$WORK/emqx.conf:/opt/emqx/etc/emqx.conf:ro" \
   -v "$ROOT/infra/emqx/acl.conf:/opt/emqx/etc/hqchat-acl.conf:ro" \
-  emqx/emqx:5.8 >/dev/null
+  emqx/emqx:5.8.9 >/dev/null
 for _ in $(seq 1 40); do
   docker exec "$NAME_MQ" emqx ctl status >/dev/null 2>&1 && break
   sleep 2

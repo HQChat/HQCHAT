@@ -5,7 +5,6 @@ export interface MediaUpload {
   blobId: string;
   uploaderId: string;
   deleteHash: Buffer;
-  deleted: boolean;
 }
 
 /** One upload slot to log. */
@@ -53,14 +52,26 @@ export const media = {
 
   /** The log row of `blobId`, while the report window keeps it. */
   async mediaUpload(blobId: string): Promise<MediaUpload | null> {
-    const row = await one<{ blob_id: string; uploader_id: string; delete_hash: Buffer; deleted_at: Date | null }>(
-      `SELECT blob_id, uploader_id, delete_hash, deleted_at
+    const row = await one<{ blob_id: string; uploader_id: string; delete_hash: Buffer }>(
+      `SELECT blob_id, uploader_id, delete_hash
          FROM media_uploads WHERE blob_id = $1 AND expires_at > now()`,
       [blobId],
     );
-    return row
-      ? { blobId: row.blob_id, uploaderId: row.uploader_id, deleteHash: row.delete_hash, deleted: !!row.deleted_at }
-      : null;
+    return row ? { blobId: row.blob_id, uploaderId: row.uploader_id, deleteHash: row.delete_hash } : null;
+  },
+
+  /**
+   * The size and hash of a blob `uploaderId` was given a slot for and that
+   * was not deleted since: what a report may hand in by its id.
+   */
+  async ownMediaUpload(uploaderId: string, blobId: string): Promise<{ size: number; sha256: string } | null> {
+    const row = await one<{ size: string; sha256: string }>(
+      `SELECT size::text AS size, sha256
+         FROM media_uploads
+        WHERE blob_id = $1 AND uploader_id = $2 AND deleted_at IS NULL AND expires_at > now()`,
+      [blobId, uploaderId],
+    );
+    return row ? { size: Number(row.size), sha256: row.sha256 } : null;
   },
 
   /** Records that the blob is gone from R2. */

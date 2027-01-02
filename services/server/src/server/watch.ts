@@ -2,6 +2,7 @@ import { logger } from "@hqchat/common/logger";
 import { ping, sweepExpired } from "./db/pg";
 import { usage } from "./db/usage";
 import { EMQX, emqxApi, emqxApiConfigured } from "./emqx";
+import { setting } from "./limits";
 import { onlineWindow } from "./online";
 
 /**
@@ -12,11 +13,11 @@ import { onlineWindow } from "./online";
  * and the usage counts (db/usage.ts) are rolled up and sampled on theirs.
  */
 
-const INTERVAL_MS = Number(process.env.BROKER_WATCH_INTERVAL_MS || 30_000);
-const REALERT_MS = Number(process.env.BROKER_WATCH_REALERT_MS || 30 * 60_000);
-const SWEEP_MS = Number(process.env.PG_SWEEP_INTERVAL_MS || 5 * 60_000);
+const INTERVAL_MS = setting("BROKER_WATCH_INTERVAL_MS", 30_000);
+const REALERT_MS = setting("BROKER_WATCH_REALERT_MS", 30 * 60_000);
+const SWEEP_MS = setting("PG_SWEEP_INTERVAL_MS", 5 * 60_000);
 /** How often the online count is sampled for today's peak. */
-const PEAK_SAMPLE_MS = Number(process.env.USAGE_PEAK_SAMPLE_MS || 60_000);
+const PEAK_SAMPLE_MS = setting("USAGE_PEAK_SAMPLE_MS", 60_000);
 
 /** One health check result. */
 export interface Check {
@@ -103,6 +104,14 @@ async function authzChecks(): Promise<Check[]> {
     });
   } else if (!sources.some((s) => s.type === "file" && s.enable !== false)) {
     checks.unshift({ name: "emqx.authz", ok: false, detail: "the static file ACL is not loaded" });
+  } else if (!sources.some((s) => s.type === "http" && s.enable !== false)) {
+    // The file leaves a publish into an inbox to the auth service's hook:
+    // without it every first contact is refused.
+    checks.unshift({
+      name: "emqx.authz",
+      ok: false,
+      detail: "the inbox hook is not loaded — no session can be opened",
+    });
   }
   checks.push(
     await probe("emqx.authz.no_match", async () => {
@@ -124,7 +133,7 @@ function wildcardCheck(): Promise<Check> {
   });
 }
 
-/** Nodes, authentication, the file ACL, `no_match = deny` and client wildcards off. */
+/** Nodes, authentication, the file ACL and the inbox hook, `no_match = deny` and client wildcards off. */
 export async function checkEmqx(): Promise<Check[]> {
   return [...(await nodeChecks()), ...(await authnChecks()), ...(await authzChecks()), await wildcardCheck()];
 }

@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import type * as http from "node:http";
 import { core, isPeerId } from "@hqchat/common/core";
 import { logger } from "@hqchat/common/logger";
@@ -27,8 +28,10 @@ import {
   send,
 } from "./http";
 import { setLanes } from "./lanes";
-import { mediaDelete, mediaUpload } from "./media";
+import { setting } from "./limits";
+import { MEDIA, mediaDelete, mediaUpload } from "./media";
 import { StripeService, type SupporterEvent, supporterFromEvent } from "./stripe";
+import { Turns } from "./turns";
 
 const HQC_PUBLIC_KEY_BYTES = 7237;
 const MAX_ONETIME_PER_UPLOAD = 8;
@@ -39,14 +42,16 @@ const PREKEY_COUNT = 512;
 const PREKEY_PATH_LENGTH = 9;
 /** Largest one-time prekey id: the column is a Postgres integer. */
 const MAX_PREKEY_ID = 2 ** 31 - 1;
-const PREKEY_UPLOADS_PER_DAY = Number(process.env.PREKEY_UPLOADS_PER_DAY || 30);
-const PREKEY_CLAIMS_PER_HOUR = Number(process.env.PREKEY_CLAIMS_PER_HOUR || 120);
+const PREKEY_UPLOADS_PER_DAY = setting("PREKEY_UPLOADS_PER_DAY", 30);
+const PREKEY_CLAIMS_PER_HOUR = setting("PREKEY_CLAIMS_PER_HOUR", 120);
 /** One-time prekeys one friend may take from another per window; later claims get the medium-term key. */
 const ONETIME_CLAIMS_PER_PAIR = 1;
 const ONETIME_CLAIM_WINDOW_SECONDS = 10 * 60;
 const MAX_PEER_IDENTIFIER = 128;
-export const FRIEND_CAP = Number(process.env.FRIEND_CAP || 150);
-const INVITES_PER_DAY = Number(process.env.INVITES_PER_DAY || 20);
+export const FRIEND_CAP = setting("FRIEND_CAP", 150);
+const INVITES_PER_DAY = setting("INVITES_PER_DAY", 20);
+/** A new name is told to everyone the account is shown to, so names are not changed by the minute. */
+const USERNAME_CHANGES_PER_DAY = setting("USERNAME_CHANGES_PER_DAY", 20);
 /** Members of a group, pending invitations included. */
 const GROUP_MEMBER_CAP = 32;
 /**
@@ -54,7 +59,7 @@ const GROUP_MEMBER_CAP = 32;
  * three per friend, and the broker allows 512: 150 friends leave room for 50.
  */
 export const GROUP_CAP = 50;
-const REPORTS_PER_DAY = Number(process.env.REPORTS_PER_DAY || 20);
+const REPORTS_PER_DAY = setting("REPORTS_PER_DAY", 20);
 const MAX_REPORT_NOTE = 2000;
 const MAX_REPORT_EXCERPT = 4000;
 const MAX_REPORT_FRAME_BYTES = 96 * 1024;
@@ -65,6 +70,16 @@ const MAX_REPORT_EVIDENCE_BYTES = 64 * 1024 * 1024 + 64 * 1024;
 const REPORT_EVIDENCE_MAGIC = Buffer.from("HQCR\x01", "latin1");
 /** Only /report takes a body this large, and only after its daily limit. */
 const MAX_REPORT_BODY_BYTES = Math.ceil(MAX_REPORT_EVIDENCE_BYTES / 3) * 4 + MAX_BODY_BYTES;
+/**
+ * A report with a file in it is held in memory whole while it is read, at
+ * several times its size, and this process has a memory limit: such bodies
+ * are read one at a time, one per account, and the next waits its turn.
+ */
+const reportBodies = new Turns(setting("REPORT_BODIES_AT_ONCE", 1), setting("REPORT_BODY_WAIT_MS", 20_000));
+/** Reported files one account may have stored in a day, in bytes: two of the largest. */
+const REPORT_EVIDENCE_BYTES_PER_DAY = setting("REPORT_EVIDENCE_BYTES_PER_DAY", 2 * MAX_REPORT_EVIDENCE_BYTES);
+/** Reported files stored in all, in bytes. They sit in the database until their report lapses. */
+const REPORT_EVIDENCE_BYTES_KEPT = setting("REPORT_EVIDENCE_BYTES_KEPT", 1024 * 1024 * 1024);
 const DAY_SECONDS = 24 * 60 * 60;
 /** The deployment's helper bot, the only identity allowed a reserved username. */
 const BOT_ID = (process.env.BOT_ID || "").toLowerCase() || null;
@@ -125,8 +140,7 @@ function groupPeerArg(body: JsonBody, field: string): Promise<string | null> {
 
 type GroupRefusal =
   | AdminRefusal
-  | { outcome: "not-friends" | "already-member" | "full" | "limit" | "no-invitation" | "no-member" }
-  | { outcome: "admin-must-hand-over" };
+  | { outcome: "not-friends" | "already-member" | "full" | "limit" | "no-invitation" | "no-member" };
 
 /**
  * Answers a group request that was not carried out. An unknown group and a
@@ -159,8 +173,6 @@ function groupRefusal(refusal: GroupRefusal): [status: number, body: object] {
       return [404, { error: "NO_INVITATION" }];
     case "no-member":
       return [404, { error: "NO_SUCH_MEMBER" }];
-    case "admin-must-hand-over":
-      return [409, { error: "ADMIN_MUST_HAND_OVER" }];
   }
 }
 
@@ -228,10 +240,172 @@ function reportMessageId(body: Record<string, unknown>): string | null {
 /** The refusals `setUsername` names; any other error is not the client's to read. */
 const USERNAME_REFUSALS = new Set(["USERNAME_RESERVED", "INVALID_USERNAME", "UNKNOWN_IDENTITY"]);
 
+/** A file a report hands in by the id of a blob its reporter uploaded. */
+interface HandedIn {
+  blobId: string;
+  size: number;
+  sha256: string;
+}
+
+/**
+ * The blob a report names as its file (`evidenceBlob`), if it names one: a
+ * blob this account was given an upload slot for, of a size a reported file
+ * can have. The report then carries 64 characters in place of the file.
+ */
+async function handedIn(body: Record<string, unknown>, id: string): Promise<HandedIn | null> {
+  if (body.evidenceBlob === undefined || body.evidenceBlob === null) return null;
+  if (body.evidence !== undefined && body.evidence !== null) {
+    throw new HttpError(400, "INVALID_FIELD", "a report hands in its file or names it, not both");
+  }
+  const blobId = requireHex(body, "evidenceBlob", 32).toLowerCase();
+  const row = await DB.ownMediaUpload(id, blobId);
+  if (!row || row.size > MAX_REPORT_EVIDENCE_BYTES) {
+    throw new HttpError(400, "INVALID_FIELD", "evidenceBlob must be a file this account uploaded");
+  }
+  return { blobId, ...row };
+}
+
+/**
+ * Reads a handed-in blob from the storage, one at a time as large bodies
+ * are: the sealed file, or the answer that says why there is none. What is
+ * read must be what the slot was signed for, and a sealed report.
+ */
+async function fetched(
+  file: HandedIn,
+  id: string,
+): Promise<Buffer | { status: number; error: string; limit?: number }> {
+  const config = MEDIA.config;
+  if (!config) return { status: 503, error: "MEDIA_DISABLED" };
+  const turn = await reportBodies.take(id);
+  if (turn === "held") return { status: 429, error: "RATE_LIMITED", limit: 1 };
+  if (turn === "busy") return { status: 503, error: "BUSY" };
+  try {
+    const sealed = await MEDIA.getObject(config.r2, file.blobId, file.size);
+    if (sealed === "missing") return { status: 409, error: "FILE_NOT_UPLOADED" };
+    if (!sealed) return { status: 502, error: "STORAGE_UNAVAILABLE" };
+    const hash = crypto.createHash("sha256").update(sealed).digest("hex");
+    if (hash !== file.sha256 || !sealed.subarray(0, REPORT_EVIDENCE_MAGIC.length).equals(REPORT_EVIDENCE_MAGIC)) {
+      return { status: 400, error: "INVALID_FIELD" };
+    }
+    return sealed;
+  } finally {
+    turn();
+  }
+}
+
+/**
+ * Takes a handed-in blob out of the storage once its report is filed, or
+ * refused for what the blob holds: the copy that counts is the report's. One
+ * left behind goes with the bucket's own expiry.
+ */
+async function discard(file: HandedIn): Promise<void> {
+  const config = MEDIA.config;
+  if (!config) return;
+  try {
+    if (await MEDIA.deleteObject(config.r2, file.blobId)) await DB.markMediaDeleted(file.blobId);
+  } catch (e) {
+    logger.warn(`[report] a handed-in blob was not removed: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
+/** Files the report in `req`, whose body is at most `maxBytes`. */
+async function fileReport({ req, res, id }: Request, maxBytes: number): Promise<void> {
+  if (!(await withinDailyLimit(`report:day:${id}`, REPORTS_PER_DAY))) {
+    return send(res, 429, { error: "RATE_LIMITED", limit: REPORTS_PER_DAY });
+  }
+  const body = await readJson(req, maxBytes);
+  const inGroup = body.group !== undefined && body.group !== null;
+  if (inGroup && body.conversation !== undefined && body.conversation !== null) {
+    throw new HttpError(400, "INVALID_FIELD", "a report names a conversation or a group, not both");
+  }
+  const peer = requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase();
+  // Before the place is looked at: a request that could never file a report
+  // learns nothing about who is where.
+  const category = requireString(body, "category", { max: 32 }).toLowerCase();
+  if (!(REPORT_CATEGORIES as readonly string[]).includes(category)) {
+    throw new HttpError(400, "INVALID_FIELD", `category must be one of: ${REPORT_CATEGORIES.join(", ")}`);
+  }
+  let reportedId: string;
+  let conversation: string | null = null;
+  let group: string | null = null;
+  if (inGroup) {
+    group = groupArg(body);
+    // Whoever left or was taken out still counts for a while, so neither removing
+    // someone nor leaving makes abuse unreportable. From outside, a group that
+    // exists and one that does not are the same answer.
+    const peers = await DB.reportableGroupPeers(group, id);
+    if (!peers) return send(res, 404, { error: "NO_GROUP" });
+    // Someone who was never in the group and someone who was never in it
+    // with the reporter are one answer.
+    if (!peers.includes(peer)) {
+      return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not another member of that group" });
+    }
+    reportedId = peer;
+  } else {
+    conversation = requireHex(body, "conversation", 32).toLowerCase();
+    // An ended friendship still counts for a while, so unfriending first does not make abuse unreportable.
+    const members = await DB.reportableMembers(conversation);
+    if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
+    if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
+    reportedId = members[0] === id ? members[1]! : members[0]!;
+    // A conversation from before the reported account moved to protocol v3
+    // is the reporter's read-only contact, which still names the old id.
+    if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
+      return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
+    }
+  }
+  let evidence = reportEvidence(body);
+  const named = await handedIn(body, id);
+  const bytes = evidence?.length ?? named?.size;
+  const room = bytes
+    ? await DB.evidenceRoom(id, bytes, REPORT_EVIDENCE_BYTES_PER_DAY, REPORT_EVIDENCE_BYTES_KEPT)
+    : "ok";
+  if (room !== "ok") evidence = null;
+  else if (named) {
+    const read = await fetched(named, id);
+    if (!Buffer.isBuffer(read)) {
+      // What it holds will not change: it goes. Anything else may be sent again.
+      if (read.status === 400) await discard(named);
+      const { status, ...answer } = read;
+      return send(res, status, answer);
+    }
+    evidence = read;
+  }
+  const reportId = await DB.createReport({
+    reporterId: id,
+    reportedId,
+    conversationId: conversation,
+    groupId: group,
+    category: category as ReportCategory,
+    note: reportNote(body),
+    excerpt: reportExcerpt(body),
+    frame: optionalBase64(body, "frame", MAX_REPORT_FRAME_BYTES),
+    messageId: reportMessageId(body),
+    evidence,
+  });
+  // The report stands without its file; the operator is told when the
+  // store is full, since no report can hand in a file until it is not.
+  if (room === "reporter") logger.warn(`[report] file not kept for ${reportId}: its reporter's day is spent`);
+  if (room === "store") logger.error(`[report] file not kept for ${reportId}: the store of reported files is full`);
+  if (named) await discard(named);
+  // Every report is a journal line, which the operator's alert emails on:
+  // the report id and category only, never who or what. Sentry gets the
+  // first and then a count per window.
+  logger.eventBatched("[report] reports filed", `[report] report.created ${reportId} ${category}`);
+  ok(res, { id: reportId });
+}
+
 /** Routes that need a session, keyed by "METHOD path". */
 const authenticated: Record<string, Route> = {
   "POST /username": async ({ req, res, id }) => {
     const username = requireString(await readJson(req), "username", { min: 3, max: 32 });
+    // Asking for the name already held changes nothing and costs nothing.
+    if (
+      username !== (await DB.getUsername(id)) &&
+      !(await withinDailyLimit(`username:day:${id}`, USERNAME_CHANGES_PER_DAY))
+    ) {
+      return send(res, 429, { error: "RATE_LIMITED", limit: USERNAME_CHANGES_PER_DAY });
+    }
     let changed: boolean;
     try {
       changed = await DB.setUsername(id, username, BOT_ID && (await DB.currentId(BOT_ID)));
@@ -413,64 +587,17 @@ const authenticated: Record<string, Route> = {
     ok(res, { version: done.version });
   },
 
-  "POST /report": async ({ req, res, id }) => {
-    if (!(await withinDailyLimit(`report:day:${id}`, REPORTS_PER_DAY))) {
-      return send(res, 429, { error: "RATE_LIMITED", limit: REPORTS_PER_DAY });
+  "POST /report": async (ctx) => {
+    // A body that states no length is taken for a large one.
+    if (Number(ctx.req.headers["content-length"]) <= MAX_BODY_BYTES) return fileReport(ctx, MAX_BODY_BYTES);
+    const turn = await reportBodies.take(ctx.id);
+    if (turn === "held") return send(ctx.res, 429, { error: "RATE_LIMITED", limit: 1 });
+    if (turn === "busy") return send(ctx.res, 503, { error: "BUSY" });
+    try {
+      await fileReport(ctx, MAX_REPORT_BODY_BYTES);
+    } finally {
+      turn();
     }
-    const body = await readJson(req, MAX_REPORT_BODY_BYTES);
-    const inGroup = body.group !== undefined && body.group !== null;
-    if (inGroup && body.conversation !== undefined && body.conversation !== null) {
-      throw new HttpError(400, "INVALID_FIELD", "a report names a conversation or a group, not both");
-    }
-    const peer = requireString(body, "peer", { max: MAX_PEER_IDENTIFIER }).toLowerCase();
-    let reportedId: string;
-    let conversation: string | null = null;
-    let group: string | null = null;
-    if (inGroup) {
-      group = groupArg(body);
-      // Whoever left or was taken out still counts for a while, so neither removing
-      // someone nor leaving makes abuse unreportable. From outside, a group that
-      // exists and one that does not are the same answer.
-      const members = await DB.reportableGroupMembers(group);
-      if (!members.includes(id)) return send(res, 404, { error: "NO_GROUP" });
-      if (peer === id || !members.includes(peer)) {
-        return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not another member of that group" });
-      }
-      reportedId = peer;
-    } else {
-      conversation = requireHex(body, "conversation", 32).toLowerCase();
-      // An ended friendship still counts for a while, so unfriending first does not make abuse unreportable.
-      const members = await DB.reportableMembers(conversation);
-      if (members.length !== 2) return send(res, 404, { error: "NO_CONVERSATION" });
-      if (!members.includes(id)) return send(res, 403, { error: "NOT_A_MEMBER" });
-      reportedId = members[0] === id ? members[1]! : members[0]!;
-      // A conversation from before the reported account moved to protocol v3
-      // is the reporter's read-only contact, which still names the old id.
-      if (peer !== reportedId && peer !== (await DB.legacyId(reportedId))) {
-        return send(res, 400, { error: "PEER_MISMATCH", message: "peer is not the other member of that conversation" });
-      }
-    }
-    const category = requireString(body, "category", { max: 32 }).toLowerCase();
-    if (!(REPORT_CATEGORIES as readonly string[]).includes(category)) {
-      throw new HttpError(400, "INVALID_FIELD", `category must be one of: ${REPORT_CATEGORIES.join(", ")}`);
-    }
-    const reportId = await DB.createReport({
-      reporterId: id,
-      reportedId,
-      conversationId: conversation,
-      groupId: group,
-      category: category as ReportCategory,
-      note: reportNote(body),
-      excerpt: reportExcerpt(body),
-      frame: optionalBase64(body, "frame", MAX_REPORT_FRAME_BYTES),
-      messageId: reportMessageId(body),
-      evidence: reportEvidence(body),
-    });
-    // Every report is a journal line, which the operator's alert emails on:
-    // the report id and category only, never who or what. Sentry gets the
-    // first and then a count per window.
-    logger.eventBatched("[report] reports filed", `[report] report.created ${reportId} ${category}`);
-    ok(res, { id: reportId });
   },
 
   "POST /prekeys": async ({ req, res, id }) => {

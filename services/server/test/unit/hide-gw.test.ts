@@ -4,11 +4,19 @@
 
 import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
+import * as fs from "node:fs";
 import * as http from "node:http";
 import * as net from "node:net";
+import * as path from "node:path";
 import { after, test } from "node:test";
 import { core, type HideClientEnd, type HqnSecret } from "@hqchat/common/core";
-import { CLOSE_BROKER, createHideListener, type HideEvent, type HideLimits } from "../../src/gateway/hide";
+import {
+  CLOSE_BROKER,
+  createHideListener,
+  DEFAULT_HIDE_LIMITS,
+  type HideEvent,
+  type HideLimits,
+} from "../../src/gateway/hide";
 import { createApiHandler } from "../../src/server/api";
 import { createServerHandler } from "../../src/server/main";
 import {
@@ -175,10 +183,10 @@ function post(port: number, body: Buffer, o: PostOptions = {}): Promise<Answer> 
 /** Opens a session; the client's end, with the opening's answer read. */
 async function open(
   gw: Gateway,
-  o: { want?: number; window?: number } = {},
+  o: { want?: number; window?: number; ip?: string } = {},
 ): Promise<{ client: HideClientEnd; answer: Answer }> {
   const opening = core.HideOpening.start(KEY.publicKey(), o.want ?? 600, CONNECT, 15_000, o.window ?? WINDOW);
-  const answer = await post(gw.port, opening.takeBody());
+  const answer = await post(gw.port, opening.takeBody(), o.ip ? { headers: { "x-real-ip": o.ip } } : {});
   assert.equal(answer.status, 200);
   return { client: opening.finish(answer.body), answer };
 }
@@ -344,30 +352,121 @@ test("a session is forgotten when idle, and sooner when it never makes a request
   await until(() => gw.broker.sockets.every((s) => s.destroyed), "the broker's streams are closed");
 });
 
-test("when the broker closes its stream the next answer says so and is the last", async () => {
+test("a session ends when the broker closes its stream, and a request in hand says so", async () => {
   const gw = await gateway({ limits: { secondMs: 40 } });
+  // With no request in hand the session is forgotten at once: the next
+  // request is one for a session that is not there.
   const { client } = await open(gw);
   gw.broker.hangUp();
-  await sleep(100);
-  await exchange(gw, client);
-  assert.equal(client.closed, CLOSE_BROKER);
+  await until(() => gw.stats().sessions === 0, "the session is forgotten when the stream closes");
+  assert.deepEqual(gw.ended(), ["broker"]);
   assert.equal((await exchange(gw, client)).status, 404);
 
-  // A request that was being held learns it at once.
+  // A request that was being held learns it at once, and is the last.
   const second = await open(gw);
   const held = exchange(gw, second.client, { hold: 50 });
   await until(() => gw.stats().held === 1, "the request is held");
   gw.broker.hangUp();
   await held;
   assert.equal(second.client.closed, CLOSE_BROKER);
+  assert.equal(gw.stats().sessions, 0);
+  assert.equal((await exchange(gw, second.client)).status, 404);
 
   // A broker whose stream is reset is a broker that closed it.
   const third = await open(gw);
+  const waiting = exchange(gw, third.client, { hold: 50 });
+  await until(() => gw.stats().held === 1, "the request is held");
   gw.broker.reset();
-  await exchange(gw, third.client, { hold: 50 });
+  await waiting;
   assert.equal(third.client.closed, CLOSE_BROKER);
   assert.deepEqual(gw.ended(), ["broker", "broker", "broker"]);
   assert.equal(gw.stats().sessions, 0);
+});
+
+/** A CONNACK that refuses: the return code of a client that is not authorized. */
+const REFUSAL = Buffer.from([0x20, 0x02, 0x00, 0x05]);
+
+test("the broker has twice the time its own check of a CONNECT may take before a session is forgotten", () => {
+  // The CONNECT travels in the opening and goes to the broker before the
+  // opening is answered: the wait is the broker's check with the auth
+  // service, and that check has its own limit in the broker's configuration.
+  const conf = fs.readFileSync(path.join(__dirname, "../../../../infra/emqx/emqx.conf"), "utf8");
+  const checks = [...conf.matchAll(/request_timeout = "(\d+)s"/g)].map((m) => Number(m[1]) * 1000);
+  assert.ok(checks.length > 0, "the broker's configuration gives its check a limit");
+  assert.ok(DEFAULT_HIDE_LIMITS.acceptMs >= 2 * Math.max(...checks), `${DEFAULT_HIDE_LIMITS.acceptMs} ms`);
+});
+
+test("a session the broker has not accepted lives a few seconds and no longer", async () => {
+  const { draw } = drawing(5000);
+  const gw = await gateway({
+    broker: { connack: false },
+    limits: { connackWaitMs: 20, acceptMs: 250, idleMs: 60_000, firstRequestMs: 60_000, presenceDelayMs: 10_000 },
+    draw,
+  });
+  // The broker says nothing: requests are answered meanwhile, then the
+  // session is forgotten and its stream closed, with nothing to wait for.
+  const silent = await open(gw);
+  const opened = Date.now();
+  assert.equal((await exchange(gw, silent.client)).status, 200);
+  await until(() => gw.stats().sessions === 0, "the session is forgotten");
+  assert.ok(Date.now() - opened >= 200, "not before its time");
+  assert.ok(Date.now() - opened < 1500, "and not at the pace of an idle session");
+  assert.deepEqual(gw.ended(), ["unaccepted"]);
+  assert.equal(gw.stats().leaving, 0);
+  await until(() => gw.broker.sockets[0]!.destroyed, "the broker's stream is closed");
+  assert.equal((await exchange(gw, silent.client)).status, 404);
+
+  // The broker refuses and leaves its stream open: no acceptance either.
+  await open(gw);
+  gw.broker.write(REFUSAL);
+  await until(() => gw.stats().sessions === 0, "the session is forgotten");
+  assert.deepEqual(gw.ended(), ["unaccepted", "unaccepted"]);
+
+  // The broker accepts late, and in two halves: from then on the session
+  // is one like any other.
+  const late = await open(gw);
+  gw.broker.write(CONNACK.subarray(0, 3));
+  await sleep(60);
+  gw.broker.write(CONNACK.subarray(3));
+  await sleep(400);
+  assert.equal(gw.stats().sessions, 1);
+  await exchange(gw, late.client);
+  assert.ok(late.client.take().equals(CONNACK));
+  assert.deepEqual(gw.ended(), ["unaccepted", "unaccepted"]);
+});
+
+test("sessions are counted for a network as well as for an address", async () => {
+  const gw = await gateway({ limits: { sessionsPerIp: 2, sessionsPerPrefix: 3 } });
+  const opening = (ip: string) =>
+    post(gw.port, core.HideOpening.start(KEY.publicKey(), 600, CONNECT, 15_000, WINDOW).takeBody(), {
+      headers: { "x-real-ip": ip },
+    });
+  // Three addresses of one /56, then a fourth.
+  for (const ip of ["2001:db8:aa:bb00::1", "2001:db8:aa:bb01::1", "2001:db8:aa:bbff:1:2:3:4"]) {
+    assert.equal((await opening(ip)).status, 200, ip);
+  }
+  assert.equal((await opening("2001:db8:aa:bb02::9")).status, 404, "a fourth address of the /56");
+  assert.equal((await opening("2001:db8:aa:cc00::1")).status, 200, "another /56");
+  // The same for a /24.
+  for (const ip of ["198.51.100.1", "198.51.100.2", "198.51.100.3"]) {
+    assert.equal((await opening(ip)).status, 200, ip);
+  }
+  assert.equal((await opening("198.51.100.200")).status, 404, "a fourth address of the /24");
+  assert.equal((await opening("198.51.101.1")).status, 200, "the next /24");
+  assert.deepEqual(gw.refusals(), ["prefix-connections", "prefix-connections"]);
+
+  // A session that ends gives its network's place back.
+  const one = await gateway({ limits: { sessionsPerPrefix: 1 } });
+  const first = await open(one, { ip: "2001:db8:1:2::1" });
+  assert.equal(
+    (await post(one.port, Buffer.from(first.answer.body), { headers: { "x-real-ip": "2001:db8:1:2::2" } })).status,
+    404,
+  );
+  first.client.close(0);
+  await exchange(one, first.client);
+  assert.equal(one.stats().sessions, 0);
+  const again = await open(one, { ip: "2001:db8:1:2::2" });
+  assert.equal(again.answer.status, 200);
 });
 
 test("a broker that stops reading ends the session before its bytes fill memory", async () => {
@@ -596,6 +695,100 @@ test("a session's presence reaches the broker a drawn time later, and everything
   assert.deepEqual(gw.ended(), []);
 });
 
+/** A presence PUBLISH that asks for an acknowledgement under `id`, as the app writes its own. */
+function asked(word: string, id: number): Buffer {
+  const topic = `u/${ME}/presence`;
+  const body = Buffer.concat([
+    Buffer.from([0, topic.length]),
+    Buffer.from(topic),
+    Buffer.from([id >> 8, id & 0xff, ...Buffer.from(word)]),
+  ]);
+  return Buffer.concat([Buffer.from([0x33, body.length]), body]);
+}
+const puback = (id: number) => Buffer.from([0x40, 0x02, id >> 8, id & 0xff]);
+
+test("presence that asks for an acknowledgement is kept back too, and the gateway acknowledges it", async () => {
+  const { draw } = drawing(250);
+  const gw = await gateway({ limits: { presenceDelayMs: 10_000 }, draw });
+  const { client } = await open(gw);
+  client.take();
+  client.send(Buffer.concat([asked('{"s":"online"}', 0x0102), PING]));
+  const sent = Date.now();
+  await exchange(gw, client, { size: 700 });
+  // The acknowledgement rides the answer of the very request that brought
+  // the word: the broker has not heard it yet.
+  assert.ok(client.take().equals(puback(0x0102)), "the gateway's own acknowledgement");
+  await until(() => afterConnect(gw).equals(PING), "what is not presence goes at once");
+  assert.ok(Date.now() - sent < 200, "well before the presence is due");
+  // The broker then hears the same word, asking for nothing back.
+  const plain = presence('{"s":"online"}');
+  await until(() => afterConnect(gw).equals(Buffer.concat([PING, plain])), "the presence follows");
+  assert.ok(Date.now() - sent >= 240, `after the drawn time, not ${Date.now() - sent} ms`);
+  assert.deepEqual(gw.ended(), []);
+});
+
+test("presence kept back goes to the broker between two of the client's packets, never inside one", async () => {
+  const message = publish("cv/abc/0", "x".repeat(100));
+  const word = '{"s":"online"}';
+  // Kept for a drawn time, and due while a packet of the client's is half sent.
+  const { draw } = drawing(100);
+  const kept = await gateway({ limits: { presenceDelayMs: 10_000 }, draw });
+  // Kept for no time at all, and read in the same bytes as the packet's start.
+  const unkept = await gateway({ limits: { presenceDelayMs: 0 } });
+  for (const [gw, first] of [
+    [kept, asked(word, 7)],
+    [unkept, presence(word)],
+  ] as const) {
+    const { client } = await open(gw);
+    client.take();
+    client.send(Buffer.concat([first, message.subarray(0, 40)]));
+    await exchange(gw, client, { size: 700 });
+    await until(() => afterConnect(gw).length > 0, "the packet's start goes at once");
+    await sleep(250);
+    assert.ok(afterConnect(gw).equals(message.subarray(0, 40)), "the presence waits for the packet to end");
+    client.send(message.subarray(40));
+    await exchange(gw, client, { size: 700 });
+    await until(() => afterConnect(gw).length > message.length, "the presence follows");
+    assert.ok(afterConnect(gw).equals(Buffer.concat([message, presence(word)])), "the packet whole, then the presence");
+    assert.deepEqual(gw.ended(), []);
+  }
+});
+
+test("acknowledgements wait for the broker's packet to end, and a client that piles them up ends its session", async () => {
+  const gw = await gateway({ limits: { presenceDelayMs: 10_000 }, draw: () => 5000 });
+  const { client } = await open(gw);
+  client.take();
+  // The broker is in the middle of a packet: nothing may go between its halves.
+  const message = publish("cv/abc/0", "sealed, and long enough to cut");
+  gw.broker.write(message.subarray(0, 10));
+  await sleep(30);
+  const words = Array.from({ length: 64 }, (_, i) => asked("1", i + 1));
+  client.send(Buffer.concat(words));
+  while (client.unsent > 0) await exchange(gw, client, { want: 2000, size: 8000 });
+  assert.ok(client.take().equals(message.subarray(0, 10)), "half a packet, and no acknowledgement beside it");
+  gw.broker.write(message.subarray(10));
+  await sleep(30);
+  // A small answer takes the acknowledgements that fit whole; the rest follow.
+  await exchange(gw, client, { want: 200 });
+  const first = client.take();
+  assert.ok(first.subarray(0, message.length - 10).equals(message.subarray(10)), "the broker's packet ends first");
+  const some = first.subarray(message.length - 10);
+  assert.ok(some.length > 0 && some.length % 4 === 0 && some.length < 64 * 4, `${some.length} bytes of whole ones`);
+  await exchange(gw, client, { want: 2000 });
+  const all = Buffer.concat([some, client.take()]);
+  assert.ok(all.equals(Buffer.concat(words.map((_, i) => puback(i + 1)))), "every one, in order");
+
+  // Sixty-five that cannot be written: more than a session may leave waiting.
+  gw.broker.write(message.subarray(0, 10));
+  await sleep(30);
+  client.send(Buffer.concat([...words, asked("1", 65)]));
+  let last = 200;
+  while (last === 200 && client.unsent > 0) last = (await exchange(gw, client, { size: 8000 })).status;
+  assert.equal(last, 404);
+  assert.deepEqual(gw.ended(), ["protocol"]);
+  assert.deepEqual(gw.refusals(), ["protocol"]);
+});
+
 test("a later word takes the place of presence still kept, and goes no earlier than it would have", async () => {
   const { draw } = drawing(300, 0);
   const gw = await gateway({ limits: { presenceDelayMs: 1000 }, draw });
@@ -661,10 +854,9 @@ test("a session that went silent or broke the protocol is closed toward the brok
 test("a broker that closes, or a process that stops, is not waited for", async () => {
   const { draw, asked } = drawing(5000);
   const gw = await gateway({ limits: { presenceDelayMs: 10_000 }, draw });
-  const gone = await open(gw);
+  await open(gw);
   gw.broker.hangUp();
-  await until(() => gone.client.closed === null && gw.broker.sockets.at(-1)!.destroyed, "the broker hung up");
-  await exchange(gw, gone.client);
+  await until(() => gw.ended().length === 1, "the session ends with its broker stream");
   assert.deepEqual(gw.ended(), ["broker"]);
   assert.equal(gw.stats().leaving, 0);
 
@@ -1110,4 +1302,113 @@ test("past what the gateway may hold a piece is refused, and a gateway told no m
   }
   assert.equal(packets(answer).read[0]!.payload.toString(), "0 0 0");
   assert.equal(f.origin.requests.length, 1);
+});
+
+test("a session the broker has not accepted is given no file, and ends when it asks for one", async () => {
+  const origin = await mediaOrigin();
+  origin.serve("/ff00", crypto.randomBytes(3000));
+  const ask = packet("$hide/get/1/head", `0 3000\n${origin.base}/ff00`);
+  for (const said of [null, REFUSAL]) {
+    const { draw } = drawing(5000);
+    const gw = await gateway({
+      media: origin.base,
+      broker: { connack: false },
+      limits: { connackWaitMs: 20, presenceDelayMs: 10_000 },
+      draw,
+    });
+    const { client } = await open(gw);
+    if (said) gw.broker.write(said);
+    await sleep(30);
+    client.take();
+    client.send(ask);
+    assert.equal((await exchange(gw, client, { size: 600 })).status, 404);
+    assert.deepEqual(gw.ended(), ["protocol"]);
+    // The broker never said this client was there: its stream closes now.
+    assert.equal(gw.stats().leaving, 0);
+    assert.equal(gw.stats().filesBytes, 0);
+  }
+  await sleep(50);
+  assert.deepEqual(origin.requests, [], "the media domain was asked nothing");
+});
+
+test("what a session and an address may hold of files is counted as well as what the process may", async () => {
+  const origin = await mediaOrigin();
+  // A media domain that never answers: what is asked for stays counted.
+  origin.routes.set("/slow", () => {});
+  const gw = await gateway({
+    media: origin.base,
+    limits: { filesBytesPerSession: 5000, filesBytesPerIp: 8000, filesBytes: 1_000_000, fileTimeoutMs: 60_000 },
+  });
+  /** A session from `ip` that asks for `most` bytes under `job`; what it is told within a few requests. */
+  const session = async (ip: string) => {
+    const { client } = await open(gw, { ip });
+    client.take();
+    return async (job: number, most: number) => {
+      client.send(packet(`$hide/get/${job}/head`, `0 ${most}\n${origin.base}/slow`));
+      await exchange(gw, client, { size: 600 });
+      let told: Buffer = client.take();
+      for (let i = 0; i < 5 && !told.length; i++) {
+        await exchange(gw, client, { want: 600 });
+        told = client.take();
+      }
+      return told.length ? packets(told).read[0]!.payload.toString() : null;
+    };
+  };
+  const first = await session("203.0.113.5");
+  assert.equal(await first(1, 3000), null, "asked of the media domain");
+  assert.equal(await first(2, 3000), "0 0 0", "more than one session may hold");
+  assert.equal(await first(3, 2000), null, "what fits is asked for");
+  assert.equal(gw.stats().filesBytes, 5000);
+  // Another session from the same address shares the address's room.
+  const second = await session("203.0.113.5");
+  assert.equal(await second(1, 4000), "0 0 0", "more than one address may hold");
+  assert.equal(await second(2, 3000), null);
+  // Another address has its own.
+  const third = await session("203.0.113.6");
+  assert.equal(await third(1, 5000), null);
+  assert.equal(gw.stats().filesBytes, 13_000);
+  assert.equal(origin.requests.length, 4);
+  // What a session held is given back when it ends.
+  gw.close();
+  assert.equal(gw.stats().filesBytes, 0);
+});
+
+test("a piece nobody takes for a minute is let go, and one taken slowly is not", async () => {
+  const f = await filing({ limits: { pieceIdleMs: 200 } });
+  const blob = crypto.randomBytes(3000);
+  f.origin.serve("/ff00", blob);
+  // Taken a little at a time, for longer than the clock runs: all of it comes.
+  await f.send(packet("$hide/get/1/head", `0 3000\n${f.origin.base}/ff00`));
+  await until(() => f.gw.stats().filesBytes === 3000, "the piece is with the gateway");
+  const started = Date.now();
+  const got: Buffer[] = [];
+  for (let i = 0; i < 60 && Buffer.concat(got).length < blob.length; i++) {
+    const read = await f.turn(420);
+    got.push(...read.filter((p) => p.topic === "$hide/get/1/data").map((p) => p.payload));
+    await sleep(40);
+  }
+  assert.ok(Date.now() - started > 300, "slower than the clock");
+  assert.ok(Buffer.concat(got).equals(blob));
+  assert.equal(f.gw.stats().filesBytes, 0);
+
+  // Its head taken and then nothing: the piece goes, and the download is
+  // told it failed in the next answer there is.
+  await f.send(packet("$hide/get/2/head", `0 3000\n${f.origin.base}/ff00`));
+  await until(() => f.gw.stats().filesBytes === 3000, "the second piece is with the gateway");
+  const head = await f.until("$hide/get/2/head", 300);
+  assert.equal(f.text(head, "$hide/get/2/head"), "206 3000 3000");
+  await until(() => f.gw.stats().filesBytes === 0, "the piece is let go");
+  const told = await f.turn(2000);
+  assert.deepEqual(
+    told.map((p) => [p.topic, p.payload.toString()]),
+    [["$hide/get/2/head", "0 0 0"]],
+  );
+  assert.deepEqual(f.gw.ended(), []);
+
+  // A session that ends stops the clock with it.
+  await f.send(packet("$hide/get/3/head", `0 3000\n${f.origin.base}/ff00`));
+  await until(() => f.gw.stats().filesBytes === 3000, "the third piece is with the gateway");
+  f.gw.close();
+  await sleep(250);
+  assert.equal(f.gw.stats().filesBytes, 0);
 });

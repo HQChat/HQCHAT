@@ -5,7 +5,7 @@
 use hqc::{Ciphertext, KeyPair, PublicKey, SecretKey, SharedSecret};
 use hqchat_protocol::hide::{self, Record, Session};
 use hqchat_protocol::hide_ends::{Accepting, ClientEnd, GatewayEnd, Limits, Opening, Request};
-use hqchat_protocol::hide_stream::MAX_IN_FLIGHT;
+use hqchat_protocol::hide_stream::{MAX_DATA_RECORDS, MAX_IN_FLIGHT};
 use hqchat_protocol::noise::{HqnInitiator, HqnResponder, ServerStatic, X25519Secret};
 use hqchat_protocol::{Error, Kem, OsEntropy};
 
@@ -505,6 +505,60 @@ fn a_gateway_ends_the_session_of_a_client_that_breaks_the_rules() {
         let answer = gateway.answer(&request, &mut OsEntropy).unwrap();
         assert_eq!(answer.len(), usize::try_from(want).unwrap());
     }
+}
+
+#[test]
+fn a_body_with_more_data_records_than_an_honest_one_carries_ends_the_session() {
+    let bytes = [b'x'; 2 * MAX_DATA_RECORDS];
+    // One byte a record, in order: nothing is held out of order.
+    let data = |from: usize, to: usize| -> Vec<Record<'_>> {
+        (from..to)
+            .map(|at| Record::Data {
+                offset: u64::try_from(at).unwrap(),
+                bytes: &bytes[at..=at],
+            })
+            .collect()
+    };
+    let asks = [
+        Record::Ack { received: 0 },
+        Record::Answer { want: 100, hold: 0 },
+    ];
+    let sealed = |session: &mut Session, records: &[Record<'_>]| {
+        session.seal(records, 1024, &mut OsEntropy).unwrap().bytes
+    };
+
+    // As many as a body may carry, and in the next body as many again.
+    let (mut session, mut gateway) = rogue();
+    for from in [0, MAX_DATA_RECORDS] {
+        let records = [&asks[..], &data(from, from + MAX_DATA_RECORDS)].concat();
+        let request = gateway
+            .request(&sealed(&mut session, &records))
+            .unwrap()
+            .unwrap();
+        gateway.answer(&request, &mut OsEntropy).unwrap();
+        assert_eq!(gateway.take().len(), MAX_DATA_RECORDS);
+    }
+
+    // One more, in one chunk or over two.
+    let (mut session, mut gateway) = rogue();
+    let records = [&asks[..], &data(0, MAX_DATA_RECORDS + 1)].concat();
+    assert_eq!(
+        gateway
+            .request(&sealed(&mut session, &records))
+            .unwrap_err(),
+        Error::Malformed("too many data records in one body")
+    );
+    let (mut session, mut gateway) = rogue();
+    let first = [&asks[..], &data(0, 40)].concat();
+    let body = [
+        sealed(&mut session, &first),
+        sealed(&mut session, &data(40, MAX_DATA_RECORDS + 1)),
+    ]
+    .concat();
+    assert_eq!(
+        gateway.request(&body).unwrap_err(),
+        Error::Malformed("too many data records in one body")
+    );
 }
 
 /// A gateway made of the framing's pieces, to say what an honest one never

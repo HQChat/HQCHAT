@@ -6,10 +6,12 @@
 all-features = true
 
 [advisories]
-# Every RustSec advisory fails the check, vulnerabilities and unmaintained
-# crates alike; an exception goes here with the advisory id and a reason.
+# Every RustSec advisory fails the check: vulnerabilities, unmaintained
+# crates and unsound ones, in any crate of the tree. An exception goes here
+# with the advisory id and a reason.
 yanked = "deny"
 unmaintained = "all"
+unsound = "all"
 ignore = [
     # basic-toml is unmaintained. It comes in through askama_derive, which
     # uniffi's bindings generator uses at build time to read its own

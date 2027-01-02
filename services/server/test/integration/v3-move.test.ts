@@ -141,6 +141,125 @@ test("a moved account keeps its group invitations and leaves the groups its old 
   }
 });
 
+test("a friendship between an account's old id and its new one does not stop the move", async () => {
+  // The row an earlier server wrote when it was told the helper bot's next
+  // id before the bot had signed in under it. Moved as the others are, it
+  // would make the account its own friend, which the table refuses.
+  const pk = randomKey();
+  const old = await legacyUser(pk, `mvs_${tag()}`);
+  const friend = await createUser(randomKey());
+  const { id, record } = testIdentity(pk);
+  try {
+    await DB.createFriendship(old, friend);
+    await DB.createFriendship(old, id);
+
+    const moved = await DB.ensureUser(id, record);
+    assert.ok(moved, "the account moved");
+    assert.deepEqual(moved.friends, [friend], "only a friend is told");
+    assert.deepEqual(
+      (await DB.getFriendsList(id)).map((f) => f.id),
+      [friend],
+    );
+    assert.equal(await count(`SELECT 1 FROM friendships WHERE id_lo = $1 OR id_hi = $1`, [old]), 0);
+    assert.equal(await count(`SELECT 1 FROM ended_friendships WHERE id_lo = id_hi`, []), 0);
+    assert.equal(
+      await count(`SELECT 1 FROM ended_friendships WHERE id_lo = $1 OR id_hi = $1`, [id]),
+      1,
+      "the friend's old conversation stays reportable, the account's with itself is not kept",
+    );
+  } finally {
+    for (const u of [id, friend]) await DB.deleteUser(u);
+  }
+});
+
+test("rows that name both of an account's ids go with the move, a report without its reporter", async () => {
+  const pk = randomKey();
+  const old = await legacyUser(pk);
+  const { id, record } = testIdentity(pk);
+  const convo = crypto.randomBytes(32).toString("hex");
+  const [lo, hi] = [old, id].sort() as [string, string];
+  try {
+    await q(
+      `INSERT INTO ended_friendships (convo_id, id_lo, id_hi, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')`,
+      [convo, lo, hi],
+    );
+    await q(`INSERT INTO invites (to_id, from_id) VALUES ($1, $2), ($2, $1)`, [old, id]);
+    await DB.block(old, id);
+    await DB.block(id, old);
+    await DB.createReport({ reporterId: old, reportedId: id, conversationId: convo, category: "spam" });
+    await DB.createReport({ reporterId: id, reportedId: old, conversationId: convo, category: "other" });
+
+    assert.ok(await DB.ensureUser(id, record), "the account moved");
+
+    assert.equal(await count(`SELECT 1 FROM ended_friendships WHERE convo_id = $1`, [convo]), 0);
+    assert.equal(
+      await count(`SELECT 1 FROM invites WHERE to_id = ANY($1::text[]) OR from_id = ANY($1::text[])`, [[old, id]]),
+      0,
+    );
+    assert.equal(
+      await count(`SELECT 1 FROM blocks WHERE blocker_id = ANY($1::text[]) OR blocked_id = ANY($1::text[])`, [
+        [old, id],
+      ]),
+      0,
+    );
+    assert.equal(await count(`SELECT 1 FROM reports WHERE reported_id = $1 AND reporter_id IS NULL`, [id]), 2);
+    assert.equal(await count(`SELECT 1 FROM reports WHERE reported_id = $1 OR reporter_id = $1`, [old]), 0);
+  } finally {
+    await DB.deleteUser(id);
+    await q(`DELETE FROM reports WHERE conversation_id = $1`, [convo]);
+  }
+});
+
+test("what the new id already has is kept once when the old id's rows arrive", async () => {
+  const pk = randomKey();
+  const old = await legacyUser(pk);
+  const friend = await createUser(randomKey());
+  const inviter = await createUser(randomKey());
+  const invited = await createUser(randomKey());
+  const blocker = await createUser(randomKey());
+  const blocked = await createUser(randomKey());
+  const admin = await createUser(randomKey());
+  const { id, record } = testIdentity(pk);
+  const groups: string[] = [];
+  try {
+    const made = await DB.createGroup(admin, 50);
+    assert.ok(made !== "limit");
+    groups.push(made.id);
+    for (const me of [old, id]) {
+      await DB.createFriendship(me, friend);
+      await q(`INSERT INTO invites (to_id, from_id) VALUES ($1, $2), ($3, $1)`, [me, inviter, invited]);
+      await DB.block(blocker, me);
+      await DB.block(me, blocked);
+      await q(`INSERT INTO group_invites (group_id, to_id, from_id) VALUES ($1, $2, $3)`, [made.id, me, admin]);
+    }
+    const topics = async () => (await DB.getFriendsList(friend)).find((f) => f.id === id)?.convo_id;
+    const before = await topics();
+    const oldConvo = (await DB.getFriendsList(friend)).find((f) => f.id === old)!.convo_id;
+
+    const moved = await DB.ensureUser(id, record);
+    assert.ok(moved, "the account moved");
+    assert.deepEqual(moved.friends, [friend]);
+
+    assert.equal(await count(`SELECT 1 FROM friendships WHERE id_lo = $1 OR id_hi = $1`, [id]), 1);
+    assert.equal(await topics(), before, "the friendship the new id had keeps its topics");
+    assert.deepEqual((await DB.reportableMembers(oldConvo)).sort(), [id, friend].sort());
+    assert.equal(await count(`SELECT 1 FROM invites WHERE to_id = $1 AND from_id = $2`, [id, inviter]), 1);
+    assert.equal(await count(`SELECT 1 FROM invites WHERE to_id = $1 AND from_id = $2`, [invited, id]), 1);
+    assert.equal(await count(`SELECT 1 FROM blocks WHERE blocker_id = $1 AND blocked_id = $2`, [blocker, id]), 1);
+    assert.equal(await count(`SELECT 1 FROM blocks WHERE blocker_id = $1 AND blocked_id = $2`, [id, blocked]), 1);
+    assert.equal(await count(`SELECT 1 FROM group_invites WHERE group_id = $1 AND to_id = $2`, [made.id, id]), 1);
+    for (const table of ["invites", "group_invites"]) {
+      assert.equal(await count(`SELECT 1 FROM ${table} WHERE to_id = $1`, [old]), 0, table);
+    }
+    assert.equal(await count(`SELECT 1 FROM invites WHERE from_id = $1`, [old]), 0);
+    assert.equal(await count(`SELECT 1 FROM blocks WHERE blocker_id = $1 OR blocked_id = $1`, [old]), 0);
+  } finally {
+    await q(`DELETE FROM groups WHERE id = ANY($1::text[])`, [groups]);
+    for (const u of [id, friend, inviter, invited, blocker, blocked, admin]) await DB.deleteUser(u);
+    await q(`DELETE FROM blocks WHERE blocked_id = $1`, [id]);
+  }
+});
+
 test("a key with no v2 account starts a new one", async () => {
   const { id, record } = testIdentity(randomKey());
   try {

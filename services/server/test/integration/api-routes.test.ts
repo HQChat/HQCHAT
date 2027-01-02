@@ -186,6 +186,19 @@ test("/prekeys/count only ever reports the caller's own pool", async () => {
 
 // --- directory ---------------------------------------------------------------
 
+test("a name with a control character in it is nobody, wherever a name is taken", async () => {
+  // A text parameter cannot hold a NUL, so the query itself failed.
+  for (const name of ["a%00b", "%00", "ab%1F", "ab%7F", "a%0Ab"]) {
+    const r = await call("GET", `/users?username=${name}`);
+    assert.equal(r.status, 200, `${name}: ${r.status} ${r.text}`);
+    assert.equal(r.body.id, null);
+  }
+  const me = await member();
+  const r = await call("POST", "/friends/invite", { body: { to: "a\u0000b" }, token: me.token });
+  assert.equal(r.status, 404, `got ${r.status} ${r.text}`);
+  assert.equal(r.body.error, "NOT_FOUND");
+});
+
 test("GET /users answers only exact usernames, and never enumerates", async () => {
   const r = await call("GET", "/users?username=");
   assert.equal(r.status, 200);

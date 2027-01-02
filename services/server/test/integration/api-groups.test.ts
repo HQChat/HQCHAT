@@ -749,15 +749,90 @@ test("a member who leaves is gone, and those who stay get new mailboxes", async 
   assert.deepEqual(nudged(), ids(a, b, c));
 });
 
-test("an admin cannot leave while others remain", async () => {
-  const [a, b] = [await account(), await account()];
-  const gid = await groupOf(a, b);
-  const before = await view(a, gid);
+test("an admin who leaves while others remain leaves the group with no admin", async () => {
+  const [a, b, c, d] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(a, b, c);
+  await DB.createFriendship(a.id, d.id);
+  const sent = await call("POST", "/groups/invite", { group: gid, to: d.id, version: 3 }, a.token);
+  assert.equal(sent.status, 200, sent.text);
+  const before = (await view(b, gid))!;
+  emqxCalls.length = 0;
+
   const res = await call("POST", "/groups/leave", { group: gid }, a.token);
-  assert.equal(res.status, 409, res.text);
-  assert.deepEqual(res.body, { error: "ADMIN_MUST_HAND_OVER" });
-  assert.deepEqual(await view(a, gid), before);
-  assert.deepEqual(emqxCalls, []);
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.body, { ok: true });
+
+  assert.equal(await view(a, gid), undefined);
+  const after = (await view(b, gid))!;
+  assert.deepEqual([after.admin, after.version], [null, 4]);
+  assert.deepEqual(after.members.map((m) => m.id).sort(), ids(b, c));
+  const old = new Set(before.members.map((m) => m.mailbox_id));
+  assert.ok(
+    after.members.every((m) => !old.has(m.mailbox_id)),
+    "whoever left still knows the old ids",
+  );
+  assert.deepEqual(revoked(), before.members.map((m) => `${m.id} ${m.mailbox_id}`).sort());
+  assert.deepEqual((await listed(d)).invites, [], "an invitation nobody can honour is withdrawn");
+  assert.deepEqual(nudged(), ids(a, b, c, d));
+
+  // Nobody is admin: the members stay, write and leave, and no one is added or removed.
+  const invite = await call("POST", "/groups/invite", { group: gid, to: d.id, version: 4 }, b.token);
+  assert.deepEqual([invite.status, invite.body], [409, { error: "GROUP_FROZEN" }]);
+  assert.equal((await call("POST", "/groups/leave", { group: gid }, b.token)).status, 200);
+});
+
+test("someone made admin without asking can leave", async () => {
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b, c);
+  const handed = await call("POST", "/groups/handover", { group: gid, to: b.id, version: 3 }, a.token);
+  assert.equal(handed.status, 200, handed.text);
+  const res = await call("POST", "/groups/leave", { group: gid }, b.token);
+  assert.equal(res.status, 200, res.text);
+  assert.equal(await view(b, gid), undefined);
+  assert.equal((await view(a, gid))!.admin, null);
+});
+
+test("an invitation waits for the invitee's account, and none is left for an account that went", async () => {
+  const { tx } = require("../../src/server/db/pg") as typeof import("../../src/server/db/pg");
+  const [a, b, c] = [await account(), await account(), await account()];
+  const gid = await groupOf(a, b);
+  await DB.createFriendship(a.id, c.id);
+
+  // An account on its way out holds its own row, as every path that removes one does.
+  let held = () => {};
+  let go = () => {};
+  const holding = new Promise<void>((r) => {
+    held = r;
+  });
+  const released = new Promise<void>((r) => {
+    go = r;
+  });
+  const leaving = tx(async (t) => {
+    await t.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [c.id]);
+    held();
+    await released;
+    for (const sql of [
+      `DELETE FROM group_invites WHERE to_id = $1`,
+      `DELETE FROM sessions WHERE id = $1`,
+      `DELETE FROM friendships WHERE id_lo = $1 OR id_hi = $1`,
+      `DELETE FROM users WHERE id = $1`,
+    ]) {
+      await t.query(sql, [c.id]);
+    }
+  });
+  await holding;
+
+  const inviting = DB.inviteToGroup(a.id, gid, c.id, await version(gid), 32);
+  const first = await Promise.race([
+    inviting.then(() => "answered"),
+    new Promise<string>((r) => setTimeout(() => r("waiting"), 300)),
+  ]);
+  // Whatever is found, the held row is let go: a failed check must not keep it.
+  go();
+  await leaving;
+  assert.equal(first, "waiting", "the invitation must not be written behind the account's back");
+  assert.equal((await inviting).outcome, "not-friends");
+  assert.equal((await q(`SELECT 1 FROM group_invites WHERE to_id = $1`, [c.id])).rows.length, 0);
 });
 
 test("the last member leaving deletes the group and its invitations", async () => {
@@ -1249,6 +1324,89 @@ test("someone removed, or who left, is reportable and can report until the windo
   await q(`UPDATE ended_group_members SET expires_at = now() - interval '1 second' WHERE group_id = $1`, [gid]);
   assert.deepEqual(await report(ben, gid, ana), [404, "NO_GROUP"]);
   assert.deepEqual(await report(ana, gid, cy), [400, "PEER_MISMATCH"]);
+});
+
+test("someone who left reports only who was in the group while they were", async () => {
+  const [ana, ben, cy, dee] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben, cy);
+  const left = await call("POST", "/groups/leave", { group: gid }, ben.token);
+  assert.equal(left.status, 200, left.text);
+  await join(ana, gid, dee);
+
+  assert.deepEqual(await report(ben, gid, cy), [200, undefined], "cy was there with ben");
+  // To ben, dee is the same answer as someone who was never in the group.
+  assert.deepEqual(await report(ben, gid, dee), [400, "PEER_MISMATCH"]);
+  assert.deepEqual(await reportsAbout(dee), []);
+  assert.deepEqual(await report(dee, gid, ben), [400, "PEER_MISMATCH"], "nor did dee ever see ben there");
+  assert.deepEqual(await report(dee, gid, cy), [200, undefined]);
+});
+
+test("two who left are reportable to each other when their times in the group met", async () => {
+  const [ana, ben, cy, dee] = [await account(), await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben, cy);
+  for (const who of [ben, cy]) {
+    const left = await call("POST", "/groups/leave", { group: gid }, who.token);
+    assert.equal(left.status, 200, left.text);
+  }
+  assert.deepEqual(await report(ben, gid, cy), [200, undefined]);
+  assert.deepEqual(await report(cy, gid, ben), [200, undefined]);
+
+  // dee joins and leaves after both were gone: their times never met.
+  await join(ana, gid, dee);
+  const left = await call("POST", "/groups/leave", { group: gid }, dee.token);
+  assert.equal(left.status, 200, left.text);
+  assert.deepEqual(await report(dee, gid, ben), [400, "PEER_MISMATCH"]);
+  assert.deepEqual(await report(ben, gid, dee), [400, "PEER_MISMATCH"]);
+  assert.deepEqual(await report(dee, gid, ana), [200, undefined]);
+});
+
+test("someone who came back is judged on both of their times in the group", async () => {
+  const [ana, ben, cy] = [await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben, cy);
+  let left = await call("POST", "/groups/leave", { group: gid }, cy.token);
+  assert.equal(left.status, 200, left.text);
+  left = await call("POST", "/groups/leave", { group: gid }, ben.token);
+  assert.equal(left.status, 200, left.text);
+  await join(ana, gid, ben);
+  // ben is a member again, and cy left before that: what they shared was ben's first time.
+  assert.deepEqual(await report(ben, gid, cy), [200, undefined]);
+  assert.deepEqual(await report(cy, gid, ben), [200, undefined]);
+});
+
+test("a row from before a departure kept its times counts as having always been there", async () => {
+  const [ana, ben, cy] = [await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben);
+  const left = await call("POST", "/groups/leave", { group: gid }, ben.token);
+  assert.equal(left.status, 200, left.text);
+  await q(`UPDATE ended_group_members SET joined_at = NULL WHERE group_id = $1`, [gid]);
+  await join(ana, gid, cy);
+  assert.deepEqual(await report(ben, gid, ana), [200, undefined]);
+  assert.deepEqual(await report(ben, gid, cy), [400, "PEER_MISMATCH"], "cy joined after ben left");
+});
+
+test("a report's category is checked before the group is looked at", async () => {
+  const [ana, ben, outsider] = [await account(), await account(), await account()];
+  const gid = await groupOf(ana, ben);
+  // With a category the server has no procedure for, a member and a stranger
+  // get one answer, whoever they name.
+  for (const [from, about] of [
+    [ben, ana],
+    [ben, outsider],
+    [outsider, ana],
+  ] as const) {
+    assert.deepEqual(await report(from, gid, about, { category: "nonsense" }), [400, "INVALID_FIELD"]);
+  }
+  const friendship = await q<{ convo_id: string }>(
+    `SELECT convo_id FROM friendships WHERE id_lo = LEAST($1, $2) AND id_hi = GREATEST($1, $2)`,
+    [ana.id, ben.id],
+  );
+  const res = await call(
+    "POST",
+    "/report",
+    { conversation: friendship.rows[0]!.convo_id, peer: ana.id, category: "nonsense" },
+    outsider.token,
+  );
+  assert.deepEqual([res.status, res.body?.error], [400, "INVALID_FIELD"]);
 });
 
 test("a group its last member left is reportable until the window closes, and then leaves nothing", async () => {

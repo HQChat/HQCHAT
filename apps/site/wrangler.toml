@@ -10,3 +10,13 @@ compatibility_date = "2025-01-01"
 # Note `wrangler dev` serves this Worker alone, so POSTing the subscribe form
 # locally 404s. That is deliberate — the alternative is a laptop minting live
 # Stripe sessions against production.
+
+# The counters behind the site's limits (src/limits.js). Terraform declares the
+# same binding and class for the deployed script.
+[[durable_objects.bindings]]
+name = "COUNTERS"
+class_name = "Counters"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Counters"]

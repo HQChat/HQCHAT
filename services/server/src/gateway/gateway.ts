@@ -65,6 +65,9 @@ export interface GatewayLimits {
   /** Established streams from one address — high, because carrier NAT puts
    *  thousands of phones behind one IPv4 address. */
   perIpConnections: number;
+  /** Established streams from one IPv4 /24 or IPv6 /56. Left out, there is
+   *  no such cap: hqn/1 gives none, for the same carrier NAT. */
+  perPrefixConnections?: number;
   /** Handshakes STARTED per address per minute (each may cost a decapsulation). */
   perIpHandshakesPerMinute: number;
   /** Handshakes in progress across the whole process. */
@@ -101,6 +104,7 @@ export type RefusalReason =
   | "prefix-handshakes"
   | "ip-rate"
   | "ip-connections"
+  | "prefix-connections"
   | "half-open"
   | "replay"
   | "noise"

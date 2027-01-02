@@ -13,7 +13,8 @@ import * as crypto from "node:crypto";
 import type * as http from "node:http";
 import { DB } from "./db/api";
 import { HttpError, readJson, requireHex, send } from "./http";
-import { deleteObject, type R2Config } from "./r2";
+import { positive } from "./limits";
+import { deleteObject, getObject, type R2Config } from "./r2";
 import { uploadRequest } from "./upload-host";
 
 export interface MediaConfig {
@@ -43,14 +44,6 @@ const SETTINGS = [
   "MEDIA_PUBLIC_BASE",
   "MEDIA_UPLOAD_KEY",
 ] as const;
-
-function positive(env: Record<string, string | undefined>, name: string, fallback: number): number {
-  const raw = env[name];
-  if (raw === undefined || raw === "") return fallback;
-  const n = /^[0-9]+$/.test(raw) ? Number(raw) : Number.NaN;
-  if (!Number.isSafeInteger(n) || n <= 0) throw new Error(`${name} must be a positive integer`);
-  return n;
-}
 
 function httpsBase(name: string, value: string): string {
   let url: URL;
@@ -101,13 +94,15 @@ export function parseMediaConfig(env: Record<string, string | undefined>): Media
   };
 }
 
-/** The live settings and the one call that leaves for R2; tests replace both. */
+/** The live settings and the calls that leave for R2; tests replace them. */
 export const MEDIA: {
   config: MediaConfig | null;
   deleteObject: (config: R2Config, key: string) => Promise<boolean>;
+  getObject: (config: R2Config, key: string, bytes: number) => Promise<Buffer | "missing" | null>;
 } = {
   config: parseMediaConfig(process.env),
   deleteObject: (config, key) => deleteObject(config, key),
+  getObject: (config, key, bytes) => getObject(config, key, bytes),
 };
 
 const sha256 = (b: Buffer) => crypto.createHash("sha256").update(b).digest();
@@ -165,7 +160,9 @@ export async function mediaDelete(req: http.IncomingMessage, res: http.ServerRes
     return send(res, 429, { error: "RATE_LIMITED", limit: config.deleteAttemptsPerHour });
   }
   if (!crypto.timingSafeEqual(sha256(token), row.deleteHash)) return notFound();
-  if (row.deleted) return send(res, 200, { ok: true });
+  // Asked of the storage every time, also for a blob already marked deleted:
+  // while its upload URL is good the same bytes can be stored under the id
+  // again. The cap on attempts above bounds the calls.
   if (!(await MEDIA.deleteObject(config.r2, blobId))) return send(res, 502, { error: "STORAGE_UNAVAILABLE" });
   await DB.markMediaDeleted(blobId);
   send(res, 200, { ok: true });

@@ -84,6 +84,31 @@ const LO = (a: string, b: string) => `CASE WHEN ${a} COLLATE "C" < ${b} COLLATE 
 const HI = (a: string, b: string) => `CASE WHEN ${a} COLLATE "C" < ${b} COLLATE "C" THEN ${b} ELSE ${a} END`;
 
 /**
+ * Drops what says `a` and `b`, two ids of one account, are friends, were
+ * friends, invited or blocked each other. A report of one by the other is
+ * kept, as a report whose reporter's account was deleted is.
+ */
+async function dropRowsBetween(c: PoolClient, a: string, b: string): Promise<void> {
+  const pairs: Array<[table: string, one: string, other: string]> = [
+    ["friendships", "id_lo", "id_hi"],
+    ["ended_friendships", "id_lo", "id_hi"],
+    ["invites", "to_id", "from_id"],
+    ["blocks", "blocker_id", "blocked_id"],
+  ];
+  for (const [table, one, other] of pairs) {
+    await c.query(`DELETE FROM ${table} WHERE (${one} = $1 AND ${other} = $2) OR (${one} = $2 AND ${other} = $1)`, [
+      a,
+      b,
+    ]);
+  }
+  await c.query(
+    `UPDATE reports SET reporter_id = NULL
+      WHERE (reporter_id = $1 AND reported_id = $2) OR (reporter_id = $2 AND reported_id = $1)`,
+    [a, b],
+  );
+}
+
+/**
  * Moves the account of v2 id `from` to v3 id `to`, whose row was just added
  * with the same key, and deletes `from`. Kept: the handle, the creation date,
  * friendships, invites, blocks either way, reports either way and ended
@@ -97,6 +122,14 @@ const HI = (a: string, b: string) => `CASE WHEN ${a} COLLATE "C" < ${b} COLLATE 
  * Group invitations follow the account as friend invites do. Memberships do
  * not: a member is whoever the admin's sealed roster names, and none named
  * the new id, so the old id leaves its groups as a deleted account would.
+ *
+ * The new id may have rows already: nothing here stops one being written
+ * about an id with no account yet, and a server told the helper bot's next
+ * id ahead of the bot once befriended every sign-in to it, the bot's own
+ * under its old id among them. A row that names both ids (the account as its
+ * own friend) is dropped, a report keeping all but its reporter; where both
+ * ids have the same row, the new id's stays. Moved as they are, either would
+ * break a rule of its table, and the account could never sign in again.
  */
 async function moveAccount(c: PoolClient, from: string, to: string): Promise<Omit<Moved, "from">> {
   const old = await c.query<{ username: string | null; created_at: Date }>(
@@ -112,6 +145,8 @@ async function moveAccount(c: PoolClient, from: string, to: string): Promise<Omi
     from,
   ]);
 
+  await dropRowsBetween(c, from, to);
+
   const other = `CASE WHEN id_lo = $1 THEN id_hi ELSE id_lo END`;
   const moved = await c.query<{ friend: string }>(
     `WITH gone AS (
@@ -126,6 +161,7 @@ async function moveAccount(c: PoolClient, from: string, to: string): Promise<Omi
      added AS (
        INSERT INTO friendships (id_lo, id_hi, created_at)
        SELECT ${LO("friend", "$2")}, ${HI("friend", "$2")}, created_at FROM gone
+       ON CONFLICT (id_lo, id_hi) DO NOTHING
      )
      SELECT friend FROM gone`,
     [from, to, `${ENDED_REPORTABLE_SECONDS} seconds`],
@@ -135,12 +171,24 @@ async function moveAccount(c: PoolClient, from: string, to: string): Promise<Omi
       WHERE id_lo = $1 OR id_hi = $1`,
     [from, to],
   );
-  await c.query(`UPDATE invites SET to_id = $2 WHERE to_id = $1`, [from, to]);
-  await c.query(`UPDATE invites SET from_id = $2 WHERE from_id = $1`, [from, to]);
-  await c.query(`UPDATE group_invites SET to_id = $2 WHERE to_id = $1`, [from, to]);
+  // A key of each of these tables holds the account's id: the old id's row
+  // goes where the new id has the same one, and moves otherwise.
+  const keyed: Array<[table: string, mine: string, rest: string]> = [
+    ["invites", "to_id", "from_id"],
+    ["invites", "from_id", "to_id"],
+    ["group_invites", "to_id", "group_id"],
+    ["blocks", "blocker_id", "blocked_id"],
+    ["blocks", "blocked_id", "blocker_id"],
+  ];
+  for (const [table, mine, rest] of keyed) {
+    await c.query(
+      `DELETE FROM ${table} o WHERE o.${mine} = $1
+          AND EXISTS (SELECT 1 FROM ${table} n WHERE n.${mine} = $2 AND n.${rest} = o.${rest})`,
+      [from, to],
+    );
+    await c.query(`UPDATE ${table} SET ${mine} = $2 WHERE ${mine} = $1`, [from, to]);
+  }
   const groups = await leaveAllGroups(c, from);
-  await c.query(`UPDATE blocks SET blocker_id = $2 WHERE blocker_id = $1`, [from, to]);
-  await c.query(`UPDATE blocks SET blocked_id = $2 WHERE blocked_id = $1`, [from, to]);
   await c.query(`UPDATE reports SET reporter_id = $2 WHERE reporter_id = $1`, [from, to]);
   await c.query(`UPDATE reports SET reported_id = $2 WHERE reported_id = $1`, [from, to]);
   for (const table of [
@@ -285,6 +333,10 @@ export const users = {
 
   /** Case-insensitive username lookup. */
   async getIdByUsername(username: string): Promise<string | null> {
+    // No username holds a control character, and the database refuses a NUL
+    // in a text parameter outright.
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
+    if (/[\u0000-\u001f\u007f]/.test(username)) return null;
     const row = await one<{ id: string }>(`SELECT id FROM users WHERE username = $1`, [username]);
     return row?.id ?? null;
   },

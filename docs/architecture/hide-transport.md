@@ -202,6 +202,8 @@ path, without opening it.
 
 Neither side remembers without bound. A receiver holds at most 64 pieces out
 of order; an honest sender leaves one a body, so more is a protocol error.
+A body carries at most 64 `data` records: a sender writes no more, what is
+left waits for the next body, and a body with more is a protocol error.
 The gateway remembers which stream bytes left in which of its last 64
 unacknowledged answers; when one more leaves, it sends the oldest's bytes
 again, as it would on a `lost`.
@@ -227,11 +229,24 @@ was going to make anyway.
   request ended, and closes the broker stream. A held request counts as
   activity until it is answered.
 - **Close.** Either side may say `close`. The gateway then forgets the
-  session and closes the broker stream; the client stops using it. When the broker
-  closes the stream, the gateway says `close` in its next answer. A `close`
-  takes two bytes: a body with no room for them leaves at its size without
-  it, and the next one with room says it. The gateway's reason is 1, the
-  broker closed the stream; the client's is 0.
+  session and closes the broker stream; the client stops using it. A `close`
+  takes two bytes: a client's body with no room for them leaves at its size
+  without it, and the next one with room says it. The gateway's reason is 1,
+  the broker closed the stream; the client's is 0.
+- **The broker closes the stream.** The gateway forgets the session then,
+  not at the next request. It says `close` in the answer it is holding, or
+  in the opening's answer when that is still owed, and that answer is the
+  last. With no answer in hand nothing is said: the client's next request is
+  one for a session that is not there, which tells it the same.
+- **A session the broker has not accepted.** The broker is the one that
+  knows an account. Until its answer to the session's CONNECT says it
+  accepted, the session is given no file, and 10 seconds after its opening
+  it is forgotten. A file packet from such a session is a protocol error.
+  The CONNECT travels in the opening and the gateway hands it to the broker
+  before it answers the opening, so the wait is not the client's network or
+  its pace: it is the broker's check of the CONNECT with the auth service,
+  which the broker gives 5 seconds. The gateway waits twice that, so the
+  broker is always the first to answer.
 - **A broker that stops reading.** Bodies cannot be made to wait as a socket
   can. When 1 MiB of the client's stream waits for the broker to read it, the
   gateway forgets the session.
@@ -274,23 +289,29 @@ hqn/1: the opening it was copied from is refused as a replay.
 Admission is hqn/1's, counted on the client address nginx reports: handshakes
 in progress per address, per network and in total, handshakes started per
 minute, the decapsulation queue, and the memory of client ephemerals against a
-replayed msg1. In addition:
+replayed msg1. A network is an IPv4 /24 or an IPv6 /56: addresses are
+plentiful inside one, so sessions are counted for it as well as for an
+address. In addition:
 
 | Bound | To begin with |
 |---|---|
 | Sessions per address | 8 |
+| Sessions per network | 64 |
 | Sessions in a gateway process | 20,000 |
 | Request body | `body` (the profile's largest burst; nginx refuses more) |
 | `want` | 36 bytes to `body` (102 to `body` for the opening) |
 | Requests in flight per session | 16 |
 | Stream bytes held out of order | `window`, 256 KiB |
 | Stream pieces held out of order | 64 |
+| `data` records in one body | 64 |
 | Answers whose stream bytes are remembered | 64 |
 | Chunk numbers remembered against replay | 4096 |
+| A session the broker has not accepted | 10 s |
 | A session with no request after its opening | 30 s |
 | `idle` | 300 s |
 | The client's stream not yet read by the broker | 1 MiB |
 | The opening's answer waiting for the broker's first bytes | 1 s |
+| Acknowledgements of presence waiting for an answer with room | 64 |
 
 ## What the carrier guarantees, and what it leaves to others
 
@@ -451,7 +472,17 @@ two. Three things keep the moments apart:
   draws, anything up to 10 s. A later one takes the place of one still kept
   and goes no earlier than that one would have. Everything else in the
   stream goes to the broker as it comes
-  (`core/hqchat-protocol/src/hide_presence.rs` reads the stream).
+  (`core/hqchat-protocol/src/hide_presence.rs` reads the stream), a packet's
+  bytes as each request brings them. So the broker may be inside a packet
+  when the kept publish is due: the gateway then writes it after that
+  packet's last byte, never inside it.
+- The app publishes presence at QoS 1, and a publish kept back would keep
+  its acknowledgement back with it. So the gateway acknowledges a presence
+  publish itself, in the client's stream between two of the broker's
+  packets, and hands the broker the same publish at QoS 0, which the broker
+  answers with nothing. Presence is subscribed to at QoS 0 by everyone who
+  reads it, so what the broker delivers is unchanged. A session that leaves
+  more than 64 such acknowledgements waiting has broken the protocol.
 - After a session ends on the client's side, the gateway closes the broker
   stream, which is what makes the broker say the client left, a drawn time
   later, up to 10 s. Presence it still kept is not said.
@@ -522,9 +553,16 @@ next request, ahead of the file's next slice.
   address, no cookie, no token.
 - **No redirect is followed**, and a request has a minute: a media domain
   that does not answer, an upload that stands still.
-- **A bound on memory.** Pieces held for all sessions together stay under
-  64 MiB; past it a new piece is refused with `0`. An upload whose host is
+- **A bound on memory.** Pieces held stay under 4 MiB for a session, 8 MiB
+  for the sessions of one address and 64 MiB for all sessions together;
+  past any of them a new piece is refused with `0`. An upload whose host is
   8 MiB behind is given up.
+- **A piece is not kept for a client that does not take it.** When a minute
+  passes in which no byte of a session's fetched pieces left, the gateway
+  lets them go and writes a head with status `0` for each: the download
+  failed, as it does when the media domain gives no answer.
+- **Only for an account.** A file packet is acted on once the broker has
+  accepted the session, never before.
 - A file is 64 MiB at most, which is the server's own limit for a slot.
 
 A gateway that was given no media domain says so by leaving `files` out of

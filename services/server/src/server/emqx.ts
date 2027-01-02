@@ -7,6 +7,7 @@
 
 import { core } from "@hqchat/common/core";
 import { logger } from "@hqchat/common/logger";
+import { Paced } from "./paced";
 
 function credentials(): { key: string; secret: string } | null {
   const key = process.env.EMQX_API_KEY || "";
@@ -158,23 +159,29 @@ export const EMQX = {
    */
   async notifyGraphChanged(ids: string[]): Promise<void> {
     if (!EMQX.enabled) return;
-    await Promise.all(
-      ids.filter(Boolean).map(async (id) => {
-        try {
-          const res = await emqxApi("POST", "publish", {
-            topic: `u/${id}/graph`,
-            payload: JSON.stringify({ t: "graph" }),
-            qos: 1,
-            retain: false,
-          });
-          // 202: accepted with no subscriber (the client is offline).
-          if (!res.ok && res.status !== 202) {
-            logger.warn(`[emqx] graph nudge ${id.slice(0, 12)}… → ${res.status}`);
-          }
-        } catch (e) {
-          logger.warn(`[emqx] graph nudge failed for ${id.slice(0, 12)}…: ${(e as Error).message}`);
-        }
-      }),
-    );
+    const sending: Promise<void>[] = [];
+    // One nudge per account per second: a second change inside the second is
+    // told once, when the second is over, and that one nobody waits for.
+    for (const id of new Set(ids.filter(Boolean))) nudges.run(id, () => sending.push(nudge(id)));
+    await Promise.all(sending);
   },
 };
+
+const nudges = new Paced(1000);
+
+async function nudge(id: string): Promise<void> {
+  try {
+    const res = await emqxApi("POST", "publish", {
+      topic: `u/${id}/graph`,
+      payload: JSON.stringify({ t: "graph" }),
+      qos: 1,
+      retain: false,
+    });
+    // 202: accepted with no subscriber (the client is offline).
+    if (!res.ok && res.status !== 202) {
+      logger.warn(`[emqx] graph nudge ${id.slice(0, 12)}… → ${res.status}`);
+    }
+  } catch (e) {
+    logger.warn(`[emqx] graph nudge failed for ${id.slice(0, 12)}…: ${(e as Error).message}`);
+  }
+}

@@ -442,6 +442,10 @@ pub struct HideSorted {
     /// The file packets that ended in these bytes, whole and in order: for
     /// the gateway's own [`HideFiles`], never for the broker.
     pub aside: Vec<Buffer>,
+    /// The acknowledgements of the presence publishes that ended in these
+    /// bytes and asked for one: for the client's stream, between two of
+    /// the broker's packets.
+    pub acks: Buffer,
 }
 
 /// Sorts the stream a hide session's requests bring into what the broker
@@ -470,7 +474,14 @@ impl HidePresenceSplit {
             now: sorted.now.into(),
             presence: sorted.presence.map(Into::into),
             aside: sorted.aside.into_iter().map(Into::into).collect(),
+            acks: sorted.acks.into(),
         }
+    }
+
+    /// Whether what went to the broker so far ends between two packets.
+    #[napi(getter)]
+    pub fn between(&self) -> bool {
+        self.split.between()
     }
 }
 
@@ -619,6 +630,20 @@ impl HideFiles {
     pub fn pending(&self) -> bool {
         self.files.pending()
     }
+
+    /// Bytes of pieces that came from the media domain and are not written
+    /// into the client's stream yet.
+    #[napi(getter)]
+    pub fn fetched(&self) -> u32 {
+        bytes_of(self.files.fetched())
+    }
+
+    /// Lets go of every piece that came and is not written yet, and tells
+    /// the client each of those downloads failed.
+    #[napi(catch_unwind)]
+    pub fn let_go(&mut self) {
+        self.files.let_go();
+    }
 }
 
 /// Follows the broker's stream of a hide session to know when it stands
@@ -648,6 +673,13 @@ impl HideEdge {
     #[napi(getter)]
     pub fn whole(&self) -> bool {
         self.edge.whole()
+    }
+
+    /// Whether the broker accepted the session: `null` until its answer to
+    /// the CONNECT is whole, `false` for a refusal or anything else.
+    #[napi(getter)]
+    pub fn accepted(&self) -> Option<bool> {
+        self.edge.accepted()
     }
 }
 

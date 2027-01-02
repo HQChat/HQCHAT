@@ -5,7 +5,7 @@
 #   app host ── wg0  ──► 8083 WebSocket, 1884 internal, 18083 admin API, 8081 gateway keys
 #   app host ── wg0  ──► 8084 noise-gw's WebSocket: hqn/1 for a network with no raw TCP
 #   app host ── wg0  ──► 8085 noise-gw's hide carrier: hqh/1 in the bodies of POST requests
-#   EMQX     ── wg0  ──► app host :8090 authn hooks
+#   EMQX     ── wg0  ──► app host :8090 authn and authz hooks
 {
   config,
   lib,
@@ -41,10 +41,10 @@ let
 
   image = pkgs.dockerTools.pullImage {
     imageName = "emqx/emqx";
-    imageDigest = "sha256:a1e3d10fa1dcc8c94325b815a93b5b5974253a97cb36470b44e47d5d3ef9cd13";
-    hash = "sha256-qcPocoTNrVXAnxumjl+nyDOU/4kTtKPdeGgF9fD8gqA=";
+    imageDigest = "sha256:35b46f7aa7a0d51f3959e4344221ac5ec7f948b03e43099286b6c40a07bb393b";
+    hash = "sha256-7JgCmoEtshTOaTQzb+Aq9PTTDviu5ONnMZ1945Bsy/M=";
     finalImageName = "emqx/emqx";
-    finalImageTag = "5.8.6";
+    finalImageTag = "5.8.9";
     os = "linux";
     arch = "amd64";
   };
@@ -160,7 +160,7 @@ lib.mkIf (cfg.role == "mqtt") {
   virtualisation.oci-containers = {
     backend = "podman";
     containers.emqx = {
-      image = "emqx/emqx:5.8.6";
+      image = "emqx/emqx:5.8.9";
       imageFile = image;
       environment = {
         EMQX_NODE__NAME = "emqx@127.0.0.1";

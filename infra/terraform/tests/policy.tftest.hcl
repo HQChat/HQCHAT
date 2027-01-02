@@ -148,12 +148,20 @@ run "production" {
     error_message = "Origin records must be proxied; the origin's address is never published."
   }
   assert {
+    condition     = cloudflare_dns_record.dmarc[0].name == "_dmarc.hqchat.app" && strcontains(cloudflare_dns_record.dmarc[0].content, "p=reject; sp=reject")
+    error_message = "Receivers are told to refuse mail in the zone's name, and its subdomains', that they cannot verify."
+  }
+  assert {
     condition     = !cloudflare_dns_record.hqn.proxied && cloudflare_dns_record.hqn.content != digitalocean_droplet.host["app"].ipv4_address
     error_message = "The hqn/1 record is DNS-only and must not name the origin."
   }
   assert {
     condition     = cloudflare_zone_setting.this["ssl"].value == "strict" && cloudflare_zone_setting.this["0rtt"].value == "off"
     error_message = "TLS to the origin must be verified (strict), and 0-RTT stays off."
+  }
+  assert {
+    condition     = length(cloudflare_authenticated_origin_pulls_certificate.zone) + length(cloudflare_authenticated_origin_pulls_settings.zone) + length(tls_private_key.pull) == 0 && !contains(keys(output.bundle.app), "origin_pull_ca")
+    error_message = "An environment that does not turn origin pulls on has no certificate for them, at the edge or in the bundle."
   }
   assert {
     condition     = cloudflare_zone_setting.this["min_tls_version"].value == "1.3"
@@ -201,6 +209,18 @@ run "production" {
   assert {
     condition     = alltrue([for k, _ in cloudflare_workers_route.site : !strcontains(k, "*")])
     error_message = "Worker routes are exact paths; a glob would route the API to the site."
+  }
+  assert {
+    condition = (
+      contains([for b in cloudflare_workers_script.site[0].bindings : "${b.type} ${b.name} ${b.class_name}" if b.type == "durable_object_namespace"], "durable_object_namespace COUNTERS Counters") &&
+      cloudflare_workers_script.site[0].migrations.new_sqlite_classes == tolist(["Counters"]) &&
+      cloudflare_workers_script.site[0].migrations.new_tag != null
+    )
+    error_message = "The site's limits count in a Durable Object: the script binds COUNTERS to the class its migration creates."
+  }
+  assert {
+    condition     = alltrue([for name, f in cloudflare_workers_script.site[0].files : f.content_type == "application/javascript+module" && fileexists(f.content_file)])
+    error_message = "Every module the site imports is uploaded with it, as a module."
   }
   assert {
     condition     = toset(cloudflare_origin_ca_certificate.origin.hostnames) == toset(["hqchat.app", "www.hqchat.app", "api.hqchat.app"])
@@ -403,5 +423,42 @@ run "media_bucket" {
       [for b in cloudflare_workers_script.media_upload[0].bindings : nonsensitive(b.text) if b.name == "UPLOAD_KEY"] == [nonsensitive(output.bundle.app.media_upload_key)]
     )
     error_message = "The server and the upload Worker hold the same 32-byte key."
+  }
+}
+
+
+run "origin_pulls" {
+  command = apply
+
+  variables {
+    environment  = "production"
+    origin_pulls = "ask"
+  }
+
+  assert {
+    condition     = cloudflare_authenticated_origin_pulls_settings.zone[0].enabled && cloudflare_authenticated_origin_pulls_certificate.zone[0].certificate == tls_locally_signed_cert.pull[0].cert_pem
+    error_message = "With origin pulls on, the edge holds the zone's own certificate and presents it."
+  }
+  assert {
+    condition     = !tls_locally_signed_cert.pull[0].is_ca_certificate && contains(tls_locally_signed_cert.pull[0].allowed_uses, "client_auth") && tls_locally_signed_cert.pull[0].ca_cert_pem == tls_self_signed_cert.pull_ca[0].cert_pem
+    error_message = "What the edge presents is a client certificate signed by the environment's own authority, and not an authority itself."
+  }
+  assert {
+    condition     = output.bundle.app.origin_pull_ca == tls_self_signed_cert.pull_ca[0].cert_pem && alltrue([for role in keys(output.bundle) : alltrue([for v in values(output.bundle[role]) : v != tls_private_key.pull[0].private_key_pem && v != tls_private_key.pull_ca[0].private_key_pem])])
+    error_message = "The origin gets the authority's certificate to check against, and neither key."
+  }
+}
+
+run "origin_pulls_need_the_zone" {
+  command = plan
+
+  variables {
+    environment  = "rescue"
+    origin_pulls = "require"
+  }
+
+  assert {
+    condition     = length(cloudflare_authenticated_origin_pulls_certificate.zone) == 0
+    error_message = "Only the environment that owns the zone changes what the edge presents."
   }
 }

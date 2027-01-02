@@ -184,8 +184,8 @@ async function withdrawInvites(c: PoolClient, groupId: string): Promise<string[]
  * Takes `userId` out of a group whose row the caller locked. Whoever leaves
  * knows every member's mailbox id, and knowing one is the permission to
  * publish there, so each remaining member gets a new one. The last member
- * out deletes the group. When the one leaving was the admin (their account is
- * going), the group stays without one and its invitations are withdrawn:
+ * out deletes the group. When the one leaving was the admin (they left, or
+ * their account is going), the group stays without one and its invitations are withdrawn:
  * nobody is left to send an invitee their first roster.
  *
  * Null when `userId` was not a member; else the effects and the new version
@@ -197,15 +197,23 @@ async function depart(
   userId: string,
   wasAdmin: boolean,
 ): Promise<(GroupEffects & { version: number | null }) | null> {
-  const gone = await c.query<{ mailbox_id: string }>(
-    `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2 RETURNING mailbox_id`,
+  const gone = await c.query<{ mailbox_id: string; joined_at: Date }>(
+    `DELETE FROM group_members WHERE group_id = $1 AND user_id = $2 RETURNING mailbox_id, joined_at`,
     [groupId, userId],
   );
   if (!gone.rows[0]) return null;
+  // One row per member and group: someone who leaves twice keeps the earlier
+  // of the two arrivals, so the row covers both of their times there.
   await c.query(
-    `INSERT INTO ended_group_members (group_id, user_id, expires_at) VALUES ($1, $2, now() + $3::interval)
-     ON CONFLICT (group_id, user_id) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
-    [groupId, userId, `${LEFT_REPORTABLE_SECONDS} seconds`],
+    `INSERT INTO ended_group_members (group_id, user_id, expires_at, joined_at, left_at)
+     VALUES ($1, $2, now() + $3::interval, $4, now())
+     ON CONFLICT (group_id, user_id) DO UPDATE SET
+       expires_at = EXCLUDED.expires_at,
+       left_at = EXCLUDED.left_at,
+       joined_at = CASE WHEN ended_group_members.expires_at > now()
+                        THEN LEAST(ended_group_members.joined_at, EXCLUDED.joined_at)
+                        ELSE EXCLUDED.joined_at END`,
+    [groupId, userId, `${LEFT_REPORTABLE_SECONDS} seconds`, gone.rows[0].joined_at],
   );
   const rest = await c.query<{ user_id: string; mailbox_id: string }>(
     `SELECT user_id, mailbox_id FROM group_members WHERE group_id = $1 ORDER BY user_id`,
@@ -271,18 +279,28 @@ export async function leaveAllGroups(c: PoolClient, userId: string): Promise<Gro
 /** Group rosters: who is in which group, held for routing only. */
 export const groups = {
   /**
-   * Who may report, and be reported for, what happened in group `groupId`:
-   * its members, and whoever left it or was taken out within
-   * LEFT_REPORTABLE_SECONDS.
+   * Who `reporterId` may report for what happened in a group: everyone whose
+   * time in it met theirs, themself left out. A time in the group is a
+   * membership, or one that ended within the reporting window; a row with no
+   * arrival counts from the start. Null when the reporter has no such time,
+   * which from outside is a group that does not exist.
    */
-  async reportableGroupMembers(groupId: string): Promise<string[]> {
+  async reportableGroupPeers(groupId: string, reporterId: string): Promise<string[] | null> {
     const res = await q<{ user_id: string }>(
-      `SELECT user_id FROM group_members WHERE group_id = $1
-       UNION
-       SELECT user_id FROM ended_group_members WHERE group_id = $1 AND expires_at > now()`,
-      [groupId],
+      `WITH spans AS (
+         SELECT user_id, joined_at AS since, 'infinity'::timestamptz AS until
+           FROM group_members WHERE group_id = $1
+         UNION ALL
+         SELECT user_id, COALESCE(joined_at, '-infinity'::timestamptz), left_at
+           FROM ended_group_members WHERE group_id = $1 AND expires_at > now()
+       )
+       SELECT DISTINCT p.user_id
+         FROM spans r JOIN spans p ON r.since <= p.until AND p.since <= r.until
+        WHERE r.user_id = $2`,
+      [groupId, reporterId],
     );
-    return res.rows.map((r) => r.user_id);
+    if (!res.rows.length) return null;
+    return res.rows.map((r) => r.user_id).filter((id) => id !== reporterId);
   },
 
   /**
@@ -376,9 +394,13 @@ export const groups = {
     cap: number,
   ): Promise<Changed<"invited"> | AdminRefusal | { outcome: "not-friends" | "already-member" | "full" }> {
     return tx(async (c) => {
+      // The invitee's account first, the group second, the order every path
+      // that holds both uses: an account that is going takes its invitations
+      // with it, and none is written behind it.
+      const invitee = toId ? await c.query(`SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, [toId]) : null;
       const refused = await lockAsAdmin(c, groupId, adminId, expected);
       if (refused) return refused;
-      if (!toId) return { outcome: "not-friends" };
+      if (!toId || !invitee?.rows.length) return { outcome: "not-friends" };
       if (await isMember(c, groupId, toId)) return { outcome: "already-member" };
       const reach = await c.query<{ ok: boolean }>(`SELECT ${REACHABLE("$1::text", "$2::text")} AS ok`, [
         adminId,
@@ -495,21 +517,21 @@ export const groups = {
   },
 
   /**
-   * Takes `myId` out of a group. An admin with other members hands the role
-   * over first; anyone may leave a frozen group; the last member out deletes it.
+   * Takes `myId` out of a group. When its admin leaves others behind, the
+   * group stays without one, as when an admin's account goes; the last
+   * member out deletes it.
    */
   async leaveGroup(
     myId: string,
     groupId: string,
-  ): Promise<(GroupEffects & { outcome: "left" }) | { outcome: "not-found" | "admin-must-hand-over" }> {
+  ): Promise<(GroupEffects & { outcome: "left" }) | { outcome: "not-found" }> {
     return tx(async (c) => {
       const g = await c.query<{ admin_id: string | null }>(`SELECT admin_id FROM groups WHERE id = $1 FOR UPDATE`, [
         groupId,
       ]);
-      const members = g.rows[0] ? await memberIds(c, groupId) : [];
-      if (!members.includes(myId)) return { outcome: "not-found" };
-      if (g.rows[0]?.admin_id === myId && members.length > 1) return { outcome: "admin-must-hand-over" };
-      const left = await depart(c, groupId, myId, false);
+      // An admin may leave like anyone: the role can be handed to a member
+      // who did not ask for it, and nobody is kept in a group by it.
+      const left = g.rows[0] ? await depart(c, groupId, myId, g.rows[0].admin_id === myId) : null;
       if (!left) return { outcome: "not-found" };
       return { outcome: "left", notify: left.notify, retired: left.retired };
     });
