@@ -3,7 +3,9 @@
  * (run-local.sh): the helper bot reaches it through ANTHROPIC_BASE_URL, so the
  * scenarios see AI replies without a key or a network call. It answers every
  * POST /v1/messages carrying the stub's key with `stub: <the last user text>`
- * and refuses anything else, the way the API refuses a wrong key.
+ * and refuses anything else, the way the API refuses a wrong key. The key is
+ * read from either header the API takes it in: `x-api-key`, or
+ * `authorization` as a bearer token, which is how the SDK sends it.
  *
  *   ANTHROPIC_STUB_PORT   the port to listen on, on 127.0.0.1
  *   ANTHROPIC_STUB_KEY    the key the bot must send                (stub-key)
@@ -21,6 +23,14 @@ function lastUserText(body: Body): string {
   return last?.role === "user" && typeof last.content === "string" ? last.content : "";
 }
 
+/** The key a request carries, from `x-api-key` or from a bearer `authorization`. */
+function keyOf(req: http.IncomingMessage): string | undefined {
+  const own = req.headers["x-api-key"];
+  if (typeof own === "string") return own;
+  const bearer = req.headers.authorization;
+  return bearer?.startsWith("Bearer ") ? bearer.slice("Bearer ".length) : undefined;
+}
+
 function send(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
@@ -31,8 +41,8 @@ const server = http.createServer((req, res) => {
     send(res, 404, { type: "error", error: { type: "not_found_error", message: "stub: not found" } });
     return;
   }
-  if (req.headers["x-api-key"] !== KEY) {
-    send(res, 401, { type: "error", error: { type: "authentication_error", message: "stub: invalid x-api-key" } });
+  if (keyOf(req) !== KEY) {
+    send(res, 401, { type: "error", error: { type: "authentication_error", message: "stub: invalid key" } });
     return;
   }
   const chunks: Buffer[] = [];
