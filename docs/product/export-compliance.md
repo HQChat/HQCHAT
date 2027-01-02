@@ -1,6 +1,6 @@
 # Export compliance — encryption declaration
 
-_Product: HQChat, iOS and macOS, version 3.0.0. Last updated 2026-10-03._
+_Product: Frncaa (formerly HQChat), iOS and macOS. The flag and the filings were updated on 2026-12-30; the inventory below dates from 2026-10-03 (version 3.0.0)._
 
 The source of truth for the App Store Connect export-compliance questionnaire
 and for any filing with the U.S. Bureau of Industry and Security (BIS) or the
@@ -16,19 +16,47 @@ reviewed by an export-control professional before filing.
 | Target | Bundle id | Debug | Release |
 |---|---|---|---|
 | macOS | `martin.rougeron.DissQus` | `YES` | `YES` |
-| **iOS** | `martin.rougeron.DissQus-iOS` | **`NO`** | **`NO`** |
+| iOS | `martin.rougeron.DissQus-iOS` | `YES` | `YES` |
 
-**The iOS answer is wrong, and iOS is the shipping target.** Both apps contain
-the same cryptography, which goes well beyond the OS-provided exemptions. Set
-iOS to `YES` (or remove the key on both and answer per version in App Store
-Connect); the two targets must not disagree.
+Both apps contain the same cryptography, which goes well beyond the OS-provided
+exemptions, so both answer `YES`; `apps/apple/export-compliance.test.mjs` fails
+if a target says otherwise. iOS said `NO` until 2026-12-30.
+
+With `YES` and no `ITSEncryptionExportComplianceCode`, App Store Connect asks
+the export question for every uploaded build. Apple gives that code once it has
+accepted the documents below; add it to both targets when it arrives.
+
+## What was filed
+
+- **France (ANSSI):** declaration of a means of cryptology, dossier 36371567,
+  attestation dated 2026-12-29. The attestation names the product by its old
+  name, hqChat, and holds for later versions only while the cryptography stays
+  the same.
+- **Apple:** on 2026-12-30 the attestation was uploaded as the app's encryption
+  document (App information, App Encryption Documentation), with the answers
+  "standard algorithms in addition to Apple's" and "distributed in France".
+  Apple was still reviewing it on that day.
+- **United States (BIS and NSA):** notice of publicly available source code
+  under 15 CFR 742.15(b)(2), sent 2026-12-27 and again on 2026-12-30 with the
+  new name and repository address.
 
 ## Apple's two documentation triggers
 
-1. **Non-standard algorithms: yes.** The apps implement **HQC-256**, a
-   post-quantum KEM, from the reference implementation compiled into the app.
-   HQC was selected by NIST, but its FIPS standard is not published, so it is
-   treated here as non-standard.
+1. **Non-standard algorithms: no, as filed.** The apps implement **HQC-256**,
+   a post-quantum KEM, from the reference implementation compiled into the app.
+   HQC is not yet a standard of any body: NIST selected it in March 2025, and on
+   2026-12-30 neither a draft of its FIPS nor an ISO, IETF or ETSI standard
+   existed. An earlier version of this page treated it as non-standard for that
+   reason. The Apple filing of 2026-12-30 ticked only the standard-algorithms
+   box, and that answer is kept (the owner's decision, 2026-12-30). It rests on
+   the definition Apple's own help page quotes from the U.S. rules (15 CFR
+   772.1): cryptography is "non-standard" when it is proprietary or unpublished,
+   which covers an algorithm or protocol that no recognised standards body has
+   adopted **and** that has not otherwise been published. HQC's specification
+   and this app's protocol and source are all published, so neither is
+   proprietary or unpublished. No export professional has reviewed this
+   reading; if Apple or a professional reads the question the other way, the
+   answer is refiled and Apple will ask for a U.S. classification (CCATS).
 2. **Standard algorithms beyond the OS's own encryption: yes.** The apps run
    their own end-to-end message encryption and their own transport handshake on
    top of TLS.
@@ -71,6 +99,9 @@ frameworks or Node.js.
   the website grant nothing.
 
 ## U.S. classification (proposed)
+
+This section was written on the earlier reading, that HQC is non-standard, and
+is kept as the path to follow if that reading turns out to be the right one.
 
 Because the app performs its own end-to-end encryption with a non-standard
 algorithm (HQC), it likely does not qualify for mass-market self-classification
