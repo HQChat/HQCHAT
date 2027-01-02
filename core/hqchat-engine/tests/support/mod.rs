@@ -148,6 +148,10 @@ pub struct FakeServer {
     pub media: HashMap<String, Blob>,
     /// Answer every PUT with this status instead.
     pub fail_put: Option<u16>,
+    /// Answer every request for an upload slot with this status instead.
+    pub fail_slot: Option<u16>,
+    /// Give slots whose URL is not `https://`.
+    pub plain_slots: bool,
     /// The groups, by id.
     pub groups: std::collections::BTreeMap<String, groups::FakeGroup>,
     /// The hide carrier, when the gateway offers it.
@@ -664,6 +668,9 @@ impl FakeServer {
                 if self.session(authorization).is_none() {
                     return err(401, "UNAUTHORIZED");
                 }
+                if let Some(status) = self.fail_slot {
+                    return err(status, "RATE_LIMITED");
+                }
                 let (Some(size), Some(sha256)) = (body["size"].as_u64(), body["sha256"].as_str())
                 else {
                     return err(400, "INVALID_FIELD");
@@ -687,7 +694,10 @@ impl FakeServer {
                         "deleteToken": delete_token,
                         "upload": {
                             "method": "PUT",
-                            "url": format!("https://media.test/up/{blob_id}?sig=1"),
+                            "url": format!(
+                                "{}://media.test/up/{blob_id}?sig=1",
+                                if self.plain_slots { "http" } else { "https" }
+                            ),
                             "headers": {
                                 "content-length": size.to_string(),
                                 "content-type": "application/octet-stream",

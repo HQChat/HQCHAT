@@ -88,6 +88,8 @@ pub(crate) enum Pending {
         chat: crate::persist::Chat,
         msg_id: String,
     },
+    /// An upload slot for the file a report hands in.
+    ReportSlot(Box<crate::media::Filing>),
     /// Deleting a fetched file's blob from the server.
     MediaDelete {
         peer: hqchat_protocol::PeerId,
@@ -288,6 +290,7 @@ impl Core {
             Pending::Cancel(peer) => self.on_cancelled(&peer, answer),
             Pending::PinKey(peer) => self.on_pin_key(peer, answer),
             Pending::Report { block } => self.on_reported(block, answer),
+            Pending::ReportSlot(filing) => self.on_report_slot(*filing, answer),
             Pending::DeleteAccount => self.on_account_deleted(answer),
             Pending::Lanes => self.on_lanes(&answer),
             Pending::ThenSync(action) => self.on_then_sync(action, answer),

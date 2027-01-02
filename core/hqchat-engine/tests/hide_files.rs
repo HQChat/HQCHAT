@@ -7,6 +7,7 @@ mod support;
 
 use hqchat_engine::{
     Attachment, Config, Delivery, Effect, MediaFailure, MediaKind, Message, Mode, OutgoingFile,
+    ReportInput,
 };
 use support::{Client, FakeServer, config, photo, settle};
 
@@ -222,6 +223,46 @@ fn a_photo_goes_up_and_comes_down_inside_the_carrier() {
     assert!(up > photo().content.len(), "{up} bytes for the file");
     assert!(sizes.iter().all(|s| *s <= 256 * 1024), "{sizes:?}");
     drop(server);
+}
+
+#[test]
+fn a_reported_file_goes_up_inside_the_carrier_too() {
+    let (server, mut a, mut b) = pair();
+    send_photo(&mut a, &b);
+    let waited = until(&mut [&mut a, &mut b], 300_000, |c| {
+        received(c[1]).is_some_and(|m| ready(c[1], &m.msg_id))
+    });
+    assert!(waited < 300_000, "the photo never arrived");
+    let theirs = received(&b).unwrap();
+
+    let e = b.engine.report(ReportInput {
+        peer: a.id(),
+        group: None,
+        reason: "sexual".into(),
+        msg_id: Some(theirs.msg_id.clone()),
+        note: None,
+        block: false,
+    });
+    b.pump(e);
+    let waited = until_talking(&mut [&mut a, &mut b], 300_000, |_| {
+        !server.borrow().reports.is_empty()
+    });
+    assert!(waited < 300_000, "the report was never filed");
+
+    let s = server.borrow();
+    let filed = s.reports.last().unwrap();
+    assert_eq!(filed["messageId"], theirs.msg_id.as_str());
+    let blob = filed["evidenceBlob"].as_str().expect("names a blob");
+    let sealed = s.media[blob].bytes.clone().expect("uploaded");
+    let key = support::moderator();
+    let opened = hqchat_protocol::evidence::open(&sealed, &key.public, &key.secret).unwrap();
+    assert_eq!(*opened.file, photo().content);
+    // The shell made no request of its own for it, and keeps no copy.
+    assert!(!asked_the_shell(&b));
+    assert!(
+        hqchat_engine::Store::list(&*b.store, "report/".into()).is_empty(),
+        "the reporter keeps no copy"
+    );
 }
 
 #[test]
