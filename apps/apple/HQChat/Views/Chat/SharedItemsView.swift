@@ -93,7 +93,7 @@ struct SendSharedView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if friends.isEmpty {
-                Text("no friends to send to yet.")
+                Text("no contacts to send to yet.")
                     .font(HQFont.ui(15))
                     .foregroundColor(HQColor.textSecond)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -125,8 +125,8 @@ struct SendSharedView: View {
         }
         .hqScreenBackground()
         .interactiveDismissDisabled(sending != nil)
-        .alert("not sent", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("ok") { dismiss() }
+        .alert("Not sent", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK") { dismiss() }
         } message: {
             Text(failure ?? "")
         }

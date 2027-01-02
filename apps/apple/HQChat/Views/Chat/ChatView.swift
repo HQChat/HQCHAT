@@ -181,6 +181,8 @@ struct ChatView: View {
             // Dragging or tapping the transcript dismisses the keyboard; the bubbles' own gestures still win.
             .scrollDismissesKeyboard(.interactively)
             .onTapGesture { composerFocused = false }
+            // A file's bubble grows once its picture is ready: whoever is at the end stays there.
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onChange(of: messages.count) { _, _ in scrollToBottom(proxy, after: 0) }
             // Focusing the composer shrinks the list; follow the bottom once the keyboard has resized it.
             .onChange(of: composerFocused) { _, focused in
@@ -253,9 +255,10 @@ struct ChatView: View {
                 // failed send stays visible and retryable.
                 try await chat.send(text, to: peer)
             } catch {
-                // Refused before it was stored (locked, not a friend): keep the text.
+                // Refused before it was stored (locked, not a friend): keep the text,
+                // ahead of whatever was typed since.
                 appError = .from(error)
-                messageText = text
+                messageText = messageText.isEmpty ? text : text + "\n" + messageText
             }
             isSending = false
         }

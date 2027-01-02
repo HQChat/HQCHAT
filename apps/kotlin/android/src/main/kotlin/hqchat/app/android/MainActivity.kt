@@ -11,16 +11,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,6 +33,7 @@ import hqchat.app.ui.ChatApp
 import hqchat.app.ui.HQColor
 import hqchat.app.ui.HQTheme
 import hqchat.app.ui.Onboarding
+import hqchat.app.ui.OpenFailed
 
 /** The one activity. It checks the core before anything else touches it. */
 class MainActivity : ComponentActivity() {
@@ -87,11 +85,7 @@ private fun AppRoot(model: AppModel) {
             val account by model.account.collectAsState()
             Onboarding(offersHide = account.offersHide, onCreate = model::create)
         }
-        is AppModel.Phase.Failed ->
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.Center) {
-                Text(p.message, style = MaterialTheme.typography.bodyLarge)
-                TextButton(onClick = model::resetAllData) { Text("erase this device and start again") }
-            }
+        is AppModel.Phase.Failed -> OpenFailed(p.reason, model::retry, model::resetAllData)
         is AppModel.Phase.Ready -> {
             val account by model.account.collectAsState()
             AskForNotifications()

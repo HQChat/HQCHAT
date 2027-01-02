@@ -18,7 +18,7 @@ struct ProfileSelectionView: View {
     @State private var newProfileServerURL = ""
     /// Whether the network of the profile being made can be trusted; nil until answered.
     @State private var newProfileHide: Bool?
-    @State private var errorMessage: String?
+    @State private var appError: AppError?
     @State private var showingResetConfirmation = false
 
     /// What this device can gate a key behind. Re-probed on every return to the
@@ -88,19 +88,12 @@ struct ProfileSelectionView: View {
                     showingCreateProfile = false
                 }
             )
+            .hqError($appError)
         }
-        .alert("Error", isPresented: Binding(get: { errorMessage != nil },
-                                             set: { if !$0 { errorMessage = nil } })) {
-            Button("OK") { errorMessage = nil }
-        } message: {
-            Text(errorMessage ?? "An unknown error occurred")
-        }
-        .alert("Reset All Data", isPresented: $showingResetConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Reset", role: .destructive, action: resetAllData)
-        } message: {
-            Text("This will delete ALL data:\n• All profiles\n• All friends and messages\n• All keys from Keychain\n• All UserDefaults\n\nThis action cannot be undone!")
-        }
+        // While the form is up, it shows its own errors: nothing under a sheet
+        // can present anything over it.
+        .hqError(showingCreateProfile ? .constant(nil) : $appError)
+        .hqResetAlert($showingResetConfirmation, reset: resetAllData)
         .onAppear { capability = .current }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { capability = .current }
@@ -115,7 +108,7 @@ struct ProfileSelectionView: View {
                 (Text("select ").fontWeight(.light) + Text("profile").fontWeight(.bold))
                     .font(.system(size: 26))
                     .foregroundColor(.white)
-                Text("each identity carries its own keys, friends, and history")
+                Text("each identity carries its own keys, contacts and history")
                     .font(HQFont.ui(15))
                     .foregroundColor(HQColor.textSecond)
                     .multilineTextAlignment(.center)
@@ -182,7 +175,7 @@ struct ProfileSelectionView: View {
             try profileManager.switchToProfile(profile)
             enter()
         } catch {
-            errorMessage = error.localizedDescription
+            appError = .from(error)
         }
     }
 
@@ -218,13 +211,13 @@ struct ProfileSelectionView: View {
         let username = UsernameRule.normalized(newProfileUsername)
         // The server's rule, checked before a keypair is generated.
         if let reason = UsernameRule.rejectionReason(username) {
-            errorMessage = "Username: \(reason)."
+            appError = .validation("Username: \(reason).")
             return
         }
         Task { await create(username: username) }
     }
 
-    /// Asks for Face ID before writing a key only biometrics can open: writing
+    /// Asks for the biometrics before writing a key only biometrics can open: writing
     /// such a key raises no prompt, so a denied or missing permission would only
     /// surface at the first read, with the profile already unopenable.
     private func confirmBiometricConsent() async -> Bool {
@@ -236,14 +229,14 @@ struct ProfileSelectionView: View {
         do {
             return try await LAContext().evaluatePolicy(
                 .deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: "Confirm it's you, so this profile's keys can be locked to your Face ID")
+                localizedReason: "Confirm it's you, so this profile's keys can be locked to your \(DeviceAuthCapability.biometryName)")
         } catch {
             // A refusal can change what the device offers; re-probe and say which happened.
             let previous = capability
             capability = .current
-            errorMessage = previous != capability
+            appError = .validation(previous != capability
                 ? "\(capability.headline) \(capability.remedy)"
-                : "Face ID was not confirmed, so no profile was created. Nothing has been changed."
+                : "\(DeviceAuthCapability.biometryName) was not confirmed, so no profile was created. Nothing has been changed.")
             return false
         }
     }
@@ -251,6 +244,12 @@ struct ProfileSelectionView: View {
     private func create(username: String) async {
         guard selectedTier != nil else { return }
         do {
+            #if DEBUG
+            // `UITEST_NO_KEY=1`: the Keychain takes no key.
+            if ProcessInfo.processInfo.environment["UITEST_NO_KEY"] == "1" {
+                throw ProfileError.keychainStoreFailed(errSecInteractionNotAllowed)
+            }
+            #endif
             let profile = try profileManager.createProfile(
                 username: username,
                 serverURL: newProfileServerURL,
@@ -267,7 +266,7 @@ struct ProfileSelectionView: View {
             enter()
         } catch {
             // The sheet stays open so the user can correct and retry.
-            errorMessage = error.localizedDescription
+            appError = .from(error)
         }
     }
 
@@ -282,7 +281,7 @@ struct ProfileSelectionView: View {
         do {
             try profileManager.deleteProfile(profile)
         } catch {
-            errorMessage = error.localizedDescription
+            appError = .from(error)
         }
     }
 
@@ -292,7 +291,7 @@ struct ProfileSelectionView: View {
             profileManager.loadActiveProfile()
             appState.hasActiveProfile = false
         } else {
-            errorMessage = "Failed to reset all data. Some items may not have been deleted."
+            appError = .unknown("Not everything could be deleted. Try again.")
         }
     }
 }

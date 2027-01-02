@@ -586,7 +586,7 @@ final class HQChatUITests: XCTestCase {
         XCTAssertTrue(reset.waitForExistence(timeout: 10))
         reset.tap()
 
-        XCTAssertTrue(app.buttons["Reset everything"].waitForExistence(timeout: 10),
+        XCTAssertTrue(app.alerts["Reset all data on this device?"].buttons["Reset"].waitForExistence(timeout: 10),
                       "Resetting must go through an explicit confirmation")
         app.buttons["Cancel"].tap()
         // Cancelling leaves the account screen intact.
@@ -670,5 +670,74 @@ final class HQChatUITests: XCTestCase {
         XCTAssertTrue(notice.waitForExistence(timeout: 10))
         app.buttons["ok"].tap()
         XCTAssertTrue(notice.waitForNonExistence(timeout: 10))
+    }
+
+    /// A message's own menu: its text can be copied, and theirs reported.
+    func testAMessageCanBeCopiedAndTheirsReported() {
+        let app = launchDemoApp()
+        XCTAssertTrue(app.staticTexts["sarah_k"].waitForExistence(timeout: 20))
+        app.staticTexts["sarah_k"].tap()
+        let theirs = app.staticTexts["Hey! Did the post-quantum keys sync ok?"]
+        XCTAssertTrue(theirs.waitForExistence(timeout: 10))
+        theirs.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["copy"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["report"].exists)
+        app.buttons["copy"].tap()
+        // The delivery of what this user wrote is said, not only drawn.
+        let said = app.descendants(matching: .any).matching(NSPredicate(format: "label ENDSWITH %@", ", delivered")).firstMatch
+        XCTAssertTrue(said.waitForExistence(timeout: 10))
+    }
+
+    /// The report lists what the server takes, in words.
+    func testAReportOffersEveryCategory() {
+        let app = launchDemoApp(tab: "contacts")
+        XCTAssertTrue(app.staticTexts["sarah_k"].waitForExistence(timeout: 20))
+        app.staticTexts["sarah_k"].tap()
+        let report = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "report")).firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 10))
+        for _ in 0..<5 where !report.isHittable { app.swipeUp() }
+        report.tap()
+        for label in ["harassment or bullying", "spam or a scam", "sexual content", "violence or threats",
+                      "child sexual abuse or exploitation", "something else"] {
+            XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 5), label)
+        }
+    }
+
+    /// The username screen without a server: what is waited for, and a way out.
+    func testTheUsernameScreenHasAWayOutWhenTheServerIsNotReached() {
+        let app = launchDemoApp(environment: ["DEMO_USERNAME": "needed", "DEMO_LINK": "down"])
+        XCTAssertTrue(app.staticTexts["username-waits"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["reconnect"].exists)
+        app.buttons["reset all data on this device"].tap()
+        XCTAssertTrue(app.alerts.buttons["Reset"].waitForExistence(timeout: 10))
+        app.alerts.buttons["Cancel"].tap()
+    }
+
+    /// A profile that cannot be made says so over its own form, which stays.
+    func testAProfileThatCannotBeMadeSaysSoOverItsForm() {
+        let app = XCUIApplication()
+        app.launchEnvironment["UITEST_FRESH"] = "1"
+        app.launchEnvironment["UITEST_NO_KEY"] = "1"
+        app.launch()
+        let newProfile = app.buttons["new profile"].firstMatch
+        XCTAssertTrue(newProfile.waitForExistence(timeout: 30))
+        newProfile.tap()
+        let field = app.textFields["handle"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("uitest")
+        for tier in ["Secure", "Quick unlock"] {
+            let option = app.buttons.containing(.staticText, identifier: tier).firstMatch
+            if option.exists { option.tap(); break }
+        }
+        let agree = app.buttons["i agree to the terms"].firstMatch
+        XCTAssertTrue(agree.waitForExistence(timeout: 10))
+        agree.tap()
+        app.buttons["create"].firstMatch.tap()
+
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 20), "the reason shows over the form")
+        XCTAssertFalse(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "status")).firstMatch.exists)
+        app.alerts.buttons["OK"].tap()
+        XCTAssertTrue(app.buttons["create"].exists, "the form is still there, with what was filled in")
     }
 }

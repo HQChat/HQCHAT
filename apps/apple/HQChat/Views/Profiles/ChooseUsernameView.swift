@@ -9,6 +9,8 @@ struct ChooseUsernameView: View {
     @State private var claiming = false
     /// What the server answered to the last claim, in words.
     @State private var failure: String?
+    @State private var askingReset = false
+    @Environment(\.modelContext) private var modelContext
 
     private var rejection: String? {
         username.isEmpty ? nil : UsernameRule.rejectionReason(username)
@@ -51,6 +53,7 @@ struct ChooseUsernameView: View {
                         .foregroundColor(failure != nil ? HQColor.danger : rejection != nil ? HQColor.warning : HQColor.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 9).padding(.horizontal, 2)
+                    if appState.connectionStatus != .authenticated { wayOut }
                 }
                 .frame(maxWidth: 520, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -69,6 +72,32 @@ struct ChooseUsernameView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hqScreenBackground()
+        .hqResetAlert($askingReset) {
+            Task {
+                await appState.disconnectSession()
+                _ = DataResetService.resetAllData(modelContext: modelContext, profileManager: appState.profileManager)
+                appState.hasActiveProfile = false
+            }
+        }
+    }
+
+    /// No name can be claimed without the server: what is waited for, and the
+    /// way out for someone who would rather start again.
+    private var wayOut: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("A username is given by the server, which can't be reached right now. This screen goes on by itself once it can.")
+                .font(HQFont.ui(14))
+                .foregroundColor(HQColor.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("username-waits")
+            if appState.connectionStatus.canReconnect {
+                Button("reconnect") { Task { await appState.connectToServer(force: true) } }
+                    .buttonStyle(HQSecondaryButtonStyle())
+            }
+            Button("reset all data on this device") { askingReset = true }
+                .buttonStyle(HQDangerButtonStyle())
+        }
+        .padding(.top, 28)
     }
 
     private func claim() {

@@ -67,6 +67,12 @@ for capability in [DeviceAuthCapability.biometryLockout, .passcodeOnly, .biometr
           "\(capability) says nothing about an OSStatus")
 }
 
+check(DeviceAuthCapability.name(of: .faceID) == "Face ID" && DeviceAuthCapability.name(of: .touchID) == "Touch ID"
+      && DeviceAuthCapability.name(of: .opticID) == "Optic ID", "the biometrics are called what the device calls them")
+check(DeviceAuthCapability.name(of: .none) == "Face ID or Touch ID", "a device with none names both")
+check(!DeviceAuthCapability.biometryName.isEmpty && ["faceid", "touchid"].contains(DeviceAuthCapability.biometrySymbol),
+      "this device's own name and symbol are there")
+
 print("")
 print("Tier → policy")
 

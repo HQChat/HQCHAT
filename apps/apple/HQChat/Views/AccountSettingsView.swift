@@ -74,22 +74,13 @@ struct AccountSettingsView: View {
         .inlineNavTitle()
         #endif
         .hqError($appError)
-        // `alert`, not `confirmationDialog`: on iOS 26 the dialog's cancel action
-        // never reaches the view hierarchy, so the only way out of an
-        // irreversible prompt was tapping the dimmed area behind it. An alert
-        // renders both buttons, and backing out stays a deliberate choice.
-        .alert("Reset all data?", isPresented: $showingResetConfirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Reset everything", role: .destructive) {
-                Task {
-                    await appState.disconnectSession()
-                    _ = DataResetService.resetAllData(modelContext: modelContext, profileManager: profileManager)
-                    appState.hasActiveProfile = false
-                    dismiss()
-                }
+        .hqResetAlert($showingResetConfirm) {
+            Task {
+                await appState.disconnectSession()
+                _ = DataResetService.resetAllData(modelContext: modelContext, profileManager: profileManager)
+                appState.hasActiveProfile = false
+                dismiss()
             }
-        } message: {
-            Text("This permanently deletes all profiles, keys, contacts, and messages on this device. Your account on the server is left untouched.")
         }
         .alert("Delete your account?", isPresented: $showingDeleteAccountConfirm) {
             Button("Cancel", role: .cancel) {}
@@ -195,7 +186,7 @@ struct AccountSettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Button("reset all data on this device") { showingResetConfirm = true }
                     .buttonStyle(HQDangerButtonStyle())
-                Text("Deletes every profile, key, contact, and message stored here. Your server account survives.")
+                Text("Deletes every profile, key, contact and message stored here. Your accounts stay on the server, but without their keys they can't be used again.")
                     .font(HQFont.ui(13.5))
                     .foregroundColor(HQColor.textMuted)
                     .fixedSize(horizontal: false, vertical: true)

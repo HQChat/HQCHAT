@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -39,7 +40,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -58,6 +61,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -86,7 +90,7 @@ object HQColor {
     val greenBright = Color(0xFF1BD676)
     val greenDeep = Color(0xFF0F7D49)
     val purple = Color(0xFF7B2FF7)
-    val purpleLight = Color(0xFFA06BFF)
+    val purpleLight = Color(0xFFAC7DFF)
     val warning = Color(0xFFFFB23B)
     val danger = Color(0xFFFF5A3C)
     val dangerLight = Color(0xFFFF8A72)
@@ -386,12 +390,18 @@ fun IconControl(
     }
 }
 
-/** The link's status as a chip (ConnectionStatus.swift): `SECURE`, `LINK..`, `AUTH..`, `DOWN`; in hide mode it names the mode in every state. */
+/**
+ * The link's status as a chip (ConnectionStatus.swift): `SECURE`, `LINK..`,
+ * `AUTH..`, `DOWN`; in hide mode it names the mode in every state. Pressed, it
+ * says so in words, with [reconnect] when there is no link.
+ */
 @Composable
 fun StatusChip(
     state: ConnState,
     hide: Boolean = false,
+    reconnect: () -> Unit = {},
 ) {
+    var open by remember { mutableStateOf(false) }
     val color =
         when (state) {
             ConnState.CONNECTED -> HQColor.green
@@ -399,17 +409,59 @@ fun StatusChip(
             ConnState.OFFLINE -> HQColor.textMuted
         }
     val label = Presentation.statusLabel(state, hide)
-    Row(
-        Modifier.border(1.dp, color.copy(alpha = 0.35f)).padding(horizontal = 8.dp, vertical = 4.dp).semantics(mergeDescendants = true) { contentDescription = label },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    Box(
+        Modifier
+            .sizeIn(minWidth = HQMetric.tap, minHeight = HQMetric.tap)
+            .clickable(role = Role.Button, onClickLabel = "show the connection") { open = true }
+            .semantics { contentDescription = label }
+            .testTag("status-chip"),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(6.dp).background(color, CircleShape))
-        Text(Presentation.statusCode(state, hide), style = mono(12.sp, FontWeight.Bold, color).copy(letterSpacing = 1.sp), maxLines = 1)
+        Row(
+            Modifier.background(HQColor.control).border(1.dp, color.copy(alpha = 0.6f)).padding(horizontal = 9.dp, vertical = 6.dp).clearAndSetSemantics {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(Modifier.size(6.dp).background(color, CircleShape))
+            Text(Presentation.statusCode(state, hide), style = mono(12.sp, FontWeight.Bold, color).copy(letterSpacing = 1.sp), maxLines = 1)
+        }
+    }
+    if (open) {
+        val down = state == ConnState.OFFLINE
+        AlertDialog(
+            onDismissRequest = { open = false },
+            containerColor = HQColor.menu,
+            title = { Text("connection", style = ui(18.sp, FontWeight.SemiBold, HQColor.textPrimary)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(label, Modifier.testTag("status-words"), style = ui(16.sp, FontWeight.SemiBold, color))
+                    if (down) Text("Messages you write are kept and go when the connection is back.", style = ui(15.sp, color = HQColor.textOnCard))
+                }
+            },
+            confirmButton = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlineButton("close", { open = false }, Modifier.weight(1f))
+                    if (down) {
+                        OutlineButton(
+                            "reconnect",
+                            {
+                                open = false
+                                reconnect()
+                            },
+                            Modifier.weight(1f).testTag("reconnect"),
+                        )
+                    }
+                }
+            },
+        )
     }
 }
 
-/** A squircle avatar with initials over the panel, a brand glow and an optional online dot. */
+/**
+ * A squircle avatar with initials over the panel, a brand glow and an optional
+ * online dot. The name is always beside it, so a screen reader gets only what
+ * the dot says.
+ */
 @Composable
 fun Avatar(
     name: String,
@@ -419,7 +471,7 @@ fun Avatar(
 ) {
     val shape = RoundedCornerShape(size * 0.17f)
     val textSize = with(LocalDensity.current) { (size * 0.34f).toSp() }
-    Box(Modifier.size(size)) {
+    Box(Modifier.size(size).clearAndSetSemantics { if (online == true) contentDescription = "online" }) {
         Box(
             Modifier
                 .size(size)
@@ -473,7 +525,8 @@ private fun Key(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = color)
-        Text(text, style = style.copy(color = color), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // A second line for large text or a narrow screen: a label cut short says nothing.
+        Text(text, Modifier.weight(1f, fill = false).padding(vertical = 6.dp), style = style.copy(color = color), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 

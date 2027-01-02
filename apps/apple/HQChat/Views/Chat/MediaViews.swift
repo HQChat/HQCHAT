@@ -117,7 +117,7 @@ private struct OptInCard: View {
             .accessibilityIdentifier("opt-in:\(MediaWords.label(kind))")
         }
         .padding(14)
-        .frame(width: 290, alignment: .leading)
+        .frame(maxWidth: 290, alignment: .leading)
         .background(HQColor.surface)
         .overlay(Rectangle().stroke(HQColor.purpleLight.opacity(0.55), lineWidth: 1))
     }
@@ -185,7 +185,7 @@ private struct FileView: View {
             }
             .confirmationDialog(isVideo ? "Show this video?" : "Show this picture?", isPresented: $confirming,
                                 titleVisibility: .visible) {
-                Button("show") { reveal() }
+                Button("Show") { reveal() }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Frncaa's on-device check rated it explicit. It runs only on this device and tells no one, and it can be wrong.")
@@ -205,7 +205,7 @@ private struct FileView: View {
                 .foregroundColor(HQColor.textPrimary)
                 .lineLimit(40)
                 .padding(12)
-                .frame(width: 290, alignment: .leading)
+                .frame(maxWidth: 290, alignment: .leading)
                 .background(HQColor.surface)
                 .overlay(Rectangle().stroke(HQColor.surfaceBorder, lineWidth: 1))
                 .accessibilityIdentifier("text-file")
@@ -289,6 +289,7 @@ private struct PictureView: View {
                 .contentShape(Rectangle())
                 // A blurred picture is opened by "show anyway" first.
                 .onTapGesture { if !picture.blurred { opened = true } }
+                .accessibilityAddTraits(picture.blurred ? [] : .isButton)
                 .accessibilityHint(picture.blurred ? "" : "opens at full size")
             if picture.blurred { Flagged(tier: picture.tier, neverShow: neverShow, showAnyway: showAnyway) }
         }
@@ -473,7 +474,7 @@ private struct Note: View {
             .font(HQFont.mono(13))
             .foregroundColor(HQColor.textSecond)
             .padding(12)
-            .frame(width: 290, alignment: .leading)
+            .frame(maxWidth: 290, alignment: .leading)
             .background(HQColor.surface)
             .overlay(Rectangle().stroke(HQColor.surfaceBorder, lineWidth: 1))
     }

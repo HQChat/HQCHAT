@@ -1,3 +1,4 @@
+import HQChatCore
 import SwiftUI
 
 /// What a report is about, snapshotted when the user asks. A value with its own
@@ -42,21 +43,8 @@ struct ReportSheet: View {
     @State private var sending = false
     @State private var appError: AppError?
 
-    /// One row of the category picker.
-    private struct Category: Identifiable {
-        let id: String       // exactly what goes on the wire
-        let label: String    // what the user reads
-    }
-
-    /// The categories the server accepts (`REPORT_CATEGORIES`).
-    private static let categories: [Category] = [
-        Category(id: "harassment", label: "harassment or bullying"),
-        Category(id: "spam", label: "spam or a scam"),
-        Category(id: "sexual", label: "sexual content"),
-        Category(id: "violence", label: "violence or threats"),
-        Category(id: "csae", label: "child sexual abuse or exploitation"),
-        Category(id: "other", label: "something else"),
-    ]
+    /// What a report can be about: the core's list, the same on every app.
+    private static let categories = reportCategories()
 
     /// What the sheet is about, as its heading.
     private var title: String {

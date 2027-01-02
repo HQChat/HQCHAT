@@ -127,6 +127,26 @@ enum DeviceAuthCapability: Equatable {
     /// ordinary. Governs whether the UI says "try again" or refuses.
     var isTransient: Bool { self == .biometryLockout }
 
+    /// What this device's biometrics are called: a phone with Touch ID is never told about Face ID.
+    static var biometryName: String {
+        let context = LAContext()
+        // The type is known only once a policy was looked at; the answer itself does not matter here.
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return name(of: context.biometryType)
+    }
+
+    static func name(of type: LABiometryType) -> String {
+        switch type {
+        case .faceID: return "Face ID"
+        case .touchID: return "Touch ID"
+        case .opticID: return "Optic ID"
+        default: return "Face ID or Touch ID"
+        }
+    }
+
+    /// Its symbol, beside the name.
+    static var biometrySymbol: String { biometryName == "Touch ID" ? "touchid" : "faceid" }
+
     /// One sentence naming what is wrong. Never an OSStatus — a status code in
     /// front of a user is the bug this file was written for.
     var headline: String {
@@ -154,7 +174,7 @@ enum DeviceAuthCapability: Equatable {
         case .passcodeOnly:
             return "Set up Face ID or Touch ID in Settings for full protection, or continue with passcode-only protection."
         case .biometryDenied:
-            return "Turn Face ID back on for frncaa in Settings for full protection, or continue with passcode-only protection. Existing profiles are not affected — they open again as soon as it is back on."
+            return "Turn \(Self.biometryName) back on for frncaa in Settings for full protection, or continue with passcode-only protection. Existing profiles are not affected — they open again as soon as it is back on."
         case .none:
             return "Set a passcode in Settings. Your keys cannot be protected without one."
         }

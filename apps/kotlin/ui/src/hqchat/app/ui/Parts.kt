@@ -16,6 +16,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -62,7 +66,7 @@ fun SectionTitle(
     text: String,
     tint: androidx.compose.ui.graphics.Color = HQColor.textDim,
 ) {
-    FieldLabel(text, Modifier.padding(start = 2.dp, top = 22.dp, bottom = 9.dp), tint)
+    FieldLabel(text, Modifier.padding(start = 2.dp, top = 22.dp, bottom = 9.dp).semantics { heading() }, tint)
 }
 
 /** A question before something that cannot be undone, or that others will notice. */
@@ -99,11 +103,11 @@ fun Working(
     }
 }
 
-/** What went wrong, under the thing that was tried. */
+/** What went wrong, by the thing that was tried; a screen reader says it as it appears. */
 @Composable
 fun ErrorText(
     text: String?,
     inset: Dp = HQMetric.gutter,
 ) {
-    if (text != null) Text(text, Modifier.padding(horizontal = inset, vertical = 4.dp), style = mono(13.sp, color = HQColor.dangerLight))
+    if (text != null) Text(text, Modifier.padding(horizontal = inset, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }.testTag("error"), style = mono(13.sp, color = HQColor.dangerLight))
 }

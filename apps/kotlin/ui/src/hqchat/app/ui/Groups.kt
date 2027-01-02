@@ -34,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import hqchat.app.AppError
 import hqchat.app.Chat
 import hqchat.app.Contact
 import hqchat.app.GroupChat
@@ -322,7 +321,7 @@ fun GroupConversationScreen(
                     send = { file ->
                         preparing = null
                         val failure = runCatching { chat.sendFileToGroup(group, file) }.exceptionOrNull()
-                        error = failure?.let { (it as? AppError)?.message ?: "It wasn't sent." }
+                        error = failure?.words()
                     },
                     failed = {
                         preparing = null
@@ -345,7 +344,7 @@ fun GroupConversationScreen(
                     },
             ) { text ->
                 val failure = runCatching { chat.sendToGroup(text, group) }.exceptionOrNull()
-                error = failure?.let { (it as? AppError)?.message ?: "Not sent." }
+                error = failure?.words()
                 failure == null
             }
         }
@@ -364,10 +363,7 @@ fun GroupConversationScreen(
             onDismiss = close,
             file = file?.let(Presentation::kindLabel),
             fileHandedIn = msgId != null,
-        ) { category, note, alsoBlock ->
-            close()
-            if (writer != null) run { chat.reportInGroup(group, writer, category, note, msgId, alsoBlock) }
-        }
+        ) { category, note, alsoBlock -> if (writer != null) chat.reportInGroup(group, writer, category, note, msgId, alsoBlock) }
     }
 }
 

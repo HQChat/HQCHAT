@@ -211,6 +211,8 @@ struct GroupChatView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .scrollDismissesKeyboard(.interactively)
             .onTapGesture { composerFocused = false }
+            // A file's bubble grows once its picture is ready: whoever is at the end stays there.
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onChange(of: messages.count) { _, _ in scrollToBottom(proxy, after: 0) }
             .onChange(of: composerFocused) { _, focused in
                 if focused { scrollToBottom(proxy, after: 0.1) }
@@ -266,6 +268,7 @@ struct GroupChatView: View {
         .onTapGesture { if member != nil { open(.member(group: group, member: peer)) } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(info.name(of: peer))\(member?.friend == false ? ", not a contact" : "")")
+        .accessibilityAddTraits(member == nil ? [] : .isButton)
     }
 
     /// Whoever wrote `message`, in the shape a contact's screens take: the
@@ -314,9 +317,10 @@ struct GroupChatView: View {
             do {
                 try await chat.sendToGroup(text, group: group)
             } catch {
-                // Refused before it was stored: keep the text.
+                // Refused before it was stored: keep the text,
+                // ahead of whatever was typed since.
                 appError = .from(error)
-                messageText = text
+                messageText = messageText.isEmpty ? text : text + "\n" + messageText
             }
             isSending = false
         }

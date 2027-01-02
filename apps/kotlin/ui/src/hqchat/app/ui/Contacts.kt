@@ -113,8 +113,8 @@ fun ContactsScreen(
                 })
             }
         }
-        item { SectionTitle("friends", HQColor.green) }
-        if (friends.isEmpty()) item { Text("no friends yet: send a request.", Modifier.padding(vertical = 12.dp), style = ui(14.sp, color = HQColor.textMuted)) }
+        item { SectionTitle("contacts", HQColor.green) }
+        if (friends.isEmpty()) item { Text("no contacts yet: send a request.", Modifier.padding(vertical = 12.dp), style = ui(14.sp, color = HQColor.textMuted)) }
         // The chevron says the row opens their screen, where everything about them is.
         items(friends, key = { "f:" + it.id }) { c ->
             ContactRow(c, onClick = { open(c.id) }, trailing = { Icon(Icons.forward, contentDescription = null, Modifier.size(18.dp), tint = HQColor.textSecond) })
@@ -157,6 +157,8 @@ fun ContactScreen(
     }
 
     Header("contacts/$name", back = back)
+    // Above what scrolls: an action at the end of the screen that fails is still told here.
+    ErrorText(error)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(HQMetric.gutter),
         verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -174,7 +176,6 @@ fun ContactScreen(
         } else {
             PrimaryButton("message", message, icon = Icons.chats)
         }
-        ErrorText(error)
 
         val verified = contact.verified && !contact.vanished
         Group("encryption", if (verified) HQColor.green else HQColor.warning) {
@@ -252,17 +253,14 @@ fun ContactScreen(
     }
 
     if (reporting) {
-        ReportDialog(name, uploadsText = false, onDismiss = { reporting = false }) { category, note, alsoBlock ->
-            reporting = false
-            run { chat.report(peer, category, note, null, alsoBlock) }
-        }
+        ReportDialog(name, uploadsText = false, onDismiss = { reporting = false }) { category, note, alsoBlock -> chat.report(peer, category, note, null, alsoBlock) }
     }
     when (asking) {
         null -> Unit
         Ask.BLOCK ->
             Confirm(
                 title = "Block $name?",
-                text = "They can't message you or see you online. You can unblock them later.",
+                text = "They can't message you, see you online or add you again. Your conversation stays on this phone, read-only, and you can unblock them later.",
                 action = "block",
                 onConfirm = {
                     asking = null
@@ -285,7 +283,7 @@ fun ContactScreen(
                     val gone = contact
                     if (gone != null) {
                         scope.launch {
-                            error = runCatching { chat.remove(gone) }.exceptionOrNull()?.message
+                            error = runCatching { chat.remove(gone) }.exceptionOrNull()?.words()
                             if (error == null) removed()
                         }
                     }
@@ -322,7 +320,7 @@ fun AddContactScreen(
         scope.launch {
             val failure = runCatching { chat.invite(UsernameRule.normalized(name)) }.exceptionOrNull()
             busy = false
-            if (failure == null) back() else error = failure.message
+            if (failure == null) back() else error = failure.words()
         }
     }
 

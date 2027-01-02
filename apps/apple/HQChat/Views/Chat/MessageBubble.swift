@@ -1,4 +1,21 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+/// The system's clipboard.
+enum Pasteboard {
+    static func copy(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+}
 
 /// A message bubble's fill and stroke, in one place.
 enum HQBubble {
@@ -26,13 +43,13 @@ struct MessageBubble: View {
     /// in a group, how many members it reached.
     var status: String?
     
-    /// The delivery glyph's VoiceOver label.
+    /// The delivery state in words, beside its glyph: a small mark alone says nothing.
     private var deliveryDescription: String {
         switch message.deliveryStatus {
         case .sending:   return "sending"
         case .sent:      return "sent"
         case .delivered: return "delivered"
-        case .queued:    return "queued — they are offline"
+        case .queued:    return "queued"
         case .failed:    return "not sent"
         }
     }
@@ -105,12 +122,19 @@ struct MessageBubble: View {
             }
 
             VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
-                // Only incoming bubbles get the menu; an empty `.contextMenu` still
-                // captures the long press.
-                if let onReport {
+                // An empty `.contextMenu` still captures the long press, so a
+                // bubble with nothing to offer has none.
+                if onReport != nil || !message.content.isEmpty {
                     bubble.contextMenu {
-                        Button(role: .destructive, action: onReport) {
-                            Label("report", systemImage: "flag")
+                        if !message.content.isEmpty {
+                            Button { Pasteboard.copy(message.content) } label: {
+                                Label("copy", systemImage: "doc.on.doc")
+                            }
+                        }
+                        if let onReport {
+                            Button(role: .destructive, action: onReport) {
+                                Label("report", systemImage: "flag")
+                            }
                         }
                     }
                 } else {
@@ -121,8 +145,8 @@ struct MessageBubble: View {
                     Text(message.timestamp, style: .time)
                         .font(HQFont.mono(12))
                         .foregroundColor(HQColor.textSecond)
-                    if message.isOutgoing, let status {
-                        Text("· \(status)")
+                    if message.isOutgoing {
+                        Text("· \(status ?? deliveryDescription)")
                             .font(HQFont.mono(12))
                             .foregroundColor(HQColor.textSecond)
                     }
@@ -138,19 +162,14 @@ struct MessageBubble: View {
                 if message.isOutgoing, message.deliveryStatus == .failed, let onRetry {
                     // A key under the bubble: a failed message is the one thing
                     // in a transcript that needs a press.
-                    HStack(spacing: 8) {
-                        Text("not sent")
-                            .font(HQFont.mono(12.5, weight: .semibold))
-                            .foregroundColor(HQColor.dangerLight)
-                        Button(action: onRetry) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.clockwise")
-                                Text("retry")
-                            }
+                    Button(action: onRetry) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.clockwise")
+                            Text("retry")
                         }
-                        .buttonStyle(HQCompactButtonStyle(look: .danger))
-                        .accessibilityLabel("retry sending this message")
                     }
+                    .buttonStyle(HQCompactButtonStyle(look: .danger))
+                    .accessibilityLabel("retry sending this message")
                 }
             }
             .frame(maxWidth: 310, alignment: message.isOutgoing ? .trailing : .leading)

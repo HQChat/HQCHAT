@@ -119,6 +119,12 @@ class Session(
 
     fun start() = shell.start(network.current())
 
+    /** Drops the link and opens it again, as the person asked. */
+    fun reconnect() {
+        shell.stop()
+        start()
+    }
+
     /** The mode the engine is in. */
     @Volatile
     var hide: Boolean = hide
