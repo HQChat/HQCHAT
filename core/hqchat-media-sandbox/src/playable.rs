@@ -9,18 +9,21 @@
 //! - top-level boxes: an `ftyp` first, exactly one `moov` of at most
 //!   [`MAX_MOOV_BYTES`], `mdat`, and padding (`free`, `skip`, `wide`), in
 //!   any order after the `ftyp`; any other box is refused;
-//! - no metadata box (`udta`, `meta`) in the movie or in a track: a place,
-//!   a device name or a title has nowhere to be;
+//! - no metadata box (`udta`, `meta`) in the movie, in a track or deeper:
+//!   a place, a device name or a title has nowhere to be;
 //! - tracks: exactly one video track and at most one sound track; a text,
 //!   metadata or any other track is refused;
 //! - the video: H.264 (Baseline, Main or High, which are 8-bit 4:2:0) or
 //!   AV1 (Main, 8-bit 4:2:0), not protected, within the caps on its size,
-//!   at most [`MAX_FRAMES`] frames and [`MAX_DURATION_US`];
+//!   at most [`MAX_FRAMES`] frames and [`MAX_DURATION_US`]; for H.264 the
+//!   caps also hold for what its parameter sets declare, in the sample
+//!   entry and among the frames, which is what the decoder is set up from,
+//!   and every frame is a run of whole units;
 //! - the sound: AAC-LC, mono or stereo, at one of [`AUDIO_RATES`];
 //! - every sample's bytes inside an `mdat`, the first frame a keyframe.
 //!
-//! No frame is decoded here: what a decoder does with the samples is the
-//! platform's. The file must be whole; a video is fetched in full before it
+//! No frame is decoded here: what a decoder does with the pictures and the
+//! sound is the platform's. The file must be whole; a video is fetched in full before it
 //! is checked and played.
 
 use std::io::Cursor;
@@ -128,6 +131,10 @@ const MAX_BOXES: usize = 256;
 /// H.264 level 5.2, the highest of the 8-bit profiles' levels phones decode.
 const MAX_AVC_LEVEL: u8 = 52;
 
+/// The longest H.264 parameter set read. Encoders write tens of bytes, a
+/// few hundred with scaling lists.
+const MAX_SET_BYTES: usize = 1024;
+
 /// AV1 level 4.1 (`seq_level_idx` 9).
 const MAX_AV1_LEVEL: u8 = 9;
 
@@ -231,21 +238,21 @@ fn layout(file: &[u8]) -> Result<Layout<'_>, JobError> {
     }
 }
 
+/// The boxes of a `moov` that only hold other boxes: a track, its edits,
+/// its media, the media's information, where the data is and the sample
+/// table.
+const HOLDERS: [&[u8; 4]; 6] = [b"trak", b"edts", b"mdia", b"minf", b"dinf", b"stbl"];
+
 /// Refuses a `moov` (given its payload) that carries a metadata box, of the
-/// movie or of a track: where a place, a device or a title would be. HQChat
-/// sends none, and the sender's app runs this same check before it sends.
+/// movie, of a track or deeper: where a place, a device or a title would be.
+/// HQChat sends none, and the sender's app runs this same check before it
+/// sends.
 fn no_metadata(moov: &[u8]) -> Result<(), JobError> {
     for b in boxes(moov)? {
         match &b.name {
             b"udta" | b"meta" => return Err(JobError::Unsupported),
-            b"trak" => {
-                let track = moov.get(b.payload..b.end).ok_or(JobError::Corrupt)?;
-                if boxes(track)?
-                    .iter()
-                    .any(|inner| matches!(&inner.name, b"udta" | b"meta"))
-                {
-                    return Err(JobError::Unsupported);
-                }
+            name if HOLDERS.contains(&name) => {
+                no_metadata(moov.get(b.payload..b.end).ok_or(JobError::Corrupt)?)?;
             }
             _ => {}
         }
@@ -315,9 +322,220 @@ fn micros(ticks: i64, timescale: u64) -> Result<u64, JobError> {
     u64::try_from(us).map_err(|_| JobError::TooLarge)
 }
 
-/// Checks an `avcC`: its version, profile and level.
-fn avc(config: &[u8]) -> Result<(), JobError> {
-    let [version, profile, _compatibility, level, ..] = config else {
+/// The bits of a parameter set, most significant first, without the escape
+/// bytes a stream carries.
+struct Bits {
+    bytes: Vec<u8>,
+    byte: usize,
+    mask: u8,
+}
+
+impl Bits {
+    /// Takes the escapes out: a 3 after two zero bytes stands for nothing.
+    fn of(unit: &[u8]) -> Self {
+        let mut bytes = Vec::with_capacity(unit.len());
+        let mut zeros = 0u8;
+        for &byte in unit {
+            if zeros >= 2 && byte == 3 {
+                zeros = 0;
+                continue;
+            }
+            zeros = if byte == 0 {
+                zeros.saturating_add(1)
+            } else {
+                0
+            };
+            bytes.push(byte);
+        }
+        Bits {
+            bytes,
+            byte: 0,
+            mask: 0x80,
+        }
+    }
+
+    fn bit(&mut self) -> Result<u32, JobError> {
+        let byte = self.bytes.get(self.byte).ok_or(JobError::Corrupt)?;
+        let bit = u32::from(byte & self.mask != 0);
+        self.mask = self.mask.rotate_right(1);
+        if self.mask == 0x80 {
+            self.byte = self.byte.saturating_add(1);
+        }
+        Ok(bit)
+    }
+
+    /// An unsigned Exp-Golomb number. Nothing read here goes past 16 bits.
+    fn ue(&mut self) -> Result<u32, JobError> {
+        let mut zeros = 0u32;
+        while self.bit()? == 0 {
+            zeros = zeros.saturating_add(1);
+            if zeros > 16 {
+                return Err(JobError::Corrupt);
+            }
+        }
+        let mut rest = 0u32;
+        for _ in 0..zeros {
+            rest = rest.wrapping_shl(1) | self.bit()?;
+        }
+        Ok(1u32.wrapping_shl(zeros).wrapping_sub(1).wrapping_add(rest))
+    }
+
+    /// A signed Exp-Golomb number: 1, -1, 2, -2 and so on.
+    fn se(&mut self) -> Result<i32, JobError> {
+        let coded = self.ue()?;
+        let half = i32::try_from(coded.saturating_add(1).wrapping_shr(1))
+            .map_err(|_| JobError::Corrupt)?;
+        Ok(if coded & 1 == 1 {
+            half
+        } else {
+            half.saturating_neg()
+        })
+    }
+
+    /// Reads past a scaling list of `size` entries: it ends where its
+    /// running value reaches zero.
+    fn scaling_list(&mut self, size: u32) -> Result<(), JobError> {
+        let (mut last, mut next) = (8i32, 8i32);
+        for _ in 0..size {
+            if next != 0 {
+                next = last
+                    .saturating_add(self.se()?)
+                    .saturating_add(256)
+                    .rem_euclid(256);
+            }
+            if next != 0 {
+                last = next;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The size of the picture an H.264 sequence parameter set declares. The
+/// decoder is set up from the set, not from the sample entry, so the set is
+/// held to the same rules: one of the profiles passed, in 8 bits and 4:2:0,
+/// at a level passed.
+fn set_size(unit: &[u8]) -> Result<(u32, u32), JobError> {
+    if unit.len() > MAX_SET_BYTES {
+        return Err(JobError::Unsupported);
+    }
+    let mut bits = Bits::of(unit);
+    let &[kind, profile, _flags, level, ..] = bits.bytes.as_slice() else {
+        return Err(JobError::Corrupt);
+    };
+    // The unit's type is in the low five bits: 7 is a parameter set.
+    if kind & 0x1f != 7 {
+        return Err(JobError::Corrupt);
+    }
+    if !AVC_PROFILES.contains(&profile) {
+        return Err(JobError::Unsupported);
+    }
+    if level > MAX_AVC_LEVEL {
+        return Err(JobError::TooLarge);
+    }
+    bits.byte = 4;
+    bits.ue()?;
+    if profile == 100 {
+        // High says its format: 4:2:0 in 8 bits is the one passed.
+        let (chroma, luma_depth, chroma_depth) = (bits.ue()?, bits.ue()?, bits.ue()?);
+        if chroma != 1 || luma_depth != 0 || chroma_depth != 0 {
+            return Err(JobError::Unsupported);
+        }
+        bits.bit()?;
+        if bits.bit()? == 1 {
+            for list in 0..8u32 {
+                if bits.bit()? == 1 {
+                    bits.scaling_list(if list < 6 { 16 } else { 64 })?;
+                }
+            }
+        }
+    }
+    bits.ue()?;
+    // How the order of pictures is counted: three ways, each with its own
+    // fields.
+    match bits.ue()? {
+        0 => {
+            bits.ue()?;
+        }
+        1 => {
+            bits.bit()?;
+            bits.se()?;
+            bits.se()?;
+            let cycle = bits.ue()?;
+            if cycle > 255 {
+                return Err(JobError::Corrupt);
+            }
+            for _ in 0..cycle {
+                bits.se()?;
+            }
+        }
+        2 => {}
+        _ => return Err(JobError::Corrupt),
+    }
+    bits.ue()?;
+    bits.bit()?;
+    // The size in macroblocks of 16 pixels; a picture made of two fields
+    // gives the height of one.
+    let across = bits.ue()?.saturating_add(1);
+    let down = bits.ue()?.saturating_add(1);
+    let fields = if bits.bit()? == 1 {
+        1u32
+    } else {
+        bits.bit()?;
+        2u32
+    };
+    bits.bit()?;
+    // What is cut off the edges, in steps of two pixels.
+    let (mut cut_x, mut cut_y) = (0u32, 0u32);
+    if bits.bit()? == 1 {
+        let (left, right, top, bottom) = (bits.ue()?, bits.ue()?, bits.ue()?, bits.ue()?);
+        cut_x = left.saturating_add(right).saturating_mul(2);
+        cut_y = top
+            .saturating_add(bottom)
+            .saturating_mul(2)
+            .saturating_mul(fields);
+    }
+    let width = across.saturating_mul(16).checked_sub(cut_x);
+    let height = down
+        .saturating_mul(16)
+        .saturating_mul(fields)
+        .checked_sub(cut_y);
+    match (width, height) {
+        (Some(width), Some(height)) if width > 0 && height > 0 => Ok((width, height)),
+        _ => Err(JobError::Corrupt),
+    }
+}
+
+/// What an `avcC` says of the frames: how many bytes give each unit's
+/// length, and the picture its first parameter set declares.
+struct Avc {
+    prefix: usize,
+    width: u32,
+    height: u32,
+}
+
+/// A parameter set's picture, held to the caps.
+fn capped(set: &[u8], max_width: u32, max_height: u32) -> Result<(u32, u32), JobError> {
+    let (width, height) = set_size(set)?;
+    if width > max_width || height > max_height {
+        return Err(JobError::TooLarge);
+    }
+    Ok((width, height))
+}
+
+/// Checks an `avcC`: its version, profile and level, and every sequence
+/// parameter set it holds, whose picture is within the caps as well.
+fn avc(config: &[u8], max_width: u32, max_height: u32) -> Result<Avc, JobError> {
+    let [
+        version,
+        profile,
+        _compatibility,
+        level,
+        lengths,
+        count,
+        sets @ ..,
+    ] = config
+    else {
         return Err(JobError::Corrupt);
     };
     if *version != 1 {
@@ -329,11 +547,70 @@ fn avc(config: &[u8]) -> Result<(), JobError> {
     if *level > MAX_AVC_LEVEL {
         return Err(JobError::TooLarge);
     }
+    let mut first = None;
+    let mut rest = sets;
+    for _ in 0..count & 0x1f {
+        let (len, after) = rest.split_first_chunk::<2>().ok_or(JobError::Corrupt)?;
+        let (set, after) = after
+            .split_at_checked(usize::from(u16::from_be_bytes(*len)))
+            .ok_or(JobError::Corrupt)?;
+        let size = capped(set, max_width, max_height)?;
+        first.get_or_insert(size);
+        rest = after;
+    }
+    let (width, height) = first.ok_or(JobError::Corrupt)?;
+    Ok(Avc {
+        // The low two bits: one less than the bytes of a length.
+        prefix: usize::from(lengths & 3).saturating_add(1),
+        width,
+        height,
+    })
+}
+
+/// Walks the units every H.264 frame is made of, each behind its length of
+/// `prefix` bytes. A parameter set among the frames is one the decoder takes
+/// as it takes those of the `avcC`, so it is held to the same rules; the
+/// sets of the scalable and multi-view extensions are refused. The frames
+/// are known to lie inside the file.
+fn units(
+    track: &Track,
+    file: &[u8],
+    prefix: usize,
+    max_width: u32,
+    max_height: u32,
+) -> Result<(), JobError> {
+    let samples = create_sample_table(track, CheckedInteger(0)).ok_or(JobError::Corrupt)?;
+    for sample in samples.iter() {
+        let start = usize::try_from(sample.start_offset.0).map_err(|_| JobError::Corrupt)?;
+        let end = usize::try_from(sample.end_offset.0).map_err(|_| JobError::Corrupt)?;
+        let mut rest = file.get(start..end).ok_or(JobError::Corrupt)?;
+        while !rest.is_empty() {
+            let (len, after) = rest.split_at_checked(prefix).ok_or(JobError::Corrupt)?;
+            let len = len
+                .iter()
+                .fold(0usize, |len, byte| len.wrapping_shl(8) | usize::from(*byte));
+            let (unit, after) = after.split_at_checked(len).ok_or(JobError::Corrupt)?;
+            // A unit's type is in the low five bits of its first byte.
+            match unit.first().map(|byte| byte & 0x1f) {
+                Some(7) => {
+                    capped(unit, max_width, max_height)?;
+                }
+                Some(13 | 15) => return Err(JobError::Unsupported),
+                _ => {}
+            }
+            rest = after;
+        }
+    }
     Ok(())
 }
 
-/// Checks the video track's one sample entry; returns the picture's size.
-fn picture(track: &Track, max_width: u32, max_height: u32) -> Result<(u32, u32), JobError> {
+/// Checks the video track's one sample entry; returns the picture's size
+/// and, for H.264, how many bytes give the length of each unit of a frame.
+fn picture(
+    track: &Track,
+    max_width: u32,
+    max_height: u32,
+) -> Result<(u32, u32, Option<usize>), JobError> {
     let stsd = track.stsd.as_ref().ok_or(JobError::Corrupt)?;
     let [SampleEntry::Video(entry)] = stsd.descriptions.as_slice() else {
         return Err(JobError::Unsupported);
@@ -341,8 +618,17 @@ fn picture(track: &Track, max_width: u32, max_height: u32) -> Result<(u32, u32),
     if !entry.protection_info.is_empty() {
         return Err(JobError::Unsupported);
     }
-    match (entry.codec_type, &entry.codec_specific) {
-        (CodecType::H264, VideoCodecSpecific::AVCConfig(config)) => avc(config)?,
+    let (width, height) = (u32::from(entry.width), u32::from(entry.height));
+    let prefix = match (entry.codec_type, &entry.codec_specific) {
+        (CodecType::H264, VideoCodecSpecific::AVCConfig(config)) => {
+            let avc = avc(config, max_width, max_height)?;
+            // The entry names the picture its first parameter set declares,
+            // give or take what pads a picture to whole macroblocks.
+            if avc.width.abs_diff(width) >= 16 || avc.height.abs_diff(height) >= 16 {
+                return Err(JobError::Corrupt);
+            }
+            Some(avc.prefix)
+        }
         (CodecType::AV1, VideoCodecSpecific::AV1Config(config)) => {
             let main_8bit_420 = config.profile == 0
                 && config.bit_depth == 8
@@ -355,17 +641,17 @@ fn picture(track: &Track, max_width: u32, max_height: u32) -> Result<(u32, u32),
             if config.level > MAX_AV1_LEVEL {
                 return Err(JobError::TooLarge);
             }
+            None
         }
         _ => return Err(JobError::Unsupported),
-    }
-    let (width, height) = (u32::from(entry.width), u32::from(entry.height));
+    };
     if width == 0 || height == 0 {
         return Err(JobError::Corrupt);
     }
     if width > max_width || height > max_height {
         return Err(JobError::TooLarge);
     }
-    Ok((width, height))
+    Ok((width, height, prefix))
 }
 
 /// Checks the sound track's one sample entry; returns its rate and channels.
@@ -421,8 +707,11 @@ pub fn check(input: &[u8], max_width: u32, max_height: u32) -> Result<Output, Jo
         }
     }
     let video = video.ok_or(JobError::Unsupported)?;
-    let (width, height) = picture(video, max_width, max_height)?;
+    let (width, height, prefix) = picture(video, max_width, max_height)?;
     let frames = table(video, MAX_FRAMES, &media)?;
+    if let Some(prefix) = prefix {
+        units(video, file, prefix, max_width, max_height)?;
+    }
     if !frames.starts_on_a_keyframe {
         return Err(JobError::Corrupt);
     }
@@ -615,6 +904,372 @@ mod tests {
             let track = renamed(H264, &[b"moov", b"trak", b"edts"], kind);
             assert_eq!(refusal(&track), JobError::Unsupported);
         }
+    }
+
+    #[test]
+    fn a_metadata_box_deeper_in_a_track_is_refused_as_well() {
+        // The same rule however deep the box sits: in the media, in its
+        // information, in the sample table.
+        let deep: [&[&[u8; 4]]; 4] = [
+            &[b"moov", b"trak", b"edts", b"elst"],
+            &[b"moov", b"trak", b"mdia", b"hdlr"],
+            &[b"moov", b"trak", b"mdia", b"minf", b"dinf"],
+            &[b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stts"],
+        ];
+        for path in deep {
+            for kind in [b"udta", b"meta"] {
+                let file = renamed(H264, path, kind);
+                assert_eq!(refusal(&file), JobError::Unsupported, "{path:?}");
+            }
+        }
+    }
+
+    /// Writes a parameter set bit by bit.
+    #[derive(Default)]
+    struct Written {
+        bits: Vec<bool>,
+    }
+
+    impl Written {
+        fn u(mut self, width: u32, value: u32) -> Self {
+            for i in (0..width).rev() {
+                self.bits.push(value >> i & 1 == 1);
+            }
+            self
+        }
+
+        fn ue(self, value: u32) -> Self {
+            let coded = value + 1;
+            let width = 32 - coded.leading_zeros();
+            self.u(width - 1, 0).u(width, coded)
+        }
+
+        fn se(self, value: i32) -> Self {
+            let coded = if value > 0 {
+                value as u32 * 2 - 1
+            } else {
+                value.unsigned_abs() * 2
+            };
+            self.ue(coded)
+        }
+
+        /// The bytes, with the stop bit and the escapes a stream carries.
+        fn bytes(mut self) -> Vec<u8> {
+            self.bits.push(true);
+            while !self.bits.len().is_multiple_of(8) {
+                self.bits.push(false);
+            }
+            let mut out: Vec<u8> = Vec::new();
+            for byte in self.bits.chunks(8) {
+                let byte = byte.iter().fold(0u8, |b, bit| b << 1 | u8::from(*bit));
+                if out.ends_with(&[0, 0]) && byte <= 3 {
+                    out.push(3);
+                }
+                out.push(byte);
+            }
+            out
+        }
+    }
+
+    /// A parameter set's first bytes: the unit's type, the profile, the
+    /// level and its id.
+    fn set(profile: u32, level: u32) -> Written {
+        Written::default()
+            .u(8, 0x67)
+            .u(8, profile)
+            .u(8, 0)
+            .u(8, level)
+            .ue(0)
+    }
+
+    /// The rest of a progressive picture of `w` by `h` macroblocks, cut by
+    /// `crop` (left, right, top, bottom), after the order-count fields.
+    fn frame(set: Written, w: u32, h: u32, crop: Option<[u32; 4]>) -> Vec<u8> {
+        let set = set.ue(1).u(1, 0).ue(w - 1).ue(h - 1).u(1, 1).u(1, 1);
+        match crop {
+            None => set.u(1, 0),
+            Some(c) => c.into_iter().fold(set.u(1, 1), Written::ue),
+        }
+        .bytes()
+    }
+
+    /// An `avcC` holding these parameter sets.
+    fn config(profile: u8, level: u8, sets: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![1, profile, 0, level, 0xff, 0xe0 | sets.len() as u8];
+        for set in sets {
+            out.extend(u16::try_from(set.len()).unwrap().to_be_bytes());
+            out.extend(set);
+        }
+        out
+    }
+
+    #[test]
+    fn the_size_a_parameter_set_declares_is_read_in_every_form_it_takes() {
+        // The fixture's own: High profile, 96 by 64, with escapes in it.
+        let fixture = [
+            0x67, 0x64, 0x00, 0x0a, 0xac, 0xd9, 0x46, 0x26, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00,
+            0x04, 0x00, 0x00, 0x03, 0x00, 0x50, 0x3c, 0x48, 0x96, 0x58,
+        ];
+        assert_eq!(set_size(&fixture).unwrap(), (96, 64));
+
+        // Two zero bytes and a small one: the writer here escapes them as
+        // an encoder does, and the set reads the same.
+        let zeros = Written::default().u(8, 0x67).u(8, 66).u(16, 0).ue(126);
+        let zeros = frame(zeros.ue(0).ue(2), 40, 30, None);
+        assert_eq!(zeros[2..6], [0, 0, 3, 3]);
+        assert_eq!(set_size(&zeros).unwrap(), (640, 480));
+
+        // Baseline, order count of type 0: 1920 by 1088, cut to 1080.
+        let full = frame(set(66, 40).ue(0).ue(0).ue(2), 120, 68, Some([0, 0, 0, 4]));
+        assert_eq!(set_size(&full).unwrap(), (1920, 1080));
+
+        // Main, order count of type 1 with two offsets in its cycle.
+        let cycle = set(77, 31)
+            .ue(0)
+            .ue(1)
+            .u(1, 0)
+            .se(-3)
+            .se(2)
+            .ue(2)
+            .se(1)
+            .se(-1);
+        assert_eq!(set_size(&frame(cycle, 80, 45, None)).unwrap(), (1280, 720));
+
+        // Order count of type 2 has no fields; fields (interlaced) double
+        // the height and its cut.
+        let fields = set(77, 30)
+            .ue(0)
+            .ue(2)
+            .ue(1)
+            .u(1, 0)
+            .ue(44)
+            .ue(17)
+            .u(1, 0)
+            .u(1, 0)
+            .u(1, 1)
+            .u(1, 1)
+            .ue(0)
+            .ue(0)
+            .ue(0)
+            .ue(1)
+            .bytes();
+        assert_eq!(set_size(&fields).unwrap(), (720, 572));
+
+        // High, with scaling lists: one as it is written, one that stops
+        // early, the rest absent.
+        let mut high = set(100, 40).ue(1).ue(0).ue(0).u(1, 0).u(1, 1).u(1, 1);
+        for _ in 0..16 {
+            high = high.se(1);
+        }
+        high = high.u(1, 1).se(-8);
+        for _ in 2..8 {
+            high = high.u(1, 0);
+        }
+        let high = frame(high.ue(0).ue(2), 120, 68, Some([0, 0, 0, 4]));
+        assert_eq!(set_size(&high).unwrap(), (1920, 1080));
+    }
+
+    #[test]
+    fn a_parameter_set_that_is_not_one_or_not_8_bit_420_is_refused() {
+        let plain = frame(set(66, 30).ue(0).ue(2), 40, 30, None);
+        assert_eq!(set_size(&plain).unwrap(), (640, 480));
+        // Another kind of unit.
+        let mut other = plain.clone();
+        other[0] = 0x68;
+        assert_eq!(set_size(&other).unwrap_err(), JobError::Corrupt);
+        // Cut short anywhere.
+        for len in 0..plain.len() - 1 {
+            assert_eq!(
+                set_size(&plain[..len]).unwrap_err(),
+                JobError::Corrupt,
+                "{len}"
+            );
+        }
+        // Longer than any set is.
+        let long = [plain.clone(), vec![0xff; MAX_SET_BYTES]].concat();
+        assert_eq!(set_size(&long).unwrap_err(), JobError::Unsupported);
+        // A number no field holds.
+        let huge = set(66, 30).u(20, 0).u(1, 1).bytes();
+        assert_eq!(set_size(&huge).unwrap_err(), JobError::Corrupt);
+        // An order count of a type there is not, and a cycle too long.
+        let typed = frame(set(66, 30).ue(0).ue(3), 40, 30, None);
+        assert_eq!(set_size(&typed).unwrap_err(), JobError::Corrupt);
+        let cycle = set(66, 30).ue(0).ue(1).u(1, 0).se(0).se(0).ue(256);
+        assert_eq!(
+            set_size(&frame(cycle, 40, 30, None)).unwrap_err(),
+            JobError::Corrupt
+        );
+        // A cut larger than the picture.
+        let cut = frame(set(66, 30).ue(0).ue(2), 1, 1, Some([8, 8, 0, 0]));
+        assert_eq!(set_size(&cut).unwrap_err(), JobError::Corrupt);
+        // High profile in 4:4:4, in 10 bits, with its own chroma depth.
+        for (chroma, luma_depth, chroma_depth) in [(3, 0, 0), (1, 2, 0), (1, 0, 2)] {
+            let high = set(100, 30)
+                .ue(chroma)
+                .ue(luma_depth)
+                .ue(chroma_depth)
+                .u(1, 0)
+                .u(1, 0);
+            let high = frame(high.ue(0).ue(2), 40, 30, None);
+            assert_eq!(set_size(&high).unwrap_err(), JobError::Unsupported);
+        }
+    }
+
+    /// What `avc` makes of these sets: the length size and the first
+    /// set's picture, or the refusal.
+    fn read(
+        sets: &[Vec<u8>],
+        max_width: u32,
+        max_height: u32,
+    ) -> Result<(usize, u32, u32), JobError> {
+        avc(&config(66, 30, sets), max_width, max_height).map(|a| (a.prefix, a.width, a.height))
+    }
+
+    #[test]
+    fn the_caps_hold_for_what_the_parameter_sets_declare() {
+        let small = frame(set(66, 30).ue(0).ue(2), 40, 30, None);
+        let large = frame(set(66, 30).ue(0).ue(2), 240, 135, None);
+        let one = std::slice::from_ref(&small);
+        assert_eq!(read(one, 1920, 1920), Ok((4, 640, 480)));
+        // The first set is the one the picture is read from.
+        let two = [small.clone(), frame(set(66, 30).ue(0).ue(2), 20, 15, None)];
+        assert_eq!(read(&two, 1920, 1920), Ok((4, 640, 480)));
+        // One set over the caps is enough, wherever it stands.
+        for sets in [vec![large.clone()], vec![small.clone(), large.clone()]] {
+            assert_eq!(read(&sets, 1920, 1920), Err(JobError::TooLarge));
+        }
+        assert_eq!(read(one, 320, 1920), Err(JobError::TooLarge));
+        assert_eq!(read(one, 1920, 240), Err(JobError::TooLarge));
+        // No set at all, a set cut short.
+        assert_eq!(read(&[], 1920, 1920), Err(JobError::Corrupt));
+        let mut short = config(66, 30, one);
+        short.truncate(short.len() - 2);
+        for cut in [short.len(), 7, 5] {
+            assert_eq!(
+                avc(&short[..cut], 1920, 1920).err(),
+                Some(JobError::Corrupt)
+            );
+        }
+        // A set of a profile or a level the box itself would not pass with.
+        let ten_bit = frame(set(110, 30).ue(0).ue(2), 40, 30, None);
+        assert_eq!(read(&[ten_bit], 1920, 1920), Err(JobError::Unsupported));
+        let level_6 = frame(set(66, 60).ue(0).ue(2), 40, 30, None);
+        assert_eq!(read(&[level_6], 1920, 1920), Err(JobError::TooLarge));
+        // Lengths of two bytes.
+        let mut narrow = config(66, 30, one);
+        narrow[4] = 0xfd;
+        assert_eq!(avc(&narrow, 1920, 1920).map(|a| a.prefix), Ok(2));
+    }
+
+    /// Where the `avc1` sample entry of `file` keeps its width: the height
+    /// follows it.
+    fn entry_width(file: &[u8]) -> usize {
+        // The brands of the `ftyp` hold the same four letters.
+        let table = file.windows(4).position(|w| w == b"stsd").unwrap();
+        let entry = file[table..].windows(4).position(|w| w == b"avc1").unwrap();
+        table + entry + 4 + 24
+    }
+
+    #[test]
+    fn the_sample_entry_names_the_picture_its_parameter_set_declares() {
+        let at = entry_width(H264);
+        assert_eq!(&H264[at..at + 4], &[0, 96, 0, 64]);
+        // Within the padding of a macroblock the file passes as it says.
+        let mut padded = H264.to_vec();
+        padded[at..at + 4].copy_from_slice(&[0, 111, 0, 49]);
+        assert_eq!((info(&padded).width, info(&padded).height), (111, 49));
+        // Further off, the file contradicts itself.
+        for (width, height) in [(112, 64), (80, 64), (96, 80), (96, 48), (1280, 720)] {
+            let mut other = H264.to_vec();
+            other[at..at + 2].copy_from_slice(&u16::to_be_bytes(width));
+            other[at + 2..at + 4].copy_from_slice(&u16::to_be_bytes(height));
+            assert_eq!(refusal(&other), JobError::Corrupt, "{width}x{height}");
+        }
+    }
+
+    /// Where the first frame of `file` starts. The fixtures' first frame
+    /// opens with a unit of the encoder's own notes, which a test may
+    /// write over: its four bytes of length, then the unit.
+    fn first_frame(file: &[u8]) -> (usize, usize) {
+        let context = mp4parse::read_mp4(&mut Cursor::new(file)).unwrap();
+        let video = context
+            .tracks
+            .iter()
+            .find(|t| t.track_type == TrackType::Video)
+            .unwrap();
+        let samples = create_sample_table(video, CheckedInteger(0)).unwrap();
+        let at = usize::try_from(samples[0].start_offset.0).unwrap();
+        let len = u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        assert_eq!(file[at + 4] & 0x1f, 6, "not the encoder's notes");
+        (at, len)
+    }
+
+    /// `file` with `unit` written over the start of its first frame's first
+    /// unit, the rest of which becomes a unit of filler: every length still
+    /// adds up.
+    fn with_unit(file: &[u8], unit: &[u8]) -> Vec<u8> {
+        let (at, len) = first_frame(file);
+        let filler = len - unit.len() - 4;
+        let mut out = file.to_vec();
+        out[at..at + 4].copy_from_slice(&u32::try_from(unit.len()).unwrap().to_be_bytes());
+        out[at + 4..at + 4 + unit.len()].copy_from_slice(unit);
+        let next = at + 4 + unit.len();
+        out[next..next + 4].copy_from_slice(&u32::try_from(filler).unwrap().to_be_bytes());
+        out[next + 4] = 12;
+        out
+    }
+
+    #[test]
+    fn a_parameter_set_among_the_frames_is_held_to_the_same_rules() {
+        for file in [H264, MOOV_LAST] {
+            // One that says what the file says passes, and an empty unit
+            // is nothing.
+            let same = frame(
+                set(100, 10).ue(1).ue(0).ue(0).u(1, 0).u(1, 0).ue(0).ue(2),
+                6,
+                4,
+                None,
+            );
+            assert_eq!(info(&with_unit(file, &same)).frames, 10);
+            assert_eq!(info(&with_unit(file, &[])).frames, 10);
+            // One over the caps, of another format, or that is no set.
+            let large = frame(set(66, 30).ue(0).ue(2), 240, 135, None);
+            assert_eq!(refusal(&with_unit(file, &large)), JobError::TooLarge);
+            let ten_bit = frame(set(110, 30).ue(0).ue(2), 6, 4, None);
+            assert_eq!(refusal(&with_unit(file, &ten_bit)), JobError::Unsupported);
+            assert_eq!(refusal(&with_unit(file, &[0x67, 100])), JobError::Corrupt);
+            // The sets of the extensions.
+            for kind in [13, 15] {
+                assert_eq!(
+                    refusal(&with_unit(file, &[kind, 0, 0])),
+                    JobError::Unsupported
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_is_a_run_of_whole_units() {
+        let (at, len) = first_frame(H264);
+        // A unit said to be longer than its frame.
+        let mut long = H264.to_vec();
+        long[at..at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(refusal(&long), JobError::Corrupt);
+        // Units that stop short of the frame's end: what is left is too
+        // short to be one.
+        let mut short = H264.to_vec();
+        short[at..at + 4].copy_from_slice(&u32::try_from(len + 2).unwrap().to_be_bytes());
+        assert_eq!(refusal(&short), JobError::Corrupt);
+    }
+
+    #[test]
+    fn a_file_whose_parameter_set_is_damaged_is_refused() {
+        // The set's first byte, right after its length in the `avcC`.
+        let at = H264.windows(4).position(|w| w == b"avcC").unwrap() + 4 + 8;
+        assert_eq!(H264[at], 0x67);
+        let mut file = H264.to_vec();
+        file[at] = 0x68;
+        assert_eq!(refusal(&file), JobError::Corrupt);
     }
 
     #[test]
