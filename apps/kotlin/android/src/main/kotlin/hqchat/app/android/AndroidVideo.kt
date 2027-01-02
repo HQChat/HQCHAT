@@ -60,6 +60,7 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.InAppMp4Muxer
+import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.ui.PlayerView
@@ -141,13 +142,14 @@ internal suspend fun exportVideo(
     out: File,
     firstMs: Long?,
     pick: PickedVideo,
+    progress: (Float) -> Unit = {},
 ) {
     val shrink = pick.shortSide > VideoExport.SHORT_SIDE
     try {
-        exportOnce(context, uri, out, firstMs, shrink, pick.sound)
+        exportOnce(context, uri, out, firstMs, shrink, pick.sound, progress)
     } catch (e: ExportException) {
         if (!pick.sound) throw e
-        exportOnce(context, uri, out, firstMs, shrink, sound = false)
+        exportOnce(context, uri, out, firstMs, shrink, sound = false, progress)
     }
 }
 
@@ -158,6 +160,7 @@ private suspend fun exportOnce(
     firstMs: Long?,
     shrink: Boolean,
     sound: Boolean,
+    progress: (Float) -> Unit,
 ) = withContext(Dispatchers.Main) {
     val item =
         MediaItem.Builder().setUri(uri).apply {
@@ -196,7 +199,11 @@ private suspend fun exportOnce(
                         override fun onCompleted(
                             composition: Composition,
                             exportResult: ExportResult,
-                        ) = done.resume(Unit)
+                        ) {
+                            // All of it: said here, as a short export ends between two askings.
+                            progress(1f)
+                            done.resume(Unit)
+                        }
 
                         override fun onError(
                             composition: Composition,
@@ -206,11 +213,28 @@ private suspend fun exportOnce(
                     },
                 )
                 .build()
+        // Asked how far it is a few times a second, on its own thread, while it runs.
+        val main = Handler(Looper.getMainLooper())
+        val holder = ProgressHolder()
+        val watch =
+            object : Runnable {
+                override fun run() {
+                    if (!done.isActive) return
+                    if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) progress(holder.progress / 100f)
+                    main.postDelayed(this, PROGRESS_EVERY_MS)
+                }
+            }
         // A transformer is only ever touched on the thread that made it.
-        done.invokeOnCancellation { onMainThread { transformer.cancel() } }
+        done.invokeOnCancellation {
+            main.removeCallbacks(watch)
+            onMainThread { transformer.cancel() }
+        }
         transformer.start(composition, out.path)
+        main.postDelayed(watch, PROGRESS_EVERY_MS)
     }
 }
+
+private const val PROGRESS_EVERY_MS = 250L
 
 /** A video held in memory, as the phone's own readers take a source. */
 private class VideoBytes(private val video: ByteArray) : MediaDataSource() {

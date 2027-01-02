@@ -270,6 +270,7 @@ fun GroupConversationScreen(
                                 media,
                                 allow = { kind -> run { chat.setMediaAllowed(m.peer, kind, true) } },
                                 fetch = { run { chat.fetchGroupMedia(group, m.msgId) } },
+                                sending = state.uploading[m.msgId],
                             )
                     }
                 }
@@ -300,7 +301,7 @@ fun GroupConversationScreen(
                 InlineAction("delete", info, tint = HQColor.dangerLight)
             }
         } else {
-            var preparing by remember { mutableStateOf<MediaKind?>(null) }
+            var preparing by remember { mutableStateOf<Preparing?>(null) }
             val pick =
                 media?.rememberPicker(
                     preparing = { preparing = it },
@@ -314,17 +315,18 @@ fun GroupConversationScreen(
                         error = it
                     },
                 )
-            when (preparing) {
-                null -> {}
-                MediaKind.VIDEO -> Text("preparing the video… this can take a minute", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
-                else -> Text("preparing the photo…", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
+            preparing?.let { now ->
+                PreparingRow(now) {
+                    pick?.cancel?.invoke()
+                    preparing = null
+                }
             }
             Composer(
                 attach =
                     pick?.let {
                         {
                             error = null
-                            it()
+                            it.open()
                         }
                     },
             ) { text ->

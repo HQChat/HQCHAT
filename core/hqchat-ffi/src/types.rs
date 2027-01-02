@@ -957,6 +957,9 @@ pub enum Effect {
         headers: Vec<Header>,
         /// The store's key of the sealed blob.
         key: String,
+        /// The message whose file this is, for the upload's progress; none
+        /// for a file that is no message's.
+        msg_id: Option<String>,
     },
     /// GET `url` with no cookie and no authorization, reading at most
     /// `max_bytes` (status 0 past it); answer with `on_downloaded`.
@@ -1183,6 +1186,7 @@ impl Effect {
                 url,
                 headers,
                 key,
+                msg_id,
             } => Effect::Upload {
                 job,
                 url,
@@ -1191,6 +1195,7 @@ impl Effect {
                     .map(|(name, value)| Header { name, value })
                     .collect(),
                 key,
+                msg_id,
             },
             core::Effect::Download {
                 job,
@@ -1318,6 +1323,7 @@ mod tests {
             url: "https://media.example/up/1".into(),
             headers: vec![("content-length".into(), "3133".into())],
             key: "media/c/m".into(),
+            msg_id: Some("m".into()),
         };
         assert_eq!(
             Effect::of(asked),
@@ -1329,6 +1335,7 @@ mod tests {
                     value: "3133".into(),
                 }],
                 key: "media/c/m".into(),
+                msg_id: Some("m".into()),
             }
         );
     }

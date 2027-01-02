@@ -61,6 +61,7 @@ public actor CoreShell {
     private let media: (any MediaTransfer)?
     private let clock: @Sendable () -> Int64
     private let onEffect: @Sendable (Effect) -> Void
+    private let onUploadProgress: (@Sendable (String, Int64, Int64) -> Void)?
     private let askToUnlock: @Sendable (UnlockReason) async -> Bool
     private var open: [UInt64: any ByteConnection] = [:]
     private var timer: Task<Void, Never>?
@@ -74,6 +75,8 @@ public actor CoreShell {
     ///     the vault can use the device key; true to go ahead with the unlock.
     ///   - onEffect: every effect, after the shell carried out its part; the
     ///     app updates its UI from these (messages, statuses, friends, …).
+    ///   - onUploadProgress: for a message's file on its way up: the message,
+    ///     the bytes that have left and how many there are.
     public init(
         engine: Engine,
         baseURL: URL,
@@ -83,7 +86,8 @@ public actor CoreShell {
         carrier: (any BodyCarrier)? = nil,
         clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
         askToUnlock: @escaping @Sendable (UnlockReason) async -> Bool,
-        onEffect: @escaping @Sendable (Effect) -> Void
+        onEffect: @escaping @Sendable (Effect) -> Void,
+        onUploadProgress: (@Sendable (String, Int64, Int64) -> Void)? = nil
     ) {
         self.engine = engine
         self.baseURL = baseURL
@@ -94,6 +98,7 @@ public actor CoreShell {
         self.clock = clock
         self.askToUnlock = askToUnlock
         self.onEffect = onEffect
+        self.onUploadProgress = onUploadProgress
     }
 
     /// Signs in and connects, or asks for the unlock first.
@@ -151,8 +156,13 @@ public actor CoreShell {
             schedule(at)
         case let .needUnlock(reason):
             Task { await self.unlock(reason) }
-        case let .upload(job, url, headers, key):
-            transfer(job) { await $0.upload(url: url, headers: headers, key: key) } done: { engine, status, now in
+        case let .upload(job, url, headers, key, msgId):
+            let told = onUploadProgress
+            transfer(job) {
+                await $0.upload(url: url, headers: headers, key: key) { sent, total in
+                    if let msgId { told?(msgId, sent, total) }
+                }
+            } done: { engine, status, now in
                 engine.onUploaded(job: job, status: status, now: now)
             }
         case let .download(job, url, maxBytes):

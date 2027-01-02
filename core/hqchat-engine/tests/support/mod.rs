@@ -1024,6 +1024,7 @@ impl Client {
                         url,
                         headers,
                         key,
+                        msg_id,
                     } => {
                         // The shell sends the blob from where its store keeps it.
                         let body = hqchat_engine::Store::get(&*self.store, key.clone())
@@ -1034,6 +1035,7 @@ impl Client {
                             url,
                             headers,
                             key,
+                            msg_id,
                         });
                         queue.extend(self.engine.on_uploaded(job, status, now));
                     }

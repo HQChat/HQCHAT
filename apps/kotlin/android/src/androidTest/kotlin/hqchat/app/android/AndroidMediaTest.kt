@@ -21,8 +21,11 @@ import hqchat.core.Message
 import hqchat.core.OutgoingFile
 import hqchat.core.SafetyTier
 import hqchat.core.UnlockReason
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -187,6 +190,26 @@ class AndroidMediaTest {
             assertEquals(240 to 320, clip.poster.bitmap.width to clip.poster.bitmap.height)
             assertTrue(clip.durationUs in 900_000L..1_100_000L, "${clip.durationUs} µs")
             assertNotNull(clip.player)
+        }
+
+    @Test
+    fun anExportSaysHowFarItIsAndStoppingItLeavesNoFile() =
+        runBlocking<Unit> {
+            val exports = File(context.cacheDir, "outgoing-video")
+            exports.deleteRecursively()
+            val media = AndroidMedia(context, OneFile()) { false }
+            val heard = java.util.concurrent.CopyOnWriteArrayList<Float>()
+            val sent = media.prepareVideo(picked("talking-h264.mp4")) { heard += it }
+            assertTrue(heard.all { it in 0f..1f }, "$heard")
+            assertEquals(heard.sorted(), heard.toList(), "only ever forward")
+            assertEquals(1f, heard.last(), "all of it by the end")
+            assertTrue(File(assertNotNull(sent.path)).delete())
+            // Stopped at the first word of its progress: it ends there, with nothing kept.
+            lateinit var work: Job
+            work = launch(start = CoroutineStart.LAZY) { media.prepareVideo(picked("talking-h264.mp4")) { work.cancel() } }
+            work.join()
+            assertTrue(work.isCancelled)
+            assertEquals(0, exports.listFiles()?.size ?: 0, "nothing left of a stopped export")
         }
 
     @Test

@@ -7341,7 +7341,11 @@ public enum Effect: Equatable, Hashable {
          */headers: [Header], 
         /**
          * The store's key of the sealed blob.
-         */key: String
+         */key: String, 
+        /**
+         * The message whose file this is, for the upload's progress; none
+         * for a file that is no message's.
+         */msgId: String?
     )
     /**
      * GET `url` with no cookie and no authorization, reading at most
@@ -7505,7 +7509,7 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         case 22: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
         )
         
-        case 23: return .upload(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeHeader.read(from: &buf), key: try FfiConverterString.read(from: &buf)
+        case 23: return .upload(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeHeader.read(from: &buf), key: try FfiConverterString.read(from: &buf), msgId: try FfiConverterOptionString.read(from: &buf)
         )
         
         case 24: return .download(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
@@ -7655,12 +7659,13 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             FfiConverterString.write(reason, into: &buf)
             
         
-        case let .upload(job,url,headers,key):
+        case let .upload(job,url,headers,key,msgId):
             writeInt(&buf, Int32(23))
             FfiConverterUInt64.write(job, into: &buf)
             FfiConverterString.write(url, into: &buf)
             FfiConverterSequenceTypeHeader.write(headers, into: &buf)
             FfiConverterString.write(key, into: &buf)
+            FfiConverterOptionString.write(msgId, into: &buf)
             
         
         case let .download(job,url,maxBytes):

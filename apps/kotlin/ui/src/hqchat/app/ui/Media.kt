@@ -4,12 +4,19 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
@@ -21,14 +28,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import hqchat.app.Contact
 import hqchat.app.MediaState
 import hqchat.app.Presentation
@@ -38,6 +55,7 @@ import hqchat.core.MediaSummary
 import hqchat.core.Message
 import hqchat.core.OutgoingFile
 import hqchat.core.SafetyTier
+import kotlin.math.roundToInt
 
 /** A picture ready to draw: blurred by the core until the receiver asks otherwise. */
 class Picture(
@@ -115,18 +133,78 @@ interface MediaSupport {
     val neverShowSensitive: Boolean
 
     /**
-     * A launcher for the system's photo and video picker, which runs outside
-     * the app. [preparing] hears what was picked as soon as it is; a photo is
-     * then re-encoded in the sandbox, a video exported by the platform and
-     * checked by the core, and the result handed to [send]; [failed] says why
-     * it could not be.
+     * The system's photo and video picker, which runs outside the app.
+     * [preparing] hears what was picked as soon as it is, then how far a
+     * video's export is; a photo is re-encoded in the sandbox, a video
+     * exported by the platform and checked by the core, and the result
+     * handed to [send]; [failed] says why it could not be. [Picker.cancel]
+     * stops a file being made ready: nothing is sent and nothing is said.
      */
     @Composable
     fun rememberPicker(
-        preparing: (MediaKind) -> Unit,
+        preparing: (Preparing) -> Unit,
         send: suspend (OutgoingFile) -> Unit,
         failed: (String) -> Unit,
-    ): () -> Unit
+    ): Picker
+}
+
+/** A picked photo or video while it is made ready to send. */
+data class Preparing(
+    val kind: MediaKind,
+    /** How far a video's export is, from 0 to 1; null for a photo and before the export starts. */
+    val fraction: Float? = null,
+)
+
+/** The system's picker as a screen uses it. */
+class Picker(
+    /** Opens the picker. */
+    val open: () -> Unit,
+    /** Stops the file being made ready, if one is. */
+    val cancel: () -> Unit,
+)
+
+/**
+ * The line above the composer while a picked photo or video is prepared:
+ * what is going on, how far a video's export is, and a way to stop it.
+ */
+@Composable
+fun PreparingRow(
+    preparing: Preparing,
+    cancel: () -> Unit,
+) {
+    val video = preparing.kind == MediaKind.VIDEO
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = HQMetric.gutter, vertical = 4.dp).testTag("preparing"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                if (video) "preparing the video… this can take a minute" else "preparing the photo…",
+                style = mono(12.sp, color = HQColor.textSecond),
+            )
+            preparing.fraction?.let { Bar(it, "video prepared", Modifier.fillMaxWidth().testTag("preparing-progress")) }
+        }
+        if (video) InlineAction("cancel", cancel, Modifier.testTag("preparing-cancel"), tint = null)
+    }
+}
+
+/** A thin bar filled to [fraction], announced as [what] and a percentage. */
+@Composable
+private fun Bar(
+    fraction: Float,
+    what: String,
+    modifier: Modifier = Modifier,
+) {
+    val part = fraction.coerceIn(0f, 1f)
+    Box(
+        modifier.height(4.dp).background(HQColor.hairline).semantics {
+            contentDescription = what
+            progressBarRangeInfo = ProgressBarRangeInfo(part, 0f..1f)
+        },
+    ) {
+        Box(Modifier.fillMaxWidth(part).height(4.dp).background(HQColor.green))
+    }
 }
 
 /** A message's file, in its bubble: an opt-in first, then the file as the core lets it be shown. */
@@ -139,6 +217,8 @@ fun MediaBlock(
     media: MediaSupport?,
     allow: (MediaKind) -> Unit,
     fetch: () -> Unit,
+    /** How far the upload of this outgoing file is, from 0 to 1; null when none is under way. */
+    sending: Float? = null,
 ) {
     val kind = summary.kind
     val name = contact?.username ?: m.peer.take(8)
@@ -147,7 +227,21 @@ fun MediaBlock(
         !m.outgoing && contact != null && kind !in contact.mediaAllowed -> OptInCard(name, kind) { allow(kind) }
         // A tap fetches it whole: the player gets a file the core has checked from end to end.
         !m.outgoing && kind == MediaKind.VIDEO && state != MediaState.Ready -> TapToLoad(summary, state, fetch)
-        else -> FileView(m, summary, state, media, fetch)
+        else ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FileView(m, summary, state, media, fetch)
+                if (m.outgoing && sending != null) SendingBar(sending)
+            }
+    }
+}
+
+/** How far an outgoing file's upload is, under the file. */
+@Composable
+private fun SendingBar(fraction: Float) {
+    val percent = (fraction.coerceIn(0f, 1f) * 100).roundToInt()
+    Column(Modifier.width(240.dp).testTag("sending-progress"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Bar(fraction, "sending", Modifier.fillMaxWidth())
+        Text("sending · $percent%", style = mono(12.sp, color = HQColor.textSecond))
     }
 }
 
@@ -255,11 +349,92 @@ private fun PictureView(
     showAnyway: () -> Unit,
 ) {
     val drawn = if (p.bitmap.height > 0) p.bitmap.width.toFloat() / p.bitmap.height else ratio
+    var opened by remember(p) { mutableStateOf(false) }
     Box(Modifier.width(240.dp).aspectRatio(drawn.coerceIn(0.4f, 2.5f)).testTag(if (p.blurred) "picture-blurred" else "picture"), contentAlignment = Alignment.Center) {
-        Image(p.bitmap, contentDescription = if (p.blurred) "blurred picture" else "picture", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Image(
+            p.bitmap,
+            contentDescription = if (p.blurred) "blurred picture" else "picture",
+            // A blurred picture is opened by "show anyway" first.
+            Modifier.fillMaxSize().then(if (p.blurred) Modifier else Modifier.opens { opened = true }),
+            contentScale = ContentScale.Crop,
+        )
         if (p.blurred) Flagged(p.tier, neverShow, showAnyway)
     }
+    if (opened) PictureViewer(p.bitmap) { opened = false }
 }
+
+/**
+ * A tap opens; a press held longer is left to the bubble around it, whose
+ * long press asks to report the message. The press is watched and never
+ * taken, so the bubble sees all of it.
+ */
+private fun Modifier.opens(open: () -> Unit): Modifier =
+    pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() }
+            if (up != null) open()
+        }
+    }.semantics {
+        onClick(label = "open at full size") {
+            open()
+            true
+        }
+    }
+
+/**
+ * A picture at full size, on black: pinch or double-tap to zoom, drag to
+ * move it once zoomed, "close" or back to leave. It is the picture the
+ * bubble shows, already checked and decoded; nothing is written outside the
+ * app.
+ */
+@Composable
+private fun PictureViewer(
+    bitmap: ImageBitmap,
+    close: () -> Unit,
+) {
+    var zoom by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Image(
+                bitmap,
+                contentDescription = "picture at full size",
+                Modifier.fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, change, _ ->
+                            zoom = (zoom * change).coerceIn(1f, MOST_ZOOM)
+                            offset = if (zoom > 1f) offset + pan else Offset.Zero
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (zoom > 1f) {
+                                    zoom = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    zoom = TAP_ZOOM
+                                }
+                            },
+                        )
+                    }
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = offset.x
+                        translationY = offset.y
+                    }
+                    .testTag("picture-full"),
+                contentScale = ContentScale.Fit,
+            )
+            InlineAction("close", close, Modifier.align(Alignment.TopEnd).padding(16.dp).testTag("picture-close"), tint = null)
+        }
+    }
+}
+
+private const val MOST_ZOOM = 5f
+private const val TAP_ZOOM = 2.5f
 
 /** The core's verdict over a blurred picture or video, and "show anyway" unless the user refused it. */
 @Composable

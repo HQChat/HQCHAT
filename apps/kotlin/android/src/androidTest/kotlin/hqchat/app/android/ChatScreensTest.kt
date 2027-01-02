@@ -8,7 +8,9 @@ package hqchat.app.android
 import hqchat.core.ConnState
 import hqchat.app.Presentation
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertRangeInfoEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -29,6 +31,7 @@ import hqchat.app.ui.AccountActions
 import hqchat.app.ui.ChatApp
 import hqchat.app.ui.MediaSupport
 import hqchat.app.ui.Onboarding
+import hqchat.app.ui.Preparing
 import hqchat.core.Action
 import hqchat.core.MediaKind
 import hqchat.core.SafetyTier
@@ -315,6 +318,35 @@ class ChatScreensTest {
     }
 
     @Test
+    fun aTapOpensAPictureAtFullSizeAndCloseLeavesIt() {
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia())
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture-full").assertDoesNotExist()
+        rule.onNodeWithTag("picture").performClick()
+        rule.onNodeWithTag("picture-full").assertIsDisplayed()
+        rule.onNodeWithTag("picture-close").performClick()
+        rule.onNodeWithTag("picture-full").assertDoesNotExist()
+    }
+
+    @Test
+    fun aBlurredPictureDoesNotOpenAtFullSize() {
+        launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia(tier = SafetyTier.SENSITIVE))
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithTag("picture-blurred").performClick()
+        rule.onNodeWithTag("picture-full").assertDoesNotExist()
+    }
+
+    @Test
+    fun anOutgoingFileShowsHowFarItsUploadIs() {
+        val chat = DemoChat(uploading = 0.25f)
+        launch(chat = chat, media = FakeMedia())
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithText("sending · 25%").assertIsDisplayed()
+        chat.uploaded()
+        rule.onNodeWithTag("sending-progress").assertDoesNotExist()
+    }
+
+    @Test
     fun anExplicitPictureAsksBeforeItIsShown() {
         launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia(tier = SafetyTier.EXPLICIT))
         rule.onNodeWithText("milo").performClick()
@@ -348,10 +380,33 @@ class ChatScreensTest {
 
     @Test
     fun aPickedVideoSaysItIsBeingPrepared() {
-        launch(media = FakeMedia(picks = MediaKind.VIDEO))
+        launch(media = FakeMedia(picks = Preparing(MediaKind.VIDEO)))
         rule.onNodeWithText("milo").performClick()
         rule.onNodeWithContentDescription("send a photo or video").performClick()
         rule.onNodeWithText("preparing the video… this can take a minute").assertIsDisplayed()
+        // The export has not said how far it is yet: no bar.
+        rule.onNodeWithTag("preparing-progress").assertDoesNotExist()
+    }
+
+    @Test
+    fun aVideoBeingPreparedShowsHowFarItIsAndCanBeStopped() {
+        val media = FakeMedia(picks = Preparing(MediaKind.VIDEO, 0.4f))
+        launch(media = media)
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithContentDescription("send a photo or video").performClick()
+        rule.onNodeWithTag("preparing-progress").assertRangeInfoEquals(ProgressBarRangeInfo(0.4f, 0f..1f))
+        rule.onNodeWithTag("preparing-cancel").performClick()
+        rule.onNodeWithTag("preparing").assertDoesNotExist()
+        assertEquals(1, media.cancelled)
+    }
+
+    @Test
+    fun aPhotoBeingPreparedHasNothingToStop() {
+        launch(media = FakeMedia(picks = Preparing(MediaKind.IMAGE)))
+        rule.onNodeWithText("milo").performClick()
+        rule.onNodeWithContentDescription("send a photo or video").performClick()
+        rule.onNodeWithText("preparing the photo…").assertIsDisplayed()
+        rule.onNodeWithTag("preparing-cancel").assertDoesNotExist()
     }
 
     @Test

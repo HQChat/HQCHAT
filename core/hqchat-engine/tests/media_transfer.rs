@@ -442,10 +442,11 @@ fn a_long_file_is_read_sealed_and_kept_a_run_at_a_time() {
     );
     a.pump(e);
     let named = a.seen.iter().find_map(|e| match e {
-        Effect::Upload { key, .. } => Some(key.clone()),
+        Effect::Upload { key, msg_id, .. } => Some((key.clone(), msg_id.clone())),
         _ => None,
     });
-    assert_eq!(named.as_ref(), Some(&kept[0]));
+    // The upload names the blob and the message it is the file of.
+    assert_eq!(named, Some((kept[0].clone(), Some(mine.msg_id.clone()))));
     assert_eq!(requests(&server, "/media/upload"), 1);
 
     // The friend, who takes pictures from this one on arrival, gets the

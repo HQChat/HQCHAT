@@ -8476,7 +8476,12 @@ sealed class Effect {
         /**
          * The store's key of the sealed blob.
          */
-        val `key`: kotlin.String) : Effect()
+        val `key`: kotlin.String, 
+        /**
+         * The message whose file this is, for the upload's progress; none
+         * for a file that is no message's.
+         */
+        val `msgId`: kotlin.String?) : Effect()
         
     {
         
@@ -8704,6 +8709,7 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterString.read(buf),
                 FfiConverterSequenceTypeHeader.read(buf),
                 FfiConverterString.read(buf),
+                FfiConverterOptionalString.read(buf),
                 )
             24 -> Effect.Download(
                 FfiConverterULong.read(buf),
@@ -8908,6 +8914,7 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 + FfiConverterString.allocationSize(value.`url`)
                 + FfiConverterSequenceTypeHeader.allocationSize(value.`headers`)
                 + FfiConverterString.allocationSize(value.`key`)
+                + FfiConverterOptionalString.allocationSize(value.`msgId`)
             )
         }
         is Effect.Download -> {
@@ -9096,6 +9103,7 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterString.write(value.`url`, buf)
                 FfiConverterSequenceTypeHeader.write(value.`headers`, buf)
                 FfiConverterString.write(value.`key`, buf)
+                FfiConverterOptionalString.write(value.`msgId`, buf)
                 Unit
             }
             is Effect.Download -> {

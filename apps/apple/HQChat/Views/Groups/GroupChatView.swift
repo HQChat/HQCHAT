@@ -20,7 +20,7 @@ struct GroupChatView: View {
     @State private var reportDraft: GroupReport?
     @FocusState private var composerFocused: Bool
     @State private var picking = false
-    @State private var preparing: MediaKind?
+    @State private var preparing: Preparing?
 
     /// A report and whom it is about.
     private struct GroupReport: Identifiable {
@@ -45,12 +45,7 @@ struct GroupChatView: View {
             }
             transcript
             if let preparing {
-                Text(preparing == .video ? "preparing the video… this can take a minute" : "preparing the photo…")
-                    .font(HQFont.mono(13))
-                    .foregroundColor(HQColor.textSecond)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
+                PreparingRow(preparing: preparing) { self.preparing = nil }
             }
             composer
                 .padding(.horizontal, HQMetric.gutter)
@@ -62,7 +57,7 @@ struct GroupChatView: View {
             ReportSheet(friend: report.sender, draft: report.draft, group: group) { _ in }
         }
         .mediaPicker(isPresented: $picking, media: chat.mediaService,
-                     preparing: { preparing = $0 },
+                     preparing: $preparing,
                      send: { file in
                          preparing = nil
                          do { try await chat.sendFile(file, toGroup: group) } catch { appError = .from(error) }
@@ -239,7 +234,8 @@ struct GroupChatView: View {
                 attachment: message.attachment.map { summary in
                     AnyView(MediaBlock(
                         message: message, summary: summary, contact: sender,
-                        state: chat.media[message.id], media: chat.mediaService,
+                        state: chat.media[message.id], sending: chat.uploading[message.id],
+                        media: chat.mediaService,
                         allow: { kind in run { try await chat.setMediaAllowed(message.peer, kind, true) } },
                         fetch: { run { try await chat.fetchGroupMedia(group, message.id) } }))
                 },

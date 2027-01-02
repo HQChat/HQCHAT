@@ -80,6 +80,7 @@ class Session(
                 false
             },
             onEffect = { store.apply(it) },
+            onUploadProgress = { msgId, sent, total -> store.uploadProgress(msgId, sent, total) },
         )
 
     val store =

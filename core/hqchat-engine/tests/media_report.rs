@@ -71,6 +71,11 @@ fn a_reported_photo_reaches_the_operator_sealed_and_attributable() {
     assert!(filed.get("evidence").is_none(), "nor sent to the API");
     let sealed = handed_in(&s, filed);
     assert!(kept(&b).is_empty(), "the reporter keeps no copy");
+    // Its upload is no message's: an app shows no progress on any bubble.
+    assert!(b.seen.iter().any(|e| matches!(
+        e,
+        Effect::Upload { key, msg_id: None, .. } if key.starts_with("report/")
+    )));
     let content = photo().content;
     let needle = &content[1000..1064];
     assert!(

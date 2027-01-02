@@ -280,6 +280,9 @@ pub enum Effect {
         headers: Vec<(String, String)>,
         /// The store's key of the sealed blob.
         key: String,
+        /// The message whose file this is, so an app can show how far the
+        /// upload is; none for a file that is no message's.
+        msg_id: Option<String>,
     },
     /// GET `url`, with no cookie and no authorization, reading at most
     /// `max_bytes`: stop and answer status 0 past it. Answer with

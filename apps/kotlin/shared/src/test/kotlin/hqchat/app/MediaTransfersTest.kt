@@ -67,6 +67,20 @@ class MediaTransfersTest {
         }
 
     @Test
+    fun anUploadSaysHowMuchOfTheBlobHasLeft() =
+        runBlocking {
+            server.enqueue(MockResponse.Builder().code(200).build())
+            store.append("media/aa/dd", ByteArray(300_000) { 7 })
+            val heard = java.util.concurrent.CopyOnWriteArrayList<Pair<Long, Long>>()
+            val status = transfer().upload(server.url("/blob").toString(), emptyList(), "media/aa/dd") { sent, total -> heard += sent to total }
+            assertEquals(200.toUShort(), status)
+            assertTrue(heard.size > 1, "more than once for a blob of several buffers")
+            assertTrue(heard.all { it.second == 300_000L })
+            assertEquals(heard.map { it.first }.sorted(), heard.map { it.first }, "only ever forward")
+            assertEquals(300_000L, heard.last().first)
+        }
+
+    @Test
     fun aDownloadReadsTheBodyAsStoredWithinItsCap() =
         runBlocking {
             val blob = ByteArray(10_000) { (it % 7).toByte() }
