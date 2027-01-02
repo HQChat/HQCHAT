@@ -976,8 +976,17 @@ impl Core {
         self.connect(now);
     }
 
-    /// A timer fired or the shell resumed.
+    /// A timer fired or the shell resumed. What the engine writes then
+    /// (what is sent again, a group's copies at their pace, a list read
+    /// again) is nothing the person did: on a hide link it rides the
+    /// requests that come.
     pub fn tick(&mut self, now: i64) {
+        let slow = std::mem::replace(&mut self.net.slow, true);
+        self.on_tick(now);
+        self.net.slow = slow;
+    }
+
+    fn on_tick(&mut self, now: i64) {
         // Woken before the deadline asked for (Node's loop clock lags behind
         // after a long burst of crypto): that timer is spent, so the same
         // deadline is asked for again. Otherwise nothing is left armed, and a
