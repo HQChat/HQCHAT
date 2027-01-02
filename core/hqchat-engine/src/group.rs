@@ -1504,6 +1504,49 @@ mod tests {
     }
 
     #[test]
+    fn another_members_message_under_a_kept_id_is_not_taken_for_it() {
+        let (ana, bo) = (peer("a1"), peer("b2"));
+        let (mut core, me) = in_group(&[&ana, &bo]);
+        let first = body_of(held(&core), 1, words("from ana"));
+        let taken = core.take_group_body(&ana, "m1", first, None, NOW).unwrap();
+        assert!(taken.added.is_some());
+
+        // Bo writes under the id of Ana's message: it is neither kept nor
+        // confirmed, and Ana's stays as it was.
+        core.out.clear();
+        let clash = body_of(held(&core), 1, words("from bo"));
+        let taken = core.take_group_body(&bo, "m1", clash, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert!(matches!(core.out.as_slice(), [Effect::Dropped { .. }]));
+        assert_eq!(
+            texts(&core, &gid(1)),
+            vec![(ana.to_string(), "from ana".to_string())]
+        );
+
+        // Ana's own copy is confirmed again, as before.
+        let again = body_of(held(&core), 1, words("from ana"));
+        let taken = core.take_group_body(&ana, "m1", again, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_some());
+
+        // The same holds for a message this user wrote.
+        let mine = StoredMessage::of_group(
+            "m2".into(),
+            true,
+            &me,
+            GroupMessage::Text("mine".into()),
+            1,
+            NOW,
+            Some(0),
+        )
+        .unwrap();
+        core.put_message(&gid(1), &mine).unwrap();
+        let clash = body_of(held(&core), 2, words("not yours"));
+        let taken = core.take_group_body(&bo, "m2", clash, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert_eq!(texts(&core, &gid(1)).len(), 2);
+    }
+
+    #[test]
     fn a_message_is_kept_from_a_member_and_from_nobody_else() {
         let (ana, bo, zed) = (peer("0a"), peer("0b"), peer("0f"));
         let (mut core, _me) = in_group(&[&ana, &bo]);

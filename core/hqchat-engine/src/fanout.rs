@@ -861,8 +861,8 @@ impl Core {
             });
             return Ok(Taken::default());
         }
-        if self.message_slot_of(&gid, msg_id).is_some() {
-            return Ok(Taken::answered(Some(gid)));
+        if let Some(taken) = self.taken_before(&gid, sender, msg_id) {
+            return Ok(taken);
         }
         let at = match kept_at {
             Some(at) => at,
@@ -880,6 +880,31 @@ impl Core {
         self.keep_group_record(&gid, sender, record)
     }
 
+    /// What a body comes to when the group already keeps a message under
+    /// its id; `None` when it keeps none. A member's ids are seen by every
+    /// other member, so an id alone does not say whose the message is: the
+    /// copy of a message taken from the same sender is confirmed again, and
+    /// a body that another member sends under that id is neither kept nor
+    /// confirmed.
+    fn taken_before(&mut self, gid: &GroupId, sender: &PeerId, msg_id: &str) -> Option<Taken> {
+        let slot = self.message_slot_of(gid, msg_id)?;
+        let author = match self.get_message(&slot) {
+            Ok(Some(kept)) => kept
+                .group
+                .as_ref()
+                .and_then(|part| PeerId::parse(&part.sender).ok()),
+            // One that cannot be read is still one kept: nothing replaces it.
+            _ => return Some(Taken::answered(Some(*gid))),
+        };
+        if author.as_ref() == Some(sender) {
+            return Some(Taken::answered(Some(*gid)));
+        }
+        self.emit(Effect::Dropped {
+            reason: "a message for a group under the id of another member's".into(),
+        });
+        Some(Taken::default())
+    }
+
     /// Keeps a received message of a group once.
     fn keep_group_record(
         &mut self,
@@ -887,8 +912,8 @@ impl Core {
         sender: &PeerId,
         mut record: StoredMessage,
     ) -> Result<Taken, CoreError> {
-        if self.message_slot_of(gid, &record.msg_id).is_some() {
-            return Ok(Taken::answered(Some(*gid)));
+        if let Some(taken) = self.taken_before(gid, sender, &record.msg_id) {
+            return Ok(taken);
         }
         let seq = record.group.as_ref().map_or(0, |part| part.seq);
         self.put_message(gid, &record)?;
