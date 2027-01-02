@@ -187,6 +187,18 @@ pub(crate) struct Unlocked {
     pub prekeys: Option<Prekeys>,
     /// Sessions read so far; the rest stay sealed in the store.
     pub sessions: HashMap<PeerId, SessionState>,
+    /// What the store holds of the state, so that only what changed is
+    /// written. It goes with the rest at a lock.
+    pub saved: Mutex<Saved>,
+}
+
+/// What the store is known to hold of the state: nothing is known until a
+/// write succeeds or the state is read.
+#[derive(Default)]
+pub(crate) struct Saved {
+    /// The state as encoded, with none of its activity.
+    state: Option<Zeroizing<Vec<u8>>>,
+    activity: Option<persist::StoredActivity>,
 }
 
 pub(crate) struct Core {
@@ -330,6 +342,7 @@ impl Core {
             schedule,
             prekeys: None,
             sessions: HashMap::new(),
+            saved: Mutex::default(),
         });
         self.has_identity = true;
         self.save_schedule()?;
@@ -351,10 +364,13 @@ impl Core {
     }
 
     /// Writes the `state` blob, sealed to the device key.
+    /// Saves the state: the activity record when what a message changes
+    /// changed, and the state itself when anything else did. The activity
+    /// goes first, so the store never holds a state later than it.
     pub fn save_state(&self) -> Result<(), CoreError> {
         let u = self.unlocked()?;
         let sch = &u.schedule;
-        let state = StoredState {
+        let mut state = StoredState {
             format: persist::FORMAT,
             identity_pk: u.identity.public.as_bytes().to_vec(),
             identity_sk: u.identity.secret.as_bytes().to_vec(),
@@ -406,9 +422,24 @@ impl Core {
             members: self.members.values().map(CoMember::stored).collect(),
             blocked: self.blocked.iter().map(ToString::to_string).collect(),
         };
-        let plain = persist::encode(&state)?;
-        let blob = persist::seal_state(self.vault.as_ref(), &plain)?;
-        self.store.put(persist::STATE.into(), blob)?;
+        let whole = persist::encode(&state)?;
+        let activity = state.take_activity();
+        let rest = persist::encode(&state)?;
+        let mut saved = u.saved.lock().unwrap_or_else(PoisonError::into_inner);
+        if saved.activity.as_ref() != Some(&activity) {
+            persist::put_data(
+                self.store.as_ref(),
+                &u.data_key,
+                persist::ACTIVITY,
+                &activity,
+            )?;
+            saved.activity = Some(activity);
+        }
+        if saved.state.as_ref() != Some(&rest) {
+            let blob = persist::seal_state(self.vault.as_ref(), &whole)?;
+            self.store.put(persist::STATE.into(), blob)?;
+            saved.state = Some(rest);
+        }
         Ok(())
     }
 
@@ -450,7 +481,19 @@ impl Core {
         if format.format == 1 {
             return self.upgrade_v2(&plain, now);
         }
-        let state: StoredState = persist::decode_state(&plain)?;
+        let mut state: StoredState = persist::decode_state(&plain)?;
+        // What a message changes is read from its own record, the later of
+        // the two. Without one that can be read (a state written before the
+        // record existed), the state's own values stand: counts and an
+        // outbox that may be behind, which is better than no unlock.
+        let in_state = state.take_activity();
+        let rest = persist::encode(&state)?;
+        let kept: Option<persist::StoredActivity> =
+            persist::get_data(self.store.as_ref(), &state.data_key, persist::ACTIVITY)
+                .ok()
+                .flatten()
+                .filter(|a: &persist::StoredActivity| a.format == persist::ACTIVITY_FORMAT);
+        state.put_activity(kept.clone().unwrap_or(in_state));
         let bad = |e: hqc::Error| CoreError::State(e.to_string());
         let identity = KeyPair {
             public: PublicKey::from_bytes(&state.identity_pk).map_err(bad)?,
@@ -545,6 +588,10 @@ impl Core {
             schedule,
             prekeys,
             sessions: HashMap::new(),
+            saved: Mutex::new(Saved {
+                state: Some(rest),
+                activity: kept,
+            }),
         });
         Ok(())
     }
@@ -640,6 +687,7 @@ impl Core {
             schedule,
             prekeys: None,
             sessions: HashMap::new(),
+            saved: Mutex::default(),
         });
         // The tree first: a state that names a root with no tree beside it
         // would never open, while a tree with a v2 state beside it is
@@ -711,6 +759,7 @@ impl Core {
             schedule,
             prekeys: None,
             sessions: HashMap::new(),
+            saved: Mutex::default(),
         });
         self.save_schedule()?;
         let ids: Vec<PeerId> = peers.keys().cloned().collect();

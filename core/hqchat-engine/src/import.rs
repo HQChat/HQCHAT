@@ -332,10 +332,11 @@ impl Core {
         Ok(())
     }
 
-    /// Deletes the prekey tree and every session, message and pending frame
-    /// in the store.
+    /// Deletes the prekey tree, the activity record and every session,
+    /// message and pending frame in the store.
     fn clear_data(&self) {
         self.store.delete(persist::SCHEDULE.into());
+        self.store.delete(persist::ACTIVITY.into());
         for prefix in [
             persist::SESSION_PREFIX,
             persist::MESSAGE_PREFIX,
@@ -372,6 +373,7 @@ impl Core {
             schedule,
             prekeys,
             sessions: HashMap::new(),
+            saved: Default::default(),
         });
         self.save_schedule()?;
         self.peers = peers;

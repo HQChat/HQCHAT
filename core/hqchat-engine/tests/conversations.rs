@@ -43,6 +43,40 @@ fn unread(c: &Client) -> u32 {
 }
 
 #[test]
+fn a_text_writes_what_changed_and_leaves_the_account_record_alone() {
+    let (_server, mut a, mut b) = pair();
+    send(&mut a, &b, "first");
+    settle(&mut [&mut a, &mut b]);
+    let writes = |c: &Client| (c.store.writes_to("state"), c.store.writes_to("activity"));
+    let (a_before, b_before) = (writes(&a), writes(&b));
+
+    for text in ["one", "two", "three"] {
+        send(&mut a, &b, text);
+        settle(&mut [&mut a, &mut b]);
+    }
+    let (a_after, b_after) = (writes(&a), writes(&b));
+    assert_eq!(a_after.0, a_before.0, "sending writes no account record");
+    assert_eq!(b_after.0, b_before.0, "receiving writes none either");
+    // The unread count is one small write for each text received.
+    assert_eq!(b_after.1 - b_before.1, 3);
+    assert_eq!(unread(&b), 4);
+
+    // Reading them is one more, and still no account record.
+    let e = b.engine.mark_read(a.id()).unwrap();
+    b.pump(e);
+    assert_eq!(writes(&b), (b_after.0, b_after.1 + 1));
+
+    // What was counted and what waits to be sent are there after a restart.
+    send(&mut a, &b, "after reading");
+    settle(&mut [&mut a, &mut b]);
+    let restarted =
+        hqchat_engine::Engine::new(support::config("b"), b.vault.clone(), b.store.clone()).unwrap();
+    restarted.unlock(NOW).unwrap();
+    assert_eq!(restarted.friends()[0].unread, 1);
+    assert_eq!(b.store.writes_to("state"), b_after.0, "nor does unlocking");
+}
+
+#[test]
 fn received_messages_are_unread_until_marked_read_and_it_survives_a_restart() {
     let (_server, mut a, mut b) = pair();
     send(&mut a, &b, "one");
