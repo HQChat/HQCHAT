@@ -170,6 +170,72 @@ fn what_is_not_an_address_is_left_out_of_the_book() {
 }
 
 #[test]
+fn addresses_of_the_users_own_machine_or_network_are_not_dialled() {
+    let served: Vec<serde_json::Value> = [
+        "127.0.0.1",
+        "10.0.0.5",
+        "172.16.4.4",
+        "192.168.1.1",
+        "169.254.169.254",
+        "100.64.0.1",
+        "0.0.0.0",
+        "::1",
+        "::",
+        "fe80::1",
+        "fd00::1",
+        "::ffff:10.0.0.1",
+        "203.0.113.7",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    let a = Client::signed_in(&gateway_at(&served), "a");
+    assert_eq!(dials(&a), ["203.0.113.7"]);
+    assert!(connected(&a));
+
+    // A book with nothing else is dialled by name.
+    let b = Client::signed_in(&gateway_at(&["192.168.1.1".into()]), "b");
+    assert_eq!(dials(&b), ["gw.hqchat.test"]);
+}
+
+#[test]
+fn a_gateway_named_by_an_address_of_the_users_own_network_is_not_used() {
+    for name in ["192.168.1.1", "127.0.0.1", "::1"] {
+        let server = gateway_at(&["203.0.113.7".into()]);
+        server.borrow_mut().broker.gateway_host = Some(name.into());
+        let a = Client::signed_in(&server, "a");
+        assert_eq!(
+            dials(&a),
+            ["/mqtt"],
+            "{name}: the broker, as with no gateway"
+        );
+        assert!(connected(&a));
+    }
+    // An address anyone can reach is a name like another.
+    let server = gateway_at(&[]);
+    server.borrow_mut().broker.gateway_host = Some("203.0.113.9".into());
+    let a = Client::signed_in(&server, "a");
+    assert_eq!(dials(&a), ["203.0.113.9"]);
+}
+
+#[test]
+fn a_build_made_for_a_server_on_this_machine_dials_what_that_server_names() {
+    for url in [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000/",
+        "http://[::1]:3000",
+        "http://10.0.2.2:3000",
+    ] {
+        let server = gateway_at(&["127.0.0.1".into()]);
+        server.borrow_mut().origin = Some(url.trim_end_matches('/').into());
+        let mut config = support::config("a");
+        config.server_url = url.into();
+        let a = Client::signed_in_with(&server, "a", config);
+        assert_eq!(dials(&a), ["127.0.0.1"], "{url}");
+    }
+}
+
+#[test]
 fn a_long_book_is_cut_to_four_addresses() {
     let served: Vec<serde_json::Value> = (1..=9).map(|n| format!("203.0.113.{n}").into()).collect();
     let server = gateway_at(&served);

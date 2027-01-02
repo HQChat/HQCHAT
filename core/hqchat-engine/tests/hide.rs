@@ -229,13 +229,6 @@ fn a_handshake_a_friend_starts_is_answered_in_a_page_and_what_follows_opens_none
     // Long enough for the person to be gone: fetches only from here on,
     // none with a body over 3 kB.
     pass(&mut [&mut a, &mut b], 200_000);
-    let largest = |a: &Client, from: usize| -> usize {
-        carried(a)[from..]
-            .iter()
-            .map(|(_, size, _)| *size)
-            .max()
-            .unwrap_or(0)
-    };
     // The friend writes first: a handshake the hidden side has to answer
     // within a minute of reading it. It comes with the fetches, and the
     // answer leaves as something the person wrote would.
@@ -247,7 +240,10 @@ fn a_handshake_a_friend_starts_is_answered_in_a_page_and_what_follows_opens_none
         waited += 1_000;
     }
     assert_eq!(texts(&a, &b), ["are you there"], "after {waited} ms");
-    assert!(largest(&a, before) > 3_037, "a page opened for the answer");
+    assert!(
+        largest_since(&a, before) > 3_037,
+        "a page opened for the answer"
+    );
     // Once the two know each other, what the friend writes is read and
     // acknowledged in the requests of an app nobody touches.
     pass(&mut [&mut a, &mut b], 200_000);
@@ -260,8 +256,101 @@ fn a_handshake_a_friend_starts_is_answered_in_a_page_and_what_follows_opens_none
     }
     assert_eq!(texts(&a, &b).len(), 2, "after {waited} ms");
     pass(&mut [&mut a, &mut b], 60_000);
-    assert!(largest(&a, before) <= 3_037, "{}", largest(&a, before));
+    assert!(
+        largest_since(&a, before) <= 3_037,
+        "{}",
+        largest_since(&a, before)
+    );
     assert!(!opened_a_connection(&a));
+}
+
+/// The largest body this client posted since `from`: a fetch of an app
+/// nobody touches is 3 kB at the most, and a page that opens is more.
+fn largest_since(c: &Client, from: usize) -> usize {
+    carried(c)[from..]
+        .iter()
+        .map(|(_, size, _)| *size)
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn what_a_friends_answer_to_an_invitation_leads_to_opens_no_page() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    let mut c = Client::signed_in(&server, "c");
+    let e = a.engine.invite(c.id());
+    a.pump(e);
+    c.start(c.now);
+    // Long enough for the person to be gone: fetches only from here on.
+    pass(&mut [&mut a, &mut c], 200_000);
+    let topics = server.borrow().subscriptions(&a.id()).len();
+    let before = carried(&a).len();
+
+    // The friend accepts. The hidden app hears of it in a fetch, reads the
+    // friends and has topics to subscribe to: nothing its person did.
+    let e = c.engine.accept(a.id());
+    c.pump(e);
+    let mut waited = 0;
+    while server.borrow().subscriptions(&a.id()).len() == topics && waited < 600_000 {
+        pass(&mut [&mut a, &mut c], 1_000);
+        waited += 1_000;
+    }
+    assert!(
+        server.borrow().subscriptions(&a.id()).len() > topics,
+        "subscribed with the fetches, after {waited} ms"
+    );
+    assert_eq!(a.engine.friends().len(), 1);
+    pass(&mut [&mut a, &mut c], 30_000);
+    assert!(
+        largest_since(&a, before) <= 3_037,
+        "a request of {} bytes",
+        largest_since(&a, before)
+    );
+}
+
+#[test]
+fn a_first_message_sent_again_by_a_timer_opens_no_page() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    pass(&mut [&mut a, &mut b], 5_000);
+    let inbox = format!("u/{}/inbox", b.id());
+    let sent = |server: &std::rc::Rc<std::cell::RefCell<FakeServer>>| {
+        server
+            .borrow()
+            .broker
+            .routed
+            .iter()
+            .filter(|(t, _)| *t == inbox)
+            .count()
+    };
+
+    // The person writes, and a page opens for the first message. Then they
+    // leave the app: fetches only from here on. The friend is online and
+    // answers nothing, so a minute later the message is sent again.
+    let e = a.engine.send_text(b.id(), "hi".into(), a.now).unwrap();
+    a.pump(e);
+    pass(&mut [&mut a], 5_000);
+    let first = sent(&server);
+    assert!(first > 0, "the first message left");
+    let e = a.engine.set_presence(false, a.now);
+    a.pump(e);
+    pass(&mut [&mut a], 10_000);
+    let before = carried(&a).len();
+    // It is as large as a first message is, and leaves a fetch at a time.
+    let mut waited = 0;
+    while sent(&server) == first && waited < 3_600_000 {
+        pass(&mut [&mut a], 1_000);
+        waited += 1_000;
+    }
+    assert!(sent(&server) > first, "sent again, after {waited} ms");
+    assert!(
+        largest_since(&a, before) <= 3_037,
+        "a request of {} bytes",
+        largest_since(&a, before)
+    );
 }
 
 #[test]

@@ -107,6 +107,9 @@ const REPLAY_BODY_MAX: usize = 64 * 1024;
 pub(crate) struct Sent {
     pub pending: Pending,
     pub replay: Option<Replay>,
+    /// Whether something the person did led to the request. What its
+    /// answer makes the engine write is theirs, or the app's own, with it.
+    pub asked: bool,
 }
 
 /// A session request, as it is sent again under a new session.
@@ -119,6 +122,8 @@ pub(crate) struct Replay {
     pub session: u64,
     /// Sent again already: one more refusal is the server's answer.
     pub again: bool,
+    /// As [`Sent::asked`], kept for when it is sent again.
+    pub asked: bool,
 }
 
 /// An answer: the status and the body parsed as JSON (`Null` when not JSON).
@@ -177,6 +182,7 @@ impl Core {
             body,
             session: self.auth.session,
             again: false,
+            asked: !self.net.slow,
         };
         if authorization.is_none() {
             if self.auth.in_flight && self.auth.can_wait() {
@@ -213,7 +219,16 @@ impl Core {
     ) {
         self.http_next = self.http_next.wrapping_add(1);
         let req = self.http_next;
-        self.http_pending.insert(req, Sent { pending, replay });
+        // One sent again is as it was when first asked for.
+        let asked = replay.as_ref().map_or(!self.net.slow, |r| r.asked);
+        self.http_pending.insert(
+            req,
+            Sent {
+                pending,
+                replay,
+                asked,
+            },
+        );
         self.emit(Effect::Http {
             req,
             method,
@@ -231,19 +246,29 @@ impl Core {
             // A body of the hide carrier: sealed bytes, not JSON.
             return self.on_carried(carried, status, body, now);
         }
-        let Some(Sent { pending, replay }) = self.http_pending.remove(&req) else {
+        let Some(Sent {
+            pending,
+            replay,
+            asked,
+        }) = self.http_pending.remove(&req)
+        else {
             return;
         };
         let answer = Answer {
             status,
             body: serde_json::from_slice(body).unwrap_or(Value::Null),
         };
+        // An answer is nothing the person did. What it leads the engine to
+        // write is theirs only when the request was: a list read because a
+        // nudge came, or on a timer, changes no timing on a hide link.
+        let slow = std::mem::replace(&mut self.net.slow, !asked);
         match replay {
             Some(replay) if answer.status == 401 => {
                 self.session_refused(pending, replay, answer, now);
             }
             _ => self.route(pending, answer, now),
         }
+        self.net.slow = slow;
     }
 
     /// Hands an answer to what its request was for.

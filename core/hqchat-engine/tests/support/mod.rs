@@ -111,6 +111,8 @@ pub struct Friendship {
 /// The server's state. Shared by every client in a test.
 #[derive(Default)]
 pub struct FakeServer {
+    /// Where this server is, when not at the usual origin.
+    pub origin: Option<String>,
     pub users: HashMap<String, User>,
     challenges: HashMap<String, [u8; 32]>,
     tokens: HashMap<String, String>,
@@ -335,11 +337,11 @@ impl FakeServer {
                 let Some(record) = record_of(&body) else {
                     return err(400, "INVALID_RECORD");
                 };
-                if body["origin"].as_str() != Some("https://hqchat.test") {
+                let origin = self.origin.as_deref().unwrap_or("https://hqchat.test");
+                if body["origin"].as_str() != Some(origin) {
                     return err(400, "BAD_ORIGIN");
                 }
-                let (ct, proof) =
-                    auth_proof::challenge(record.public_key(), "https://hqchat.test").unwrap();
+                let (ct, proof) = auth_proof::challenge(record.public_key(), origin).unwrap();
                 self.challenges
                     .insert(PeerId::of_record(&record).to_string(), proof);
                 (200, json!({ "ct": STANDARD.encode(ct.as_bytes()) }))
@@ -448,7 +450,8 @@ impl FakeServer {
                         let p = g.public();
                         (
                             200,
-                            json!({ "hqn": { "enabled": true, "host": "gw.hqchat.test", "port": 443,
+                            json!({ "hqn": { "enabled": true,
+                            "host": self.broker.gateway_host.as_deref().unwrap_or("gw.hqchat.test"), "port": 443,
                             "addrs": self.broker.gateway_addrs, "ws": self.broker.sealed_ws, "keys": [{
                             "keyId": p.key_id, "x25519": STANDARD.encode(p.x25519), "hqc": STANDARD.encode(p.hqc.as_bytes())
                         }] }, "hide": hide }),
