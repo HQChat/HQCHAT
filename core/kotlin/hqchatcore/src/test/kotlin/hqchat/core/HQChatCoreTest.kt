@@ -105,7 +105,7 @@ class HQChatCoreTest {
         val store = MapStore()
         Engine(config, SoftwareVault(), store).use { engine ->
             assertEquals(listOf<Effect>(Effect.TierChanged(Tier.SOFTWARE)), engine.createIdentity(System.currentTimeMillis()))
-            assertEquals(2, store.count, "the identity and its prekey schedule are stored, sealed")
+            assertEquals(3, store.count, "the identity, its prekey schedule and what messages change are stored, sealed")
 
             val started = engine.start(0, NetworkInfo(key = "wifi", expensive = false))
             val posts = started.filterIsInstance<Effect.Http>().filter { it.method == Method.POST }
