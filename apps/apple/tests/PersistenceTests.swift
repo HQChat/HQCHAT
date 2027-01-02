@@ -5,6 +5,8 @@
 // signed build on real hardware.
 
 import Foundation
+import HQChatCore
+import SQLite3
 import SwiftData
 
 // ── The fixture ──────────────────────────────────────────────────────────────
@@ -127,7 +129,24 @@ func run() {
     }
     // Without it they are there, which is what this guards against.
     check(residue(), "before compacting, the deleted topic is still in the store's files")
-    check(PersistenceController.compactStore(at: storeURL), "the store compacts")
+    // SwiftData lets go of the file a moment after its container is gone, so
+    // another connection may hold it when the compaction starts: held here
+    // for a while on purpose.
+    let holding = DispatchSemaphore(value: 0)
+    let path = storeURL.path
+    DispatchQueue.global().async {
+        var other: OpaquePointer?
+        let held = sqlite3_open(path, &other) == SQLITE_OK
+            && sqlite3_busy_timeout(other, 2_000) == SQLITE_OK
+            && sqlite3_exec(other, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK
+        check(held, "another connection holds the store")
+        holding.signal()
+        usleep(300_000)
+        sqlite3_exec(other, "ROLLBACK", nil, nil, nil)
+        sqlite3_close(other)
+    }
+    holding.wait()
+    check(PersistenceController.compactStore(at: storeURL), "the store compacts, once whoever holds it lets go")
     check(!residue(), "after compacting, no deleted topic is left in the store's files")
     PersistenceController.protectStoreFiles(storeURL)
     check((try? storeURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true,
@@ -176,6 +195,69 @@ func run() {
     check(pm.currentProfile == nil, "unflagging it leaves none active, rather than the first row")
 }
 
+// What a refusal reads as. The words are the core's, the same on every app:
+// never a code, never a status.
+@MainActor
+func words() {
+    func said(_ action: Action, _ status: UInt16, _ code: String) -> String {
+        ChatStore.appError(action: action, status: status, code: code).userMessage
+    }
+    check(said(.invite, 404, "USER_NOT_FOUND") == "No account with that username.", "a code becomes words")
+    check(said(.groupAccept, 404, "NOT_FOUND") == "That group is no longer there.", "on a group, a code reads as the group's")
+    check(said(.groupInvite, 403, "NOT_FRIENDS") == "Only a contact of yours can be invited.",
+          "in a group, NOT_FRIENDS is about who can be invited")
+    check(ChatStore.groupFull == "This group is full.", "a full group is said plainly")
+    for code in GroupWords.refusals.sorted() {
+        let words = said(.groupInvite, 409, code)
+        check(!words.isEmpty && words != code && words != AppError.notDone, "\(code) has words of its own")
+    }
+    for (status, code) in [(400, "INVALID_FIELD"), (400, ""), (429, ""), (500, ""), (503, "INTERNAL")] as [(UInt16, String)] {
+        let words = said(.report, status, code)
+        check(!words.contains(where: { $0.isNumber || $0 == "_" }),
+              "a refusal nobody wrote words for (\(status) \(code)) is never shown as it came: \(words)")
+    }
+    check(said(.report, 400, "INVALID_FIELD") == AppError.notDone, "the fallback sentence is one sentence, kept in one place")
+    check(ChatStore.appError(action: .setUsername, status: 409, code: "USERNAME_TAKEN")
+            == .server(code: "USERNAME_TAKEN", message: "That username is already taken. Try another."),
+          "the code stays with the words, for the screens that act on it")
+
+    // The sentences the app keeps for itself are the core's.
+    check(AppError.network(.cannotConnectToHost).userMessage == failureWords(action: .invite, status: 0, code: ""),
+          "an unreachable server is said in the core's words")
+    check(ChatStore.appError(action: .invite, status: 0, code: "") == .network(.cannotConnectToHost),
+          "…and stays a connection problem, which can be tried again")
+    check(AppError.network(.timedOut).userMessage == noAnswerWords(), "no answer is said in the core's words")
+    check(ChatStore.locked == .keychain("Unlock Frncaa to do that."), "a refused unlock says what to do")
+
+    // The core's own refusals: its reason is for the log.
+    let refusals: [CoreError] = [.Protocol(reason: "bad frame 0x1f"), .Vault(reason: "-25293"), .Store(reason: "EIO")]
+    for error in refusals {
+        let said = ChatStore.appError(error).userMessage
+        check(!said.contains(where: { $0.isNumber }) && !said.contains("EIO"), "the core's reason is not shown: \(said)")
+    }
+    check(ChatStore.appError(CoreError.Locked) == ChatStore.locked, "the core's locked refusal reads as every other")
+
+    // A lookup: only the server saying so means nobody has that name.
+    func answer(_ status: UInt16, _ body: String) -> ChatStore.Lookup {
+        ChatStore.lookupAnswer(status: status, body: Data(body.utf8))
+    }
+    check(answer(200, #"{"username":"mike99","id":"ab"}"#) == .found(UserListItem(username: "mike99", id: "ab")),
+          "an account is found")
+    check(answer(200, #"{"username":"mike99","id":null}"#) == .notFound, "an answer that names nobody is nobody")
+    check(answer(404, #"{"error":"USER_NOT_FOUND"}"#) == .notFound, "the server saying there is none is none")
+    check(answer(0, "") == .failed(.network(.cannotConnectToHost)), "an unreachable server is not \"no match\"")
+    check(answer(429, #"{"error":"RATE_LIMITED"}"#)
+            == .failed(.server(code: "RATE_LIMITED", message: "Too many requests. Wait a moment and try again.")),
+          "a refusal is not \"no match\", and says why")
+    check(answer(500, "<html>") == .failed(.server(code: nil, message: "The server had a problem. Try again in a moment.")),
+          "a server in trouble is not \"no match\"")
+    if case .failed = answer(200, "not json") {
+        check(true, "an answer that cannot be read is a failure")
+    } else {
+        check(false, "an answer that cannot be read was taken for an account or for none")
+    }
+}
+
 // Everything above is @MainActor because SwiftData's mainContext is, and a
 // slice's main.swift has no async entry point to await from.
 //
@@ -183,6 +265,9 @@ func run() {
 // the main thread, so blocking it to wait for a @MainActor task is a deadlock —
 // the task needs the very thread the semaphore is holding. Verified the hard
 // way; that version hung until it was killed.
-MainActor.assumeIsolated { run() }
+MainActor.assumeIsolated {
+    run()
+    words()
+}
 
 finish()

@@ -37,6 +37,7 @@ import hqchat.app.Chat
 import hqchat.app.Contact
 import hqchat.app.GroupChat
 import hqchat.app.Presentation
+import hqchat.app.words
 import hqchat.core.GroupMemberView
 import hqchat.core.MediaKind
 import kotlinx.coroutines.launch
@@ -72,7 +73,7 @@ fun GroupScreen(
     // What the full group answers to "invite a contact", under the members.
     var refusal by remember { mutableStateOf<String?>(null) }
     val run = { block: suspend () -> Unit ->
-        scope.launch { error = runCatching { block() }.exceptionOrNull()?.message }
+        scope.launch { error = runCatching { block() }.exceptionOrNull()?.words() }
         Unit
     }
 
@@ -291,7 +292,7 @@ fun GroupMemberScreen(
     // A request to be contacts went out from here.
     var askedAsContact by remember { mutableStateOf(false) }
     val run = { block: suspend () -> Unit ->
-        scope.launch { error = runCatching { block() }.exceptionOrNull()?.message }
+        scope.launch { error = runCatching { block() }.exceptionOrNull()?.words() }
         Unit
     }
 
@@ -480,7 +481,7 @@ fun NewGroupScreen(
         scope.launch {
             val result = runCatching { chat.createGroup(name.trim(), peers) }
             busy = false
-            result.onSuccess(made).onFailure { error = it.message }
+            result.onSuccess(made).onFailure { error = it.words() }
         }
     }
 

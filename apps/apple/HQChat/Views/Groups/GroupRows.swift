@@ -131,6 +131,8 @@ struct GroupInviteRow: View {
     let invite: GroupInviteView
     let onJoin: () -> Void
     let onDecline: () -> Void
+    /// An answer is on its way to the server: the row says so in place of its two answers.
+    var working = false
 
     private var from: String { invite.fromUsername ?? String(invite.from.prefix(8)) }
 
@@ -150,13 +152,17 @@ struct GroupInviteRow: View {
                 }
                 Spacer(minLength: 0)
             }
-            HStack(spacing: 10) {
-                Button("decline", action: onDecline)
-                    .buttonStyle(HQCompactButtonStyle(fills: true))
-                    .accessibilityHint("refuses \(from)'s invitation to a group")
-                Button("join", action: onJoin)
-                    .buttonStyle(HQCompactButtonStyle(look: .primary, fills: true))
-                    .accessibilityHint("joins \(from)'s group")
+            if working {
+                HQWorking()
+            } else {
+                HStack(spacing: 10) {
+                    Button("decline", action: onDecline)
+                        .buttonStyle(HQCompactButtonStyle(fills: true))
+                        .accessibilityHint("refuses \(from)'s invitation to a group")
+                    Button("join", action: onJoin)
+                        .buttonStyle(HQCompactButtonStyle(look: .primary, fills: true))
+                        .accessibilityHint("joins \(from)'s group")
+                }
             }
         }
         .frame(minHeight: HQMetric.row - 12)

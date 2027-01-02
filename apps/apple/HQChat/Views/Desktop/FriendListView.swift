@@ -89,9 +89,14 @@ struct FriendListView: View {
         .onChange(of: searchText) { _, query in
             let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
             Task {
-                let found = q.isEmpty ? nil : await chat.lookup(username: q)
-                if searchText.trimmingCharacters(in: .whitespacesAndNewlines) == q {
-                    searchResults = found.map { [$0] } ?? []
+                let answer = q.isEmpty ? ChatStore.Lookup.notFound : await chat.lookup(username: q)
+                guard searchText.trimmingCharacters(in: .whitespacesAndNewlines) == q else { return }
+                switch answer {
+                case let .found(user): searchResults = [user]
+                case .notFound: searchResults = []
+                case let .failed(why):
+                    searchResults = []
+                    errorMessage = why.userMessage
                 }
             }
         }

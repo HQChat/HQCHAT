@@ -64,7 +64,11 @@ struct GroupDetailView: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") {
                 let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard NewGroupView.isValid(name), name != info.name else { return }
+                guard name != info.name else { return }
+                guard NewGroupView.isValid(name) else {
+                    appError = .validation(NewGroupView.nameRule)
+                    return
+                }
                 run { try await chat.renameGroup(group, to: name) }
             }
         } message: {
@@ -170,7 +174,7 @@ struct GroupDetailView: View {
                             trailing: .chevron,
                             titleColor: full ? HQColor.textOff : HQColor.textPrimary) {
                     if full {
-                        refusal = GroupWords.refusal("GROUP_FULL")
+                        refusal = ChatStore.groupFull
                     } else {
                         refusal = nil
                         open(.invite(group))
@@ -205,7 +209,7 @@ struct GroupDetailView: View {
         if let refusal { return refusal.lowercased() }
         if info.frozen { return "this group has no admin any more, so nobody can be added or removed." }
         if info.adminIsBlocked { return "you blocked this group's admin: changes to it no longer reach you. leaving is the way out." }
-        if full, info.canChange { return GroupWords.refusal("GROUP_FULL")?.lowercased() }
+        if full, info.canChange { return ChatStore.groupFull.lowercased() }
         return nil
     }
 
