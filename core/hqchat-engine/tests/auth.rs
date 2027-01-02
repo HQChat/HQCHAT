@@ -3,7 +3,7 @@
 mod support;
 
 use hqchat_engine::{Action, ConnState, Effect, Method, NetworkInfo, PushToken, UnlockReason};
-use support::{Client, FakeServer, NOW};
+use support::{Client, FakeServer, NOW, failed_with};
 
 fn net() -> NetworkInfo {
     NetworkInfo {
@@ -135,11 +135,12 @@ fn a_taken_username_reaches_the_ui_as_a_stable_code() {
     );
     let e = b.engine.set_username("alice".into());
     b.pump(e);
-    assert!(b.seen.contains(&Effect::ActionFailed {
-        action: Action::SetUsername,
-        status: 409,
-        code: "USERNAME_TAKEN".into()
-    }));
+    assert!(failed_with(
+        &b.seen,
+        Action::SetUsername,
+        409,
+        "USERNAME_TAKEN"
+    ));
 }
 
 #[test]
@@ -219,7 +220,8 @@ fn a_lapsed_session_is_renewed_and_the_refused_request_goes_again() {
     assert!(c.seen.iter().any(|e| matches!(
         e,
         Effect::ActionDone {
-            action: Action::SetUsername
+            action: Action::SetUsername,
+            ..
         }
     )));
     assert_eq!(

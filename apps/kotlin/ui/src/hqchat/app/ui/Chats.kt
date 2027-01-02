@@ -52,6 +52,7 @@ import hqchat.app.ChatState
 import hqchat.app.Contact
 import hqchat.app.GroupChat
 import hqchat.app.Presentation
+import hqchat.app.words
 import hqchat.core.Attachment
 import hqchat.core.Delivery
 import hqchat.core.MediaKind
@@ -303,8 +304,8 @@ fun ConversationScreen(
                                 contact,
                                 state.media[m.msgId],
                                 media,
-                                allow = { kind -> scope.launch { runCatching { chat.setMediaAllowed(peer, kind, true) }.onFailure { error = it.message } } },
-                                fetch = { scope.launch { runCatching { chat.fetchMedia(peer, m.msgId) }.onFailure { error = it.message } } },
+                                allow = { kind -> scope.launch { runCatching { chat.setMediaAllowed(peer, kind, true) }.onFailure { error = it.words() } } },
+                                fetch = { scope.launch { runCatching { chat.fetchMedia(peer, m.msgId) }.onFailure { error = it.words() } } },
                                 sending = state.uploading[m.msgId],
                             )
                     }
@@ -329,8 +330,8 @@ fun ConversationScreen(
                     style = ui(13.sp, color = HQColor.textOnCard),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    InlineAction("accept", { scope.launch { runCatching { chat.acceptReset(peer) }.onFailure { error = it.message } } }, tint = HQColor.green)
-                    InlineAction("decline", { scope.launch { runCatching { chat.declineReset(peer) }.onFailure { error = it.message } } }, tint = HQColor.dangerLight)
+                    InlineAction("accept", { scope.launch { runCatching { chat.acceptReset(peer) }.onFailure { error = it.words() } } }, tint = HQColor.green)
+                    InlineAction("decline", { scope.launch { runCatching { chat.declineReset(peer) }.onFailure { error = it.words() } } }, tint = HQColor.dangerLight)
                 }
             }
         }
@@ -341,7 +342,7 @@ fun ConversationScreen(
                         Text("blocked", style = mono(13.sp, FontWeight.Bold, HQColor.warning))
                         Text("nothing can be sent to @$name, and they can't add you again.", style = ui(13.sp, color = HQColor.textOnCard))
                     }
-                    InlineAction("unblock", { scope.launch { runCatching { chat.unblock(peer) }.onFailure { error = it.message } } }, tint = HQColor.warning)
+                    InlineAction("unblock", { scope.launch { runCatching { chat.unblock(peer) }.onFailure { error = it.words() } } }, tint = HQColor.warning)
                 }
             contact?.vanished == true ->
                 Column(Modifier.padding(horizontal = HQMetric.gutter, vertical = 6.dp).card(HQColor.warning)) {
@@ -400,7 +401,7 @@ fun ConversationScreen(
             fileHandedIn = msgId != null,
         ) { category, note, alsoBlock ->
             close()
-            scope.launch { runCatching { chat.report(peer, category, note, msgId, alsoBlock) }.onFailure { error = it.message } }
+            scope.launch { runCatching { chat.report(peer, category, note, msgId, alsoBlock) }.onFailure { error = it.words() } }
         }
     }
 }

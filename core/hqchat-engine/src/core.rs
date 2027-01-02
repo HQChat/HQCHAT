@@ -13,7 +13,7 @@ use hqchat_protocol::topics::{self, Lane, TopicId};
 use hqchat_protocol::{HqcKem, PeerId};
 use zeroize::Zeroizing;
 
-use crate::effect::Effect;
+use crate::effect::{Action, Effect};
 use crate::group::{CoMember, Group};
 use crate::persist::{
     self, ChatRef, StoredFormat, StoredMessage, StoredOutgoing, StoredPeer, StoredPrekeys,
@@ -229,6 +229,11 @@ pub(crate) struct Core {
     pub auth: crate::auth::Auth,
     pub http_next: u64,
     pub http_pending: HashMap<u64, crate::http::Sent>,
+    /// The number of the command being served: the one running, or the one
+    /// whose request is being answered. 0 when the core acts on its own.
+    pub ask: u64,
+    /// The last number given to a command.
+    pub asks: u64,
     /// The read of the directory whose answers still count: the latest one
     /// started, unless a friendship action was sent since. The lists are
     /// read one after another, so an older read can hold a block list from
@@ -292,6 +297,8 @@ impl Core {
             auth: Default::default(),
             http_next: 0,
             http_pending: HashMap::new(),
+            ask: 0,
+            asks: 0,
             directory_read: 0,
             started: false,
             network: None,
@@ -313,6 +320,25 @@ impl Core {
 
     pub fn emit(&mut self, effect: Effect) {
         self.out.push(effect);
+    }
+
+    /// Numbers the command that takes up `action` and says so. What the
+    /// command sends, and what the answers to it lead to, carry the number.
+    pub fn started(&mut self, action: Action) {
+        self.asks = self.asks.wrapping_add(1).max(1);
+        self.ask = self.asks;
+        self.emit(Effect::ActionStarted {
+            action,
+            ask: self.ask,
+        });
+    }
+
+    /// The server accepted `action`.
+    pub fn done(&mut self, action: Action) {
+        self.emit(Effect::ActionDone {
+            action,
+            ask: self.ask,
+        });
     }
 
     pub fn unlocked(&self) -> Result<&Unlocked, CoreError> {

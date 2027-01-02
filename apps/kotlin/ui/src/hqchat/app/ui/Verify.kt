@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import hqchat.app.Chat
 import hqchat.app.Contact
 import hqchat.app.Presentation
+import hqchat.app.words
 import kotlinx.coroutines.launch
 
 /**
@@ -81,7 +82,7 @@ fun VerifyScreen(
         }
         ErrorText(error, inset = 0.dp)
         val toggle = {
-            scope.launch { error = runCatching { chat.setVerified(peer, !verified) }.exceptionOrNull()?.message }
+            scope.launch { error = runCatching { chat.setVerified(peer, !verified) }.exceptionOrNull()?.words() }
         }
         if (verified) {
             OutlineButton("mark as not verified", { toggle() })

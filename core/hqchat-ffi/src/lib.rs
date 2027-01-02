@@ -37,6 +37,42 @@ pub fn core_api_version() -> u32 {
     core::CORE_API_VERSION
 }
 
+/// What to tell the person when `action` failed with `status` and `code`
+/// (`Effect::ActionFailed`): the same words on every app, and never the
+/// code or the status as they came.
+#[uniffi::export]
+pub fn failure_words(action: Action, status: u16, code: String) -> String {
+    core::words::failure_words(action.into(), status, &code).to_owned()
+}
+
+/// What to tell the person when no answer to an action came in time.
+#[uniffi::export]
+pub fn no_answer_words() -> String {
+    core::words::NO_ANSWER.to_owned()
+}
+
+/// One thing a report can be about.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReportCategory {
+    /// What goes in `ReportInput::reason`.
+    pub id: String,
+    /// What the person reads.
+    pub label: String,
+}
+
+/// What a report can be about, in the order a screen lists it: the
+/// categories the server takes.
+#[uniffi::export]
+pub fn report_categories() -> Vec<ReportCategory> {
+    core::words::REPORT_CATEGORIES
+        .iter()
+        .map(|c| ReportCategory {
+            id: c.id.to_owned(),
+            label: c.label.to_owned(),
+        })
+        .collect()
+}
+
 /// The device key: a P-256 key that never leaves the chip. Sealing needs
 /// only the public key; opening needs one `agree`.
 #[uniffi::export(with_foreign)]

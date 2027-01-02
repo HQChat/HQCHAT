@@ -171,6 +171,8 @@ pub(crate) struct Filing {
     key: String,
     len: u64,
     hash: [u8; 32],
+    /// The command that reported (`Core::ask`).
+    ask: u64,
 }
 
 /// Files on the move. Holds ids, and the reports whose file is on its way:
@@ -993,6 +995,7 @@ impl Core {
                 key,
                 len,
                 hash,
+                ask: self.ask,
             })),
         );
         Ok(())
@@ -1063,12 +1066,15 @@ impl Core {
             action: Action::Report,
             status,
             code: String::new(),
+            ask: self.ask,
         });
     }
 
     /// The PUT is through: the pointer gets its id and goes out.
     pub fn on_uploaded(&mut self, job: u64, status: u16, now: i64) {
         if let Some((filing, blob_id)) = self.media.filings.remove(&job) {
+            // The file went up for the command that reported.
+            self.ask = filing.ask;
             return self.on_report_uploaded(filing, blob_id, status);
         }
         let Some(msg_id) = self.media.puts.remove(&job) else {

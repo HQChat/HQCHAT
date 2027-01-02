@@ -386,9 +386,13 @@ fn a_group_is_created_written_to_and_read_through_the_binding() {
     );
     let created = engine.on_http(req, 200, answer.into_bytes(), NOW);
     assert!(created.contains(&Effect::GroupsChanged));
-    assert!(created.contains(&Effect::ActionDone {
-        action: Action::GroupCreate
-    }));
+    assert!(created.iter().any(|e| matches!(
+        e,
+        Effect::ActionDone {
+            action: Action::GroupCreate,
+            ask
+        } if *ask != 0
+    )));
 
     let groups = engine.groups();
     assert_eq!(groups.len(), 1);
@@ -535,4 +539,30 @@ fn a_file_that_names_its_place_on_the_disk_is_read_from_there() {
             .is_err()
     );
     assert_eq!(engine.history(friend, None, 10).unwrap().len(), 3);
+}
+
+#[test]
+fn a_failure_is_worded_and_a_report_is_sorted_by_the_core() {
+    // One table for every app: a code reads by what the action was on, and
+    // one nobody wrote words for is never shown as it came.
+    assert_eq!(
+        failure_words(Action::Invite, 404, "USER_NOT_FOUND".into()),
+        "No account with that username."
+    );
+    assert_eq!(
+        failure_words(Action::GroupAccept, 404, "NOT_FOUND".into()),
+        "That group is no longer there."
+    );
+    assert_eq!(
+        failure_words(Action::Report, 400, "INVALID_FIELD".into()),
+        "That couldn't be done. Try again."
+    );
+    assert_eq!(no_answer_words(), "The server didn't answer. Try again.");
+
+    let categories = report_categories();
+    assert_eq!(
+        categories.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        ["harassment", "spam", "sexual", "violence", "csae", "other"]
+    );
+    assert_eq!(categories[4].label, "child sexual abuse or exploitation");
 }

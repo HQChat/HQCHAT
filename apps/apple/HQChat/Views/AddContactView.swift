@@ -26,6 +26,8 @@ struct AddContactView: View {
     /// The server does exact-username lookup only (bulk directory listing was
     /// removed for privacy), so there is nothing to filter client-side.
     @State private var results: [UserListItem] = []
+    /// The lookup did not get an answer: not the same as nobody by that name.
+    @State private var lookupFailure: AppError?
 
     /// How a result already relates to you — the row uses this instead of
     /// offering an add button unconditionally.
@@ -58,6 +60,15 @@ struct AddContactView: View {
                 )
             } else if isSearching {
                 LoadingView(message: "searching…")
+            } else if let lookupFailure {
+                HQEmptyState(
+                    title: "couldn't look that up",
+                    message: lookupFailure.userMessage,
+                    systemImage: "wifi.exclamationmark",
+                    actionTitle: "try again",
+                    action: { scheduleSearch(query) }
+                )
+                .accessibilityIdentifier("lookup-failed")
             } else if results.isEmpty {
                 HQEmptyState(
                     title: "no match",
@@ -109,15 +120,20 @@ struct AddContactView: View {
         let trimmed = UsernameRule.normalized(text)
         guard UsernameRule.isValid(trimmed) else {
             isSearching = false
+            lookupFailure = nil
             return
         }
         isSearching = true
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
-            let found = await chat.lookup(username: trimmed)
+            let answer = await chat.lookup(username: trimmed)
             guard !Task.isCancelled else { return }
-            results = found.map { [$0] } ?? []
+            switch answer {
+            case let .found(user): (results, lookupFailure) = ([user], nil)
+            case .notFound: (results, lookupFailure) = ([], nil)
+            case let .failed(why): (results, lookupFailure) = ([], why)
+            }
             isSearching = false
         }
     }

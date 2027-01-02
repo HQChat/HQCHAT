@@ -83,6 +83,22 @@ struct HQBanner: View {
     }
 }
 
+// MARK: - Working
+
+/// What a row shows in place of its actions while one of them waits for the
+/// server's answer.
+struct HQWorking: View {
+    var text = "working…"
+
+    var body: some View {
+        Text(text)
+            .font(HQFont.mono(12, weight: .medium))
+            .foregroundColor(HQColor.textMuted)
+            .frame(minHeight: HQMetric.compact)
+            .accessibilityIdentifier("working")
+    }
+}
+
 // MARK: - Empty state
 
 /// The "nothing here yet" screen, anchored on the app mark. Replaces four
@@ -183,6 +199,22 @@ struct AppStatusBanners: View {
     var body: some View {
         if let announcement = appState.announcement {
             AnnouncementBanner(announcement: announcement, dismiss: { appState.dismissAnnouncement() })
+        }
+    }
+}
+
+/// The keys are locked and the unlock was refused or failed: says why the
+/// lists are empty, with the way out.
+struct LockedBanner: View {
+    @ObservedObject var chat: ChatStore
+
+    var body: some View {
+        if chat.isLocked {
+            HQBanner(kind: .warning,
+                     text: chat.unlockFailed ? "locked: your keys couldn't be opened" : "locked: unlock to read your messages",
+                     actionTitle: "unlock",
+                     action: { Task { await chat.unlock(retry: true) } })
+                .accessibilityIdentifier("locked-notice")
         }
     }
 }

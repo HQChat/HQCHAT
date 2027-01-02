@@ -150,12 +150,14 @@ class HQChatCoreTest {
             assertFailsWith<CoreException.State> { engine.leaveGroup(gid, now) }
             assertFailsWith<CoreException.State> { engine.inviteToGroup(gid, peerA) }
 
-            val asked = engine.createGroup("Friends").filterIsInstance<Effect.Http>().single { it.path == "/groups/create" }
+            val effects = engine.createGroup("Friends")
+            val ask = effects.filterIsInstance<Effect.ActionStarted>().single { it.action == Action.GROUP_CREATE }.ask
+            val asked = effects.filterIsInstance<Effect.Http>().single { it.path == "/groups/create" }
             val answer =
                 """{"group":{"id":"$gid","version":1,"admin":"$me","members":[{"id":"$me","mailbox_id":"${"d".repeat(64)}"}],"invited":[]}}"""
             val created = engine.onHttp(asked.req, 200u, answer.encodeToByteArray(), now)
             assertEquals(true, created.contains(Effect.GroupsChanged))
-            assertEquals(true, created.contains(Effect.ActionDone(Action.GROUP_CREATE)))
+            assertEquals(true, created.contains(Effect.ActionDone(Action.GROUP_CREATE, ask)))
 
             val group = engine.groups().single()
             assertEquals(gid, group.id)

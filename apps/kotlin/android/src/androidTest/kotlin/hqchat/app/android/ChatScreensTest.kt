@@ -35,6 +35,7 @@ import hqchat.app.ui.Preparing
 import hqchat.core.Action
 import hqchat.core.MediaKind
 import hqchat.core.SafetyTier
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -49,6 +50,9 @@ class ChatScreensTest {
     private class Actions : AccountActions {
         var keepConnected: Boolean? = null
         var deleted = 0
+
+        /** While set, the deletion waits for it, as on a slow link; completed with an error, it fails. */
+        var held: CompletableDeferred<Unit>? = null
         var erased = 0
         var locked = 0
         var hide: Boolean? = null
@@ -63,6 +67,7 @@ class ChatScreensTest {
 
         override suspend fun deleteAccount() {
             deleted++
+            held?.await()
         }
 
         override fun resetAllData() {
@@ -209,6 +214,24 @@ class ChatScreensTest {
         rule.onNodeWithText("riley").assertIsDisplayed()
         rule.onNodeWithTag("accept:jordan").performClick()
         rule.waitUntil { chat.state.value.contacts.first { it.username == "jordan" }.kind == Contact.Kind.FRIEND }
+    }
+
+    @Test
+    fun aRequestWhoseAnswerTakesTimeSaysSoAndIsNotSentTwice() {
+        val chat = launch()
+        tab("contacts")
+        val answer = CompletableDeferred<Unit>()
+        chat.held = answer
+        rule.onNodeWithTag("accept:jordan").performClick()
+        rule.onNodeWithTag("working").assertIsDisplayed()
+        rule.onNodeWithTag("accept:jordan").assertDoesNotExist()
+        // The other rows still answer.
+        rule.onNodeWithTag("cancel:riley").performClick()
+        assertEquals(2, chat.asked.size)
+        answer.complete(Unit)
+        rule.waitUntil { chat.state.value.contacts.none { it.username == "riley" } }
+        rule.waitUntil { chat.state.value.contacts.first { it.username == "jordan" }.kind == Contact.Kind.FRIEND }
+        rule.onNodeWithTag("working").assertDoesNotExist()
     }
 
     @Test
@@ -591,6 +614,24 @@ class ChatScreensTest {
         rule.onNodeWithText("delete account").performScrollTo().performClick()
         rule.onNodeWithTag("confirm").performClick()
         rule.waitUntil { actions.deleted == 1 }
+    }
+
+    @Test
+    fun aDeletionUnderWaySaysSoAndOneThatFailedSaysWhy() {
+        launch()
+        tab("settings")
+        val answer = CompletableDeferred<Unit>()
+        actions.held = answer
+        rule.onNodeWithTag("delete-account").performScrollTo().performClick()
+        rule.onNodeWithTag("confirm").performClick()
+        rule.onNodeWithText("deleting…", useUnmergedTree = true).assertIsDisplayed()
+        // A second press asks nothing while the first is with the server.
+        rule.onNodeWithTag("delete-account").performClick()
+        rule.onNodeWithText("Delete your account?").assertDoesNotExist()
+        assertEquals(1, actions.deleted)
+        answer.completeExceptionally(AppError.unreachable)
+        rule.waitUntil { rule.onAllNodesWithText(AppError.unreachable.message).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("deleting…", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

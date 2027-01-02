@@ -396,7 +396,7 @@ impl Core {
 
     pub fn on_then_sync(&mut self, action: Action, a: Answer) {
         if a.ok() {
-            self.emit(Effect::ActionDone { action });
+            self.done(action);
         } else {
             self.fail(action, &a);
         }
@@ -425,9 +425,7 @@ impl Core {
             self.persist_state();
         }
         self.emit(Effect::InvitesChanged);
-        self.emit(Effect::ActionDone {
-            action: Action::Invite,
-        });
+        self.done(Action::Invite);
         self.sync_directory();
     }
 
@@ -449,9 +447,7 @@ impl Core {
         self.sent.retain(|s| !s.to.eq_ignore_ascii_case(peer));
         self.persist_state();
         self.emit(Effect::InvitesChanged);
-        self.emit(Effect::ActionDone {
-            action: Action::Cancel,
-        });
+        self.done(Action::Cancel);
         self.sync_directory();
     }
 
@@ -603,9 +599,7 @@ impl Core {
         if !a.ok() {
             return self.fail(Action::Report, &a);
         }
-        self.emit(Effect::ActionDone {
-            action: Action::Report,
-        });
+        self.done(Action::Report);
         if let Some(peer) = block {
             self.friendship(
                 Action::Block,

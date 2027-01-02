@@ -39,6 +39,7 @@ import hqchat.app.Chat
 import hqchat.app.Contact
 import hqchat.app.GroupChat
 import hqchat.app.Presentation
+import hqchat.app.words
 import hqchat.core.Attachment
 import hqchat.core.GroupInviteView
 import hqchat.core.MediaKind
@@ -100,6 +101,8 @@ fun GroupInviteRow(
     invite: GroupInviteView,
     join: () -> Unit,
     decline: () -> Unit,
+    /** An answer is on its way to the server: the row says so in place of its two answers. */
+    working: Boolean = false,
 ) {
     val from = invite.fromUsername ?: invite.from.take(8)
     ListRow(
@@ -107,9 +110,13 @@ fun GroupInviteRow(
         name = "$from's group",
         onClick = null,
         trailing = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                InlineAction("decline", decline, Modifier.testTag("decline-group:$from"), tint = null)
-                InlineAction("join", join, Modifier.testTag("join-group:$from"))
+            if (working) {
+                Working()
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    InlineAction("decline", decline, Modifier.testTag("decline-group:$from"), tint = null)
+                    InlineAction("join", join, Modifier.testTag("join-group:$from"))
+                }
             }
         },
     ) {
@@ -184,7 +191,7 @@ fun GroupConversationScreen(
     var reportingMsg by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val run = { block: suspend () -> Unit ->
-        scope.launch { runCatching { block() }.onFailure { error = it.message } }
+        scope.launch { runCatching { block() }.onFailure { error = it.words() } }
         Unit
     }
 
@@ -277,6 +284,13 @@ fun GroupConversationScreen(
             }
         }
         ErrorText(error)
+        // Said once, when the group was made: which of its first invitations did not go.
+        state.groupNotices[group]?.let { notice ->
+            Row(Modifier.padding(horizontal = HQMetric.gutter, vertical = 6.dp).card(HQColor.warning).testTag("group-notice"), verticalAlignment = Alignment.CenterVertically) {
+                Text(notice, Modifier.weight(1f), style = ui(13.sp, color = HQColor.textOnCard))
+                InlineAction("ok", { chat.dismissGroupNotice(group) }, Modifier.testTag("group-notice-ok"), tint = HQColor.warning)
+            }
+        }
         if (g.frozen && !g.left) {
             Column(Modifier.padding(horizontal = HQMetric.gutter, vertical = 6.dp).card(HQColor.warning).testTag("group-frozen")) {
                 Text("no admin any more", style = mono(13.sp, FontWeight.Bold, HQColor.warning))

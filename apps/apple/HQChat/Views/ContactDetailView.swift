@@ -179,8 +179,10 @@ struct ContactDetailView: View {
                             subtitle: rotationRequested
                                 ? "asked: new keys with your next message, or with the one after their reply"
                                 : "new keys with your next message, or with the one after their reply") {
-                    rotationRequested = true
-                    run { try await chat.rotateKeys(peer) }
+                    run {
+                        try await chat.rotateKeys(peer)
+                        rotationRequested = true
+                    }
                 }
                 HQRowDivider()
                 HQActionRow(icon: "arrow.counterclockwise", tint: HQColor.warning,

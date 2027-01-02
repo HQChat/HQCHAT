@@ -112,6 +112,8 @@ pub(crate) struct Sent {
     /// Whether something the person did led to the request. What its
     /// answer makes the engine write is theirs, or the app's own, with it.
     pub asked: bool,
+    /// The command it serves (`Core::ask`).
+    pub ask: u64,
 }
 
 /// A session request, as it is sent again under a new session.
@@ -126,6 +128,8 @@ pub(crate) struct Replay {
     pub again: bool,
     /// As [`Sent::asked`], kept for when it is sent again.
     pub asked: bool,
+    /// As [`Sent::ask`].
+    pub ask: u64,
 }
 
 /// An answer: the status and the body parsed as JSON (`Null` when not JSON).
@@ -185,6 +189,7 @@ impl Core {
             session: self.auth.session,
             again: false,
             asked: !self.net.slow,
+            ask: self.ask,
         };
         if authorization.is_none() {
             if self.auth.in_flight && self.auth.can_wait() {
@@ -223,12 +228,14 @@ impl Core {
         let req = self.http_next;
         // One sent again is as it was when first asked for.
         let asked = replay.as_ref().map_or(!self.net.slow, |r| r.asked);
+        let ask = replay.as_ref().map_or(self.ask, |r| r.ask);
         self.http_pending.insert(
             req,
             Sent {
                 pending,
                 replay,
                 asked,
+                ask,
             },
         );
         self.emit(Effect::Http {
@@ -252,6 +259,7 @@ impl Core {
             pending,
             replay,
             asked,
+            ask,
         }) = self.http_pending.remove(&req)
         else {
             return;
@@ -264,6 +272,8 @@ impl Core {
         // write is theirs only when the request was: a list read because a
         // nudge came, or on a timer, changes no timing on a hide link.
         let slow = std::mem::replace(&mut self.net.slow, !asked);
+        // The answer serves the command its request served.
+        self.ask = ask;
         match replay {
             Some(replay) if answer.status == 401 => {
                 self.session_refused(pending, replay, answer, now);
@@ -281,7 +291,7 @@ impl Core {
             Pending::AuthRefresh { signing } => self.on_auth_refresh(answer, signing, now),
             Pending::Action(action) => {
                 if answer.ok() {
-                    self.emit(Effect::ActionDone { action });
+                    self.done(action);
                 } else {
                     self.fail(action, &answer);
                 }
@@ -320,9 +330,7 @@ impl Core {
                 let ok = answer.ok();
                 self.on_prekeys_published(until, &answer);
                 if ok {
-                    self.emit(Effect::ActionDone {
-                        action: Action::PublishPrekeys,
-                    });
+                    self.done(Action::PublishPrekeys);
                 } else {
                     self.fail(Action::PublishPrekeys, &answer);
                 }
@@ -340,6 +348,7 @@ impl Core {
             action,
             status: answer.status,
             code: answer.code(),
+            ask: self.ask,
         });
     }
 }

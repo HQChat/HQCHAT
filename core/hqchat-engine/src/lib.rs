@@ -34,6 +34,7 @@ mod schedule;
 mod slots;
 pub mod software;
 mod types;
+pub mod words;
 
 pub use directory::safety_number;
 pub use effect::{Action, CloseReason, ConnState, Effect, Endpoint, Method, UnlockReason};

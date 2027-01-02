@@ -1,5 +1,6 @@
 package hqchat.app.android
 
+import android.util.Log
 import hqchat.app.ChatStore
 import hqchat.app.CoreShell
 import hqchat.app.Deployment
@@ -90,6 +91,8 @@ class Session(
             UnlockPrompt(app::currentActivity, vault::gate)::ask,
             notices,
             canReportFiles = Deployment.MODERATION_KEY != null,
+            // Which failure, never its text: logcat is not private to the app.
+            note = { what, e -> Log.w("frncaa", "$what: ${e.javaClass.simpleName}") },
         )
 
     /** The sandbox, the safety engine and the photo picker, for the screens. */

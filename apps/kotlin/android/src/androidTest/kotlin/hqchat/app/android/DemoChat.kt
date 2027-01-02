@@ -9,6 +9,7 @@ import hqchat.app.ChatState
 import hqchat.app.Contact
 import hqchat.app.GroupChat
 import hqchat.app.MediaState
+import hqchat.app.Presentation
 import hqchat.core.Attachment
 import hqchat.core.ConnState
 import hqchat.core.Delivery
@@ -19,6 +20,7 @@ import hqchat.core.MediaKind
 import hqchat.core.MediaSummary
 import hqchat.core.Message
 import hqchat.core.UnlockReason
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -215,9 +217,23 @@ class DemoChat(
         contacts { it + Contact(username, username, Contact.Kind.INVITE_SENT) }
     }
 
-    override suspend fun accept(peer: String) = contact(peer) { it.copy(kind = Contact.Kind.FRIEND, hasKey = true) }
+    /** While set, the answers to requests and invitations wait for it, as on a slow link. */
+    var held: CompletableDeferred<Unit>? = null
 
-    override suspend fun cancel(contact: Contact) = contacts { list -> list.filterNot { it.id == contact.id } }
+    /** What was asked of requests, in order, answered or not. */
+    val asked = mutableListOf<String>()
+
+    override suspend fun accept(peer: String) {
+        asked += "accept:$peer"
+        held?.await()
+        contact(peer) { it.copy(kind = Contact.Kind.FRIEND, hasKey = true) }
+    }
+
+    override suspend fun cancel(contact: Contact) {
+        asked += "cancel:${contact.username}"
+        held?.await()
+        contacts { list -> list.filterNot { it.id == contact.id } }
+    }
 
     override suspend fun remove(contact: Contact) = contacts { list -> list.filterNot { it.id == contact.id } }
 
@@ -309,8 +325,11 @@ class DemoChat(
                 invited = inviting.map { peer -> GroupInviteeView(id = peer, username = _state.value.contacts.first { it.id == peer }.username, sentAt = clock) },
             )
         _state.update { it.copy(groups = it.groups + made) }
+        if (name == "half") _state.update { it.copy(groupNotices = mapOf(MADE to Presentation.notInvited(1, 1, "This group is full."))) }
         return MADE
     }
+
+    override fun dismissGroupNotice(group: String) = _state.update { it.copy(groupNotices = it.groupNotices - group) }
 
     override suspend fun renameGroup(
         group: String,
@@ -338,6 +357,7 @@ class DemoChat(
 
     override suspend fun acceptGroup(group: String) {
         groupActions += "accept:$group"
+        held?.await()
         _state.update { it.copy(groupInvites = it.groupInvites.filterNot { i -> i.group == group }) }
     }
 

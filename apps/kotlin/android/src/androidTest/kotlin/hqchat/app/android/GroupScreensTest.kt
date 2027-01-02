@@ -21,6 +21,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import hqchat.app.ui.Account
 import hqchat.app.ui.AccountActions
 import hqchat.app.ui.ChatApp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -116,6 +117,20 @@ class GroupScreensTest {
         rule.onNodeWithTag("join-group:jordan").performClick()
         rule.waitUntil { chat.groupActions == listOf("accept:${DemoChat.BOOKS}") }
         rule.onNodeWithText("jordan's group").assertDoesNotExist()
+    }
+
+    @Test
+    fun joiningAGroupSaysItIsWorkingUntilTheAnswerIsIn() {
+        val chat = launch()
+        rule.onNodeWithTag("tab:contacts").performClick()
+        val answer = CompletableDeferred<Unit>()
+        chat.held = answer
+        rule.onNodeWithTag("join-group:jordan").performClick()
+        rule.onNodeWithTag("working").assertIsDisplayed()
+        rule.onNodeWithTag("join-group:jordan").assertDoesNotExist()
+        answer.complete(Unit)
+        rule.waitUntil { chat.state.value.groupInvites.isEmpty() }
+        rule.onNodeWithTag("working").assertDoesNotExist()
     }
 
     @Test
@@ -281,6 +296,21 @@ class GroupScreensTest {
         back()
         rule.onNodeWithTag("prompt:chats").assertIsDisplayed()
         rule.onNodeWithText("Road trip").assertIsDisplayed()
+    }
+
+    @Test
+    fun aNewGroupWhoseInvitationsDidNotGoOpensAndSaysSoOnce() {
+        val chat = launch()
+        rule.onNodeWithTag("new-group").performClick()
+        rule.onNodeWithTag("group-name").performTextInput("half")
+        rule.onNodeWithTag("pick:sarah_k").performClick()
+        rule.onNodeWithText("create group · invite 1").performClick()
+        rule.waitUntil { chat.state.value.groupNotices.isNotEmpty() }
+        rule.onNodeWithTag("prompt:half").assertIsDisplayed()
+        rule.onNodeWithTag("group-notice").assertIsDisplayed()
+        rule.onNodeWithText("the invitation didn't go", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("group-notice-ok").performClick()
+        rule.onNodeWithTag("group-notice").assertDoesNotExist()
     }
 
     @Test

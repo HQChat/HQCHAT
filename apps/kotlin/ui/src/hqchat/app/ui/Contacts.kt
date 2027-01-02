@@ -42,6 +42,7 @@ import hqchat.app.Chat
 import hqchat.app.Contact
 import hqchat.app.Presentation
 import hqchat.app.UsernameRule
+import hqchat.app.words
 import hqchat.core.MediaKind
 import kotlinx.coroutines.launch
 
@@ -55,7 +56,17 @@ fun ContactsScreen(
     val state by chat.state.collectAsState()
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
-    val act = { block: suspend () -> Unit -> scope.launch { error = runCatching { block() }.exceptionOrNull()?.message } }
+    // The rows whose action waits for the server: an answer can take as long as the link is slow.
+    var busy by remember { mutableStateOf(setOf<String>()) }
+    val act = { row: String, block: suspend () -> Unit ->
+        if (row !in busy) {
+            busy = busy + row
+            scope.launch {
+                error = runCatching { block() }.exceptionOrNull()?.words()
+                busy = busy - row
+            }
+        }
+    }
     val received = state.contacts.filter { it.kind == Contact.Kind.INVITE_RECEIVED }
     val sent = state.contacts.filter { it.kind == Contact.Kind.INVITE_SENT }
     val friends = state.contacts.filter { it.kind == Contact.Kind.FRIEND }
@@ -69,16 +80,22 @@ fun ContactsScreen(
         if (state.groupInvites.isNotEmpty()) {
             item { SectionTitle("invited to a group · ${state.groupInvites.size}", HQColor.green) }
             items(state.groupInvites, key = { "g:" + it.group }) { invite ->
-                GroupInviteRow(invite, join = { act { chat.acceptGroup(invite.group) } }, decline = { act { chat.declineGroup(invite.group) } })
+                val row = "g:" + invite.group
+                GroupInviteRow(invite, join = { act(row) { chat.acceptGroup(invite.group) } }, decline = { act(row) { chat.declineGroup(invite.group) } }, working = row in busy)
             }
         }
         if (received.isNotEmpty()) {
             item { SectionTitle("requests", HQColor.purpleLight) }
             items(received, key = { "r:" + it.id }) { c ->
+                val row = "r:" + c.id
                 ContactRow(c, onClick = null, trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        InlineAction("decline", { act { chat.cancel(c) } }, Modifier.testTag("decline:${c.username}"), tint = null)
-                        InlineAction("accept", { act { chat.accept(c.id) } }, Modifier.testTag("accept:${c.username}"))
+                    if (row in busy) {
+                        Working()
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            InlineAction("decline", { act(row) { chat.cancel(c) } }, Modifier.testTag("decline:${c.username}"), tint = null)
+                            InlineAction("accept", { act(row) { chat.accept(c.id) } }, Modifier.testTag("accept:${c.username}"))
+                        }
                     }
                 })
             }
@@ -86,8 +103,13 @@ fun ContactsScreen(
         if (sent.isNotEmpty()) {
             item { SectionTitle("sent", HQColor.warning) }
             items(sent, key = { "s:" + it.id }) { c ->
+                val row = "s:" + c.id
                 ContactRow(c, onClick = null, trailing = {
-                    InlineAction("withdraw", { act { chat.cancel(c) } }, Modifier.testTag("cancel:${c.username}"), tint = null)
+                    if (row in busy) {
+                        Working()
+                    } else {
+                        InlineAction("withdraw", { act(row) { chat.cancel(c) } }, Modifier.testTag("cancel:${c.username}"), tint = null)
+                    }
                 })
             }
         }
@@ -130,7 +152,7 @@ fun ContactScreen(
     var asking by remember { mutableStateOf<Ask?>(null) }
     var reporting by remember { mutableStateOf(false) }
     val run = { block: suspend () -> Unit ->
-        scope.launch { error = runCatching { block() }.exceptionOrNull()?.message }
+        scope.launch { error = runCatching { block() }.exceptionOrNull()?.words() }
         Unit
     }
 

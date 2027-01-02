@@ -10,6 +10,7 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.security.keystore.UserNotAuthenticatedException
+import android.util.Log
 import hqchat.app.KeyProtection
 import hqchat.app.KeyProtection.Gate
 import hqchat.app.KeyProtection.Lock
@@ -90,9 +91,9 @@ class KeystoreVault(
             throw VaultException.Unavailable("the device key was invalidated: the screen lock or the biometrics changed")
         } catch (e: GeneralSecurityException) {
             if (deviceLocked()) throw VaultException.Locked()
-            throw VaultException.Unavailable("the Keystore refused the agreement: ${e.javaClass.simpleName}")
+            throw refused("the Keystore refused the agreement", e)
         } catch (e: ProviderException) {
-            throw VaultException.Unavailable("the Keystore refused the agreement: ${e.javaClass.simpleName}")
+            throw refused("the Keystore refused the agreement", e)
         }
     }
 
@@ -112,7 +113,7 @@ class KeystoreVault(
             }
         } catch (e: GeneralSecurityException) {
             if (deviceLocked()) throw VaultException.Locked()
-            throw VaultException.Unavailable("the Keystore refused the state secret: ${e.javaClass.simpleName}")
+            throw refused("the Keystore refused the state secret", e)
         }
     }
 
@@ -148,6 +149,15 @@ class KeystoreVault(
         return KeyFactory.getInstance(private.algorithm, KEYSTORE).getKeySpec(private, KeyInfo::class.java)
     }
 
+    /** [why] is shown to the person; which exception it was is for the log. */
+    private fun refused(
+        why: String,
+        cause: Exception?,
+    ): VaultException {
+        Log.w("frncaa", "$why: ${cause?.javaClass?.simpleName}")
+        return VaultException.Unavailable(why)
+    }
+
     private fun generate(gate: Gate) {
         var lastFailure: Exception? = null
         for (residence in KeyProtection.ATTEMPTS) {
@@ -161,11 +171,11 @@ class KeystoreVault(
                 lastFailure = e
             } catch (e: ProviderException) {
                 // Some devices report a missing StrongBox as a provider error.
-                if (residence != Residence.STRONGBOX) throw VaultException.Unavailable("the Keystore made no key: ${e.javaClass.simpleName}")
+                if (residence != Residence.STRONGBOX) throw refused("the Keystore made no key", e)
                 lastFailure = e
             }
         }
-        throw VaultException.Unavailable("the Keystore made no key: ${lastFailure?.javaClass?.simpleName}")
+        throw refused("the Keystore made no key", lastFailure)
     }
 
     private fun spec(gate: Gate, strongBox: Boolean): KeyGenParameterSpec =

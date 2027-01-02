@@ -884,10 +884,19 @@ pub enum Effect {
     FriendsChanged,
     /// Read `invites` and `sent_invites`.
     InvitesChanged,
+    /// A command took up an action; its answer carries the same `ask`.
+    ActionStarted {
+        /// Which.
+        action: Action,
+        /// This command's number, never 0.
+        ask: u64,
+    },
     /// The server accepted an action.
     ActionDone {
         /// Which.
         action: Action,
+        /// The number of the command that led to it; 0 when none did.
+        ask: u64,
     },
     /// A friend came online or left.
     PresenceChanged {
@@ -932,6 +941,8 @@ pub enum Effect {
         status: u16,
         /// The server's code.
         code: String,
+        /// The number of the command that led to it; 0 when none did.
+        ask: u64,
     },
     /// The account and this profile's data are gone.
     AccountDeleted,
@@ -1151,8 +1162,13 @@ impl Effect {
             },
             core::Effect::FriendsChanged => Effect::FriendsChanged,
             core::Effect::InvitesChanged => Effect::InvitesChanged,
-            core::Effect::ActionDone { action } => Effect::ActionDone {
+            core::Effect::ActionStarted { action, ask } => Effect::ActionStarted {
                 action: Action::of(action),
+                ask,
+            },
+            core::Effect::ActionDone { action, ask } => Effect::ActionDone {
+                action: Action::of(action),
+                ask,
             },
             core::Effect::PresenceChanged { peer, online } => {
                 Effect::PresenceChanged { peer, online }
@@ -1173,10 +1189,12 @@ impl Effect {
                 action,
                 status,
                 code,
+                ask,
             } => Effect::ActionFailed {
                 action: Action::of(action),
                 status,
                 code,
+                ask,
             },
             core::Effect::AccountDeleted => Effect::AccountDeleted,
             core::Effect::Dropped { reason } => Effect::Dropped { reason },
@@ -1257,6 +1275,33 @@ impl Action {
             core::Action::DeleteAccount => Action::DeleteAccount,
             core::Action::RegisterPush => Action::RegisterPush,
             core::Action::PublishPrekeys => Action::PublishPrekeys,
+        }
+    }
+}
+
+impl From<Action> for core::Action {
+    fn from(a: Action) -> Self {
+        match a {
+            Action::GroupCreate => core::Action::GroupCreate,
+            Action::GroupInvite => core::Action::GroupInvite,
+            Action::GroupCancel => core::Action::GroupCancel,
+            Action::GroupAccept => core::Action::GroupAccept,
+            Action::GroupDecline => core::Action::GroupDecline,
+            Action::GroupRemove => core::Action::GroupRemove,
+            Action::GroupHandOver => core::Action::GroupHandOver,
+            Action::GroupLeave => core::Action::GroupLeave,
+            Action::SignIn => core::Action::SignIn,
+            Action::SetUsername => core::Action::SetUsername,
+            Action::Invite => core::Action::Invite,
+            Action::Accept => core::Action::Accept,
+            Action::Cancel => core::Action::Cancel,
+            Action::Remove => core::Action::Remove,
+            Action::Block => core::Action::Block,
+            Action::Unblock => core::Action::Unblock,
+            Action::Report => core::Action::Report,
+            Action::DeleteAccount => core::Action::DeleteAccount,
+            Action::RegisterPush => core::Action::RegisterPush,
+            Action::PublishPrekeys => core::Action::PublishPrekeys,
         }
     }
 }
@@ -1410,6 +1455,37 @@ mod tests {
         );
     }
 
+    // An app names an action back to the core, to ask what to say of its
+    // failure: each goes over as itself.
+    #[test]
+    fn every_action_is_named_back_to_the_core_as_itself() {
+        let all = [
+            core::Action::SignIn,
+            core::Action::SetUsername,
+            core::Action::Invite,
+            core::Action::Accept,
+            core::Action::Cancel,
+            core::Action::Remove,
+            core::Action::Block,
+            core::Action::Unblock,
+            core::Action::Report,
+            core::Action::DeleteAccount,
+            core::Action::RegisterPush,
+            core::Action::PublishPrekeys,
+            core::Action::GroupCreate,
+            core::Action::GroupInvite,
+            core::Action::GroupCancel,
+            core::Action::GroupAccept,
+            core::Action::GroupDecline,
+            core::Action::GroupRemove,
+            core::Action::GroupHandOver,
+            core::Action::GroupLeave,
+        ];
+        for action in all {
+            assert_eq!(core::Action::from(Action::of(action)), action);
+        }
+    }
+
     #[test]
     fn every_action_on_a_group_is_answered_by_name() {
         let pairs = [
@@ -1424,19 +1500,31 @@ mod tests {
         ];
         for (from, to) in pairs {
             assert_eq!(
-                Effect::of(core::Effect::ActionDone { action: from }),
-                Effect::ActionDone { action: to }
+                Effect::of(core::Effect::ActionStarted {
+                    action: from,
+                    ask: 7
+                }),
+                Effect::ActionStarted { action: to, ask: 7 }
+            );
+            assert_eq!(
+                Effect::of(core::Effect::ActionDone {
+                    action: from,
+                    ask: 7
+                }),
+                Effect::ActionDone { action: to, ask: 7 }
             );
             assert_eq!(
                 Effect::of(core::Effect::ActionFailed {
                     action: from,
                     status: 409,
                     code: "GROUP_FULL".into(),
+                    ask: 7,
                 }),
                 Effect::ActionFailed {
                     action: to,
                     status: 409,
                     code: "GROUP_FULL".into(),
+                    ask: 7,
                 }
             );
         }

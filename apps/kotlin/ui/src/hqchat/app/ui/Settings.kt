@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hqchat.app.Deployment
+import hqchat.app.words
 import kotlinx.coroutines.launch
 
 @Composable
@@ -32,6 +33,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val links = LocalUriHandler.current
     var deleting by remember { mutableStateOf(false) }
+    // The server is being asked to delete the account: it can take as long as the link is slow.
+    var removing by remember { mutableStateOf(false) }
     var erasing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -110,10 +113,11 @@ fun SettingsScreen(
                 ActionRow(
                     Icons.contacts,
                     "delete account",
-                    { deleting = true },
+                    { if (!removing) deleting = true },
+                    Modifier.testTag("delete-account"),
                     tint = HQColor.danger,
                     titleColor = HQColor.dangerLight,
-                    subtitle = "from the server and from this phone",
+                    subtitle = if (removing) "deleting…" else "from the server and from this phone",
                 )
                 RowDivider()
                 ActionRow(
@@ -136,7 +140,11 @@ fun SettingsScreen(
             action = "delete",
             onConfirm = {
                 deleting = false
-                scope.launch { error = runCatching { actions.deleteAccount() }.exceptionOrNull()?.message }
+                removing = true
+                scope.launch {
+                    error = runCatching { actions.deleteAccount() }.exceptionOrNull()?.words()
+                    removing = false
+                }
             },
             onDismiss = { deleting = false },
         )

@@ -769,6 +769,12 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_hqchat_ffi_checksum_func_core_api_version(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_failure_words(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_no_answer_words(
+    ): Int
+    external fun uniffi_hqchat_ffi_checksum_func_report_categories(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_accept_isolated(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_func_media_answer_cap(
@@ -1151,6 +1157,12 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_core_api_version(uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_hqchat_ffi_fn_func_failure_words(`action`: RustBuffer.ByValue,`status`: Short,`code`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_no_answer_words(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hqchat_ffi_fn_func_report_categories(uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_accept_isolated(`job`: RustBuffer.ByValue,`input`: RustBuffer.ByValue,`answer`: RustBuffer.ByValue,`limits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_func_media_answer_cap(`limits`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1305,6 +1317,15 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_func_core_api_version() and 0xFFFF) != 53909) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_failure_words() and 0xFFFF) != 14239) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_no_answer_words() and 0xFFFF) != 9047) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_func_report_categories() and 0xFFFF) != 22067) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_func_media_accept_isolated() and 0xFFFF) != 16294) {
@@ -7126,6 +7147,53 @@ public object FfiConverterTypeOutgoingFile: FfiConverterRustBuffer<OutgoingFile>
 
 
 /**
+ * One thing a report can be about.
+ */
+data class ReportCategory (
+    /**
+     * What goes in `ReportInput::reason`.
+     */
+    var `id`: kotlin.String
+    , 
+    /**
+     * What the person reads.
+     */
+    var `label`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReportCategory: FfiConverterRustBuffer<ReportCategory> {
+    override fun read(buf: ByteBuffer): ReportCategory {
+        return ReportCategory(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ReportCategory) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`label`)
+    )
+
+    override fun write(value: ReportCategory, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`label`, buf)
+    }
+}
+
+
+
+/**
  * A report about a friend, or about a member of a group.
  */
 data class ReportInput (
@@ -8285,13 +8353,36 @@ sealed class Effect {
     
     
     /**
+     * A command took up an action; its answer carries the same `ask`.
+     */
+    data class ActionStarted(
+        /**
+         * Which.
+         */
+        val `action`: hqchat.core.Action, 
+        /**
+         * This command's number, never 0.
+         */
+        val `ask`: kotlin.ULong) : Effect()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
      * The server accepted an action.
      */
     data class ActionDone(
         /**
          * Which.
          */
-        val `action`: hqchat.core.Action) : Effect()
+        val `action`: hqchat.core.Action, 
+        /**
+         * The number of the command that led to it; 0 when none did.
+         */
+        val `ask`: kotlin.ULong) : Effect()
         
     {
         
@@ -8411,7 +8502,11 @@ sealed class Effect {
         /**
          * The server's code.
          */
-        val `code`: kotlin.String) : Effect()
+        val `code`: kotlin.String, 
+        /**
+         * The number of the command that led to it; 0 when none did.
+         */
+        val `ask`: kotlin.ULong) : Effect()
         
     {
         
@@ -8670,71 +8765,77 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 )
             10 -> Effect.FriendsChanged
             11 -> Effect.InvitesChanged
-            12 -> Effect.ActionDone(
+            12 -> Effect.ActionStarted(
                 FfiConverterTypeAction.read(buf),
+                FfiConverterULong.read(buf),
                 )
-            13 -> Effect.PresenceChanged(
+            13 -> Effect.ActionDone(
+                FfiConverterTypeAction.read(buf),
+                FfiConverterULong.read(buf),
+                )
+            14 -> Effect.PresenceChanged(
                 FfiConverterString.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            14 -> Effect.Connection(
+            15 -> Effect.Connection(
                 FfiConverterTypeConnState.read(buf),
                 )
-            15 -> Effect.TierChanged(
+            16 -> Effect.TierChanged(
                 FfiConverterTypeTier.read(buf),
                 )
-            16 -> Effect.ResetRequested(
+            17 -> Effect.ResetRequested(
                 FfiConverterString.read(buf),
                 )
-            17 -> Effect.ClockSkew(
+            18 -> Effect.ClockSkew(
                 FfiConverterString.read(buf),
                 )
-            18 -> Effect.Notify(
+            19 -> Effect.Notify(
                 FfiConverterOptionalString.read(buf),
                 )
-            19 -> Effect.ActionFailed(
+            20 -> Effect.ActionFailed(
                 FfiConverterTypeAction.read(buf),
                 FfiConverterUShort.read(buf),
                 FfiConverterString.read(buf),
+                FfiConverterULong.read(buf),
                 )
-            20 -> Effect.AccountDeleted
-            21 -> Effect.Dropped(
+            21 -> Effect.AccountDeleted
+            22 -> Effect.Dropped(
                 FfiConverterString.read(buf),
                 )
-            22 -> Effect.StorageFailed(
+            23 -> Effect.StorageFailed(
                 FfiConverterString.read(buf),
                 )
-            23 -> Effect.Upload(
+            24 -> Effect.Upload(
                 FfiConverterULong.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterSequenceTypeHeader.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            24 -> Effect.Download(
+            25 -> Effect.Download(
                 FfiConverterULong.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterULong.read(buf),
                 )
-            25 -> Effect.MediaReady(
+            26 -> Effect.MediaReady(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            26 -> Effect.MediaFailed(
+            27 -> Effect.MediaFailed(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterTypeMediaFailure.read(buf),
                 FfiConverterOptionalString.read(buf),
                 )
-            27 -> Effect.GroupsChanged
-            28 -> Effect.GroupInvitesChanged
-            29 -> Effect.MessageReceipts(
+            28 -> Effect.GroupsChanged
+            29 -> Effect.GroupInvitesChanged
+            30 -> Effect.MessageReceipts(
                 FfiConverterString.read(buf),
                 FfiConverterUInt.read(buf),
                 FfiConverterUInt.read(buf),
                 )
-            30 -> Effect.NotifyGroup(
+            31 -> Effect.NotifyGroup(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -8827,11 +8928,20 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 4UL
             )
         }
+        is Effect.ActionStarted -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeAction.allocationSize(value.`action`)
+                + FfiConverterULong.allocationSize(value.`ask`)
+            )
+        }
         is Effect.ActionDone -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
                 + FfiConverterTypeAction.allocationSize(value.`action`)
+                + FfiConverterULong.allocationSize(value.`ask`)
             )
         }
         is Effect.PresenceChanged -> {
@@ -8884,6 +8994,7 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 + FfiConverterTypeAction.allocationSize(value.`action`)
                 + FfiConverterUShort.allocationSize(value.`status`)
                 + FfiConverterString.allocationSize(value.`code`)
+                + FfiConverterULong.allocationSize(value.`ask`)
             )
         }
         is Effect.AccountDeleted -> {
@@ -9040,65 +9151,73 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 buf.putInt(11)
                 Unit
             }
-            is Effect.ActionDone -> {
+            is Effect.ActionStarted -> {
                 buf.putInt(12)
                 FfiConverterTypeAction.write(value.`action`, buf)
+                FfiConverterULong.write(value.`ask`, buf)
+                Unit
+            }
+            is Effect.ActionDone -> {
+                buf.putInt(13)
+                FfiConverterTypeAction.write(value.`action`, buf)
+                FfiConverterULong.write(value.`ask`, buf)
                 Unit
             }
             is Effect.PresenceChanged -> {
-                buf.putInt(13)
+                buf.putInt(14)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterBoolean.write(value.`online`, buf)
                 Unit
             }
             is Effect.Connection -> {
-                buf.putInt(14)
+                buf.putInt(15)
                 FfiConverterTypeConnState.write(value.`state`, buf)
                 Unit
             }
             is Effect.TierChanged -> {
-                buf.putInt(15)
+                buf.putInt(16)
                 FfiConverterTypeTier.write(value.`tier`, buf)
                 Unit
             }
             is Effect.ResetRequested -> {
-                buf.putInt(16)
-                FfiConverterString.write(value.`peer`, buf)
-                Unit
-            }
-            is Effect.ClockSkew -> {
                 buf.putInt(17)
                 FfiConverterString.write(value.`peer`, buf)
                 Unit
             }
-            is Effect.Notify -> {
+            is Effect.ClockSkew -> {
                 buf.putInt(18)
+                FfiConverterString.write(value.`peer`, buf)
+                Unit
+            }
+            is Effect.Notify -> {
+                buf.putInt(19)
                 FfiConverterOptionalString.write(value.`peer`, buf)
                 Unit
             }
             is Effect.ActionFailed -> {
-                buf.putInt(19)
+                buf.putInt(20)
                 FfiConverterTypeAction.write(value.`action`, buf)
                 FfiConverterUShort.write(value.`status`, buf)
                 FfiConverterString.write(value.`code`, buf)
+                FfiConverterULong.write(value.`ask`, buf)
                 Unit
             }
             is Effect.AccountDeleted -> {
-                buf.putInt(20)
+                buf.putInt(21)
                 Unit
             }
             is Effect.Dropped -> {
-                buf.putInt(21)
-                FfiConverterString.write(value.`reason`, buf)
-                Unit
-            }
-            is Effect.StorageFailed -> {
                 buf.putInt(22)
                 FfiConverterString.write(value.`reason`, buf)
                 Unit
             }
-            is Effect.Upload -> {
+            is Effect.StorageFailed -> {
                 buf.putInt(23)
+                FfiConverterString.write(value.`reason`, buf)
+                Unit
+            }
+            is Effect.Upload -> {
+                buf.putInt(24)
                 FfiConverterULong.write(value.`job`, buf)
                 FfiConverterString.write(value.`url`, buf)
                 FfiConverterSequenceTypeHeader.write(value.`headers`, buf)
@@ -9107,21 +9226,21 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 Unit
             }
             is Effect.Download -> {
-                buf.putInt(24)
+                buf.putInt(25)
                 FfiConverterULong.write(value.`job`, buf)
                 FfiConverterString.write(value.`url`, buf)
                 FfiConverterULong.write(value.`maxBytes`, buf)
                 Unit
             }
             is Effect.MediaReady -> {
-                buf.putInt(25)
+                buf.putInt(26)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`msgId`, buf)
                 FfiConverterOptionalString.write(value.`group`, buf)
                 Unit
             }
             is Effect.MediaFailed -> {
-                buf.putInt(26)
+                buf.putInt(27)
                 FfiConverterString.write(value.`peer`, buf)
                 FfiConverterString.write(value.`msgId`, buf)
                 FfiConverterTypeMediaFailure.write(value.`reason`, buf)
@@ -9129,22 +9248,22 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 Unit
             }
             is Effect.GroupsChanged -> {
-                buf.putInt(27)
-                Unit
-            }
-            is Effect.GroupInvitesChanged -> {
                 buf.putInt(28)
                 Unit
             }
-            is Effect.MessageReceipts -> {
+            is Effect.GroupInvitesChanged -> {
                 buf.putInt(29)
+                Unit
+            }
+            is Effect.MessageReceipts -> {
+                buf.putInt(30)
                 FfiConverterString.write(value.`msgId`, buf)
                 FfiConverterUInt.write(value.`delivered`, buf)
                 FfiConverterUInt.write(value.`recipients`, buf)
                 Unit
             }
             is Effect.NotifyGroup -> {
-                buf.putInt(30)
+                buf.putInt(31)
                 FfiConverterString.write(value.`group`, buf)
                 Unit
             }
@@ -11197,6 +11316,34 @@ public object FfiConverterSequenceTypeMessage: FfiConverterRustBuffer<List<Messa
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeReportCategory: FfiConverterRustBuffer<List<ReportCategory>> {
+    override fun read(buf: ByteBuffer): List<ReportCategory> {
+        val len = buf.getInt()
+        return List<ReportCategory>(len) {
+            FfiConverterTypeReportCategory.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ReportCategory>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeReportCategory.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ReportCategory>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeReportCategory.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeSentInviteView: FfiConverterRustBuffer<List<SentInviteView>> {
     override fun read(buf: ByteBuffer): List<SentInviteView> {
         val len = buf.getInt()
@@ -11280,6 +11427,51 @@ public object FfiConverterSequenceTypeMediaKind: FfiConverterRustBuffer<List<Med
             return FfiConverterUInt.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_hqchat_ffi_fn_func_core_api_version(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * What to tell the person when `action` failed with `status` and `code`
+         * (`Effect::ActionFailed`): the same words on every app, and never the
+         * code or the status as they came.
+         */ fun `failureWords`(`action`: Action, `status`: kotlin.UShort, `code`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_failure_words(
+    
+        
+        FfiConverterTypeAction.lower(`action`),
+        FfiConverterUShort.lower(`status`),
+        FfiConverterString.lower(`code`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * What to tell the person when no answer to an action came in time.
+         */ fun `noAnswerWords`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_no_answer_words(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * What a report can be about, in the order a screen lists it: the
+         * categories the server takes.
+         */ fun `reportCategories`(): List<ReportCategory> {
+            return FfiConverterSequenceTypeReportCategory.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_func_report_categories(
     
         _status)
 }

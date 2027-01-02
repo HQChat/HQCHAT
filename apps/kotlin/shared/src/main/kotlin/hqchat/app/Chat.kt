@@ -98,11 +98,18 @@ interface Chat {
         group: String,
     ) {}
 
-    /** Makes a group, invites [inviting] to it, and says which group it made. */
+    /**
+     * Makes a group, invites [inviting] to it, and says which group it made. Once the group is
+     * made it is returned whatever becomes of the invitations: those that did not go are said on
+     * the group's screen ([ChatState.groupNotices]).
+     */
     suspend fun createGroup(
         name: String,
         inviting: List<String> = emptyList(),
     ): String = ""
+
+    /** The admin read the notice on [group]'s screen. */
+    fun dismissGroupNotice(group: String) {}
 
     suspend fun renameGroup(
         group: String,

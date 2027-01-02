@@ -288,6 +288,7 @@ export interface CoreEffect {
     | "messageStatus"
     | "friendsChanged"
     | "invitesChanged"
+    | "actionStarted"
     | "actionDone"
     | "presenceChanged"
     | "connection"
@@ -329,6 +330,11 @@ export interface CoreEffect {
   action?: string;
   status?: number;
   code?: string;
+  /**
+   * actionStarted: the command's number. actionDone, actionFailed: the number
+   * of the command that led to it, 0 when the core acted on its own.
+   */
+  ask?: number;
   /** notifyGroup: the group. */
   group?: string | null;
   /** messageReceipts: how many members confirmed the message. */

@@ -213,11 +213,11 @@ class AppState: ObservableObject {
         hideMode = TransportMode.hide(for: profile.id, offered: Deployment.offersHide)
         store.onEffect = { [weak self] effect in
             if case .connection = effect { self?.updateStatus() }
-            if case let .actionFailed(action, status, _) = effect, action == .signIn, status == 426 {
+            if case let .actionFailed(action, status, _, _) = effect, action == .signIn, status == 426 {
                 self?.updateRequired = true
             }
             // The server holds no username for this account: asked for again.
-            if case let .actionFailed(_, _, code) = effect, code == "USERNAME_REQUIRED" {
+            if case let .actionFailed(_, _, code, _) = effect, code == "USERNAME_REQUIRED" {
                 self?.usernameLost()
             }
         }
@@ -225,7 +225,7 @@ class AppState: ObservableObject {
         store.onIDChanged = { [weak self] id in
             guard let self, let profile = self.profileManager?.currentProfile, profile.clientID != id else { return }
             profile.clientID = id
-            try? self.modelContext?.save()
+            Log.noting("saving the profile", in: Log.storage) { try self.modelContext?.save() }
         }
         store.onAccountDeleted = { [weak self] in
             Task { await self?.forgetDeletedAccount() }
@@ -247,7 +247,7 @@ class AppState: ObservableObject {
                 do {
                     try await chat.createIdentity()
                     profile.clientID = chat.myID
-                    try? context.save()
+                    Log.noting("saving the profile", in: Log.storage) { try context.save() }
                 } catch {
                     connectionStatus = .disconnected
                     lastError = .keychain("This profile's key could not be created: \(error.localizedDescription)")
@@ -284,7 +284,7 @@ class AppState: ObservableObject {
             if !profile.username.isEmpty { profile.desiredUsername = profile.username }
             usernameNeeded = profile.usernameClaim == .needed
             profile.clientID = chat.myID
-            try? context.save()
+            Log.noting("saving the profile", in: Log.storage) { try context.save() }
             migration = .none
             Log.keys.info("[AppState] ✅ a pre-v5.1 identity was renewed")
         } catch {
@@ -415,7 +415,7 @@ class AppState: ObservableObject {
             usernameRejected = desired
             profile.desiredUsername = nil
             profile.usernameClaimed = false
-            try? modelContext?.save()
+            Log.noting("saving the profile", in: Log.storage) { try modelContext?.save() }
             usernameNeeded = true
         }
     }
@@ -436,7 +436,7 @@ class AppState: ObservableObject {
         profile.username = name
         profile.desiredUsername = nil
         profile.usernameClaimed = true
-        try? modelContext?.save()
+        Log.noting("saving the profile", in: Log.storage) { try modelContext?.save() }
     }
 
     /// The server holds no username for this account any more.
@@ -444,7 +444,7 @@ class AppState: ObservableObject {
         guard let profile = profileManager?.currentProfile else { return }
         profile.desiredUsername = nil
         profile.usernameClaimed = false
-        try? modelContext?.save()
+        Log.noting("saving the profile", in: Log.storage) { try modelContext?.save() }
         usernameNeeded = true
     }
 
@@ -454,14 +454,30 @@ class AppState: ObservableObject {
 
     // MARK: - Account
 
+    /// The server did not confirm the deletion, so the account is still
+    /// there and nothing was deleted here either.
+    struct AccountStillOnServer: Error {
+        let why: AppError
+    }
+
     /// Deletes the active profile's account (App Store Guideline 5.1.1(v)):
     /// asks the server to purge it, then deletes that profile and its keys from
     /// this device and returns to profile selection. Other profiles are kept.
-    /// The profile is deleted even if the server call fails.
-    func deleteAccount() async throws {
+    ///
+    /// When the server does not confirm, nothing is deleted and the error
+    /// says so: once the keys are gone, the account can be neither deleted
+    /// nor opened again. `fromThisDeviceOnly` is the person's choice to erase
+    /// the profile here all the same.
+    func deleteAccount(fromThisDeviceOnly: Bool = false) async throws {
         let profile = profileManager?.currentProfile
-        if isAuthenticated {
-            try? await chat?.deleteAccount()
+        if !fromThisDeviceOnly {
+            guard let chat else { throw AccountStillOnServer(why: .network(.cannotConnectToHost)) }
+            do {
+                try await chat.deleteAccount()
+            } catch {
+                Log.app.error("[AppState] the server did not delete the account: \(String(describing: error))")
+                throw AccountStillOnServer(why: .from(error))
+            }
         }
         await closeChat()
         if let profile { try profileManager?.deleteProfile(profile) }
@@ -474,7 +490,7 @@ class AppState: ObservableObject {
     private func forgetDeletedAccount() async {
         guard let profile = profileManager?.currentProfile else { return }
         await closeChat()
-        try? profileManager?.deleteProfile(profile)
+        Log.noting("deleting the profile", in: Log.storage) { try profileManager?.deleteProfile(profile) }
         profileManager?.loadProfiles()
         hasActiveProfile = false
     }

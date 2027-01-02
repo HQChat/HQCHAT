@@ -98,6 +98,11 @@ struct GroupChatView: View {
 
     @ViewBuilder
     private var banners: some View {
+        // Said once, when the group was made: which of its first invitations did not go.
+        if let notice = chat.groupNotices[group] {
+            HQBanner(kind: .warning, text: notice, actionTitle: "ok", action: { chat.dismissGroupNotice(group) })
+                .accessibilityIdentifier("group-notice")
+        }
         if info.frozen, !info.left {
             HQBanner(kind: .warning, text: "this group has no admin any more: nobody can be added or removed")
         }
