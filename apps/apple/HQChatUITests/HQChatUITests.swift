@@ -159,9 +159,9 @@ final class HQChatUITests: XCTestCase {
         sarah.tap()
         let allow = app.buttons["allow photos from @sarah_k"]
         XCTAssertTrue(allow.waitForExistence(timeout: 20), "The photo should wait behind the opt-in")
-        XCTAssertFalse(app.images["picture"].exists, "Nothing of it is shown before photos are allowed")
+        XCTAssertFalse(app.buttons["picture"].exists, "Nothing of it is shown before photos are allowed")
         allow.tap()
-        XCTAssertTrue(app.images["picture"].waitForExistence(timeout: 20),
+        XCTAssertTrue(app.buttons["picture"].waitForExistence(timeout: 20),
                       "The photo should open through the sandbox once allowed")
     }
 
@@ -175,7 +175,7 @@ final class HQChatUITests: XCTestCase {
         let allow = app.buttons["allow photos from @sarah_k"]
         XCTAssertTrue(allow.waitForExistence(timeout: 20))
         allow.tap()
-        let picture = app.images["picture"]
+        let picture = app.buttons["picture"]
         XCTAssertTrue(picture.waitForExistence(timeout: 20))
         XCTAssertFalse(app.images["picture-full"].exists)
         picture.tap()
@@ -197,7 +197,7 @@ final class HQChatUITests: XCTestCase {
         let allow = app.buttons["allow photos from @sarah_k"]
         XCTAssertTrue(allow.waitForExistence(timeout: 20))
         allow.tap()
-        let picture = app.images["picture"]
+        let picture = app.buttons["picture"]
         XCTAssertTrue(picture.waitForExistence(timeout: 20))
         picture.press(forDuration: 1.2)
         let report = app.buttons["report"]
@@ -732,8 +732,13 @@ final class HQChatUITests: XCTestCase {
         }
         let agree = app.buttons["i agree to the terms"].firstMatch
         XCTAssertTrue(agree.waitForExistence(timeout: 10))
-        agree.tap()
-        app.buttons["create"].firstMatch.tap()
+        let create = app.buttons["create"].firstMatch
+        // A tap while the form still scrolls is taken for a scroll.
+        for _ in 0..<3 where !create.isEnabled {
+            agree.tap()
+            _ = create.wait(for: \.isEnabled, toEqual: true, timeout: 3)
+        }
+        create.tap()
 
         XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 20), "the reason shows over the form")
         XCTAssertFalse(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "status")).firstMatch.exists)
