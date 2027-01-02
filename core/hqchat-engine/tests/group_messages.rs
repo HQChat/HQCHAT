@@ -361,6 +361,39 @@ fn a_member_who_leaves_tells_the_others_and_gets_nothing_more() {
 }
 
 #[test]
+fn what_is_written_while_a_member_is_away_from_a_replaced_mailbox_is_counted_as_missed() {
+    let (server, mut a, mut b, mut c, gid) = trio();
+    for x in [&mut a, &mut b, &mut c] {
+        let e = x
+            .engine
+            .send_group_text(gid.clone(), "hello".into(), NOW)
+            .unwrap();
+        x.pump(e);
+    }
+    settle(&mut [&mut a, &mut b, &mut c]);
+
+    // Bo is away when Cy leaves: every mailbox is replaced, and Bo's app
+    // has not read the new list, so nobody reads Bo's new mailbox yet. The
+    // broker keeps nothing for a topic nobody reads.
+    go_offline(&server, &mut b);
+    let before = mailbox(&server, &gid, &b);
+    let e = c.engine.leave_group(gid.clone(), NOW);
+    run(&mut c, e);
+    settle(&mut [&mut a, &mut c]);
+    assert_ne!(mailbox(&server, &gid, &b), before);
+    say(&mut a, &gid, "while Bo was away");
+    settle(&mut [&mut a, &mut c]);
+
+    come_back(&mut b);
+    sync(&mut b);
+    settle(&mut [&mut a, &mut b, &mut c]);
+    say(&mut a, &gid, "Bo is back");
+    settle(&mut [&mut a, &mut b, &mut c]);
+    let last = history(&b, &gid).pop().unwrap();
+    assert_eq!((last.text.as_str(), last.missed), ("Bo is back", 1));
+}
+
+#[test]
 fn a_handover_reaches_every_member_and_the_new_admin_is_heard_after_it() {
     let (_server, mut a, mut b, mut c, gid) = trio();
 
