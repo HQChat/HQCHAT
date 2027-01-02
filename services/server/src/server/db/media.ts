@@ -5,7 +5,6 @@ export interface MediaUpload {
   blobId: string;
   uploaderId: string;
   deleteHash: Buffer;
-  deleted: boolean;
 }
 
 /** One upload slot to log. */
@@ -53,14 +52,12 @@ export const media = {
 
   /** The log row of `blobId`, while the report window keeps it. */
   async mediaUpload(blobId: string): Promise<MediaUpload | null> {
-    const row = await one<{ blob_id: string; uploader_id: string; delete_hash: Buffer; deleted_at: Date | null }>(
-      `SELECT blob_id, uploader_id, delete_hash, deleted_at
+    const row = await one<{ blob_id: string; uploader_id: string; delete_hash: Buffer }>(
+      `SELECT blob_id, uploader_id, delete_hash
          FROM media_uploads WHERE blob_id = $1 AND expires_at > now()`,
       [blobId],
     );
-    return row
-      ? { blobId: row.blob_id, uploaderId: row.uploader_id, deleteHash: row.delete_hash, deleted: !!row.deleted_at }
-      : null;
+    return row ? { blobId: row.blob_id, uploaderId: row.uploader_id, deleteHash: row.delete_hash } : null;
   },
 
   /** Records that the blob is gone from R2. */

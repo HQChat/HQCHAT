@@ -154,7 +154,7 @@ test("upload requests sent together cannot pass the daily caps together", async 
 
 // --- deletes -----------------------------------------------------------------
 
-test("the delete token deletes the blob without a session, once", async () => {
+test("the delete token deletes the blob without a session, and again when asked again", async () => {
   const { token } = await user();
   const s = await slot(token);
   const r = await call("POST", "/media/delete", { body: { blobId: s.blobId, deleteToken: s.deleteToken } });
@@ -163,9 +163,13 @@ test("the delete token deletes the blob without a session, once", async () => {
   const row = (await q("SELECT deleted_at FROM media_uploads WHERE blob_id = $1", [s.blobId])).rows[0]!;
   assert.ok(row.deleted_at, "marked deleted; the log row stays for the report window");
 
+  // The slot's URL is good for a while yet: the same bytes can be stored
+  // again under the id, so the token has to remove them again.
   const again = await call("POST", "/media/delete", { body: { blobId: s.blobId, deleteToken: s.deleteToken } });
   assert.equal(again.status, 200);
-  assert.deepEqual(deleted, [s.blobId], "R2 is not asked twice");
+  assert.deepEqual(deleted, [s.blobId, s.blobId], "the storage is asked each time");
+  const after = (await q("SELECT deleted_at FROM media_uploads WHERE blob_id = $1", [s.blobId])).rows[0]!;
+  assert.deepEqual(after.deleted_at, row.deleted_at, "the first deletion's time stays");
 });
 
 test("a wrong token and an unknown blob look the same, and R2 is not touched", async () => {
