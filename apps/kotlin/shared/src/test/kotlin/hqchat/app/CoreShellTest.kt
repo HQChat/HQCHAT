@@ -7,6 +7,7 @@ import hqchat.core.Config
 import hqchat.core.Device
 import hqchat.core.Effect
 import hqchat.core.Engine
+import hqchat.core.Header
 import hqchat.core.Method
 import hqchat.core.NetworkInfo
 import hqchat.core.UnlockReason
@@ -35,6 +36,46 @@ class CoreShellTest {
             askToUnlock = { prompts.ask(it) },
             onEffect = {},
         ).also { shells += it }
+
+    @Test
+    fun anUploadsProgressReachesTheAppOnlyForAMessagesFile() {
+        val engine = Engine(config, SoftwareVault(), MapStore())
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val heard = java.util.concurrent.CopyOnWriteArrayList<Triple<String, Long, Long>>()
+        // Takes every upload, says it is halfway, and answers 200.
+        val media =
+            object : MediaTransfer {
+                override suspend fun upload(url: String, headers: List<Header>, key: String, sent: (Long, Long) -> Unit): UShort {
+                    sent(5, 10)
+                    asked += key
+                    return 200u
+                }
+
+                override suspend fun download(url: String, maxBytes: ULong) = HttpAnswer(0u, ByteArray(0))
+            }
+        val shell =
+            CoreShell(
+                engine = engine,
+                baseUrl = "https://hqchat.test",
+                http = FakeHttp(),
+                connections = NoConnections,
+                media = media,
+                askToUnlock = { false },
+                onEffect = {},
+                onUploadProgress = { msgId, sent, total -> heard += Triple(msgId, sent, total) },
+            ).also { shells += it }
+        runBlocking {
+            shell.perform { _, _ ->
+                listOf(
+                    Effect.Upload(1u, "https://media.test/a", emptyList(), "media/aa/m1", "m1"),
+                    // A file that is no message's: a report's.
+                    Effect.Upload(2u, "https://media.test/b", emptyList(), "report/bb", null),
+                )
+            }
+        }
+        eventually("both uploads") { asked.size == 2 }
+        assertEquals(listOf(Triple("m1", 5L, 10L)), heard.toList())
+    }
 
     @Test
     fun signInGoesToTheHomeServerWithoutABearer() {
