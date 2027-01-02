@@ -68,6 +68,38 @@ public final class FileStore: Store, @unchecked Sendable {
         }
     }
 
+    /// Adds `value` to the end of the blob, which it makes when there is
+    /// none, and flushes it to the disk: how the core writes a sealed video
+    /// a run at a time. After a power cut the blob holds the runs that were
+    /// flushed; the core keeps no message for it until its last run is in.
+    public func append(key: String, value: Data) throws {
+        guard let url = url(for: key) else { throw StoreError.Write(reason: "bad key \(key)") }
+        try lock.withLock {
+            do {
+                if !FileManager.default.fileExists(atPath: url.path) {
+                    let dir = url.deletingLastPathComponent()
+                    let created = try createDirectories(dir)
+                    try createEmpty(url)
+                    try Self.flush(directory: dir)
+                    for parent in created { try Self.flush(directory: parent.deletingLastPathComponent()) }
+                }
+                let handle = try FileHandle(forWritingTo: url)
+                defer { try? handle.close() }
+                try handle.seekToEnd()
+                try handle.write(contentsOf: value)
+                try Self.fullSync(handle.fileDescriptor)
+            } catch {
+                throw StoreError.Write(reason: error.localizedDescription)
+            }
+        }
+    }
+
+    /// Where the blob under `key` is kept, for what sends it from the disk
+    /// without reading it whole (an upload). `nil` for a key that has no file.
+    public func fileURL(for key: String) -> URL? {
+        url(for: key)
+    }
+
     /// Creates `dir` and any missing parent up to `root`; returns the ones it made.
     private func createDirectories(_ dir: URL) throws -> [URL] {
         var missing: [URL] = []
@@ -81,14 +113,19 @@ public final class FileStore: Store, @unchecked Sendable {
         return missing
     }
 
-    private func writeDurably(_ value: Data, to tmp: URL) throws {
+    /// An empty file for this user only, protected until the first unlock.
+    private func createEmpty(_ file: URL) throws {
         var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
         #if os(iOS)
         attributes[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
         #endif
-        guard FileManager.default.createFile(atPath: tmp.path, contents: nil, attributes: attributes) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: tmp.path])
+        guard FileManager.default.createFile(atPath: file.path, contents: nil, attributes: attributes) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: file.path])
         }
+    }
+
+    private func writeDurably(_ value: Data, to tmp: URL) throws {
+        try createEmpty(tmp)
         let handle = try FileHandle(forWritingTo: tmp)
         defer { try? handle.close() }
         try handle.write(contentsOf: value)

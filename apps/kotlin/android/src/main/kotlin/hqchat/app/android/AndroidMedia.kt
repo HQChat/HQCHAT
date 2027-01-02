@@ -313,8 +313,10 @@ class AndroidMedia(
      * AAC in a new MP4 that carries nothing else of the original, its first
      * minute, at a size and bitrate a chat can carry. The core's structure
      * check then reads the result, as it will on the receiver's phone, and
-     * the phone gives its first frame for the blurred preview. The export is
-     * a file for as long as this runs, in the app's own cache.
+     * the phone gives its first frame for the blurred preview. The export
+     * stays a file in the app's own cache ([OutgoingFile.path]): the core
+     * reads it from there a piece at a time, and the store removes it once
+     * it has. An export nobody sent goes with the next one made an hour on.
      */
     internal suspend fun prepareVideo(uri: Uri): OutgoingFile {
         val longest = videoSendLimits().maxDurationMs.toLong()
@@ -322,12 +324,15 @@ class AndroidMedia(
         // A minute and a few frames is still a minute: the export keeps the first 60 s.
         if (pick.durationMs > longest + 1000) throw VideoTooLong()
         val dir = File(app.cacheDir, "outgoing-video")
-        val out = File(dir, "video.mp4")
+        val out = File(dir, "${java.util.UUID.randomUUID()}.mp4")
+        var kept = false
         try {
             withContext(Dispatchers.IO) {
-                // Whatever an export that was cut short left behind goes first.
-                dir.deleteRecursively()
-                if (!dir.mkdirs()) throw IllegalStateException("no room for the export")
+                // Whatever an export that was cut short or never sent left
+                // behind goes first; one made just now may still be going out.
+                val old = System.currentTimeMillis() - STALE_EXPORT_MS
+                dir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.deleteRecursively() }
+                if (!dir.isDirectory && !dir.mkdirs()) throw IllegalStateException("no room for the export")
             }
             exportVideo(app, uri, out, firstMs = longest.takeIf { pick.durationMs > it }, pick)
             return withContext(Dispatchers.IO) {
@@ -340,13 +345,25 @@ class AndroidMedia(
                     // The file says how the picture is stored; the frame, how it stands.
                     val turned = (poster.width > poster.height) != (info.width > info.height)
                     val (w, h) = if (turned) info.height to info.width else info.width to info.height
-                    OutgoingFile(MediaKind.VIDEO, content, preview(poster), w, h, (info.durationUs / 1000u).toUInt(), "")
+                    val file =
+                        OutgoingFile(
+                            MediaKind.VIDEO,
+                            ByteArray(0),
+                            preview(poster),
+                            w,
+                            h,
+                            (info.durationUs / 1000u).toUInt(),
+                            "",
+                            out.path,
+                        )
+                    kept = true
+                    file
                 } finally {
                     poster.recycle()
                 }
             }
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
+            if (!kept) withContext(NonCancellable + Dispatchers.IO) { out.delete() }
         }
     }
 
@@ -412,6 +429,9 @@ class AndroidMedia(
 
         /** The longest side of a video's poster, in pixels. */
         const val POSTER_SIDE = 960
+
+        /** An export still in the cache after this long was never sent. */
+        const val STALE_EXPORT_MS = 60 * 60 * 1000L
 
         /** The longest side of a still the safety engine rates, in pixels. */
         const val STILL_SIDE = 448

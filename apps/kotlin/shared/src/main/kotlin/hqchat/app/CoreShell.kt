@@ -45,8 +45,12 @@ fun interface BodyCarrier {
  * failure is status 0.
  */
 interface MediaTransfer {
-    /** PUTs [body] to the presigned [url] with exactly [headers]. */
-    suspend fun upload(url: String, headers: List<Header>, body: ByteArray): UShort
+    /**
+     * PUTs the blob the store keeps under [key] to the presigned [url] with
+     * exactly [headers], from the disk: a sealed video is not read into
+     * memory to be sent.
+     */
+    suspend fun upload(url: String, headers: List<Header>, key: String): UShort
 
     /** GETs [url], reading at most [maxBytes]: status 0 past it. */
     suspend fun download(url: String, maxBytes: ULong): HttpAnswer
@@ -209,7 +213,7 @@ class CoreShell(
     private fun upload(effect: Effect.Upload) {
         val transfer = media ?: return handle(engine.onUploaded(effect.job, 0u, clock()))
         scope.launch {
-            val status = transfer.upload(effect.url, effect.headers, effect.body)
+            val status = transfer.upload(effect.url, effect.headers, effect.key)
             handle(engine.onUploaded(effect.job, status, clock()))
         }
     }

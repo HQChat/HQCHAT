@@ -871,6 +871,34 @@ class ChatStoreTest {
         }
 
     @Test
+    fun aVideoSentFromTheDiskLeavesNoExportBehind() =
+        runBlocking {
+            val s = store()
+            s.unlock()
+            val dir = java.nio.file.Files.createTempDirectory("export-")
+            try {
+                fun export() = dir.resolve("video.mp4").toFile().apply { writeBytes(byteArrayOf(1, 2, 3)) }
+                fun video(at: java.io.File) = OutgoingFile(MediaKind.VIDEO, ByteArray(0), byteArrayOf(), 1u, 1u, 1u, "", at.path)
+                // Once the core has had it, to a friend or to a group.
+                val toFriend = export()
+                s.sendFile(alice, video(toFriend))
+                assertFalse(toFriend.exists())
+                val toGroup = export()
+                s.sendFileToGroup("g1", video(toGroup))
+                assertFalse(toGroup.exists())
+                assertEquals(listOf("sendFile", "sendGroupFile"), shell.ran.takeLast(2))
+                // And when it could not be sent.
+                shell.fail = CoreException.State("no room for it")
+                val refused = export()
+                assertFailsWith<AppError> { s.sendFile(alice, video(refused)) }
+                assertFalse(refused.exists())
+                shell.fail = null
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
+        }
+
+    @Test
     fun aDeletedAccountIsReported() {
         val s = store()
         var deleted = false

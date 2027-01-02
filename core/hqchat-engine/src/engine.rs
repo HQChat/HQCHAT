@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::core::Core;
 use crate::effect::{Action, CloseReason, Effect};
 use crate::import::Import;
-use crate::ports::{KeyVault, Store, VaultError};
+use crate::ports::{FileSource, KeyVault, Store, VaultError};
 use crate::types::{
     Config, CoreError, FriendView, Message, NetworkInfo, OutgoingFile, PushToken, ReportInput,
 };
@@ -207,6 +207,20 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         let peer = hqchat_protocol::PeerId::parse(&peer)?;
         self.run(|c| c.send_file(&peer, file, now))
+    }
+
+    /// As [`Engine::send_file`], for a file read from `source` a piece at a
+    /// time, so a long video is never held whole: what `file` says of it is
+    /// sent, and `file.content` is not read.
+    pub fn send_file_from(
+        &self,
+        peer: String,
+        file: OutgoingFile,
+        source: &mut dyn FileSource,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.run(|c| c.send_file_from(&peer, file, source, now))
     }
 
     /// Brings the file of a message to this device. `MediaReady` follows
@@ -526,6 +540,18 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         let group = group_id(&group)?;
         self.run(|c| c.send_group_file(&group, file, now))
+    }
+
+    /// As [`Engine::send_group_file`], for a file read from `source`.
+    pub fn send_group_file_from(
+        &self,
+        group: String,
+        file: OutgoingFile,
+        source: &mut dyn FileSource,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.send_group_file_from(&group, file, source, now))
     }
 
     /// Brings the file of a group's message to this device, as

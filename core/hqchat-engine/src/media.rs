@@ -35,7 +35,7 @@ use hqchat_protocol::OsEntropy;
 use hqchat_protocol::PeerId;
 use hqchat_protocol::evidence;
 use hqchat_protocol::group::{GroupId, GroupMessage};
-use hqchat_protocol::media::{self, MediaKind, MediaPointer};
+use hqchat_protocol::media::{self, BlobRef, MediaKind, MediaPointer, Sealer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -44,12 +44,33 @@ use crate::core::Core;
 use crate::effect::{Effect, Method};
 use crate::http::{Answer, Pending};
 use crate::persist::{self, Chat, ChatRef, StoredAttachment, StoredMessage};
+use crate::ports::FileSource;
 use crate::types::{CoreError, Delivery, MediaFailure, Message, Mode, OutgoingFile};
 
 /// Bytes fetched on their own from one friend per day; past it a file waits
 /// for a tap. A friend cannot make this device download gigabytes.
 const AUTO_BUDGET_BYTES: u64 = 100 * 1024 * 1024;
 const DAY_MS: i64 = 86_400_000;
+/// About how much of a sealed blob is handed to the store at a time.
+const RUN_BYTES: usize = 1024 * 1024;
+
+/// A file held in memory, read as one from the disk is.
+struct Held<'a>(&'a [u8]);
+
+impl FileSource for Held<'_> {
+    fn total(&self) -> u64 {
+        u64::try_from(self.0.len()).unwrap_or(u64::MAX)
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        let (now, later) = self.0.split_at(buf.len().min(self.0.len()));
+        for (slot, byte) in buf.iter_mut().zip(now) {
+            *slot = *byte;
+        }
+        self.0 = later;
+        Ok(now.len())
+    }
+}
 /// Received messages looked at for files to fetch when a type is allowed.
 const BACKLOG_ON_ALLOW: usize = 50;
 
@@ -538,20 +559,29 @@ impl Core {
 
     // ── Sending ────────────────────────────────────────────────────────────
 
-    /// Seals `file` and keeps the blob: the pointer, still without its blob
-    /// id, and where the blob sits.
+    /// Seals the file `source` gives and keeps the blob: the pointer, still
+    /// without its blob id, and where the blob sits. The file is read and
+    /// sealed a segment at a time and the blob written in runs of
+    /// [`RUN_BYTES`], so neither is held whole; `file.content` is not read.
     fn seal_file(
         &mut self,
         chat: ChatRef<'_>,
         msg_id: &str,
         file: OutgoingFile,
+        source: &mut dyn FileSource,
     ) -> Result<(Vec<u8>, String), CoreError> {
-        let (secret, sealed) = media::seal(&file.content, &mut OsEntropy).map_err(protocol)?;
-        let pointer = MediaPointer {
+        let mut sealed = Vec::new();
+        let (secret, sealer) =
+            Sealer::fresh(source.total(), &mut OsEntropy, &mut sealed).map_err(protocol)?;
+        let mut pointer = MediaPointer {
             kind: file.kind,
             blob_id: [0; 32],
             secret,
-            blob: sealed.blob_ref(),
+            blob: BlobRef {
+                hash: [0; 32],
+                blob_len: sealer.blob_len(),
+                segments: sealer.segments(),
+            },
             delete_token: Zeroizing::new([0; 32]),
             width: file.width,
             height: file.height,
@@ -559,11 +589,51 @@ impl Core {
             preview: file.preview,
             name: file.name,
         };
-        // Refuses a preview, name or size out of bounds before anything is kept.
-        let bytes = pointer.encode().map_err(protocol)?;
+        // Refuses a preview, name or size out of bounds before anything is
+        // read or kept.
+        pointer.encode().map_err(protocol)?;
         let blob_slot = self.media_slot(chat, msg_id)?;
-        self.store.put(blob_slot.clone(), sealed.blob)?;
-        Ok((bytes, blob_slot))
+        match self.seal_into(&blob_slot, sealer, sealed, source) {
+            Ok(blob) => {
+                pointer.blob = blob;
+                Ok((pointer.encode().map_err(protocol)?, blob_slot))
+            }
+            Err(e) => {
+                // Nothing of a blob that is not whole stays.
+                self.store.delete(blob_slot);
+                Err(e)
+            }
+        }
+    }
+
+    /// Reads `source` to its end through `sealer` and appends what is
+    /// sealed to the store under `slot`.
+    fn seal_into(
+        &self,
+        slot: &str,
+        mut sealer: Sealer,
+        mut sealed: Vec<u8>,
+        source: &mut dyn FileSource,
+    ) -> Result<BlobRef, CoreError> {
+        let mut piece = Zeroizing::new(vec![0u8; media::SEGMENT_BYTES]);
+        loop {
+            let read = source
+                .read(&mut piece)
+                .map_err(|e| CoreError::State(format!("the file could not be read: {e}")))?;
+            // A count past the buffer is no read at all: the file then ends
+            // short of its length, which the sealer refuses.
+            let Some(bytes) = piece.get(..read).filter(|bytes| !bytes.is_empty()) else {
+                break;
+            };
+            sealer.push(bytes, &mut sealed).map_err(protocol)?;
+            if sealed.len() >= RUN_BYTES {
+                self.store
+                    .append(slot.to_owned(), std::mem::take(&mut sealed))?;
+            }
+        }
+        let blob = sealer.finish(&mut sealed).map_err(protocol)?;
+        self.store.append(slot.to_owned(), sealed)?;
+        Ok(blob)
     }
 
     /// Stores the message of a sealed file and lists it for upload. A write
@@ -602,7 +672,20 @@ impl Core {
     pub fn send_file(
         &mut self,
         peer: &PeerId,
+        mut file: OutgoingFile,
+        now: i64,
+    ) -> Result<(), CoreError> {
+        let content = std::mem::take(&mut file.content);
+        self.send_file_from(peer, file, &mut Held(&content), now)
+    }
+
+    /// As `send_file`, for a file read from `source`: what `file` says of
+    /// it is sent, and its `content` is not read.
+    pub fn send_file_from(
+        &mut self,
+        peer: &PeerId,
         file: OutgoingFile,
+        source: &mut dyn FileSource,
         now: i64,
     ) -> Result<(), CoreError> {
         self.unlocked()?;
@@ -615,7 +698,7 @@ impl Core {
         }
         self.load_uploads()?;
         let msg_id = crate::convo::new_msg_id()?;
-        let (bytes, blob_slot) = self.seal_file(peer.into(), &msg_id, file)?;
+        let (bytes, blob_slot) = self.seal_file(peer.into(), &msg_id, file, source)?;
         let record = StoredMessage {
             format: persist::MESSAGE_FORMAT,
             msg_id: msg_id.clone(),
@@ -638,7 +721,19 @@ impl Core {
     pub fn send_group_file(
         &mut self,
         gid: &GroupId,
+        mut file: OutgoingFile,
+        now: i64,
+    ) -> Result<(), CoreError> {
+        let content = std::mem::take(&mut file.content);
+        self.send_group_file_from(gid, file, &mut Held(&content), now)
+    }
+
+    /// As `send_group_file`, for a file read from `source`.
+    pub fn send_group_file_from(
+        &mut self,
+        gid: &GroupId,
         file: OutgoingFile,
+        source: &mut dyn FileSource,
         now: i64,
     ) -> Result<(), CoreError> {
         self.unlocked()?;
@@ -648,7 +743,7 @@ impl Core {
             .ok_or_else(|| CoreError::State("not a group this user is in".into()))?;
         self.load_uploads()?;
         let msg_id = crate::convo::new_msg_id()?;
-        let (bytes, blob_slot) = self.seal_file(gid.into(), &msg_id, file)?;
+        let (bytes, blob_slot) = self.seal_file(gid.into(), &msg_id, file, source)?;
         let sending = persist::delivery_byte(Delivery::Sending);
         // Its place in this user's count is given when it goes, not now:
         // words written while it uploads go before it.
@@ -812,11 +907,13 @@ impl Core {
             let (url, headers) = upload_of(a.body.get("upload")?, blob.blob_len, &blob.hash)?;
             Some((blob_id, token, url, headers))
         });
-        let body = self
+        // The blob must be there to send. Asked of the store's listing: a
+        // read would bring the whole blob into memory.
+        let key = self
             .media_slot(chat, &msg_id)
             .ok()
-            .and_then(|slot| self.store.get(slot));
-        let (Some((blob_id, delete_token, url, headers)), Some(body)) = (parsed, body) else {
+            .filter(|slot| self.store.list(slot.clone()).contains(slot));
+        let (Some((blob_id, delete_token, url, headers)), Some(key)) = (parsed, key) else {
             return self.upload_failed(chat, &msg_id, false);
         };
         let job = self.next_media_job();
@@ -830,14 +927,16 @@ impl Core {
             },
         );
         if self.config.mode == Mode::Hide {
-            // Nothing leaves the carrier: the gateway makes the PUT.
+            // Nothing leaves the carrier: the gateway makes the PUT, of
+            // bytes the session carries, so here the blob is read whole.
+            let body = self.store.get(key).unwrap_or_default();
             return self.hide_upload(job, &url, &headers, body);
         }
         self.emit(Effect::Upload {
             job,
             url,
             headers,
-            body,
+            key,
         });
     }
 

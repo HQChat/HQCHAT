@@ -63,6 +63,9 @@ pub trait Store: Send + Sync {
     fn get(&self, key: String) -> Option<Vec<u8>>;
     /// Stores `value` under `key`, durably.
     fn put(&self, key: String, value: Vec<u8>) -> Result<(), StoreError>;
+    /// Adds `value` to the end of the blob under `key`, making the blob when
+    /// there is none, durably: how a sealed video is written a run at a time.
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), StoreError>;
     /// Removes the blob under `key`.
     fn delete(&self, key: String);
     /// Every key starting with `prefix`, sorted.
@@ -100,11 +103,41 @@ impl core::Store for StoreAdapter {
             .put(key, value)
             .map_err(|StoreError::Write { reason }| core::StoreError::Write(reason))
     }
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), core::StoreError> {
+        self.0
+            .append(key, value)
+            .map_err(|StoreError::Write { reason }| core::StoreError::Write(reason))
+    }
     fn delete(&self, key: String) {
         self.0.delete(key)
     }
     fn list(&self, prefix: String) -> Vec<String> {
         self.0.list(prefix)
+    }
+}
+
+/// A file on the disk, read a piece at a time for the engine to seal.
+struct FileAt {
+    file: std::fs::File,
+    total: u64,
+}
+
+impl FileAt {
+    fn open(path: &str) -> Result<Self, core::CoreError> {
+        let unreadable =
+            |e: std::io::Error| core::CoreError::State(format!("the file could not be read: {e}"));
+        let file = std::fs::File::open(path).map_err(unreadable)?;
+        let total = file.metadata().map_err(unreadable)?.len();
+        Ok(FileAt { file, total })
+    }
+}
+
+impl core::FileSource for FileAt {
+    fn total(&self) -> u64 {
+        self.total
+    }
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        std::io::Read::read(&mut self.file, buf).map_err(|e| e.to_string())
     }
 }
 
@@ -179,13 +212,23 @@ impl Engine {
     }
     /// Sends a file, already converted in the sandbox: sealed, kept here,
     /// uploaded, then its pointer sent. `retry` takes a failed upload up again.
+    /// A file that names its `path` is read from the disk a piece at a time.
     pub fn send_file(
         &self,
         peer: String,
         file: OutgoingFile,
         now: i64,
     ) -> Result<Vec<Effect>, CoreError> {
-        Ok(effects(self.inner.send_file(peer, file.into(), now)?))
+        let Some(path) = file.path.clone() else {
+            return Ok(effects(self.inner.send_file(peer, file.into(), now)?));
+        };
+        let mut source = FileAt::open(&path)?;
+        Ok(effects(self.inner.send_file_from(
+            peer,
+            file.into(),
+            &mut source,
+            now,
+        )?))
     }
     /// Brings a message's file to this device: `MediaReady` or `MediaFailed`
     /// follows.
@@ -368,9 +411,18 @@ impl Engine {
         file: OutgoingFile,
         now: i64,
     ) -> Result<Vec<Effect>, CoreError> {
-        Ok(effects(self.inner.send_group_file(
+        let Some(path) = file.path.clone() else {
+            return Ok(effects(self.inner.send_group_file(
+                group,
+                file.into(),
+                now,
+            )?));
+        };
+        let mut source = FileAt::open(&path)?;
+        Ok(effects(self.inner.send_group_file_from(
             group,
             file.into(),
+            &mut source,
             now,
         )?))
     }

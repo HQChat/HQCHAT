@@ -564,8 +564,20 @@ class ChatStore(
         peer: String,
         file: OutgoingFile,
     ) {
-        if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
-        run(Command("sendFile") { e, now -> e.sendFile(peer, file, now) })
+        try {
+            if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
+            run(Command("sendFile") { e, now -> e.sendFile(peer, file, now) })
+        } finally {
+            discard(file)
+        }
+    }
+
+    /**
+     * A video comes as its export on the disk, which the core reads a piece
+     * at a time: the export goes once the core has had it, sent or not.
+     */
+    private fun discard(file: OutgoingFile) {
+        file.path?.let { java.io.File(it).delete() }
     }
 
     override fun mediaContent(
@@ -712,8 +724,12 @@ class ChatStore(
         group: String,
         file: OutgoingFile,
     ) {
-        unlockToWrite()
-        run(Command("sendGroupFile") { e, now -> e.sendGroupFile(group, file, now) })
+        try {
+            unlockToWrite()
+            run(Command("sendGroupFile") { e, now -> e.sendGroupFile(group, file, now) })
+        } finally {
+            discard(file)
+        }
     }
 
     override fun groupMediaContent(

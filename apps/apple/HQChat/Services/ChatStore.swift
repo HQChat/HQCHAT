@@ -112,6 +112,7 @@ final class ChatStore: ObservableObject {
         #else
         let device = Device.macos
         #endif
+        let files = try FileStore(root: root)
         let engine = try Engine(
             config: Config(serverUrl: server.absoluteString, profileId: profileID.uuidString, device: device,
                            hqnPins: Deployment.hqnKeyPins, mediaUrl: Deployment.mediaURL,
@@ -120,7 +121,7 @@ final class ChatStore: ObservableObject {
                            },
                            hide: hide),
             vault: vault,
-            store: try FileStore(root: root)
+            store: files
         )
         let session = URLSession(configuration: .ephemeral, delegate: TLSPinningDelegate(), delegateQueue: nil)
         let http = URLSessionHTTP(session: session)
@@ -134,7 +135,8 @@ final class ChatStore: ObservableObject {
             http: http,
             connections: connections?(session) ?? PlatformConnections(webSocketSession: session),
             // Its own session: presigned URLs never meet the API's pinned one.
-            media: URLSessionMediaTransfer(),
+            // An upload is read from the store's own file.
+            media: URLSessionMediaTransfer { files.fileURL(for: $0) },
             // The API's pinned session: hide bodies go to the same host.
             carrier: URLSessionCarrier(session: session),
             // The store unlocks the engine itself, so it knows it is unlocked;
@@ -426,6 +428,7 @@ final class ChatStore: ObservableObject {
 
     /// Sends a prepared file (re-encoded, with its blurred preview).
     func sendFile(_ file: OutgoingFile, to peer: String) async throws {
+        defer { Self.discard(file) }
         guard let shell else { return demoSendFile(file, to: peer) }
         if !isUnlocked, !(await unlock(retry: true)) {
             throw AppError.keychain("Unlock Frncaa to send files.")
@@ -639,6 +642,7 @@ final class ChatStore: ObservableObject {
 
     /// Sends a prepared file to a group: one upload, its pointer to each member.
     func sendFile(_ file: OutgoingFile, toGroup group: String) async throws {
+        defer { Self.discard(file) }
         guard let shell else { return demoSendToGroup("", file, group) }
         if !isUnlocked, !(await unlock(retry: true)) {
             throw AppError.keychain("Unlock Frncaa to send files.")
@@ -1142,12 +1146,24 @@ final class ChatStore: ObservableObject {
         }
     }
 
+    /// A video comes as its export on the disk, which the core reads a
+    /// piece at a time: the export goes once the core has had it, sent or not.
+    private static func discard(_ file: OutgoingFile) {
+        if let path = file.path { try? FileManager.default.removeItem(atPath: path) }
+    }
+
     // MARK: - Demo
+
+    /// What a prepared file holds, wherever it is kept: demo mode has no
+    /// core to read an export from the disk.
+    private static func content(of file: OutgoingFile) -> Data {
+        file.path.flatMap { FileManager.default.contents(atPath: $0) } ?? file.content
+    }
 
     /// A file in demo mode, as if a friend had sent it and it had arrived.
     func demoReceive(_ file: OutgoingFile, from peer: String, at date: Date) {
         let id = UUID().uuidString
-        demoFiles[id] = file.content
+        demoFiles[id] = Self.content(of: file)
         let m = ChatMessage(id: id, peer: peer, isOutgoing: false, content: "", timestamp: date,
                             deliveryStatus: .sent, attachment: Self.summary(file))
         conversations[peer, default: []].append(m)
@@ -1156,7 +1172,7 @@ final class ChatStore: ObservableObject {
 
     private func demoSendFile(_ file: OutgoingFile, to peer: String) {
         let id = UUID().uuidString
-        demoFiles[id] = file.content
+        demoFiles[id] = Self.content(of: file)
         let m = ChatMessage(id: id, peer: peer, isOutgoing: true, content: "", timestamp: Date(),
                             deliveryStatus: .sent, attachment: Self.summary(file))
         conversations[peer, default: []].append(m)
@@ -1166,13 +1182,13 @@ final class ChatStore: ObservableObject {
 
     private static func summary(_ f: OutgoingFile) -> MediaSummary {
         MediaSummary(kind: f.kind, width: f.width, height: f.height, durationMs: f.durationMs,
-                     blobLen: UInt64(f.content.count), preview: f.preview, name: f.name)
+                     blobLen: UInt64(content(of: f).count), preview: f.preview, name: f.name)
     }
 
     private func demoSendToGroup(_ text: String, _ file: OutgoingFile?, _ group: String) {
         let id = UUID().uuidString
         if let file {
-            demoFiles[id] = file.content
+            demoFiles[id] = Self.content(of: file)
             media[id] = .ready
         }
         let others = max((groups.first { $0.id == group }?.members.count ?? 1) - 1, 0)

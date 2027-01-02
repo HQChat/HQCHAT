@@ -40,6 +40,7 @@ final class DictionaryStore: Store, @unchecked Sendable {
     private let lock = NSLock()
     func get(key: String) -> Data? { lock.withLock { blobs[key] } }
     func put(key: String, value: Data) throws { lock.withLock { blobs[key] = value } }
+    func append(key: String, value: Data) throws { lock.withLock { blobs[key, default: Data()].append(value) } }
     func delete(key: String) { lock.withLock { _ = blobs.removeValue(forKey: key) } }
     func list(prefix: String) -> [String] { lock.withLock { blobs.keys.filter { $0.hasPrefix(prefix) }.sorted() } }
 }

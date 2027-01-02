@@ -1013,14 +1013,17 @@ impl Client {
                         job,
                         url,
                         headers,
-                        body,
+                        key,
                     } => {
+                        // The shell sends the blob from where its store keeps it.
+                        let body = hqchat_engine::Store::get(&*self.store, key.clone())
+                            .unwrap_or_default();
                         let status = self.server.borrow_mut().media_put(&url, &headers, &body);
                         self.seen.push(Effect::Upload {
                             job,
                             url,
                             headers,
-                            body: Vec::new(),
+                            key,
                         });
                         queue.extend(self.engine.on_uploaded(job, status, now));
                     }
