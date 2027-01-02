@@ -508,8 +508,8 @@ test("half-open handshakes are capped per network, not only per address", async 
 });
 
 test("established streams are capped per network where a cap is given, and only there", async () => {
-  const { Admission } = await import("../../src/gateway/admission");
-  const { DEFAULT_LIMITS } = await import("../../src/gateway/gateway");
+  const { Admission } = await import("../../src/gateway/admission.js");
+  const { DEFAULT_LIMITS } = await import("../../src/gateway/gateway.js");
   const capped = new Admission({ ...DEFAULT_LIMITS, perPrefixConnections: 2 }, Date.now);
   capped.connectionOpened("2001:db8:aa:bb01::1");
   capped.connectionOpened("2001:db8:aa:bb02::1");
