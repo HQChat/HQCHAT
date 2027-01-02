@@ -96,6 +96,12 @@ its handle and friendships:
 - A ban recorded against the v2 id follows the key: sign-in checks both.
 - `BOT_ID` may name the bot's v2 id until it is updated: the server follows
   the move. The bot's v3 id is what `npm run bot -- --print-id` prints.
+- `BOT_ID` may also name the bot's next id before the bot has signed in
+  under it: until then new accounts get no bot, and get it at their next
+  sign-in. The move does not depend on what the database already holds
+  about the two ids: a row naming both is dropped (a report keeps all but
+  its reporter), and where both have the same friendship, invite or block,
+  the new id's row stays.
 
 ### Identities from before HQC v5.1
 
