@@ -270,11 +270,8 @@ impl FakeServer {
                 )
             }
             (Method::Post, "/groups/leave") => {
-                let Some(g) = self.groups.get(&gid).filter(|g| g.has(&id)) else {
+                if !self.groups.get(&gid).is_some_and(|g| g.has(&id)) {
                     return err(404, "NOT_FOUND");
-                };
-                if g.admin.as_deref() == Some(id.as_str()) && g.members.len() > 1 {
-                    return err(409, "ADMIN_MUST_HAND_OVER");
                 }
                 let notify = self.depart(&gid, &id);
                 self.nudge_all(&notify);

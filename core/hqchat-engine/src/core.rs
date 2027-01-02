@@ -244,6 +244,13 @@ pub(crate) struct Core {
     /// The groups whose invitation is being accepted: the server's list may
     /// not name them yet.
     pub joining: std::collections::BTreeSet<GroupId>,
+    /// The read of the groups whose answer still counts: the latest one
+    /// started. The answer to a request that changes what the list names
+    /// starts one, so a list from before the change is not applied after it.
+    pub groups_read: u64,
+    /// Groups being created, whose answer has not come: the server's list
+    /// may name one that is not held here yet.
+    pub creating: u32,
     /// Requests this user sent that are not answered yet.
     pub sent: Vec<crate::types::SentInviteView>,
     /// Friends whose key is being fetched for pinning.
@@ -291,6 +298,8 @@ impl Core {
             invites: Vec::new(),
             group_invites: Vec::new(),
             joining: std::collections::BTreeSet::new(),
+            groups_read: 0,
+            creating: 0,
             sent: Vec::new(),
             key_fetches: Default::default(),
             net: Default::default(),

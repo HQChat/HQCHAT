@@ -50,7 +50,9 @@ pub(crate) enum Pending {
     },
     /// The groups and the invitations to groups, read after the friends:
     /// who is a friend decides how a member is held.
-    Groups,
+    Groups {
+        read: u64,
+    },
     /// Creating a group that will be named `name`.
     GroupCreate {
         name: String,
@@ -273,7 +275,9 @@ impl Core {
             Pending::Blocked { read } => self.on_blocked(answer, read, now),
             Pending::Invites { can_remove, read } => self.on_invites(answer, can_remove, read),
             Pending::Friends { can_remove, .. } => self.on_friends(answer, can_remove, now),
-            Pending::Groups => self.on_groups(&answer, now),
+            // A list of groups overtaken by a later read stops here as well.
+            Pending::Groups { read } if read != self.groups_read => {}
+            Pending::Groups { .. } => self.on_groups(&answer, now),
             Pending::GroupCreate { name } => self.on_group_created(name, &answer),
             Pending::GroupAdmin {
                 action,

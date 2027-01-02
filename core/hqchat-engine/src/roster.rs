@@ -134,9 +134,12 @@ impl Core {
             .collect()
     }
 
-    /// Reads the groups and the invitations to groups.
+    /// Reads the groups and the invitations to groups. A read still under
+    /// way is overtaken: its answer is dropped.
     pub(crate) fn sync_groups(&mut self) {
-        self.request(Method::Get, "/groups", None, true, Pending::Groups);
+        self.groups_read = self.groups_read.wrapping_add(1);
+        let read = self.groups_read;
+        self.request(Method::Get, "/groups", None, true, Pending::Groups { read });
     }
 
     /// Adopts the server's list of groups and invitations.
@@ -164,7 +167,8 @@ impl Core {
             let Some(g) = self.groups.get_mut(&l.id) else {
                 // A group this user created whose answer never arrived: it
                 // has no name and nobody else in it. It only takes a place.
-                if l.members.len() == 1 && l.admin.as_ref() == Some(&me) {
+                // While a group is being created, its answer is still due.
+                if l.members.len() == 1 && l.admin.as_ref() == Some(&me) && self.creating == 0 {
                     orphans.push(l.id);
                 }
                 continue;
@@ -349,6 +353,7 @@ impl Core {
     pub fn create_group(&mut self, name: &str) -> Result<(), CoreError> {
         let me = self.me.clone().ok_or(CoreError::NoIdentity)?;
         first_roster(&me, name)?;
+        self.creating = self.creating.saturating_add(1);
         self.request(
             Method::Post,
             "/groups/create",
@@ -362,17 +367,19 @@ impl Core {
     }
 
     pub fn on_group_created(&mut self, name: String, a: &Answer) {
+        self.creating = self.creating.saturating_sub(1);
         let created = a
             .body
             .get("group")
             .filter(|_| a.ok())
             .and_then(Listed::parse)
-            .zip(self.me.clone());
-        let Some((l, me)) = created else {
-            return self.fail(Action::GroupCreate, a);
-        };
-        let Ok(roster) = first_roster(&me, &name) else {
-            return self.fail(Action::GroupCreate, a);
+            .zip(self.me.clone())
+            .and_then(|(l, me)| Some((first_roster(&me, &name).ok()?, l, me)));
+        let Some((roster, l, me)) = created else {
+            self.fail(Action::GroupCreate, a);
+            // The server may have made the group all the same: the list
+            // says, and a group that only takes a place is given back.
+            return self.sync_groups();
         };
         let mut group = Group::new(l.id);
         group.roster = Some(HeldRoster { version: 1, roster });
@@ -391,6 +398,8 @@ impl Core {
             action: Action::GroupCreate,
         });
         self.on_topics_changed(filters, Vec::new());
+        // A list read before the group was made does not name it.
+        self.sync_groups();
     }
 
     /// An admin's request about one person: inviting a friend, withdrawing
@@ -586,29 +595,16 @@ impl Core {
         self.emit(Effect::ActionDone {
             action: Action::GroupDecline,
         });
+        // A list read before the answer still names the invitation.
+        self.sync_groups();
     }
 
-    /// Leaves a group. Its admin hands it over first, unless they are alone
-    /// in it; the server refuses otherwise.
+    /// Leaves a group. An admin who leaves without handing the group over
+    /// leaves it with no admin: it stays as it is for those who remain, and
+    /// nobody is made its admin.
     pub fn leave_group(&mut self, gid: &GroupId, now: i64) -> Result<(), CoreError> {
-        let g = self
-            .groups
-            .get(gid)
-            .filter(|g| !g.is_read_only())
-            .ok_or_else(|| CoreError::State("not a group this user is in".into()))?;
-        // The server refuses an admin who leaves others behind: nothing is
-        // said to the members before the role is handed over.
-        let alone = g
-            .roster
-            .as_ref()
-            .is_none_or(|r| r.roster.members.len() <= 1);
-        if !alone && self.me.as_ref().is_some_and(|me| g.is_admin(me)) && !g.frozen {
-            self.emit(Effect::ActionFailed {
-                action: Action::GroupLeave,
-                status: 0,
-                code: "ADMIN_MUST_HAND_OVER".into(),
-            });
-            return Ok(());
+        if self.groups.get(gid).is_none_or(Group::is_read_only) {
+            return Err(CoreError::State("not a group this user is in".into()));
         }
         // The members hear it from this user first, while their mailboxes
         // are still the ones held here.
@@ -653,6 +649,8 @@ impl Core {
             action: Action::GroupLeave,
         });
         self.on_topics_changed(Vec::new(), unsubscribe);
+        // A list read before the answer still names the group.
+        self.sync_groups();
     }
 
     /// Removes from this device a group this user is no longer in.

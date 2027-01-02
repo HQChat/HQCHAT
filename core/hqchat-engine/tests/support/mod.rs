@@ -780,6 +780,13 @@ pub fn photo() -> hqchat_engine::OutgoingFile {
 }
 
 /// One client: an engine with its own vault and store.
+/// A request the server answered, whose answer has not reached the engine.
+pub struct OnItsWay {
+    pub req: u64,
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
 pub struct Client {
     pub engine: Engine,
     pub vault: Arc<SoftwareVault>,
@@ -879,15 +886,12 @@ impl Client {
             .any(|(p, _, _)| *p == self.profile)
     }
 
-    /// Answers the first request in `effects` and puts what the engine does
-    /// with the answer in its place, carrying none of it out yet.
-    pub fn pump_one_http(&mut self, effects: &mut Vec<Effect>) {
-        let Some(at) = effects
+    /// Has the server answer the first request in `effects`, and keeps the
+    /// answer from the engine for now: it is on its way.
+    pub fn ask(&mut self, effects: &mut Vec<Effect>) -> Option<OnItsWay> {
+        let at = effects
             .iter()
-            .position(|e| matches!(e, Effect::Http { .. }))
-        else {
-            return;
-        };
+            .position(|e| matches!(e, Effect::Http { .. }))?;
         let Effect::Http {
             req,
             method,
@@ -896,17 +900,33 @@ impl Client {
             body,
         } = effects.remove(at)
         else {
-            return;
+            return None;
         };
-        let now = self.now;
         let (status, reply) =
             self.server
                 .borrow_mut()
-                .http(method, &path, &authorization, &body, now);
-        let more = self
-            .engine
-            .on_http(req, status, reply.to_string().into_bytes(), now);
-        effects.extend(more);
+                .http(method, &path, &authorization, &body, self.now);
+        Some(OnItsWay {
+            req,
+            status,
+            body: reply.to_string().into_bytes(),
+        })
+    }
+
+    /// The answer reaches the engine. Returns what the engine does with it,
+    /// carrying none of it out yet.
+    pub fn hear(&mut self, answer: OnItsWay) -> Vec<Effect> {
+        self.engine
+            .on_http(answer.req, answer.status, answer.body, self.now)
+    }
+
+    /// Answers the first request in `effects` and puts what the engine does
+    /// with the answer in its place, carrying none of it out yet.
+    pub fn pump_one_http(&mut self, effects: &mut Vec<Effect>) {
+        if let Some(answer) = self.ask(effects) {
+            let more = self.hear(answer);
+            effects.extend(more);
+        }
     }
 
     /// Plays the shell: carries out every effect, answers requests, moves
