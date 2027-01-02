@@ -1,11 +1,11 @@
 {
   "/": {
     "day": "2026-12-30",
-    "words": "25157b7d4ce7044c"
+    "words": "4e7c84c080150504"
   },
   "/security": {
     "day": "2026-12-30",
-    "words": "55c6e393001bfa52"
+    "words": "88c7abe01d9951b0"
   },
   "/protocol": {
     "day": "2026-12-30",
@@ -17,11 +17,11 @@
   },
   "/compare": {
     "day": "2026-12-30",
-    "words": "01c381878d80a31d"
+    "words": "e05c69d211d59823"
   },
   "/faq": {
     "day": "2026-12-30",
-    "words": "1301bbbc45b08808"
+    "words": "9334bfe92b35cef4"
   },
   "/post-quantum-messaging": {
     "day": "2026-12-30",
@@ -33,7 +33,7 @@
   },
   "/signal-alternative": {
     "day": "2026-12-30",
-    "words": "7c97b3dc660c7303"
+    "words": "0d880ae8ac6dd95f"
   },
   "/hqc": {
     "day": "2026-12-30",
@@ -53,7 +53,7 @@
   },
   "/assurance": {
     "day": "2026-12-30",
-    "words": "8a24d07ab94e2393"
+    "words": "dec6c59d2638d28d"
   },
   "/numbers": {
     "day": "2026-12-30",
@@ -65,19 +65,19 @@
   },
   "/changelog": {
     "day": "2026-12-30",
-    "words": "2a9c650bb22bb519"
+    "words": "664edce4ead03d04"
   },
   "/press": {
     "day": "2026-12-30",
-    "words": "8d7583b4e327e3e4"
+    "words": "647e5b2386000945"
   },
   "/fr": {
     "day": "2026-12-30",
-    "words": "133844630562169c"
+    "words": "b2e647ca9c2b789e"
   },
   "/fr/securite": {
     "day": "2026-12-30",
-    "words": "b557c7fd27363146"
+    "words": "cc8cba47af3ff985"
   },
   "/fr/open-source": {
     "day": "2026-12-30",
@@ -85,11 +85,11 @@
   },
   "/fr/comparer": {
     "day": "2026-12-30",
-    "words": "79ad5196c3fecffe"
+    "words": "c1755e34ee5958c0"
   },
   "/fr/faq": {
     "day": "2026-12-30",
-    "words": "47a501948f82a19f"
+    "words": "7174239dc58c8621"
   },
   "/fr/messagerie-post-quantique": {
     "day": "2026-12-30",
@@ -105,15 +105,15 @@
   },
   "/privacy": {
     "day": "2026-12-30",
-    "words": "a5d66267fc5b1e00"
+    "words": "36418a5e51bb93a4"
   },
   "/terms": {
-    "day": "2026-12-26",
-    "words": "dbca4b2c77cb47b1"
+    "day": "2026-12-30",
+    "words": "bc9d80ff790512d8"
   },
   "/eula": {
-    "day": "2026-12-19",
-    "words": "9a07f56ef3c36a70"
+    "day": "2026-12-30",
+    "words": "7925240e158526f7"
   },
   "/legal": {
     "day": "2026-12-26",

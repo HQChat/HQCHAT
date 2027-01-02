@@ -157,7 +157,7 @@ test("the French pages keep the site's candour, and say what is not in French", 
   assert.match(home, /aucun audit indépendant/i);
   assert.match(home, /pas un hybride/);
   assert.match(home, /aucune récupération/);
-  assert.match(home, /pas de conversations de groupe/);
+  assert.match(home, /pas d'appels, pas de messages vocaux/);
   // The app itself is in English, and a French reader is told before installing.
   assert.match(home, /L'application est en anglais/);
   assert.match(main(await text("/fr/faq")), /L'application est en anglais/);
