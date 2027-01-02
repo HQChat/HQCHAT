@@ -940,7 +940,7 @@ impl Core {
         let job = self.next_media_job();
         self.media.puts.insert(job, msg_id.clone());
         self.media.active.insert(
-            msg_id,
+            msg_id.clone(),
             Stage::Put {
                 job,
                 blob_id,
@@ -958,6 +958,7 @@ impl Core {
             url,
             headers,
             key,
+            msg_id: Some(msg_id),
         });
     }
 
@@ -1027,6 +1028,7 @@ impl Core {
             url,
             headers,
             key,
+            msg_id: None,
         });
     }
 
