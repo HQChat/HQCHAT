@@ -5,7 +5,9 @@
 #   push to main   when the Apple apps, the Rust core, the HQC library or the
 #                  toolchain pins change; the patch version goes up by one
 #   manual run     optionally with a version (e.g. 3.1.0), which must be higher
-#                  than every version already uploaded; macOS can be picked too
+#                  than every version already uploaded, or be the App Store
+#                  version that is open and waiting for its build; macOS can be
+#                  picked too
 #   deploy.yml     after a successful verify, when ship_apple is on
 #
 # Only iOS ships unless a manual run asks for macOS, which needs its own App

@@ -22,7 +22,10 @@ owner can do.
   (`apple-release.yml`, `apps/apple/release.sh`) gives every upload a version
   and build number strictly above everything already in App Store Connect
   (`apps/apple/asc-next.mjs`): a push to `main` raises the patch version, a
-  manual run may name a higher version. The project file's
+  manual run may name a higher version. A manual run may also name the version
+  created by hand in App Store Connect to prepare a release, as long as it is
+  the highest one and still open (not sent to review, not released): the build
+  then lands on that version with a higher build number. The project file's
   `MARKETING_VERSION` is only the floor.
 - ✅ **The core is built from source for each release**, from the commit
   shipped; no binary is committed, and the release stops if the generated
