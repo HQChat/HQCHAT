@@ -22,14 +22,14 @@ import { FLOWS, TOPIC_MARKER } from "./checks";
 import { type Event, Recorder } from "./recorder";
 
 export interface ScenarioOptions {
-  /** The server's origin, such as http://localhost:58080. */
+  /** The server's origin, such as http://localhost:28080. */
   serverUrl: string;
-  /** The broker's WebSocket endpoint, such as ws://localhost:58083/mqtt. */
+  /** The broker's WebSocket endpoint, such as ws://localhost:28083/mqtt. */
   wssUrl: string;
-  /** The gateway's WebSocket, such as ws://127.0.0.1:58446/hqn, where the
+  /** The gateway's WebSocket, such as ws://127.0.0.1:28446/hqn, where the
    *  stack has no web server in front of it. Used when the server offers one. */
   sealedWsUrl?: string;
-  /** The origin of the gateway's hide carrier, such as http://127.0.0.1:58447,
+  /** The origin of the gateway's hide carrier, such as http://127.0.0.1:28447,
    *  where the stack runs one. Without it the run has no client in hide mode. */
   hideUrl?: string;
   /** How long both clients sit idle. Four keep-alives are needed to read their spacing. */
