@@ -315,6 +315,13 @@ fn a_file_longer_or_shorter_than_it_was_said_to_be_is_refused() {
 }
 
 #[test]
+fn a_sealer_printed_shows_nothing_of_its_keys() {
+    let secret = FileSecret::from_bytes([5; 32]);
+    let sealer = Sealer::new(10, &secret, &mut Vec::new()).unwrap();
+    assert_eq!(format!("{sealer:?}"), "Sealer(..)");
+}
+
+#[test]
 fn what_a_sealer_hands_over_is_sealed_already() {
     // A file of one repeated byte: no run of it is in what comes out, at
     // any moment, so nothing is handed over before it is sealed.

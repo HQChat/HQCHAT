@@ -53,6 +53,31 @@ class FileStoreTest {
     }
 
     @Test
+    fun aBlobGrowsByWhatIsAppendedToIt() {
+        val store = FileStore(dir)
+        // The first run makes the blob and its directories; the next ones go after it.
+        store.append("media/aa/bb", byteArrayOf(1, 2))
+        store.append("media/aa/bb", byteArrayOf(3))
+        store.append("media/aa/bb", ByteArray(0))
+        assertContentEquals(byteArrayOf(1, 2, 3), store.get("media/aa/bb"))
+        assertEquals(listOf("media/aa/bb"), store.list("media/aa/"))
+        assertEquals(
+            setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            Files.getPosixFilePermissions(dir.resolve("media/aa/bb")),
+        )
+        // Appending to a blob that was put goes after what was put, and a put replaces what was appended.
+        store.put("state", byteArrayOf(9))
+        store.append("state", byteArrayOf(8))
+        assertContentEquals(byteArrayOf(9, 8), store.get("state"))
+        store.put("media/aa/bb", byteArrayOf(7))
+        assertContentEquals(byteArrayOf(7), store.get("media/aa/bb"))
+        // Where the store says the blob is, and nowhere for a key that could leave the directory.
+        assertContentEquals(byteArrayOf(7), Files.readAllBytes(store.file("media/aa/bb")))
+        assertNull(store.file("../x"))
+        assertFailsWith<StoreException.Write> { store.append("../x", byteArrayOf(1)) }
+    }
+
+    @Test
     fun aPutLeavesOnlyTheBlobBehindOwnerOnly() {
         val store = FileStore(dir)
         store.put("session/aa", byteArrayOf(1))

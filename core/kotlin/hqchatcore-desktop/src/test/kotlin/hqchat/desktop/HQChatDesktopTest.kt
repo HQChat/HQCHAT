@@ -28,6 +28,10 @@ class MapStore : Store {
         blobs[key] = value
     }
 
+    override fun append(key: String, value: ByteArray) {
+        blobs[key] = (blobs[key] ?: ByteArray(0)) + value
+    }
+
     override fun delete(key: String) {
         blobs.remove(key)
     }

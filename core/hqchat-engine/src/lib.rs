@@ -43,7 +43,7 @@ pub use import::{
     Import, ImportIdentity, ImportMessage, ImportPeer, ImportPending, ImportPrekeys, ImportSchedule,
 };
 pub use net::hqn_key_fingerprint;
-pub use ports::{KeyVault, Store, StoreError, Tier, VaultError};
+pub use ports::{FileSource, KeyVault, Store, StoreError, Tier, VaultError};
 pub use schedule::{build_tree, seeded_record};
 pub use types::{
     Attachment, Config, CoreError, Delivery, Device, FriendView, GroupInviteView, GroupInviteeView,

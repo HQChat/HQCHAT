@@ -44,6 +44,34 @@ final class FileStoreTests: XCTestCase {
         XCTAssertEqual(store.list(prefix: "../"), [], "a prefix that could leave the directory lists nothing")
     }
 
+    func testABlobGrowsByWhatIsAppendedToIt() throws {
+        let store = try FileStore(root: dir)
+        // The first run makes the blob and its directories; the next ones
+        // go after it.
+        try store.append(key: "media/aa/bb", value: Data([1, 2]))
+        try store.append(key: "media/aa/bb", value: Data([3]))
+        try store.append(key: "media/aa/bb", value: Data())
+        XCTAssertEqual(store.get(key: "media/aa/bb"), Data([1, 2, 3]))
+        XCTAssertEqual(store.list(prefix: "media/aa/"), ["media/aa/bb"])
+        // Appending to a blob that was put goes after what was put, and a
+        // put replaces what was appended.
+        try store.put(key: "state", value: Data([9]))
+        try store.append(key: "state", value: Data([8]))
+        XCTAssertEqual(store.get(key: "state"), Data([9, 8]))
+        try store.put(key: "media/aa/bb", value: Data([7]))
+        XCTAssertEqual(store.get(key: "media/aa/bb"), Data([7]))
+        // Owner only, as a put leaves it, and where the store says it is.
+        let file = try XCTUnwrap(store.fileURL(for: "media/aa/bb"))
+        XCTAssertEqual(try Data(contentsOf: file), Data([7]))
+        try store.append(key: "media/aa/dd", value: Data([1]))
+        let made = try XCTUnwrap(store.fileURL(for: "media/aa/dd"))
+        let mode = try FileManager.default.attributesOfItem(atPath: made.path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(mode?.intValue, 0o600)
+        // A key that could leave the directory has no file and takes nothing.
+        XCTAssertNil(store.fileURL(for: "../x"))
+        XCTAssertThrowsError(try store.append(key: "../x", value: Data([1])))
+    }
+
     func testAPutLeavesOnlyTheBlobBehindOwnerOnly() throws {
         let store = try FileStore(root: dir)
         try store.put(key: "session/aa", value: Data([1]))

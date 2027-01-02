@@ -67,13 +67,22 @@ final class StubServer: URLProtocol, @unchecked Sendable {
 
 final class MediaTransferTests: XCTestCase {
     private var transfer: URLSessionMediaTransfer!
+    private var store: FileStore!
+    private var dir: URL!
     private let url = "https://media.example/blob?sig=1"
 
-    override func setUp() {
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("transfer-\(UUID().uuidString)")
+        store = try FileStore(root: dir)
+        let store = store!
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubServer.self]
-        transfer = URLSessionMediaTransfer(configuration: config)
-        StubServer.lock.withLock { StubServer.seen = [] }
+        transfer = URLSessionMediaTransfer(configuration: config) { store.fileURL(for: $0) }
+        StubServer.lock.withLock { StubServer.seen = []; StubServer.bodies = [] }
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: dir)
     }
 
     private func serve(_ answer: @escaping (URLRequest) -> StubServer.Reply) {
@@ -111,14 +120,34 @@ final class MediaTransferTests: XCTestCase {
         XCTAssertFalse(StubServer.lock.withLock { StubServer.seen.contains { $0.url?.host == "elsewhere.example" } })
     }
 
-    func testAnUploadSendsExactlyTheSignedHeaders() async {
+    func testAnUploadSendsExactlyTheSignedHeaders() async throws {
         serve { r in
             XCTAssertEqual(r.httpMethod, "PUT")
             XCTAssertEqual(r.value(forHTTPHeaderField: "x-amz-content-sha256"), "abc")
             return .init(status: 200)
         }
+        try store.put(key: "media/aa/bb", value: Data(repeating: 0, count: 10))
         let status = await transfer.upload(url: url, headers: [Header(name: "x-amz-content-sha256", value: "abc")],
-                                           body: Data(repeating: 0, count: 10))
+                                           key: "media/aa/bb")
         XCTAssertEqual(status, 200)
+    }
+
+    func testAnUploadSendsTheBlobAsTheStoreKeepsIt() async throws {
+        serve { _ in .init(status: 200) }
+        // Written a run at a time, as the core writes a sealed video.
+        let runs = (0 ..< 5).map { Data(repeating: UInt8($0 + 1), count: 300_000) }
+        for run in runs { try store.append(key: "media/aa/cc", value: run) }
+        let status = await transfer.upload(url: url, headers: [], key: "media/aa/cc")
+        XCTAssertEqual(status, 200)
+        let sent = StubServer.lock.withLock { StubServer.bodies.last }
+        XCTAssertEqual(sent, runs.reduce(Data(), +))
+    }
+
+    func testAnUploadOfABlobTheStoreDoesNotHoldFailsWithoutARequest() async {
+        serve { _ in .init(status: 200) }
+        let gone = await transfer.upload(url: url, headers: [], key: "media/aa/none")
+        let bad = await transfer.upload(url: url, headers: [], key: "../state")
+        XCTAssertEqual([gone, bad], [0, 0])
+        XCTAssertEqual(StubServer.lock.withLock { StubServer.seen.count }, 0)
     }
 }

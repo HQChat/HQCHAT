@@ -17,8 +17,10 @@ public struct MediaAnswer: Sendable, Equatable {
 
 /// Moves sealed blobs to and from the media domain, through presigned URLs.
 public protocol MediaTransfer: Sendable {
-    /// PUTs `body` to `url` with exactly `headers` (the signature covers them).
-    func upload(url: String, headers: [Header], body: Data) async -> UInt16
+    /// PUTs the blob the store keeps under `key` to `url` with exactly
+    /// `headers` (the signature covers them), from the disk: a sealed video
+    /// is not read into memory to be sent.
+    func upload(url: String, headers: [Header], key: String) async -> UInt16
     /// GETs the blob, at most `maxBytes`.
     func download(url: String, maxBytes: UInt64) async -> MediaAnswer
 }
@@ -29,14 +31,17 @@ public protocol MediaTransfer: Sendable {
 /// for files of a few megabytes on mobile data. Only `https://` is fetched.
 public final class URLSessionMediaTransfer: MediaTransfer, @unchecked Sendable {
     private let session: URLSession
+    /// Where the store keeps the blob under a key (`FileStore.fileURL`).
+    private let blob: @Sendable (String) -> URL?
 
-    public convenience init() {
-        self.init(configuration: .ephemeral)
+    public convenience init(blob: @escaping @Sendable (String) -> URL?) {
+        self.init(configuration: .ephemeral, blob: blob)
     }
 
     /// `configuration` is the base (tests add a URLProtocol to it); cookies,
     /// cache and timeouts are set here whatever it says.
-    init(configuration config: URLSessionConfiguration) {
+    init(configuration config: URLSessionConfiguration, blob: @escaping @Sendable (String) -> URL?) {
+        self.blob = blob
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCache = nil
@@ -49,13 +54,14 @@ public final class URLSessionMediaTransfer: MediaTransfer, @unchecked Sendable {
 
     deinit { session.invalidateAndCancel() }
 
-    public func upload(url: String, headers: [Header], body: Data) async -> UInt16 {
-        guard let target = Self.https(url) else { return 0 }
+    public func upload(url: String, headers: [Header], key: String) async -> UInt16 {
+        guard let target = Self.https(url), let file = blob(key),
+              FileManager.default.isReadableFile(atPath: file.path) else { return 0 }
         var request = URLRequest(url: target)
         request.httpMethod = "PUT"
         // The presigned signature covers these: sent as given, and no others of ours.
         for h in headers { request.setValue(h.value, forHTTPHeaderField: h.name) }
-        let answer = await CappedTransfer.run(session: session, request: request, upload: body, cap: 64 * 1024)
+        let answer = await CappedTransfer.run(session: session, request: request, upload: .file(file), cap: 64 * 1024)
         return answer.status
     }
 
@@ -95,12 +101,24 @@ final class CappedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
 
     private init(cap: UInt64) { self.cap = cap }
 
-    static func run(session: URLSession, request: URLRequest, upload: Data?, cap: UInt64) async -> Answer {
+    /// What a request sends as its body.
+    enum Body {
+        /// Bytes held in memory.
+        case bytes(Data)
+        /// A file, read from the disk as it goes.
+        case file(URL)
+    }
+
+    static func run(session: URLSession, request: URLRequest, upload: Body?, cap: UInt64) async -> Answer {
         let transfer = CappedTransfer(cap: cap)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { cont in
                 transfer.lock.withLock { transfer.continuation = cont }
-                let task = upload.map { session.uploadTask(with: request, from: $0) } ?? session.dataTask(with: request)
+                let task: URLSessionTask = switch upload {
+                case .bytes(let bytes): session.uploadTask(with: request, from: bytes)
+                case .file(let file): session.uploadTask(with: request, fromFile: file)
+                case nil: session.dataTask(with: request)
+                }
                 task.delegate = transfer
                 transfer.lock.withLock { transfer.task = task }
                 task.resume()

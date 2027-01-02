@@ -672,9 +672,12 @@ internal interface UniffiCallbackInterfaceStoreMethod1 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceStoreMethod2 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`key`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceStoreMethod3 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`key`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceStoreMethod4 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`prefix`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "create", "devicePublicKey", "agree", "stateSecret", "tier")
@@ -708,29 +711,32 @@ internal open class UniffiVTableCallbackInterfaceKeyVault(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "get", "put", "delete", "list")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "get", "put", "append", "delete", "list")
 internal open class UniffiVTableCallbackInterfaceStore(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `get`: UniffiCallbackInterfaceStoreMethod0? = null,
     @JvmField internal var `put`: UniffiCallbackInterfaceStoreMethod1? = null,
-    @JvmField internal var `delete`: UniffiCallbackInterfaceStoreMethod2? = null,
-    @JvmField internal var `list`: UniffiCallbackInterfaceStoreMethod3? = null,
+    @JvmField internal var `append`: UniffiCallbackInterfaceStoreMethod2? = null,
+    @JvmField internal var `delete`: UniffiCallbackInterfaceStoreMethod3? = null,
+    @JvmField internal var `list`: UniffiCallbackInterfaceStoreMethod4? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `get`: UniffiCallbackInterfaceStoreMethod0? = null,
         `put`: UniffiCallbackInterfaceStoreMethod1? = null,
-        `delete`: UniffiCallbackInterfaceStoreMethod2? = null,
-        `list`: UniffiCallbackInterfaceStoreMethod3? = null,
-    ): UniffiVTableCallbackInterfaceStore(`uniffiFree`,`uniffiClone`,`get`,`put`,`delete`,`list`,), Structure.ByValue
+        `append`: UniffiCallbackInterfaceStoreMethod2? = null,
+        `delete`: UniffiCallbackInterfaceStoreMethod3? = null,
+        `list`: UniffiCallbackInterfaceStoreMethod4? = null,
+    ): UniffiVTableCallbackInterfaceStore(`uniffiFree`,`uniffiClone`,`get`,`put`,`append`,`delete`,`list`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceStore) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `get` = other.`get`
         `put` = other.`put`
+        `append` = other.`append`
         `delete` = other.`delete`
         `list` = other.`list`
     }
@@ -937,6 +943,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_store_put(
     ): Int
+    external fun uniffi_hqchat_ffi_checksum_method_store_append(
+    ): Int
     external fun uniffi_hqchat_ffi_checksum_method_store_delete(
     ): Int
     external fun uniffi_hqchat_ffi_checksum_method_store_list(
@@ -1126,6 +1134,8 @@ internal object UniffiLib {
     external fun uniffi_hqchat_ffi_fn_method_store_get(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_hqchat_ffi_fn_method_store_put(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_hqchat_ffi_fn_method_store_append(`ptr`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_hqchat_ffi_fn_method_store_delete(`ptr`: Long,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1495,7 +1505,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_rotate_keys() and 0xFFFF) != 57255) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_send_file() and 0xFFFF) != 50832) {
+    if ((lib.uniffi_hqchat_ffi_checksum_method_engine_send_file() and 0xFFFF) != 9033) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_engine_send_group_file() and 0xFFFF) != 64790) {
@@ -1558,10 +1568,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hqchat_ffi_checksum_method_store_put() and 0xFFFF) != 13036) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hqchat_ffi_checksum_method_store_delete() and 0xFFFF) != 51947) {
+    if ((lib.uniffi_hqchat_ffi_checksum_method_store_append() and 0xFFFF) != 50407) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hqchat_ffi_checksum_method_store_list() and 0xFFFF) != 29488) {
+    if ((lib.uniffi_hqchat_ffi_checksum_method_store_delete() and 0xFFFF) != 1409) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hqchat_ffi_checksum_method_store_list() and 0xFFFF) != 37148) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hqchat_ffi_checksum_method_safetyengine_review() and 0xFFFF) != 58104) {
@@ -2366,6 +2379,7 @@ public interface EngineInterface {
     /**
      * Sends a file, already converted in the sandbox: sealed, kept here,
      * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     * A file that names its `path` is read from the disk a piece at a time.
      */
     fun `sendFile`(`peer`: kotlin.String, `file`: OutgoingFile, `now`: kotlin.Long): List<Effect>
     
@@ -3460,6 +3474,7 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     /**
      * Sends a file, already converted in the sandbox: sealed, kept here,
      * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     * A file that names its `path` is read from the disk a piece at a time.
      */
     @Throws(CoreException::class)override fun `sendFile`(`peer`: kotlin.String, `file`: OutgoingFile, `now`: kotlin.Long): List<Effect> {
             return FfiConverterSequenceTypeEffect.lift(
@@ -4643,6 +4658,12 @@ public interface Store {
     fun `put`(`key`: kotlin.String, `value`: kotlin.ByteArray)
     
     /**
+     * Adds `value` to the end of the blob under `key`, making the blob when
+     * there is none, durably: how a sealed video is written a run at a time.
+     */
+    fun `append`(`key`: kotlin.String, `value`: kotlin.ByteArray)
+    
+    /**
      * Removes the blob under `key`.
      */
     fun `delete`(`key`: kotlin.String)
@@ -4796,6 +4817,25 @@ open class StoreImpl: Disposable, AutoCloseable, Store
 
     
     /**
+     * Adds `value` to the end of the blob under `key`, making the blob when
+     * there is none, durably: how a sealed video is written a run at a time.
+     */
+    @Throws(StoreException::class)override fun `append`(`key`: kotlin.String, `value`: kotlin.ByteArray)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(StoreException) { _status ->
+    UniffiLib.uniffi_hqchat_ffi_fn_method_store_append(
+        it,
+        
+        FfiConverterString.lower(`key`),
+        FfiConverterByteArray.lower(`value`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Removes the blob under `key`.
      */override fun `delete`(`key`: kotlin.String)
         = 
@@ -4875,7 +4915,25 @@ internal object uniffiCallbackInterfaceStore {
             )
         }
     }
-    internal object `delete`: UniffiCallbackInterfaceStoreMethod2 {
+    internal object `append`: UniffiCallbackInterfaceStoreMethod2 {
+        override fun callback(`uniffiHandle`: Long,`key`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeStore.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`append`(
+                    FfiConverterString.lift(`key`),
+                    FfiConverterByteArray.lift(`value`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: StoreException -> FfiConverterTypeStoreError.lower(e) }
+            )
+        }
+    }
+    internal object `delete`: UniffiCallbackInterfaceStoreMethod3 {
         override fun callback(`uniffiHandle`: Long,`key`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeStore.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4887,7 +4945,7 @@ internal object uniffiCallbackInterfaceStore {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `list`: UniffiCallbackInterfaceStoreMethod3 {
+    internal object `list`: UniffiCallbackInterfaceStoreMethod4 {
         override fun callback(`uniffiHandle`: Long,`prefix`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeStore.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4917,6 +4975,7 @@ internal object uniffiCallbackInterfaceStore {
         uniffiClone,
         `get`,
         `put`,
+        `append`,
         `delete`,
         `list`,
     )
@@ -7007,6 +7066,13 @@ data class OutgoingFile (
      * A file name to show, if any.
      */
     var `name`: kotlin.String
+    , 
+    /**
+     * Where the converted file is on the disk, when `content` is left
+     * empty: the engine reads and seals it a piece at a time, so a long
+     * video is never held whole. The caller removes the file afterwards.
+     */
+    var `path`: kotlin.String? = null 
     
 ){
     
@@ -7030,6 +7096,7 @@ public object FfiConverterTypeOutgoingFile: FfiConverterRustBuffer<OutgoingFile>
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -7040,7 +7107,8 @@ public object FfiConverterTypeOutgoingFile: FfiConverterRustBuffer<OutgoingFile>
             FfiConverterUInt.allocationSize(value.`width`) +
             FfiConverterUInt.allocationSize(value.`height`) +
             FfiConverterUInt.allocationSize(value.`durationMs`) +
-            FfiConverterString.allocationSize(value.`name`)
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterOptionalString.allocationSize(value.`path`)
     )
 
     override fun write(value: OutgoingFile, buf: ByteBuffer) {
@@ -7051,6 +7119,7 @@ public object FfiConverterTypeOutgoingFile: FfiConverterRustBuffer<OutgoingFile>
             FfiConverterUInt.write(value.`height`, buf)
             FfiConverterUInt.write(value.`durationMs`, buf)
             FfiConverterString.write(value.`name`, buf)
+            FfiConverterOptionalString.write(value.`path`, buf)
     }
 }
 
@@ -8387,8 +8456,9 @@ sealed class Effect {
     }
     
     /**
-     * PUT `body` to `url` with exactly these headers, no cookie and no
-     * authorization; answer with `on_uploaded`.
+     * PUT the blob the store holds under `key` to `url` with exactly these
+     * headers, no cookie and no authorization, sent from where the store
+     * keeps it and not read whole; answer with `on_uploaded`.
      */
     data class Upload(
         /**
@@ -8404,9 +8474,9 @@ sealed class Effect {
          */
         val `headers`: List<hqchat.core.Header>, 
         /**
-         * The sealed blob.
+         * The store's key of the sealed blob.
          */
-        val `body`: kotlin.ByteArray) : Effect()
+        val `key`: kotlin.String) : Effect()
         
     {
         
@@ -8633,7 +8703,7 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterULong.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterSequenceTypeHeader.read(buf),
-                FfiConverterByteArray.read(buf),
+                FfiConverterString.read(buf),
                 )
             24 -> Effect.Download(
                 FfiConverterULong.read(buf),
@@ -8837,7 +8907,7 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 + FfiConverterULong.allocationSize(value.`job`)
                 + FfiConverterString.allocationSize(value.`url`)
                 + FfiConverterSequenceTypeHeader.allocationSize(value.`headers`)
-                + FfiConverterByteArray.allocationSize(value.`body`)
+                + FfiConverterString.allocationSize(value.`key`)
             )
         }
         is Effect.Download -> {
@@ -9025,7 +9095,7 @@ public object FfiConverterTypeEffect : FfiConverterRustBuffer<Effect>{
                 FfiConverterULong.write(value.`job`, buf)
                 FfiConverterString.write(value.`url`, buf)
                 FfiConverterSequenceTypeHeader.write(value.`headers`, buf)
-                FfiConverterByteArray.write(value.`body`, buf)
+                FfiConverterString.write(value.`key`, buf)
                 Unit
             }
             is Effect.Download -> {

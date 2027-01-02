@@ -267,9 +267,10 @@ pub enum Effect {
         /// What could not be saved, and why.
         reason: String,
     },
-    /// PUT `body` to `url` with exactly these headers and no others (no
-    /// cookie, no authorization: the URL is presigned). Answer with
-    /// `Engine::on_uploaded`.
+    /// PUT the blob the store holds under `key` to `url`, with exactly these
+    /// headers and no others (no cookie, no authorization: the URL is
+    /// presigned). The shell sends it from where its store keeps it, so a
+    /// large blob is never held whole. Answer with `Engine::on_uploaded`.
     Upload {
         /// Correlates the answer.
         job: u64,
@@ -277,8 +278,8 @@ pub enum Effect {
         url: String,
         /// Header names and values, sent as given.
         headers: Vec<(String, String)>,
-        /// The sealed blob.
-        body: Vec<u8>,
+        /// The store's key of the sealed blob.
+        key: String,
     },
     /// GET `url`, with no cookie and no authorization, reading at most
     /// `max_bytes`: stop and answer status 0 past it. Answer with

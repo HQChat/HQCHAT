@@ -44,6 +44,7 @@ class Session(
     hide: Boolean = false,
 ) : AutoCloseable {
     val vault = KeystoreVault(app, profile.id)
+    private val files = FileStore(AppPaths.profile(app, profile.id))
     private val engine =
         Engine(
             Config(
@@ -56,7 +57,7 @@ class Session(
                 hide = hide,
             ),
             vault,
-            FileStore(AppPaths.profile(app, profile.id)),
+            files,
         )
     private val client = httpClient(PinPolicy.parse(Deployment.PINNED_SPKI_SHA256), URI(serverUrl).host.orEmpty())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -69,7 +70,8 @@ class Session(
             http = OkHttpPerformer(client),
             connections = PlatformConnections(client),
             // Its own client: presigned URLs never meet the API's pins or connections.
-            media = OkHttpMediaTransfer(mediaClient()),
+            // A blob goes up from where the store keeps it, not from memory.
+            media = OkHttpMediaTransfer(mediaClient(), files::file),
             // The API's client, with its pins: hide bodies go to the same host.
             carrier = OkHttpCarrier(client),
             // The store unlocks the engine itself, so it knows it is unlocked: nothing left for the shell.

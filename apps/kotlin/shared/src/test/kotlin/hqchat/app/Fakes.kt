@@ -74,6 +74,10 @@ class MapStore : Store {
         blobs[key] = value
     }
 
+    @Synchronized override fun append(key: String, value: ByteArray) {
+        blobs[key] = (blobs[key] ?: ByteArray(0)) + value
+    }
+
     @Synchronized override fun delete(key: String) {
         blobs.remove(key)
     }

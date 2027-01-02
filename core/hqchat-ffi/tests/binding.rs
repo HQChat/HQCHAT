@@ -49,6 +49,11 @@ impl Store for Blobs {
             reason: "full".into(),
         })
     }
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), StoreError> {
+        self.0.append(key, value).map_err(|_| StoreError::Write {
+            reason: "full".into(),
+        })
+    }
     fn delete(&self, key: String) {
         self.0.delete(key)
     }
@@ -106,8 +111,16 @@ fn files_go_only_to_friends_and_come_only_from_messages() {
         height: 10,
         duration_ms: 0,
         name: String::new(),
+        path: None,
     };
     assert!(engine.send_file(stranger.clone(), file, 0).is_err());
+    let clip = OnDisk::holding("stranger", &[1; 1000]);
+    assert!(
+        engine
+            .send_file(stranger.clone(), clip.file(Vec::new()), 0)
+            .is_err(),
+        "nor one left on the disk"
+    );
     assert!(engine.fetch_media(stranger.clone(), "m".into()).is_err());
     assert!(engine.media_content(stranger, "m".into()).is_err());
     assert!(
@@ -408,5 +421,112 @@ fn a_group_is_created_written_to_and_read_through_the_binding() {
     assert_eq!(history[0].msg_id, message.msg_id);
     assert_eq!(history[0].group.as_deref(), Some(gid.as_str()));
     assert_eq!(engine.history(me, None, 5).unwrap(), vec![]);
+    // A file it is sent from the disk is one of its messages too.
+    let clip = OnDisk::holding("group", &[5; 3000]);
+    let sent = engine
+        .send_group_file(gid.clone(), clip.file(Vec::new()), NOW)
+        .unwrap();
+    // Sealed: its length, the padding, a header and a tag.
+    assert_eq!(attached(&sent), Some(3133));
+    // Handed over whole, it is sealed to the same length.
+    let whole = engine
+        .send_group_file(gid.clone(), clip.file(vec![5; 3000]), NOW)
+        .unwrap();
+    assert_eq!(attached(&whole), Some(3133));
+    assert!(
+        engine
+            .send_group_file(gid.clone(), clip.gone().file(Vec::new()), NOW)
+            .is_err(),
+        "a file that is not there is not sent"
+    );
+    assert_eq!(engine.group_history(gid.clone(), None, 5).unwrap().len(), 3);
     engine.mark_group_read(gid).unwrap();
+}
+
+/// A file under the temporary directory, removed when the test is done.
+struct OnDisk(std::path::PathBuf);
+
+impl OnDisk {
+    fn holding(name: &str, content: &[u8]) -> Self {
+        let at = std::env::temp_dir().join(format!("binding-{}-{name}", std::process::id()));
+        std::fs::write(&at, content).unwrap();
+        OnDisk(at)
+    }
+    /// The same place, with no file there.
+    fn gone(&self) -> Self {
+        OnDisk(self.0.with_extension("gone"))
+    }
+    /// A video to send: `content` given, or left on the disk.
+    fn file(&self, content: Vec<u8>) -> OutgoingFile {
+        OutgoingFile {
+            kind: MediaKind::Video,
+            path: content
+                .is_empty()
+                .then(|| self.0.to_str().unwrap().to_owned()),
+            content,
+            preview: vec![],
+            width: 10,
+            height: 10,
+            duration_ms: 1000,
+            name: String::new(),
+        }
+    }
+}
+
+impl Drop for OnDisk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// How long the sealed file of the message these effects add is.
+fn attached(effects: &[Effect]) -> Option<u64> {
+    effects.iter().find_map(|e| match e {
+        Effect::MessageAdded { message } => match &message.attachment {
+            Some(Attachment::Media { summary }) => Some(summary.blob_len),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+#[test]
+fn a_file_that_names_its_place_on_the_disk_is_read_from_there() {
+    let blobs = Arc::new(Blobs(MemoryStore::default()));
+    let engine = Engine::new(
+        config(),
+        Arc::new(Vault(SoftwareVault::default())),
+        blobs.clone(),
+    )
+    .unwrap();
+    let (data, friend) = import_data();
+    engine.import_state(data, NOW).unwrap();
+
+    // The same video, handed over whole and left on the disk: two messages
+    // whose sealed files are as long as each other, both kept.
+    let content: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let clip = OnDisk::holding("friend", &content);
+    let whole = engine
+        .send_file(friend.clone(), clip.file(content.clone()), NOW)
+        .unwrap();
+    let from_disk = engine
+        .send_file(friend.clone(), clip.file(Vec::new()), NOW)
+        .unwrap();
+    let sealed = attached(&whole).unwrap();
+    assert!(sealed > 200_000);
+    assert_eq!(attached(&from_disk), Some(sealed));
+    let kept: Vec<usize> = blobs
+        .list("media/".into())
+        .into_iter()
+        .map(|key| blobs.get(key).unwrap().len())
+        .collect();
+    assert_eq!(kept, vec![sealed as usize; 2]);
+
+    // A file that is not there is an error, and no message.
+    assert!(
+        engine
+            .send_file(friend.clone(), clip.gone().file(Vec::new()), NOW)
+            .is_err()
+    );
+    assert_eq!(engine.history(friend, None, 10).unwrap().len(), 3);
 }

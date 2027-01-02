@@ -919,6 +919,7 @@ public protocol EngineProtocol: AnyObject, Sendable {
     /**
      * Sends a file, already converted in the sandbox: sealed, kept here,
      * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     * A file that names its `path` is read from the disk a piece at a time.
      */
     func sendFile(peer: String, file: OutgoingFile, now: Int64) throws  -> [Effect]
     
@@ -1740,6 +1741,7 @@ open func rotateKeys(peer: String)throws  -> [Effect]  {
     /**
      * Sends a file, already converted in the sandbox: sealed, kept here,
      * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     * A file that names its `path` is read from the disk a piece at a time.
      */
 open func sendFile(peer: String, file: OutgoingFile, now: Int64)throws  -> [Effect]  {
     return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
@@ -2529,6 +2531,12 @@ public protocol Store: AnyObject, Sendable {
     func put(key: String, value: Data) throws 
     
     /**
+     * Adds `value` to the end of the blob under `key`, making the blob when
+     * there is none, durably: how a sealed video is written a run at a time.
+     */
+    func append(key: String, value: Data) throws 
+    
+    /**
      * Removes the blob under `key`.
      */
     func delete(key: String) 
@@ -2614,6 +2622,20 @@ open func get(key: String) -> Data?  {
 open func put(key: String, value: Data)throws   {try rustCallWithError(FfiConverterTypeStoreError_lift) {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_method_store_put(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterData.lower(value),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Adds `value` to the end of the blob under `key`, making the blob when
+     * there is none, durably: how a sealed video is written a run at a time.
+     */
+open func append(key: String, value: Data)throws   {try rustCallWithError(FfiConverterTypeStoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_store_append(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(key),
         FfiConverterData.lower(value),uniffiCallStatus
@@ -2711,6 +2733,33 @@ fileprivate struct UniffiCallbackInterfaceStore {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return try uniffiObj.put(
+                     key: try FfiConverterString.lift(key),
+                     value: try FfiConverterData.lift(value)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCallWithError(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn,
+                lowerError: FfiConverterTypeStoreError_lower
+            )
+        },
+        append: { (
+            uniffiHandle: UInt64,
+            key: RustBuffer,
+            value: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeStore.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try uniffiObj.append(
                      key: try FfiConverterString.lift(key),
                      value: try FfiConverterData.lift(value)
                 )
@@ -5678,6 +5727,12 @@ public struct OutgoingFile: Equatable, Hashable {
      * A file name to show, if any.
      */
     public var name: String
+    /**
+     * Where the converted file is on the disk, when `content` is left
+     * empty: the engine reads and seals it a piece at a time, so a long
+     * video is never held whole. The caller removes the file afterwards.
+     */
+    public var path: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5702,7 +5757,12 @@ public struct OutgoingFile: Equatable, Hashable {
          */durationMs: UInt32, 
         /**
          * A file name to show, if any.
-         */name: String) {
+         */name: String, 
+        /**
+         * Where the converted file is on the disk, when `content` is left
+         * empty: the engine reads and seals it a piece at a time, so a long
+         * video is never held whole. The caller removes the file afterwards.
+         */path: String? = nil) {
         self.kind = kind
         self.content = content
         self.preview = preview
@@ -5710,6 +5770,7 @@ public struct OutgoingFile: Equatable, Hashable {
         self.height = height
         self.durationMs = durationMs
         self.name = name
+        self.path = path
     }
 
     
@@ -5734,7 +5795,8 @@ public struct FfiConverterTypeOutgoingFile: FfiConverterRustBuffer {
                 width: FfiConverterUInt32.read(from: &buf), 
                 height: FfiConverterUInt32.read(from: &buf), 
                 durationMs: FfiConverterUInt32.read(from: &buf), 
-                name: FfiConverterString.read(from: &buf)
+                name: FfiConverterString.read(from: &buf), 
+                path: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -5746,6 +5808,7 @@ public struct FfiConverterTypeOutgoingFile: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.height, into: &buf)
         FfiConverterUInt32.write(value.durationMs, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.path, into: &buf)
     }
 }
 
@@ -7262,8 +7325,9 @@ public enum Effect: Equatable, Hashable {
          */reason: String
     )
     /**
-     * PUT `body` to `url` with exactly these headers, no cookie and no
-     * authorization; answer with `on_uploaded`.
+     * PUT the blob the store holds under `key` to `url` with exactly these
+     * headers, no cookie and no authorization, sent from where the store
+     * keeps it and not read whole; answer with `on_uploaded`.
      */
     case upload(
         /**
@@ -7276,8 +7340,8 @@ public enum Effect: Equatable, Hashable {
          * The headers to send, and no others.
          */headers: [Header], 
         /**
-         * The sealed blob.
-         */body: Data
+         * The store's key of the sealed blob.
+         */key: String
     )
     /**
      * GET `url` with no cookie and no authorization, reading at most
@@ -7441,7 +7505,7 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         case 22: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
         )
         
-        case 23: return .upload(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeHeader.read(from: &buf), body: try FfiConverterData.read(from: &buf)
+        case 23: return .upload(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeHeader.read(from: &buf), key: try FfiConverterString.read(from: &buf)
         )
         
         case 24: return .download(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
@@ -7591,12 +7655,12 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             FfiConverterString.write(reason, into: &buf)
             
         
-        case let .upload(job,url,headers,body):
+        case let .upload(job,url,headers,key):
             writeInt(&buf, Int32(23))
             FfiConverterUInt64.write(job, into: &buf)
             FfiConverterString.write(url, into: &buf)
             FfiConverterSequenceTypeHeader.write(headers, into: &buf)
-            FfiConverterData.write(body, into: &buf)
+            FfiConverterString.write(key, into: &buf)
             
         
         case let .download(job,url,maxBytes):
@@ -10252,7 +10316,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_rotate_keys() != 57255) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_method_engine_send_file() != 50832) {
+    if (uniffi_hqchat_ffi_checksum_method_engine_send_file() != 9033) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_send_group_file() != 64790) {
@@ -10315,10 +10379,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_store_put() != 13036) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_method_store_delete() != 51947) {
+    if (uniffi_hqchat_ffi_checksum_method_store_append() != 50407) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_method_store_list() != 29488) {
+    if (uniffi_hqchat_ffi_checksum_method_store_delete() != 1409) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_store_list() != 37148) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_safetyengine_review() != 58104) {

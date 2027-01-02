@@ -18,6 +18,11 @@ impl Store for Blobs {
             reason: "full".into(),
         })
     }
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), StoreError> {
+        hqchat_engine::Store::append(&self.0, key, value).map_err(|_| StoreError::Write {
+            reason: "full".into(),
+        })
+    }
     fn delete(&self, key: String) {
         hqchat_engine::Store::delete(&self.0, key)
     }

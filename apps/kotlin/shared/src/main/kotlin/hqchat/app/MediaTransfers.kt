@@ -7,12 +7,14 @@ import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.Response
 import okio.Buffer
 import java.io.IOException
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlin.io.path.isRegularFile
 
 /**
  * The client for the media domain: its own, so the home server's pins and
@@ -38,15 +40,21 @@ private const val MEDIA_IO_S = 60L
  * else, a refusal, a timeout or a body past its cap is status 0, which the
  * engine reads as a failed transfer.
  */
-class OkHttpMediaTransfer(private val client: OkHttpClient) : MediaTransfer {
-    override suspend fun upload(url: String, headers: List<Header>, body: ByteArray): UShort {
+class OkHttpMediaTransfer(
+    private val client: OkHttpClient,
+    /** Where the store keeps the blob under a key ([FileStore.file]). */
+    private val blob: (String) -> Path?,
+) : MediaTransfer {
+    override suspend fun upload(url: String, headers: List<Header>, key: String): UShort {
         val target = url.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return 0u
+        val file = blob(key)?.takeIf { it.isRegularFile() }?.toFile() ?: return 0u
         val request =
             try {
                 Request.Builder().url(target).apply {
                     // The presigned signature covers these: sent as given, and no others of ours.
                     headers.forEach { header(it.name, it.value) }
-                    put(body.toRequestBody(null))
+                    // Read from the disk as it goes, with its length known.
+                    put(file.asRequestBody(null))
                 }.build()
             } catch (_: IllegalArgumentException) {
                 return 0u

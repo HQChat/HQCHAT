@@ -61,7 +61,7 @@ public struct URLSessionCarrier: BodyCarrier {
         let session = self.session
         let answer = await withTaskGroup(of: CappedTransfer.Answer?.self) { group in
             group.addTask {
-                await CappedTransfer.run(session: session, request: request, upload: body, cap: Self.cap)
+                await CappedTransfer.run(session: session, request: request, upload: .bytes(body), cap: Self.cap)
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: UInt64(waitMs) * 1_000_000)

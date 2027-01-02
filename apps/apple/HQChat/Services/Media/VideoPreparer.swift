@@ -8,7 +8,9 @@ import HQChatCore
 /// picture and its first sound track go into the export, up to the longest
 /// length HQChat sends, so nothing else of the original (location, device,
 /// other tracks) is carried over. The result is checked as the receiver
-/// will check it before it is sent.
+/// will check it before it is sent, and stays a file: the core reads it from
+/// the disk a piece at a time (`OutgoingFile.path`), and whoever sends it
+/// removes it.
 struct VideoPreparer {
     let media: MediaService
 
@@ -27,9 +29,20 @@ struct VideoPreparer {
         if duration.seconds > longest + 1 { throw MediaServiceError.videoTooLong }
         let out = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
-        defer { try? FileManager.default.removeItem(at: out) }
-        try await export(asset, first: min(duration.seconds, longest), to: out)
-        let content = try Data(contentsOf: out)
+        do {
+            try await export(asset, first: min(duration.seconds, longest), to: out)
+            return try await checked(out)
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            throw error
+        }
+    }
+
+    /// The export at `out`, checked and described, with its blurred preview.
+    private func checked(_ out: URL) async throws -> OutgoingFile {
+        // Mapped for the check and the first frame, not kept: what goes to
+        // the core is where the export is.
+        let content = try Data(contentsOf: out, options: .alwaysMapped)
         guard let info = try await media.checkedVideo(content), let video = VideoBytes(content) else {
             throw MediaServiceError.cannotPrepare
         }
@@ -37,9 +50,9 @@ struct VideoPreparer {
         // The export stands upright; if a file ever keeps a turn instead, the
         // poster says which way it shows.
         let turned = (poster.width > poster.height) != (info.width > info.height)
-        return OutgoingFile(kind: .video, content: content, preview: try await media.previewJPEG(poster),
+        return OutgoingFile(kind: .video, content: Data(), preview: try await media.previewJPEG(poster),
                             width: turned ? info.height : info.width, height: turned ? info.width : info.height,
-                            durationMs: UInt32(clamping: info.durationUs / 1000), name: "")
+                            durationMs: UInt32(clamping: info.durationUs / 1000), name: "", path: out.path)
     }
 
     private func export(_ asset: AVAsset, first seconds: Double, to out: URL) async throws {

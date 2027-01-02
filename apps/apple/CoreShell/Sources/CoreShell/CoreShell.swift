@@ -151,8 +151,8 @@ public actor CoreShell {
             schedule(at)
         case let .needUnlock(reason):
             Task { await self.unlock(reason) }
-        case let .upload(job, url, headers, body):
-            transfer(job) { await $0.upload(url: url, headers: headers, body: body) } done: { engine, status, now in
+        case let .upload(job, url, headers, key):
+            transfer(job) { await $0.upload(url: url, headers: headers, key: key) } done: { engine, status, now in
                 engine.onUploaded(job: job, status: status, now: now)
             }
         case let .download(job, url, maxBytes):

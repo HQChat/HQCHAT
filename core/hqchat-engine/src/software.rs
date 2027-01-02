@@ -171,6 +171,24 @@ impl MemoryStore {
         written.get(key).copied().unwrap_or(0)
     }
 
+    /// Takes one write to `key`, or refuses it as a full disk would.
+    fn admit(&self, key: &str) -> Result<(), StoreError> {
+        let room = self
+            .room
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |r| match r {
+                0 => Some(0),
+                1 => None,
+                r => Some(r.saturating_sub(1)),
+            });
+        if self.full.load(Ordering::SeqCst) || room.is_err() {
+            return Err(StoreError::Write("the disk is full".into()));
+        }
+        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        let count = written.entry(key.to_owned()).or_insert(0);
+        *count = count.saturating_add(1);
+        Ok(())
+    }
+
     /// A copy of every blob, for tests that inspect or tamper with storage.
     pub fn snapshot(&self) -> BTreeMap<String, Vec<u8>> {
         self.blobs.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -187,23 +205,22 @@ impl Store for MemoryStore {
     }
 
     fn put(&self, key: String, value: Vec<u8>) -> Result<(), StoreError> {
-        let room = self
-            .room
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |r| match r {
-                0 => Some(0),
-                1 => None,
-                r => Some(r.saturating_sub(1)),
-            });
-        if self.full.load(Ordering::SeqCst) || room.is_err() {
-            return Err(StoreError::Write("the disk is full".into()));
-        }
-        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
-        let count = written.entry(key.clone()).or_insert(0);
-        *count = count.saturating_add(1);
+        self.admit(&key)?;
         self.blobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(key, value);
+        Ok(())
+    }
+
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), StoreError> {
+        self.admit(&key)?;
+        self.blobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key)
+            .or_default()
+            .extend_from_slice(&value);
         Ok(())
     }
 

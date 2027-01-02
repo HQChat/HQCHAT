@@ -527,6 +527,11 @@ pub struct OutgoingFile {
     pub duration_ms: u32,
     /// A file name to show, if any.
     pub name: String,
+    /// Where the converted file is on the disk, when `content` is left
+    /// empty: the engine reads and seals it a piece at a time, so a long
+    /// video is never held whole. The caller removes the file afterwards.
+    #[uniffi(default = None)]
+    pub path: Option<String>,
 }
 
 impl std::fmt::Debug for OutgoingFile {
@@ -940,8 +945,9 @@ pub enum Effect {
         /// What, and why.
         reason: String,
     },
-    /// PUT `body` to `url` with exactly these headers, no cookie and no
-    /// authorization; answer with `on_uploaded`.
+    /// PUT the blob the store holds under `key` to `url` with exactly these
+    /// headers, no cookie and no authorization, sent from where the store
+    /// keeps it and not read whole; answer with `on_uploaded`.
     Upload {
         /// Correlates the answer.
         job: u64,
@@ -949,8 +955,8 @@ pub enum Effect {
         url: String,
         /// The headers to send, and no others.
         headers: Vec<Header>,
-        /// The sealed blob.
-        body: Vec<u8>,
+        /// The store's key of the sealed blob.
+        key: String,
     },
     /// GET `url` with no cookie and no authorization, reading at most
     /// `max_bytes` (status 0 past it); answer with `on_downloaded`.
@@ -1176,7 +1182,7 @@ impl Effect {
                 job,
                 url,
                 headers,
-                body,
+                key,
             } => Effect::Upload {
                 job,
                 url,
@@ -1184,7 +1190,7 @@ impl Effect {
                     .into_iter()
                     .map(|(name, value)| Header { name, value })
                     .collect(),
-                body,
+                key,
             },
             core::Effect::Download {
                 job,
@@ -1301,6 +1307,28 @@ mod tests {
                 path: "/sync".into(),
                 body: vec![7; 1024],
                 wait_ms: 75_000,
+            }
+        );
+    }
+
+    #[test]
+    fn an_upload_names_the_blob_the_store_holds() {
+        let asked = core::Effect::Upload {
+            job: 4,
+            url: "https://media.example/up/1".into(),
+            headers: vec![("content-length".into(), "3133".into())],
+            key: "media/c/m".into(),
+        };
+        assert_eq!(
+            Effect::of(asked),
+            Effect::Upload {
+                job: 4,
+                url: "https://media.example/up/1".into(),
+                headers: vec![Header {
+                    name: "content-length".into(),
+                    value: "3133".into(),
+                }],
+                key: "media/c/m".into(),
             }
         );
     }

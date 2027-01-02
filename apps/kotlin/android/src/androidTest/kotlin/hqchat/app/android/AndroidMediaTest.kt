@@ -18,6 +18,7 @@ import hqchat.app.ChatState
 import hqchat.app.ui.Shown
 import hqchat.core.MediaKind
 import hqchat.core.Message
+import hqchat.core.OutgoingFile
 import hqchat.core.SafetyTier
 import hqchat.core.UnlockReason
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -90,6 +92,12 @@ class AndroidMediaTest {
         return Uri.fromFile(file)
     }
 
+    /** What a prepared video sends: its export, read as the core reads it, then removed as the store removes it. */
+    private fun sent(file: OutgoingFile): ByteArray {
+        val export = File(assertNotNull(file.path))
+        return export.readBytes().also { assertTrue(export.delete()) }
+    }
+
     private fun holds(
         file: ByteArray,
         text: String,
@@ -151,7 +159,7 @@ class AndroidMediaTest {
         }
 
     @Test
-    fun aPickedVideoIsExportedByThePhoneUprightAndLeavesNoFile() =
+    fun aPickedVideoIsExportedByThePhoneUprightAndStaysOneFileToSend() =
         runBlocking<Unit> {
             // ffmpeg's test pattern: 320×240 H.264 at 60 fps for 1 s, flagged
             // as shot sideways (display rotation 90).
@@ -160,9 +168,21 @@ class AndroidMediaTest {
             assertEquals(240u to 320u, sent.width to sent.height, "upright")
             assertTrue(sent.durationMs in 900u..1100u, "${sent.durationMs} ms")
             assertTrue(sent.preview.isNotEmpty())
-            assertFalse(File(context.cacheDir, "outgoing-video").exists(), "the export is gone from the disk")
+            // The export is what goes to the core, from the disk: nothing of it is held here.
+            val export = File(assertNotNull(sent.path))
+            assertEquals(0, sent.content.size)
+            assertEquals(listOf(export), File(context.cacheDir, "outgoing-video").listFiles()?.toList(), "one file, the export")
+            // One that was never sent goes when the next is made, an hour on.
+            assertTrue(export.setLastModified(System.currentTimeMillis() - 2 * 60 * 60 * 1000L))
+            val next = AndroidMedia(context, OneFile()) { false }.prepareVideo(picked("sideways-h264.mp4"))
+            assertFalse(export.exists(), "the unsent export is gone")
+            val content = sent(next)
+            // A pick that is no video leaves no file.
+            val text = File(context.cacheDir, "text.mp4").apply { writeText("not a video") }
+            assertFails { AndroidMedia(context, OneFile()) { false }.prepareVideo(Uri.fromFile(text)) }
+            assertEquals(0, File(context.cacheDir, "outgoing-video").listFiles()?.size, "nothing left of it")
             // What the receiver gets: its check lets it through, upright, with a player.
-            val received = AndroidMedia(context, OneFile(content = sent.content)) { false }
+            val received = AndroidMedia(context, OneFile(content = content)) { false }
             val clip = assertIs<Shown.Video>(received.show(incoming("v2"), MediaKind.VIDEO, clear = false)).clip
             assertEquals(240 to 320, clip.poster.bitmap.width to clip.poster.bitmap.height)
             assertTrue(clip.durationUs in 900_000L..1_100_000L, "${clip.durationUs} µs")
@@ -178,9 +198,10 @@ class AndroidMediaTest {
             assertTrue(holds(pick, "loci") && holds(pick, "hqchat test clip"), "the pick says where it was shot and what it is called")
             val media = AndroidMedia(context, OneFile()) { false }
             val sent = media.prepareVideo(picked("tagged-h264.mp4"))
-            for (trace in listOf("loci", "hqchat test clip", "udta")) assertFalse(holds(sent.content, trace), "$trace went out")
+            val out = sent(sent)
+            for (trace in listOf("loci", "hqchat test clip", "udta")) assertFalse(holds(out, trace), "$trace went out")
             assertEquals(960u to 720u, sent.width to sent.height, "scaled down to 720 on the short side")
-            val info = assertNotNull(media.checkedVideo(sent.content))
+            val info = assertNotNull(media.checkedVideo(out))
             assertEquals(48_000 to 2, info.audioRate.toInt() to info.audioChannels.toInt(), "the sound, mixed to stereo")
             // The pick as it was is what the receiver's check refuses.
             val asItWas = AndroidMedia(context, OneFile(content = pick)) { false }
@@ -195,7 +216,7 @@ class AndroidMediaTest {
             val sent = media.prepareVideo(picked("talking-h264.mp4"))
             assertEquals(160u to 120u, sent.width to sent.height, "never scaled up")
             assertTrue(sent.durationMs in 1900u..2100u, "${sent.durationMs} ms")
-            val info = assertNotNull(media.checkedVideo(sent.content))
+            val info = assertNotNull(media.checkedVideo(sent(sent)))
             assertEquals(48_000 to 2, info.audioRate.toInt() to info.audioChannels.toInt())
         }
 

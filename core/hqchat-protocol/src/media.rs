@@ -851,3 +851,18 @@ impl MediaPointer {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blob_that_is_not_as_long_as_its_layout_says_is_refused() {
+        let secret = FileSecret::from_bytes([5; 32]);
+        let mut out = Vec::new();
+        let mut sealer = Sealer::new(3, &secret, &mut out).unwrap();
+        sealer.push(&[1, 2, 3], &mut out).unwrap();
+        sealer.layout.blob += 1;
+        assert!(sealer.finish(&mut out).is_err());
+    }
+}

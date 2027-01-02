@@ -51,6 +51,17 @@ pub trait KeyVault: Send + Sync {
     fn tier(&self) -> Tier;
 }
 
+/// A file to send, read from its start in the order its bytes come. The
+/// shell gives one over a file on the disk, so that a video is sealed a
+/// piece at a time and never held whole.
+pub trait FileSource {
+    /// The file's length in bytes.
+    fn total(&self) -> u64;
+    /// Puts the file's next bytes in `buf` and says how many: 0 at the end.
+    /// A failure is given as a reason to show.
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String>;
+}
+
 /// Why a store call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
@@ -65,6 +76,10 @@ pub trait Store: Send + Sync {
     fn get(&self, key: String) -> Option<Vec<u8>>;
     /// Stores `value` under `key`, replacing any blob there. Durable on return.
     fn put(&self, key: String, value: Vec<u8>) -> Result<(), StoreError>;
+    /// Adds `value` to the end of the blob under `key`, making the blob when
+    /// there is none: how a large blob is written without being held whole.
+    /// Durable on return.
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), StoreError>;
     /// Removes the blob under `key`.
     fn delete(&self, key: String);
     /// Every key starting with `prefix`, sorted.
