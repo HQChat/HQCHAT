@@ -590,8 +590,7 @@ impl Core {
         if let Err(e) = self.save_uploads() {
             self.media.uploads.pop();
             if let Some(names) = self.names.as_ref() {
-                self.store
-                    .delete(names.message(chat, record.at, &record.msg_id));
+                self.delete_message(chat, names.message(chat, record.at, &record.msg_id));
             }
             self.store.delete(blob_slot);
             return Err(e);

@@ -30,6 +30,7 @@ mod persist;
 mod ports;
 mod roster;
 mod schedule;
+mod slots;
 pub mod software;
 mod types;
 

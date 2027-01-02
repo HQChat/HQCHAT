@@ -2,7 +2,7 @@
 //! shares: sealing state, sessions and messages.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hqc::{KeyPair, PublicKey, SecretKey};
 use hqchat_protocol::group::GroupId;
@@ -244,6 +244,8 @@ pub(crate) struct Core {
     pub write_failed: bool,
     /// How slots are named, known from the first unlock on.
     pub names: Option<persist::SlotNames>,
+    /// Where each chat's messages are, for the chats asked about so far.
+    pub slots: Mutex<crate::slots::Slots>,
     /// Files on the move.
     pub media: crate::media::Media,
 }
@@ -283,6 +285,7 @@ impl Core {
             out: Vec::new(),
             write_failed: false,
             names: None,
+            slots: Mutex::default(),
             media: Default::default(),
         }
     }
@@ -739,8 +742,47 @@ impl Core {
     /// Every message slot of a chat, oldest first; none before an unlock.
     pub fn message_slots<'a>(&self, chat: impl Into<ChatRef<'a>>) -> Vec<String> {
         self.messages_prefix(chat)
-            .map(|p| self.store.list(p))
+            .map(|p| self.chat_slots(&p, crate::slots::ChatSlots::all))
             .unwrap_or_default()
+    }
+
+    /// Asks about the slots under `prefix`. The store is listed the first
+    /// time a chat is asked about, and never again for it (`slots`).
+    fn chat_slots<R>(&self, prefix: &str, ask: impl FnOnce(&crate::slots::ChatSlots) -> R) -> R {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        ask(slots.chat(prefix, || self.store.list(prefix.to_owned())))
+    }
+
+    /// Removes every message of a chat.
+    pub fn delete_messages<'a>(&self, chat: impl Into<ChatRef<'a>>) {
+        let Ok(prefix) = self.messages_prefix(chat) else {
+            return;
+        };
+        for slot in self.chat_slots(&prefix, crate::slots::ChatSlots::all) {
+            self.store.delete(slot);
+        }
+        self.forget_slots(Some(&prefix));
+    }
+
+    /// Removes one message by its slot.
+    pub fn delete_message<'a>(&self, chat: impl Into<ChatRef<'a>>, slot: String) {
+        if let Ok(prefix) = self.messages_prefix(chat) {
+            let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(listed) = slots.listed(&prefix) {
+                listed.remove(&slot);
+            }
+        }
+        self.store.delete(slot);
+    }
+
+    /// Forgets where the messages of one chat are, or of every chat: what
+    /// was removed from the store, or a store read under other names.
+    pub fn forget_slots(&self, prefix: Option<&str>) {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        match prefix {
+            Some(prefix) => slots.forget(prefix),
+            None => slots.clear(),
+        }
     }
 
     /// The session with `peer`, read from the store on first use.
@@ -834,12 +876,14 @@ impl Core {
             .names
             .as_ref()
             .ok_or(CoreError::Vault(crate::ports::VaultError::Locked))?;
-        persist::put_data(
-            self.store.as_ref(),
-            &u.data_key,
-            &names.message(chat, m.at, &m.msg_id),
-            m,
-        )
+        let slot = names.message(chat, m.at, &m.msg_id);
+        persist::put_data(self.store.as_ref(), &u.data_key, &slot, m)?;
+        // A chat nobody asked about yet is listed later, with this message in it.
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(listed) = slots.listed(&names.messages_prefix(chat)) {
+            listed.add(slot);
+        }
+        Ok(())
     }
 
     /// The slot of the message `msg_id` in a chat, found by key alone.
@@ -848,10 +892,11 @@ impl Core {
         chat: impl Into<ChatRef<'a>>,
         msg_id: &str,
     ) -> Option<String> {
-        let suffix = format!("/{}", self.names.as_ref()?.message_tag(msg_id));
-        self.message_slots(chat)
-            .into_iter()
-            .find(|k| k.ends_with(&suffix))
+        let names = self.names.as_ref()?;
+        let tag = names.message_tag(msg_id);
+        self.chat_slots(&names.messages_prefix(chat), |slots| {
+            slots.slot_of(&tag).cloned()
+        })
     }
 
     pub fn get_message(&self, slot: &str) -> Result<Option<StoredMessage>, CoreError> {
@@ -870,15 +915,11 @@ impl Core {
         self.unlocked()?;
         let chat = chat.into();
         let prefix = self.messages_prefix(chat)?;
-        let mut slots = self.store.list(prefix.clone());
-        if let Some(before) = before {
-            let cut = format!("{prefix}{:020}", before.max(0));
-            slots.retain(|s| *s < cut);
-        }
+        let cut = before.map(|before| format!("{prefix}{:020}", before.max(0)));
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-        let skip = slots.len().saturating_sub(limit);
+        let page = self.chat_slots(&prefix, |slots| slots.page(cut.as_deref(), limit));
         let mut out = Vec::new();
-        for slot in slots.iter().skip(skip) {
+        for slot in &page {
             // One message that cannot be read does not hide the others; a
             // locked vault still fails the page.
             let m = match self.get_message(slot) {

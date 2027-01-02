@@ -139,6 +139,10 @@ pub struct MemoryStore {
     full: AtomicBool,
     /// Writes left before the disk fills, plus one; 0 for no limit.
     room: AtomicU64,
+    /// How many times the keys were listed.
+    listings: AtomicU64,
+    /// How many times each key was written.
+    written: Mutex<BTreeMap<String, u64>>,
 }
 
 impl MemoryStore {
@@ -152,6 +156,19 @@ impl MemoryStore {
     /// filling up part way through would. `set_full(false)` empties it.
     pub fn fill_after(&self, writes: u64) {
         self.room.store(writes.saturating_add(1), Ordering::SeqCst);
+    }
+
+    /// How many listings were asked for so far: what a test sees of the
+    /// store's cost, since a listing walks every key it returns.
+    pub fn listings(&self) -> u64 {
+        self.listings.load(Ordering::SeqCst)
+    }
+
+    /// How many times `key` was written so far: every write is a flush to
+    /// the disk in a real store.
+    pub fn writes_to(&self, key: &str) -> u64 {
+        let written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        written.get(key).copied().unwrap_or(0)
     }
 
     /// A copy of every blob, for tests that inspect or tamper with storage.
@@ -180,6 +197,9 @@ impl Store for MemoryStore {
         if self.full.load(Ordering::SeqCst) || room.is_err() {
             return Err(StoreError::Write("the disk is full".into()));
         }
+        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        let count = written.entry(key.clone()).or_insert(0);
+        *count = count.saturating_add(1);
         self.blobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -195,6 +215,7 @@ impl Store for MemoryStore {
     }
 
     fn list(&self, prefix: String) -> Vec<String> {
+        self.listings.fetch_add(1, Ordering::SeqCst);
         let blobs = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
         blobs
             .range(prefix.clone()..)

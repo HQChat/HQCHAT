@@ -592,9 +592,7 @@ impl Core {
         if self.groups.remove(gid).is_none() {
             return;
         }
-        for slot in self.message_slots(gid) {
-            self.store.delete(slot);
-        }
+        self.delete_messages(gid);
         self.forget_group_media(gid);
         self.convo.outbox.retain(|o| o.group.as_ref() != Some(gid));
         self.drop_unshared_members();
@@ -843,6 +841,83 @@ mod tests {
         assert!(core.message_slot_of(&gid(7), "m2").is_some());
         assert!(core.message_slot_of(&gid(8), "m2").is_none());
         assert!(core.message_slot_of(&ana, "m1").is_none());
+    }
+
+    #[test]
+    fn a_chat_is_listed_from_the_store_once_however_often_it_is_searched() {
+        let (mut core, _, store) = core();
+        let (ana, bo) = (peer("a1"), peer("b2"));
+        core.groups
+            .insert(gid(7), group_of(gid(7), "seven", &[&ana, &bo]));
+        for (n, id) in ["m1", "m2", "m3"].iter().enumerate() {
+            said(&core, &gid(7), id, &ana, "text", 10 + n as i64);
+        }
+        let before = store.listings();
+        for id in ["m1", "m3", "nobody wrote this", "m2"] {
+            assert_eq!(core.message_slot_of(&gid(7), id).is_some(), id.len() == 2);
+        }
+        assert_eq!(core.history(&gid(7), None, 50).unwrap().len(), 3);
+        assert_eq!(core.history(&gid(7), Some(12), 1).unwrap().len(), 1);
+        assert_eq!(core.message_slots(&gid(7)).len(), 3);
+        assert_eq!(store.listings() - before, 1, "one listing for all of it");
+
+        // What is kept afterwards is found, in its place, with no new listing.
+        said(&core, &gid(7), "m0", &bo, "earlier", 5);
+        said(&core, &gid(7), "m4", &bo, "later", 40);
+        assert!(core.message_slot_of(&gid(7), "m4").is_some());
+        let slots = core.message_slots(&gid(7));
+        assert_eq!(slots, store.list(core.messages_prefix(&gid(7)).unwrap()));
+        assert_eq!(core.message_slot_of(&gid(7), "m0").as_ref(), slots.first());
+        let before = store.listings();
+        assert_eq!(core.history(&gid(7), None, 2).unwrap().len(), 2);
+        assert_eq!(store.listings(), before);
+
+        // Another chat is another listing, and knows nothing of this one.
+        assert!(core.message_slot_of(&gid(8), "m1").is_none());
+        assert_eq!(store.listings() - before, 1);
+    }
+
+    #[test]
+    fn a_chat_that_is_forgotten_is_forgotten_by_the_search_too() {
+        let (mut core, _, store) = core();
+        let (ana, bo) = (peer("a1"), peer("b2"));
+        core.groups
+            .insert(gid(7), group_of(gid(7), "seven", &[&ana, &bo]));
+        core.peers.insert(ana.clone(), Peer::new(ana.clone()));
+        said(&core, &gid(7), "m1", &ana, "text", 10);
+        let direct =
+            StoredMessage::of_body("d1".into(), false, Body::Text("just us".into()), 12, None)
+                .unwrap();
+        core.put_message(&ana, &direct).unwrap();
+        assert!(core.message_slot_of(&gid(7), "m1").is_some());
+        assert!(core.message_slot_of(&ana, "d1").is_some());
+
+        core.forget_group(&gid(7));
+        core.forget_peer(&ana);
+        assert!(core.message_slot_of(&gid(7), "m1").is_none());
+        assert!(core.message_slot_of(&ana, "d1").is_none());
+        assert!(store.list(crate::persist::MESSAGE_PREFIX.into()).is_empty());
+
+        // The same chat again starts empty and finds what it is given.
+        core.groups
+            .insert(gid(7), group_of(gid(7), "seven", &[&ana, &bo]));
+        said(&core, &gid(7), "m9", &bo, "again", 50);
+        assert!(core.message_slot_of(&gid(7), "m9").is_some());
+        assert!(core.message_slot_of(&gid(7), "m1").is_none());
+    }
+
+    #[test]
+    fn a_message_kept_twice_under_two_times_is_found_at_the_earlier_one() {
+        let (mut core, _, _) = core();
+        let (ana, bo) = (peer("a1"), peer("b2"));
+        core.groups
+            .insert(gid(7), group_of(gid(7), "seven", &[&ana, &bo]));
+        said(&core, &gid(7), "m1", &ana, "late copy", 30);
+        assert!(core.message_slot_of(&gid(7), "m1").is_some());
+        said(&core, &gid(7), "m1", &ana, "early copy", 10);
+        let slots = core.message_slots(&gid(7));
+        assert_eq!(slots.len(), 2);
+        assert_eq!(core.message_slot_of(&gid(7), "m1").as_ref(), slots.first());
     }
 
     #[test]

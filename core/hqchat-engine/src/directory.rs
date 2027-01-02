@@ -349,9 +349,7 @@ impl Core {
             Some(friend) if self.shares_group(id) => self.keep_as_member(friend),
             _ => self.forget_session(id),
         }
-        for slot in self.message_slots(id) {
-            self.store.delete(slot);
-        }
+        self.delete_messages(id);
         self.forget_media(id);
     }
 

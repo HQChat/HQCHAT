@@ -369,6 +369,7 @@ impl Core {
         for key in self.store.list(String::new()) {
             self.store.delete(key);
         }
+        self.forget_slots(None);
         self.unlocked = None;
         self.me = None;
         self.peers.clear();

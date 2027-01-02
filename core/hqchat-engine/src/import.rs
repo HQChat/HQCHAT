@@ -345,6 +345,7 @@ impl Core {
                 self.store.delete(slot);
             }
         }
+        self.forget_slots(None);
     }
 
     fn write_import(
