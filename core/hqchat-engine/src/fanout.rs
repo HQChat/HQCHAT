@@ -56,8 +56,6 @@ pub(crate) const ROSTER_EARLY_MS: [i64; 3] = [10_000, 60_000, 600_000];
 const PACE_WINDOW_MS: i64 = 1000;
 const PACE_FRAMES: u32 = 30;
 const PACE_BYTES: usize = 600 * 1024;
-/// Messages kept, per group, from members no roster held names yet.
-const MAX_EARLY: usize = 64;
 /// Roster frames whose confirmation is awaited, and messages of groups sent
 /// lately, remembered by id.
 const MAX_REMEMBERED: usize = 1024;
@@ -831,10 +829,7 @@ impl Core {
                 None,
             )?;
             if let Some(g) = self.groups.get_mut(&gid) {
-                if g.early.len() >= MAX_EARLY {
-                    g.early.remove(0);
-                }
-                g.early.push(Early {
+                g.hold_early(Early {
                     from: sender.clone(),
                     version: body.version,
                     record,

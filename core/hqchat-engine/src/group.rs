@@ -95,6 +95,11 @@ pub(crate) struct Group {
     pub early: Vec<Early>,
 }
 
+/// How many messages ahead of a roster a group holds.
+pub(crate) const MAX_EARLY: usize = 64;
+/// How many of them from one writer.
+pub(crate) const MAX_EARLY_EACH: usize = 16;
+
 /// A message of a group whose writer the roster held does not name yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Early {
@@ -248,6 +253,27 @@ impl Group {
                 .is_ok();
         }
         self.left.insert(from.clone(), held.version).is_none()
+    }
+
+    /// Holds a message from someone no roster held names yet. The room is
+    /// bounded, and so is each writer's share of it: the writer's own oldest
+    /// makes room first, then the oldest of whoever holds the most.
+    pub fn hold_early(&mut self, early: Early) {
+        let held_by = |who: &PeerId| self.early.iter().filter(|e| e.from == *who).count();
+        let out = if held_by(&early.from) >= MAX_EARLY_EACH {
+            self.early.iter().position(|e| e.from == early.from)
+        } else if self.early.len() >= MAX_EARLY {
+            let most = self.early.iter().map(|e| held_by(&e.from)).max();
+            self.early
+                .iter()
+                .position(|e| Some(held_by(&e.from)) == most)
+        } else {
+            None
+        };
+        if let Some(i) = out {
+            self.early.remove(i);
+        }
+        self.early.push(early);
     }
 
     /// Notes the count `seq` of a message from `from`, and says how many of
@@ -1672,8 +1698,8 @@ mod tests {
                 .unwrap();
         }
         let waiting = held(&core).early_ids();
-        assert_eq!(waiting.len(), 64, "the oldest make room");
-        assert_eq!((waiting[0], waiting[63]), ("m6", "m69"));
+        assert_eq!(waiting.len(), 16, "the oldest of one writer make room");
+        assert_eq!((waiting[0], waiting[15]), ("m54", "m69"));
 
         // The admin's roster of that version names Yan, not Zed: what Zed
         // wrote under it is dropped, and nothing of it is kept.
