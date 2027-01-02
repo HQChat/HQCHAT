@@ -249,11 +249,12 @@ impl Core {
             self.retry_later(now);
         }
         // What waited for this sign-in has no session to go on.
-        for (pending, _) in std::mem::take(&mut self.auth.waiting) {
+        for (pending, replay) in std::mem::take(&mut self.auth.waiting) {
             let refused = Answer {
                 status: 401,
                 body: Value::Null,
             };
+            self.ask = replay.ask;
             self.route(pending, refused, now);
         }
     }

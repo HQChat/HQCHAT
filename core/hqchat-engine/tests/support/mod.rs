@@ -16,7 +16,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hqchat_engine::software::{MemoryStore, SoftwareVault};
-use hqchat_engine::{Config, Device, Effect, Engine, Method};
+use hqchat_engine::{Action, Config, Device, Effect, Engine, Method};
 use hqchat_protocol::identity::IdentityRecord;
 use hqchat_protocol::prekey_schedule::{self, PROTOCOL_REVISION};
 use hqchat_protocol::{PeerId, auth_proof};
@@ -1139,6 +1139,33 @@ pub fn settle(clients: &mut [&mut Client]) {
             break;
         }
     }
+}
+
+/// Whether `effects` say the server accepted `action`, whichever command
+/// asked for it.
+pub fn done(effects: &[Effect], action: Action) -> bool {
+    effects
+        .iter()
+        .any(|e| matches!(e, Effect::ActionDone { action: a, .. } if *a == action))
+}
+
+/// Whether `effects` say `action` failed with this status and code.
+pub fn failed_with(effects: &[Effect], action: Action, status: u16, code: &str) -> bool {
+    effects.iter().any(|e| {
+        matches!(e, Effect::ActionFailed { action: a, status: s, code: c, .. }
+            if *a == action && *s == status && c == code)
+    })
+}
+
+/// The number `effects` give the command that took up `action`.
+pub fn ask_of(effects: &[Effect], action: Action) -> u64 {
+    effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::ActionStarted { action: a, ask } if *a == action => Some(*ask),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// The path of a WebSocket URL: what follows the host.

@@ -206,10 +206,22 @@ pub enum Effect {
     GroupsChanged,
     /// The invitations to groups changed; read `Engine::group_invites`.
     GroupInvitesChanged,
+    /// A command took up a user action. Its answer, `ActionDone` or
+    /// `ActionFailed`, carries the same `ask`: two of one kind under way at
+    /// once are told apart by it.
+    ActionStarted {
+        /// Which action.
+        action: Action,
+        /// This command's number, never 0.
+        ask: u64,
+    },
     /// A user action the server accepted.
     ActionDone {
         /// Which action.
         action: Action,
+        /// The number of the command that led to it (`ActionStarted`); 0
+        /// when the core did it on its own.
+        ask: u64,
     },
     /// A friend came online or went offline.
     PresenceChanged {
@@ -253,6 +265,9 @@ pub enum Effect {
         status: u16,
         /// The server's `error` code, or the core's; empty when there is none.
         code: String,
+        /// The number of the command that led to it (`ActionStarted`); 0
+        /// when the core did it on its own.
+        ask: u64,
     },
     /// The account is deleted on the server and this profile's data is gone.
     AccountDeleted,

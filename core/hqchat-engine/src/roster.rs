@@ -394,9 +394,7 @@ impl Core {
         self.groups.insert(l.id, group);
         self.persist_state();
         self.emit(Effect::GroupsChanged);
-        self.emit(Effect::ActionDone {
-            action: Action::GroupCreate,
-        });
+        self.done(Action::GroupCreate);
         self.on_topics_changed(filters, Vec::new());
         // A list read before the group was made does not name it.
         self.sync_groups();
@@ -487,7 +485,7 @@ impl Core {
         }
         self.persist_state();
         self.emit(Effect::GroupsChanged);
-        self.emit(Effect::ActionDone { action });
+        self.done(action);
         // The roster just sealed goes to those it names.
         self.flush_group(gid, now);
         self.sync_groups();
@@ -568,9 +566,7 @@ impl Core {
         self.persist_state();
         self.emit(Effect::GroupInvitesChanged);
         self.emit(Effect::GroupsChanged);
-        self.emit(Effect::ActionDone {
-            action: Action::GroupAccept,
-        });
+        self.done(Action::GroupAccept);
         self.on_topics_changed(filters, Vec::new());
         self.sync_groups();
     }
@@ -592,9 +588,7 @@ impl Core {
         }
         self.group_invites.retain(|i| i.group != gid.to_string());
         self.emit(Effect::GroupInvitesChanged);
-        self.emit(Effect::ActionDone {
-            action: Action::GroupDecline,
-        });
+        self.done(Action::GroupDecline);
         // A list read before the answer still names the invitation.
         self.sync_groups();
     }
@@ -645,9 +639,7 @@ impl Core {
         self.drop_unshared_members();
         self.persist_state();
         self.emit(Effect::GroupsChanged);
-        self.emit(Effect::ActionDone {
-            action: Action::GroupLeave,
-        });
+        self.done(Action::GroupLeave);
         self.on_topics_changed(Vec::new(), unsubscribe);
         // A list read before the answer still names the group.
         self.sync_groups();

@@ -5,7 +5,7 @@ mod support;
 use hqchat_engine::Store as _;
 
 use hqchat_engine::{Action, Effect, ReportInput, safety_number};
-use support::{Client, FakeServer};
+use support::{Client, FakeServer, done, failed_with};
 
 #[test]
 fn an_invite_reaches_the_other_user_and_accepting_makes_both_friends() {
@@ -80,11 +80,7 @@ fn a_failed_action_is_reported_with_its_code() {
     let mut a = Client::signed_in(&server, "a");
     let e = a.engine.invite("nobody".into());
     a.pump(e);
-    assert!(a.seen.contains(&Effect::ActionFailed {
-        action: Action::Invite,
-        status: 404,
-        code: "USER_NOT_FOUND".into()
-    }));
+    assert!(failed_with(&a.seen, Action::Invite, 404, "USER_NOT_FOUND"));
 }
 
 #[test]
@@ -457,15 +453,11 @@ fn a_sent_request_is_listed_until_answered_or_withdrawn() {
     let mut c = Client::signed_in(&server, "c");
     let e = b.engine.set_username("bob".into());
     b.pump(e);
-    assert!(b.seen.contains(&Effect::ActionDone {
-        action: Action::SetUsername
-    }));
+    assert!(done(&b.seen, Action::SetUsername));
 
     let e = a.engine.invite("bob".into());
     a.pump(e);
-    assert!(a.seen.contains(&Effect::ActionDone {
-        action: Action::Invite
-    }));
+    assert!(done(&a.seen, Action::Invite));
     assert_eq!(a.engine.sent_invites()[0].to, "bob");
     let e = a.engine.invite(c.id());
     a.pump(e);

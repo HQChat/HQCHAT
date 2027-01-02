@@ -8,7 +8,7 @@ mod support;
 
 use hqchat_engine::{Action, Effect, GroupView};
 use support::groups::FakeGroup;
-use support::{Client, FakeServer, settle};
+use support::{Client, FakeServer, done, settle};
 
 type Server = std::rc::Rc<std::cell::RefCell<FakeServer>>;
 
@@ -82,9 +82,7 @@ fn creating_a_group_makes_its_creator_the_admin_and_only_member() {
     assert!(g.members[0].me && !g.members[0].friend);
     assert!(!g.left && !g.frozen && g.invited.is_empty());
     assert!(a.seen.contains(&Effect::GroupsChanged));
-    assert!(a.seen.contains(&Effect::ActionDone {
-        action: Action::GroupCreate
-    }));
+    assert!(done(&a.seen, Action::GroupCreate));
     assert!(
         server
             .borrow()
@@ -339,9 +337,7 @@ fn removing_a_member_takes_them_out_and_moves_everyone_to_a_new_mailbox() {
     sync(&mut c);
 
     assert_eq!(member_ids(&a, &gid), sorted(vec![a.id(), b.id()]));
-    assert!(a.seen.contains(&Effect::ActionDone {
-        action: Action::GroupRemove
-    }));
+    assert!(done(&a.seen, Action::GroupRemove));
     assert!(
         group(&c, &gid).left,
         "the one removed keeps what was said, read-only"
@@ -376,9 +372,7 @@ fn a_member_who_leaves_is_dropped_from_the_admins_roster() {
     settle(&mut [&mut a, &mut b]);
 
     assert!(group(&b, &gid).left, "what was said stays, read-only");
-    assert!(b.seen.contains(&Effect::ActionDone {
-        action: Action::GroupLeave
-    }));
+    assert!(done(&b.seen, Action::GroupLeave));
     assert_eq!(member_ids(&a, &gid), vec![a.id()]);
 
     // The roster itself dropped Bo: a server that lists him again does not
