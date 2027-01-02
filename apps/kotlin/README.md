@@ -21,7 +21,14 @@ core/hqchat-ffi/build-android.sh      # once after a clone and after every core 
 scripts/check.sh android              # builds, JVM tests, Android lint
 scripts/android-emulator.sh           # a headless emulator, then:
 scripts/check.sh android-device       # the instrumented tests on it
+scripts/gradle-lock.sh                # after changing a dependency's version
 ```
+
+Every dependency is pinned twice: its version in each module's
+`gradle.lockfile`, and its SHA-256 in `gradle/verification-metadata.xml` (one
+per build, here and in `core/kotlin`). A build that meets a file it has no
+checksum for stops; `scripts/gradle-lock.sh` rewrites both lists, and its diff
+is what a review reads.
 
 ## Release
 

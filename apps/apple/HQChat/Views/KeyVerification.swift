@@ -10,7 +10,7 @@
 //     it proves "this is the key that id names", not "that id is your friend".
 //   * the SAFETY NUMBER, here, answers the second question. It is a
 //     deterministic fingerprint of both public keys, compared in person or over
-//     another trusted channel (and over a QR for convenience).
+//     another trusted channel.
 //
 // So this screen is what TOFU still rests on, and it is now the only thing that
 // does — everything downstream of "trust the id you were first given" is
@@ -21,35 +21,6 @@
 // exists to do.
 
 import SwiftUI
-import CryptoKit
-import CoreImage.CIFilterBuiltins
-#if os(iOS)
-import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
-
-enum KeyVerification {
-    /// A QR image of the safety number's raw digits (for quick visual compare).
-    static func qrImage(for safetyNumber: String) -> Image? {
-        let payload = safetyNumber.filter(\.isNumber)
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(payload.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)) else {
-            return nil
-        }
-        let context = CIContext()
-        guard let cg = context.createCGImage(output, from: output.extent) else { return nil }
-        #if os(iOS)
-        return Image(uiImage: UIImage(cgImage: cg))
-        #elseif os(macOS)
-        return Image(nsImage: NSImage(cgImage: cg, size: NSSize(width: 240, height: 240)))
-        #else
-        return nil
-        #endif
-    }
-}
 
 struct KeyVerificationView: View {
     let friend: Contact
@@ -91,18 +62,10 @@ struct KeyVerificationView: View {
         .sheetSizing(minWidth: 420, minHeight: 620)
     }
 
-    /// The safety number and its QR code, or why there is none yet; then the id.
+    /// The safety number, or why there is none yet; then the id.
     @ViewBuilder
     private var fingerprint: some View {
         if let safety {
-            if let qr = KeyVerification.qrImage(for: safety) {
-                // On white, with a quiet zone, so a camera reads it.
-                qr.resizable().interpolation(.none)
-                    .frame(width: 190, height: 190)
-                    .padding(12)
-                    .background(Color.white)
-                    .accessibilityLabel("safety number as a QR code")
-            }
             Text(safety)
                 .font(HQFont.mono(19, weight: .medium))
                 .foregroundColor(HQColor.textPrimary)

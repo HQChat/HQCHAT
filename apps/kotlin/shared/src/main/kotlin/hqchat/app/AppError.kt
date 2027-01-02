@@ -48,8 +48,8 @@ class AppError(
             return AppError(kind, failureWords(action, status, code), code.ifEmpty { null })
         }
 
-        /** Whatever was thrown, as the person reads it: an [AppError] as it is, anything else as [notDone]. */
-        fun from(error: Throwable): AppError = error as? AppError ?: notDone
+        /** Whatever was thrown, as the person reads it: an [AppError] as it is, the core's own as [of] has it, anything else as [notDone]. */
+        fun from(error: Throwable): AppError = error as? AppError ?: (error as? CoreException)?.let(::of) ?: notDone
 
         /** The core refused a command. */
         fun of(error: CoreException): AppError =

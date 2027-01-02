@@ -68,18 +68,18 @@ struct FriendListView: View {
                 }
             }
         }
-        .alert("Error", isPresented: Binding(get: { errorMessage != nil },
+        .alert("Something went wrong", isPresented: Binding(get: { errorMessage != nil },
                                              set: { if !$0 { errorMessage = nil } })) {
             Button("OK") { errorMessage = nil }
         } message: {
             Text(errorMessage ?? "")
         }
-        .alert("Remove Friend", isPresented: Binding(get: { friendToRemove != nil },
+        .alert("Remove contact", isPresented: Binding(get: { friendToRemove != nil },
                                                      set: { if !$0 { friendToRemove = nil } })) {
             Button("Cancel", role: .cancel) { friendToRemove = nil }
             Button("Remove", role: .destructive) { if let friend = friendToRemove { remove(friend) } }
         } message: {
-            Text("Are you sure you want to remove \(friendToRemove?.username ?? "") from your friends list?")
+            Text("Remove \(friendToRemove?.username ?? "")? Your conversation and shared keys are deleted from this device.")
         }
         .onAppear {
             chat.refresh()
@@ -111,9 +111,9 @@ struct FriendListView: View {
     @ViewBuilder
     private var friendList: some View {
         if friends.isEmpty {
-            HQEmptyState(title: "no friends yet",
-                         message: "add friends to start messaging securely",
-                         actionTitle: "add friend",
+            HQEmptyState(title: "no contacts yet",
+                         message: "add someone to start messaging securely",
+                         actionTitle: "add a contact",
                          action: { showingAddFriend = true })
         } else {
             List(friends, selection: $selectedPeer) { friend in

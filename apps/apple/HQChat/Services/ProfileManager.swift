@@ -162,7 +162,7 @@ class ProfileManager: ObservableObject {
     }
 }
 
-enum ProfileError: LocalizedError {
+enum ProfileError: LocalizedError, WordedError {
     case randomGenerationFailed
     case keychainStoreFailed(OSStatus)
     case keychainAccessFailed
@@ -201,11 +201,11 @@ enum ProfileError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .randomGenerationFailed:
-            return "Failed to generate random seed"
+            return "Your keys couldn't be made. Try again."
         case .keychainStoreFailed(let status):
-            return "\(Self.explain(status)) (Keychain status \(status))"
+            return Self.explain(status)
         case .keychainAccessFailed:
-            return "Failed to access private key. Biometric authentication may have been cancelled or failed."
+            return "This profile's key couldn't be opened. The unlock may have been cancelled."
         case .deviceCannotProtectKey(let capability):
             return "\(capability.headline) \(capability.remedy)"
         case .downgradeNotConsented(let capability):
@@ -220,6 +220,8 @@ enum ProfileError: LocalizedError {
             return "This profile's key was protected by the device passcode, and that passcode has been removed. The key is permanently unreadable."
         }
     }
+
+    var words: String { errorDescription ?? AppError.notDone }
 
     /// Whether trying again could work.
     var isRecoverable: Bool {

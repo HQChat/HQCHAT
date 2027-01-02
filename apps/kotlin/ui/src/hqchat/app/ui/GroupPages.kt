@@ -78,6 +78,7 @@ fun GroupScreen(
     }
 
     Header("groups/${Presentation.groupPath(g.name)}", back = back)
+    ErrorText(error)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(HQMetric.gutter),
         verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -92,7 +93,6 @@ fun GroupScreen(
                 textAlign = TextAlign.Center,
             )
         }
-        ErrorText(error, inset = 0.dp)
 
         if (g.left) {
             // After leaving: only the copy on this device is left to deal with.
@@ -222,7 +222,7 @@ fun GroupScreen(
                 onConfirm = {
                     asking = null
                     scope.launch {
-                        error = runCatching { chat.forgetGroup(group) }.exceptionOrNull()?.message
+                        error = runCatching { chat.forgetGroup(group) }.exceptionOrNull()?.words()
                         if (error == null) gone()
                     }
                 },
@@ -297,6 +297,7 @@ fun GroupMemberScreen(
     }
 
     Header("groups/${Presentation.groupPath(g.name)}/$name", back = back)
+    ErrorText(error)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(HQMetric.gutter),
         verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -311,7 +312,6 @@ fun GroupMemberScreen(
             )
             Text("id ${Presentation.fingerprint(member)}", style = mono(13.sp, color = HQColor.textSecond))
         }
-        ErrorText(error, inset = 0.dp)
         if (inGroup == null) return@Column
 
         val number = remember(member, state.groups) { chat.safetyNumber(member) }
@@ -388,7 +388,7 @@ fun GroupMemberScreen(
                         {
                             if (!askedAsContact) {
                                 scope.launch {
-                                    error = runCatching { chat.invite(name) }.exceptionOrNull()?.message
+                                    error = runCatching { chat.invite(name) }.exceptionOrNull()?.words()
                                     askedAsContact = error == null
                                 }
                             }
@@ -410,10 +410,7 @@ fun GroupMemberScreen(
     }
 
     if (reporting) {
-        ReportDialog(name, uploadsText = false, onDismiss = { reporting = false }) { category, note, alsoBlock ->
-            reporting = false
-            run { chat.reportInGroup(group, member, category, note, null, alsoBlock) }
-        }
+        ReportDialog(name, uploadsText = false, onDismiss = { reporting = false }) { category, note, alsoBlock -> chat.reportInGroup(group, member, category, note, null, alsoBlock) }
     }
     when (asking) {
         null -> Unit
@@ -425,7 +422,7 @@ fun GroupMemberScreen(
                 onConfirm = {
                     asking = null
                     scope.launch {
-                        error = runCatching { chat.removeFromGroup(group, member) }.exceptionOrNull()?.message
+                        error = runCatching { chat.removeFromGroup(group, member) }.exceptionOrNull()?.words()
                         if (error == null) back()
                     }
                 },
@@ -560,7 +557,7 @@ fun InviteToGroupScreen(
             sending = sending + peer
             refusal = null
             scope.launch {
-                refusal = runCatching { block() }.exceptionOrNull()?.message
+                refusal = runCatching { block() }.exceptionOrNull()?.words()
                 sending = sending - peer
             }
         }

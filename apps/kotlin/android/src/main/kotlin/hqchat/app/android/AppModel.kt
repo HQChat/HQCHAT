@@ -3,6 +3,7 @@ package hqchat.app.android
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import hqchat.app.AppError
 import hqchat.app.ChatStore
 import hqchat.app.Deployment
@@ -11,6 +12,7 @@ import hqchat.app.Profiles
 import hqchat.app.UsernameClaim
 import hqchat.app.ui.Account
 import hqchat.app.ui.AccountActions
+import hqchat.app.words
 import hqchat.core.Action
 import hqchat.core.ConnState
 import hqchat.core.Effect
@@ -41,7 +43,8 @@ class AppModel(
 
         data class Ready(val session: Session) : Phase
 
-        data class Failed(val message: String) : Phase
+        /** The profile on this phone did not open; [reason] says why, in words. */
+        data class Failed(val reason: String) : Phase
     }
 
     private val prefs = app.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
@@ -116,7 +119,8 @@ class AppModel(
             } catch (e: Exception) {
                 wipe(profile)
                 profiles.remove(profile.id)
-                throw e as? AppError ?: AppError(AppError.Kind.OTHER, "The profile couldn't be made: ${e.message}")
+                Log.w(TAG, "a profile was not made: ${e.javaClass.simpleName}")
+                throw AppError.from(e)
             }
         val made = profile.copy(clientId = s.store.state.value.myId)
         profiles.update(made)
@@ -127,8 +131,14 @@ class AppModel(
         try {
             ready(sessionFor(profile))
         } catch (e: Exception) {
-            _phase.value = Phase.Failed("This profile couldn't be opened: ${e.message}")
+            Log.w(TAG, "a profile was not opened: ${e.javaClass.simpleName}")
+            _phase.value = Phase.Failed(e.words())
         }
+    }
+
+    /** Opens the profile that did not open, again. */
+    fun retry() {
+        profiles.current()?.let(::open)
     }
 
     /** A profile's session, in the mode it chose where this build offers the choice. */
@@ -228,6 +238,10 @@ class AppModel(
         _account.update { it.copy(hide = on) }
     }
 
+    override fun reconnect() {
+        session?.reconnect()
+    }
+
     override suspend fun deleteAccount() {
         val s = session ?: return
         s.store.deleteAccount()
@@ -286,6 +300,7 @@ class AppModel(
     }
 
     private companion object {
+        const val TAG = "frncaa"
         const val KEEP_CONNECTED = "keep_connected"
         const val NEVER_SHOW_SENSITIVE = "never_show_sensitive"
     }

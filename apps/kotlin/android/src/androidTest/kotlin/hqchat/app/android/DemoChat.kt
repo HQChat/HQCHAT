@@ -254,6 +254,7 @@ class DemoChat(
         msgId: String?,
         block: Boolean,
     ) {
+        held?.await()
         reports += Report(peer, category, note, block, msgId)
         if (block) block(peer)
     }

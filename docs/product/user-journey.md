@@ -161,15 +161,15 @@ conversation), identity gone, blocked.
 incoming left on neutral; under each, the time and for outgoing `sending`,
 `sent`, `queued` (they were offline), `delivered` or `failed` (tap to retry).
 There are no read receipts. An
-empty conversation shows nothing: the composer is enough. Long-press an
-incoming message to report it.
+empty conversation shows nothing: the composer is enough. Long-press a
+message to copy it, and an incoming one to report it.
 
 **Composer:** `>  type a message…  [send]`, growing to five lines. For a
 blocked contact or a vanished identity it is replaced by a notice saying why
 nothing can be sent.
 
-**Key verification:** the safety number (12 groups of 5 digits) and its QR
-code, the contact's id, `mark as verified` or `clear verification`, and
+**Key verification:** the safety number (12 groups of 5 digits), the
+contact's id, `mark as verified` or `clear verification`, and
 `rotate keys now`.
 
 **Report:** the message (or the conversation), a category, an optional note, a
@@ -183,7 +183,8 @@ while `Deployment.profileSwitching` is off.) Then, in groups (`you`,
 `privacy`, `help and legal`, `advanced`):
 
 - **account**: change username; key fingerprint; reset all data on this device
-  (every profile; server accounts survive); delete my account (this profile,
+  (every profile; the accounts stay on the server, unusable without their
+  keys); delete my account (this profile,
   on the server and the device, irreversible; other profiles stay).
 - **security**: the active profile's protection tier and what is protected
   where.

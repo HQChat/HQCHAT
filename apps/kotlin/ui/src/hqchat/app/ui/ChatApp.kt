@@ -72,6 +72,9 @@ interface AccountActions {
     /** The person's mode: hide, or speed. The app never changes it by itself. */
     fun setHide(on: Boolean) {}
 
+    /** Drops the link and opens it again, now. */
+    fun reconnect() {}
+
     /** Claims [name] for this profile; throws what the server answered when it does not give it. */
     suspend fun chooseUsername(name: String) {}
 }
@@ -161,7 +164,7 @@ fun ChatApp(
     val state by chat.state.collectAsState()
     // A username is required: nothing else shows until the server has given one.
     if (account.needsUsername) {
-        ChooseUsername(account.usernameRejected, state.connection, actions::chooseUsername)
+        ChooseUsername(account.usernameRejected, state.connection, actions::chooseUsername, hide = account.hide, reconnect = actions::reconnect, reset = actions::resetAllData)
         return
     }
     SystemBack(enabled = stack.isNotEmpty()) { pop() }
@@ -267,7 +270,7 @@ fun ChatApp(
                     },
                 ) { padding ->
                     Column(Modifier.fillMaxSize().padding(padding)) {
-                        PromptHeader(tab.name) { StatusChip(state.connection, account.hide) }
+                        PromptHeader(tab.name) { StatusChip(state.connection, account.hide, actions::reconnect) }
                         NoPrivateLink(account.hide, state.connection, toSettings = { tab = Tab.settings })
                         when (tab) {
                             Tab.chats ->

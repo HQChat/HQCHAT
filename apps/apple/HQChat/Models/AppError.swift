@@ -89,6 +89,12 @@ enum AppError: Error, Identifiable, Equatable {
     static func from(_ error: Error) -> AppError {
         if let appError = error as? AppError { return appError }
         if let urlError = error as? URLError { return .network(urlError.code) }
+        if let worded = error as? WordedError { return .keychain(worded.words) }
         return .unknown(notDone)
     }
+}
+
+/// An error of this app's that carries the sentence to show for it.
+protocol WordedError: Error {
+    var words: String { get }
 }

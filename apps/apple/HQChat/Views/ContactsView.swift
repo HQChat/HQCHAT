@@ -90,7 +90,7 @@ struct ContactsView: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Block", role: .destructive) { block(friend) }
             } message: { friend in
-                Text("Block \(friend.username)? They can no longer reach you and cannot add you again. Your conversation stays on this device, read-only, and you can unblock them later.")
+                Text(ContactWords.block(friend.username))
             }
         }
     }

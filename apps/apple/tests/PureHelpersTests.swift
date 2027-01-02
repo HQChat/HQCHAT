@@ -168,6 +168,12 @@ for e: AppError in [.server(code: nil, message: "x"), .crypto("x"), .keychain("x
 // under a group, the line under a message sent to several people, the notice
 // for messages that never arrived, and the server's refusals.
 
+struct Worded: WordedError { let words = "Your keys couldn't be made. Try again." }
+struct Bare: Error {}
+check(AppError.from(Worded()).userMessage == Worded().words, "an error with a sentence of its own is shown in it")
+check(AppError.from(Bare()).userMessage == AppError.notDone, "an error with none is never described by its type")
+check(ContactWords.block("sarah_k").hasPrefix("Block sarah_k? "), "blocking names whom it is about")
+
 check(GroupWords.title("Weekend hike") == "Weekend hike", "a group is called by its name")
 check(GroupWords.title("  ") == "group" && GroupWords.title(nil) == "group",
       "a group with no name here is still called something")

@@ -91,6 +91,7 @@ struct ContactRow: View {
                         Text(friend.peerID.prefix(6))
                             .font(HQFont.mono(12))
                             .foregroundColor(HQColor.textDim)
+                            .accessibilityHidden(true)
                     }
                     Spacer(minLength: 4)
                     if style == .conversation, let stamp {

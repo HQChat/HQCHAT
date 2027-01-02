@@ -1,5 +1,13 @@
 import Foundation
 
+/// What is said before something is done to a contact, the same wherever it is asked.
+enum ContactWords {
+    static func block(_ name: String) -> String {
+        "Block \(name)? They can't message you, see you online or add you again. "
+            + "Your conversation stays on this device, read-only, and you can unblock them later."
+    }
+}
+
 /// What a group's screens say, as words only: no state, no types of the
 /// core's.
 enum GroupWords {

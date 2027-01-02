@@ -5,6 +5,12 @@
 
 package hqchat.app.android
 
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTextEquals
+import androidx.test.core.app.ApplicationProvider
+import hqchat.app.ui.OpenFailed
 import hqchat.core.ConnState
 import hqchat.app.Presentation
 import androidx.compose.ui.test.assertIsDisplayed
@@ -35,6 +41,7 @@ import hqchat.app.ui.Preparing
 import hqchat.core.Action
 import hqchat.core.MediaKind
 import hqchat.core.SafetyTier
+import hqchat.core.reportCategories
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -76,6 +83,12 @@ class ChatScreensTest {
 
         override fun lock() {
             locked++
+        }
+
+        var reconnected = 0
+
+        override fun reconnect() {
+            reconnected++
         }
 
         val chosen = mutableListOf<String>()
@@ -277,11 +290,14 @@ class ChatScreensTest {
         rule.onNodeWithText("sarah_k").performClick()
         rule.onNodeWithContentDescription("contact settings").performClick()
         rule.onNodeWithText("report").performScrollTo().performClick()
-        rule.onNodeWithText("spam").performClick()
-        rule.onNodeWithTag("also-block").performClick()
+        // Every category the server takes is offered, in words, and nothing else is.
+        for (c in reportCategories()) rule.onNodeWithText(c.label).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("spam or a scam").performScrollTo().performClick()
+        rule.onNodeWithTag("also-block").performScrollTo().performClick()
         rule.onNodeWithText("send report").performClick()
-        rule.waitUntil { chat.reports.isNotEmpty() }
+        rule.waitUntil { rule.onAllNodesWithTag("report-sent").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(DemoChat.Report(DemoChat.SARAH, "spam", null, true), chat.reports.single())
+        rule.onNodeWithTag("report-done").performClick()
         assertTrue(chat.state.value.contacts.first { it.id == DemoChat.SARAH }.blocked)
         // The contact's screen now offers the way back, and the conversation says why nothing can be sent.
         rule.onNodeWithText("unblock").performScrollTo().assertIsDisplayed()
@@ -290,12 +306,49 @@ class ChatScreensTest {
     }
 
     @Test
+    fun aReportThatDidNotGoSaysWhyAndKeepsWhatWasFilledIn() {
+        val chat = launch()
+        rule.onNodeWithText("sarah_k").performClick()
+        rule.onNodeWithContentDescription("contact settings").performClick()
+        rule.onNodeWithText("report").performScrollTo().performClick()
+        rule.onNodeWithText("something else").performScrollTo().performClick()
+        val answer = CompletableDeferred<Unit>()
+        chat.held = answer
+        rule.onNodeWithText("send report").performClick()
+        rule.onNodeWithText("sending…").assertIsDisplayed()
+        answer.completeExceptionally(AppError.unreachable)
+        rule.waitUntil { rule.onAllNodesWithText(AppError.unreachable.message).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(chat.reports.isEmpty())
+        // The same press sends it again.
+        chat.held = null
+        rule.onNodeWithText("send report").performClick()
+        rule.waitUntil { rule.onAllNodesWithTag("report-sent").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("other", chat.reports.single().category)
+    }
+
+    @Test
+    fun aMessageCanBeCopied() {
+        launch()
+        rule.onNodeWithText("sarah_k").performClick()
+        // A screen reader meets the same two as actions of the message.
+        val offered = rule.onNodeWithText("Standing by 👍").fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
+        assertEquals(listOf("copy", "report"), offered)
+        rule.onNodeWithText("Standing by 👍").performTouchInput { longClick() }
+        rule.onNodeWithTag("message-copy").performClick()
+        rule.runOnIdle {
+            val clipboard = ApplicationProvider.getApplicationContext<Context>().getSystemService(ClipboardManager::class.java)
+            assertEquals("Standing by 👍", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        }
+    }
+
+    @Test
     fun aMessageTheyFiledIsReportedByLongPressSayingItsTextIsUploaded() {
         val chat = launch()
         rule.onNodeWithText("sarah_k").performClick()
         rule.onNodeWithText("Standing by 👍").performTouchInput { longClick() }
+        rule.onNodeWithTag("message-report").performClick()
         rule.onNodeWithTag("report-uploads-text").assertIsDisplayed()
-        rule.onNodeWithText("harassment").performClick()
+        rule.onNodeWithText("harassment or bullying").performScrollTo().performClick()
         rule.onNodeWithText("send report").performClick()
         rule.waitUntil { chat.reports.isNotEmpty() }
         val report = chat.reports.single()
@@ -309,7 +362,8 @@ class ChatScreensTest {
         launch()
         rule.onNodeWithText("sarah_k").performClick()
         rule.onNodeWithText("On my way").performTouchInput { longClick() }
-        rule.onNodeWithText("send report").assertDoesNotExist()
+        rule.onNodeWithTag("message-copy").assertIsDisplayed()
+        rule.onNodeWithTag("message-report").assertDoesNotExist()
     }
 
     // Media
@@ -486,8 +540,9 @@ class ChatScreensTest {
         val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE)), media = FakeMedia())
         rule.onNodeWithText("milo").performClick()
         rule.onNodeWithTag("picture").performTouchInput { longClick() }
+        rule.onNodeWithTag("message-report").performClick()
         rule.onNodeWithTag("report-file-withheld").assertIsDisplayed()
-        rule.onNodeWithText("illegal content").performClick()
+        rule.onNodeWithText("sexual content").performScrollTo().performClick()
         rule.onNodeWithText("send report").performClick()
         rule.waitUntil { chat.reports.isNotEmpty() }
         assertEquals(null, chat.reports.single().msgId, "no file leaves without the moderation key")
@@ -498,8 +553,9 @@ class ChatScreensTest {
         val chat = launch(chat = DemoChat(miloAllows = setOf(MediaKind.IMAGE), canReportFiles = true), media = FakeMedia())
         rule.onNodeWithText("milo").performClick()
         rule.onNodeWithTag("picture").performTouchInput { longClick() }
+        rule.onNodeWithTag("message-report").performClick()
         rule.onNodeWithTag("report-uploads-file").assertIsDisplayed()
-        rule.onNodeWithText("illegal content").performClick()
+        rule.onNodeWithText("sexual content").performScrollTo().performClick()
         rule.onNodeWithText("send report").performClick()
         rule.waitUntil { chat.reports.isNotEmpty() }
         assertEquals(DemoChat.PHOTO_ID, chat.reports.single().msgId)
@@ -604,14 +660,60 @@ class ChatScreensTest {
     }
 
     @Test
+    fun theStatusSaysTheLinkInWordsAndReconnectsWhenItIsDown() {
+        val chat = launch()
+        rule.onNodeWithTag("status-chip").performClick()
+        rule.onNodeWithTag("status-words").assertTextEquals("Connected · end-to-end encrypted")
+        rule.onNodeWithTag("reconnect").assertDoesNotExist()
+        rule.onNodeWithText("close").performClick()
+        chat.connection(ConnState.OFFLINE)
+        rule.onNodeWithTag("status-chip").performClick()
+        rule.onNodeWithTag("status-words").assertTextEquals("Disconnected")
+        rule.onNodeWithTag("reconnect").performClick()
+        assertEquals(1, actions.reconnected)
+        rule.onNodeWithTag("status-words").assertDoesNotExist()
+    }
+
+    @Test
+    fun theUsernameScreenHasAWayOutWhenTheServerIsNotReached() {
+        val chat = launch(account = nameless.copy(offersHide = true, hide = true))
+        rule.onNodeWithTag("username-waits").assertDoesNotExist()
+        chat.connection(ConnState.OFFLINE)
+        // The profile's own mode, in its own words.
+        rule.onNodeWithContentDescription("Hide mode, disconnected").performClick()
+        rule.onNodeWithTag("reconnect").performClick()
+        assertEquals(1, actions.reconnected)
+        rule.onNodeWithTag("username-waits").assertIsDisplayed()
+        rule.onNodeWithTag("username-reset").performClick()
+        rule.onNodeWithTag("confirm").performClick()
+        assertEquals(1, actions.erased)
+    }
+
+    @Test
+    fun aProfileThatDoesNotOpenIsTriedAgainBeforeItIsGivenUp() {
+        var tries = 0
+        var resets = 0
+        rule.setContent { HQChatTheme { OpenFailed("Something is in the way.", { tries++ }, { resets++ }) } }
+        rule.onNodeWithText("Something is in the way.").assertIsDisplayed()
+        rule.onNodeWithText("try again").performClick()
+        assertEquals(1, tries)
+        rule.onNodeWithText("reset all data on this device").performClick()
+        rule.onNodeWithText("cancel").performClick()
+        assertEquals(0, resets, "nothing goes without a yes")
+        rule.onNodeWithText("reset all data on this device").performClick()
+        rule.onNodeWithTag("confirm").performClick()
+        assertEquals(1, resets)
+    }
+
+    @Test
     fun deletingTheAccountAsksForConfirmation() {
         launch()
         tab("settings")
-        rule.onNodeWithText("delete account").performScrollTo().performClick()
+        rule.onNodeWithText("delete my account").performScrollTo().performClick()
         rule.onNodeWithText("Delete your account?").assertIsDisplayed()
         rule.onNodeWithText("cancel").performClick()
         assertEquals(0, actions.deleted)
-        rule.onNodeWithText("delete account").performScrollTo().performClick()
+        rule.onNodeWithText("delete my account").performScrollTo().performClick()
         rule.onNodeWithTag("confirm").performClick()
         rule.waitUntil { actions.deleted == 1 }
     }
@@ -638,8 +740,8 @@ class ChatScreensTest {
     fun erasingAllDataAsksForConfirmation() {
         launch()
         tab("settings")
-        rule.onNodeWithText("erase this device").performScrollTo().performClick()
-        rule.onNodeWithText("Erase everything on this device?").assertIsDisplayed()
+        rule.onNodeWithText("reset all data on this device").performScrollTo().performClick()
+        rule.onNodeWithText("Reset all data on this device?").assertIsDisplayed()
         rule.onNodeWithTag("confirm").performClick()
         assertEquals(1, actions.erased)
     }

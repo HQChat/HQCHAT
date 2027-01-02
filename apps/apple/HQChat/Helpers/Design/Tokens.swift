@@ -22,7 +22,7 @@ enum HQColor {
 
     // Brand violets
     static let purple      = Color(hex: 0x7b2ff7)
-    static let purpleLight = Color(hex: 0xa06bff)
+    static let purpleLight = Color(hex: 0xac7dff)
 
     // Warning / caution
     static let warning     = Color(hex: 0xffb23b)
