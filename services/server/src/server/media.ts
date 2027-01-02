@@ -158,7 +158,9 @@ export async function mediaDelete(req: http.IncomingMessage, res: http.ServerRes
     return send(res, 429, { error: "RATE_LIMITED", limit: config.deleteAttemptsPerHour });
   }
   if (!crypto.timingSafeEqual(sha256(token), row.deleteHash)) return notFound();
-  if (row.deleted) return send(res, 200, { ok: true });
+  // Asked of the storage every time, also for a blob already marked deleted:
+  // while its upload URL is good the same bytes can be stored under the id
+  // again. The cap on attempts above bounds the calls.
   if (!(await MEDIA.deleteObject(config.r2, blobId))) return send(res, 502, { error: "STORAGE_UNAVAILABLE" });
   await DB.markMediaDeleted(blobId);
   send(res, 200, { ok: true });
