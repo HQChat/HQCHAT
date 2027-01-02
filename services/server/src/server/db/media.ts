@@ -60,6 +60,20 @@ export const media = {
     return row ? { blobId: row.blob_id, uploaderId: row.uploader_id, deleteHash: row.delete_hash } : null;
   },
 
+  /**
+   * The size and hash of a blob `uploaderId` was given a slot for and that
+   * was not deleted since: what a report may hand in by its id.
+   */
+  async ownMediaUpload(uploaderId: string, blobId: string): Promise<{ size: number; sha256: string } | null> {
+    const row = await one<{ size: string; sha256: string }>(
+      `SELECT size::text AS size, sha256
+         FROM media_uploads
+        WHERE blob_id = $1 AND uploader_id = $2 AND deleted_at IS NULL AND expires_at > now()`,
+      [blobId, uploaderId],
+    );
+    return row ? { size: Number(row.size), sha256: row.sha256 } : null;
+  },
+
   /** Records that the blob is gone from R2. */
   async markMediaDeleted(blobId: string): Promise<void> {
     await q(`UPDATE media_uploads SET deleted_at = now() WHERE blob_id = $1 AND deleted_at IS NULL`, [blobId]);
