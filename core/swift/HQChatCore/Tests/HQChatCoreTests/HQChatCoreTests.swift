@@ -74,7 +74,7 @@ final class HQChatCoreTests: XCTestCase {
         let store = DictionaryStore()
         let engine = try Engine(config: config, vault: SoftwareVault(), store: store)
         XCTAssertEqual(try engine.createIdentity(now: Int64(Date().timeIntervalSince1970 * 1000)), [.tierChanged(tier: .software)])
-        XCTAssertEqual(store.count, 2, "the identity and its prekey schedule are stored, sealed")
+        XCTAssertEqual(store.count, 3, "the identity, its prekey schedule and what messages change are stored, sealed")
 
         let started = engine.start(now: 0, network: NetworkInfo(key: "wifi", expensive: false))
         let posts = started.compactMap { effect -> String? in

@@ -130,6 +130,36 @@ fn the_frames_of_one_unproven_init_are_held_up_to_a_bound() {
 }
 
 #[test]
+fn what_is_held_under_one_friends_name_leaves_room_for_another_friend() {
+    let (server, mut victim, _friend, friend_pk, victim_pk) = victim_and_friend();
+    let mut other = Client::signed_in(&server, "other");
+    Client::befriend(&mut victim, &mut other);
+    settle(&mut [&mut victim, &mut other]);
+    // As many unproven first contacts as one name may have open, each with
+    // as many large frames as one holds.
+    for c in 0..4u16 {
+        let forged = ForgedInit::new(&friend_pk, &victim_pk);
+        for i in 0..8u16 {
+            inject(
+                &mut victim,
+                100 + c * 10 + i,
+                &forged.frame(&format!("m{c}-{i}"), 100_000),
+                NOW,
+            );
+        }
+    }
+    assert!(dropped(&victim, "too much held for unproven inits") >= 24);
+
+    let e = other
+        .engine
+        .send_text(victim.id(), "first contact".into(), NOW)
+        .unwrap();
+    other.pump(e);
+    settle(&mut [&mut victim, &mut other]);
+    assert_eq!(texts(&victim, &other), ["first contact"]);
+}
+
+#[test]
 fn while_locked_a_frame_out_of_place_neither_notifies_nor_is_stored() {
     let (_s, mut victim, friend, friend_pk, victim_pk) = victim_and_friend();
     victim.engine.lock();
@@ -149,7 +179,8 @@ fn while_locked_a_frame_out_of_place_neither_notifies_nor_is_stored() {
             NOW,
         );
     }
-    // First contacts are vouched for by no one: no name, and a quota.
+    // First contacts are vouched for by no one: no name, and a quota for
+    // the name they claim.
     for i in 0..100u16 {
         let forged = ForgedInit::new(&friend_pk, &victim_pk);
         inject(
@@ -177,10 +208,10 @@ fn while_locked_a_frame_out_of_place_neither_notifies_nor_is_stored() {
         .filter(|k| k.starts_with("pending/"))
         .count();
     assert_eq!(
-        anonymous, 64,
-        "first contacts notify without a name, up to the quota"
+        anonymous, 4,
+        "first contacts notify without a name, up to what one name may have"
     );
-    assert_eq!(pending, 64, "only those are kept");
+    assert_eq!(pending, 4, "only those are kept");
     assert_eq!(victim.engine.friends()[0].unread, 0);
 }
 

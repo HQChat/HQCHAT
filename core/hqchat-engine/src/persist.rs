@@ -69,6 +69,11 @@ pub(crate) const STATE: &str = "state";
 /// The prekey tree's nodes, sealed with `data_key`: written once, with the
 /// identity, and checked against the root `state` holds on every unlock.
 pub(crate) const SCHEDULE: &str = "schedule";
+/// What changes with every message, sealed with `data_key`
+/// ([`StoredActivity`]).
+pub(crate) const ACTIVITY: &str = "activity";
+/// The version of the activity record.
+pub(crate) const ACTIVITY_FORMAT: u16 = 1;
 
 pub(crate) const SESSION_PREFIX: &str = "session/";
 pub(crate) const MESSAGE_PREFIX: &str = "msg/";
@@ -438,6 +443,86 @@ pub(crate) struct StoredState {
     pub members: Vec<StoredMember>,
     /// Everyone this user blocked, as the server last listed them.
     pub blocked: Vec<String>,
+}
+
+/// The part of the state that changes with every message: what is unread,
+/// what waits for the broker, the counts of a group's messages. The state
+/// holds every friend's key and is sealed by the device's key, so it is
+/// written only when the rest of it changes; this record is the one a
+/// message writes. Where both hold a value, this record is the later one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredActivity {
+    pub format: u16,
+    /// For each friend: (id, unread, read until).
+    pub peers: Vec<(String, u32, i64)>,
+    pub outbox: Vec<StoredOutgoing>,
+    pub groups: Vec<StoredGroupActivity>,
+}
+
+/// A group's part of [`StoredActivity`]: the fields of the same names in
+/// [`StoredGroup`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredGroupActivity {
+    pub id: [u8; 32],
+    pub unread: u32,
+    pub read_until: i64,
+    pub seq: u32,
+    pub seen: Vec<(String, u32)>,
+}
+
+impl StoredState {
+    /// Takes out what changes with every message, and leaves this state
+    /// with none of it: what is left changes only with keys, friends and
+    /// groups.
+    pub(crate) fn take_activity(&mut self) -> StoredActivity {
+        StoredActivity {
+            format: ACTIVITY_FORMAT,
+            peers: self
+                .peers
+                .iter_mut()
+                .map(|p| {
+                    (
+                        p.id.clone(),
+                        std::mem::take(&mut p.unread),
+                        std::mem::take(&mut p.read_until),
+                    )
+                })
+                .collect(),
+            outbox: std::mem::take(&mut self.outbox),
+            groups: self
+                .groups
+                .iter_mut()
+                .map(|g| StoredGroupActivity {
+                    id: g.id,
+                    unread: std::mem::take(&mut g.unread),
+                    read_until: std::mem::take(&mut g.read_until),
+                    seq: std::mem::take(&mut g.seq),
+                    seen: std::mem::take(&mut g.seen),
+                })
+                .collect(),
+        }
+    }
+
+    /// Puts an activity record's values in this state. A friend or a group
+    /// the record does not name keeps what the state says; one the state
+    /// does not name is not added.
+    pub(crate) fn put_activity(&mut self, activity: StoredActivity) {
+        for (id, unread, read_until) in activity.peers {
+            if let Some(p) = self.peers.iter_mut().find(|p| p.id == id) {
+                p.unread = unread;
+                p.read_until = read_until;
+            }
+        }
+        self.outbox = activity.outbox;
+        for a in activity.groups {
+            if let Some(g) = self.groups.iter_mut().find(|g| g.id == a.id) {
+                g.unread = a.unread;
+                g.read_until = a.read_until;
+                g.seq = a.seq;
+                g.seen = a.seen;
+            }
+        }
+    }
 }
 
 /// One copy of an outgoing message the broker has not acknowledged: who it

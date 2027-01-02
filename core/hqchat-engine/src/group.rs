@@ -95,6 +95,11 @@ pub(crate) struct Group {
     pub early: Vec<Early>,
 }
 
+/// How many messages ahead of a roster a group holds.
+pub(crate) const MAX_EARLY: usize = 64;
+/// How many of them from one writer.
+pub(crate) const MAX_EARLY_EACH: usize = 16;
+
 /// A message of a group whose writer the roster held does not name yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Early {
@@ -248,6 +253,27 @@ impl Group {
                 .is_ok();
         }
         self.left.insert(from.clone(), held.version).is_none()
+    }
+
+    /// Holds a message from someone no roster held names yet. The room is
+    /// bounded, and so is each writer's share of it: the writer's own oldest
+    /// makes room first, then the oldest of whoever holds the most.
+    pub fn hold_early(&mut self, early: Early) {
+        let held_by = |who: &PeerId| self.early.iter().filter(|e| e.from == *who).count();
+        let out = if held_by(&early.from) >= MAX_EARLY_EACH {
+            self.early.iter().position(|e| e.from == early.from)
+        } else if self.early.len() >= MAX_EARLY {
+            let most = self.early.iter().map(|e| held_by(&e.from)).max();
+            self.early
+                .iter()
+                .position(|e| Some(held_by(&e.from)) == most)
+        } else {
+            None
+        };
+        if let Some(i) = out {
+            self.early.remove(i);
+        }
+        self.early.push(early);
     }
 
     /// Notes the count `seq` of a message from `from`, and says how many of
@@ -592,9 +618,7 @@ impl Core {
         if self.groups.remove(gid).is_none() {
             return;
         }
-        for slot in self.message_slots(gid) {
-            self.store.delete(slot);
-        }
+        self.delete_messages(gid);
         self.forget_group_media(gid);
         self.convo.outbox.retain(|o| o.group.as_ref() != Some(gid));
         self.drop_unshared_members();
@@ -843,6 +867,83 @@ mod tests {
         assert!(core.message_slot_of(&gid(7), "m2").is_some());
         assert!(core.message_slot_of(&gid(8), "m2").is_none());
         assert!(core.message_slot_of(&ana, "m1").is_none());
+    }
+
+    #[test]
+    fn a_chat_is_listed_from_the_store_once_however_often_it_is_searched() {
+        let (mut core, _, store) = core();
+        let (ana, bo) = (peer("a1"), peer("b2"));
+        core.groups
+            .insert(gid(7), group_of(gid(7), "seven", &[&ana, &bo]));
+        for (n, id) in ["m1", "m2", "m3"].iter().enumerate() {
+            said(&core, &gid(7), id, &ana, "text", 10 + n as i64);
+        }
+        let before = store.listings();
+        for id in ["m1", "m3", "nobody wrote this", "m2"] {
+            assert_eq!(core.message_slot_of(&gid(7), id).is_some(), id.len() == 2);
+        }
+        assert_eq!(core.history(&gid(7), None, 50).unwrap().len(), 3);
+        assert_eq!(core.history(&gid(7), Some(12), 1).unwrap().len(), 1);
+        assert_eq!(core.message_slots(&gid(7)).len(), 3);
+        assert_eq!(store.listings() - before, 1, "one listing for all of it");
+
+        // What is kept afterwards is found, in its place, with no new listing.
+        said(&core, &gid(7), "m0", &bo, "earlier", 5);
+        said(&core, &gid(7), "m4", &bo, "later", 40);
+        assert!(core.message_slot_of(&gid(7), "m4").is_some());
+        let slots = core.message_slots(&gid(7));
+        assert_eq!(slots, store.list(core.messages_prefix(&gid(7)).unwrap()));
+        assert_eq!(core.message_slot_of(&gid(7), "m0").as_ref(), slots.first());
+        let before = store.listings();
+        assert_eq!(core.history(&gid(7), None, 2).unwrap().len(), 2);
+        assert_eq!(store.listings(), before);
+
+        // Another chat is another listing, and knows nothing of this one.
+        assert!(core.message_slot_of(&gid(8), "m1").is_none());
+        assert_eq!(store.listings() - before, 1);
+    }
+
+    #[test]
+    fn a_chat_that_is_forgotten_is_forgotten_by_the_search_too() {
+        let (mut core, _, store) = core();
+        let (ana, bo) = (peer("a1"), peer("b2"));
+        core.groups
+            .insert(gid(7), group_of(gid(7), "seven", &[&ana, &bo]));
+        core.peers.insert(ana.clone(), Peer::new(ana.clone()));
+        said(&core, &gid(7), "m1", &ana, "text", 10);
+        let direct =
+            StoredMessage::of_body("d1".into(), false, Body::Text("just us".into()), 12, None)
+                .unwrap();
+        core.put_message(&ana, &direct).unwrap();
+        assert!(core.message_slot_of(&gid(7), "m1").is_some());
+        assert!(core.message_slot_of(&ana, "d1").is_some());
+
+        core.forget_group(&gid(7));
+        core.forget_peer(&ana);
+        assert!(core.message_slot_of(&gid(7), "m1").is_none());
+        assert!(core.message_slot_of(&ana, "d1").is_none());
+        assert!(store.list(crate::persist::MESSAGE_PREFIX.into()).is_empty());
+
+        // The same chat again starts empty and finds what it is given.
+        core.groups
+            .insert(gid(7), group_of(gid(7), "seven", &[&ana, &bo]));
+        said(&core, &gid(7), "m9", &bo, "again", 50);
+        assert!(core.message_slot_of(&gid(7), "m9").is_some());
+        assert!(core.message_slot_of(&gid(7), "m1").is_none());
+    }
+
+    #[test]
+    fn a_message_kept_twice_under_two_times_is_found_at_the_earlier_one() {
+        let (mut core, _, _) = core();
+        let (ana, bo) = (peer("a1"), peer("b2"));
+        core.groups
+            .insert(gid(7), group_of(gid(7), "seven", &[&ana, &bo]));
+        said(&core, &gid(7), "m1", &ana, "late copy", 30);
+        assert!(core.message_slot_of(&gid(7), "m1").is_some());
+        said(&core, &gid(7), "m1", &ana, "early copy", 10);
+        let slots = core.message_slots(&gid(7));
+        assert_eq!(slots.len(), 2);
+        assert_eq!(core.message_slot_of(&gid(7), "m1").as_ref(), slots.first());
     }
 
     #[test]
@@ -1429,6 +1530,49 @@ mod tests {
     }
 
     #[test]
+    fn another_members_message_under_a_kept_id_is_not_taken_for_it() {
+        let (ana, bo) = (peer("a1"), peer("b2"));
+        let (mut core, me) = in_group(&[&ana, &bo]);
+        let first = body_of(held(&core), 1, words("from ana"));
+        let taken = core.take_group_body(&ana, "m1", first, None, NOW).unwrap();
+        assert!(taken.added.is_some());
+
+        // Bo writes under the id of Ana's message: it is neither kept nor
+        // confirmed, and Ana's stays as it was.
+        core.out.clear();
+        let clash = body_of(held(&core), 1, words("from bo"));
+        let taken = core.take_group_body(&bo, "m1", clash, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert!(matches!(core.out.as_slice(), [Effect::Dropped { .. }]));
+        assert_eq!(
+            texts(&core, &gid(1)),
+            vec![(ana.to_string(), "from ana".to_string())]
+        );
+
+        // Ana's own copy is confirmed again, as before.
+        let again = body_of(held(&core), 1, words("from ana"));
+        let taken = core.take_group_body(&ana, "m1", again, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_some());
+
+        // The same holds for a message this user wrote.
+        let mine = StoredMessage::of_group(
+            "m2".into(),
+            true,
+            &me,
+            GroupMessage::Text("mine".into()),
+            1,
+            NOW,
+            Some(0),
+        )
+        .unwrap();
+        core.put_message(&gid(1), &mine).unwrap();
+        let clash = body_of(held(&core), 2, words("not yours"));
+        let taken = core.take_group_body(&bo, "m2", clash, None, NOW).unwrap();
+        assert!(taken.added.is_none() && taken.receipt.is_none());
+        assert_eq!(texts(&core, &gid(1)).len(), 2);
+    }
+
+    #[test]
     fn a_message_is_kept_from_a_member_and_from_nobody_else() {
         let (ana, bo, zed) = (peer("0a"), peer("0b"), peer("0f"));
         let (mut core, _me) = in_group(&[&ana, &bo]);
@@ -1554,8 +1698,8 @@ mod tests {
                 .unwrap();
         }
         let waiting = held(&core).early_ids();
-        assert_eq!(waiting.len(), 64, "the oldest make room");
-        assert_eq!((waiting[0], waiting[63]), ("m6", "m69"));
+        assert_eq!(waiting.len(), 16, "the oldest of one writer make room");
+        assert_eq!((waiting[0], waiting[15]), ("m54", "m69"));
 
         // The admin's roster of that version names Yan, not Zed: what Zed
         // wrote under it is dropped, and nothing of it is kept.
@@ -1566,6 +1710,149 @@ mod tests {
         core.group_moved(&gid(1), NOW);
         assert!(held(&core).early_ids().is_empty());
         assert!(texts(&core, &gid(1)).is_empty());
+    }
+
+    #[test]
+    fn one_writer_ahead_of_a_roster_does_not_push_out_what_another_wrote() {
+        let me = peer("01");
+        let early = |from: &PeerId, id: String| Early {
+            from: from.clone(),
+            version: 2,
+            record: StoredMessage::of_group(
+                id,
+                false,
+                from,
+                GroupMessage::Text("early".into()),
+                1,
+                NOW,
+                None,
+            )
+            .unwrap(),
+        };
+        let held_by = |g: &Group, who: &PeerId| g.early.iter().filter(|e| e.from == *who).count();
+        let mut g = group_of(gid(1), "trip", &[&me]);
+        let (yan, zed) = (peer("0e"), peer("0f"));
+
+        // One message from Yan, then many from Zed: Yan's stays.
+        g.hold_early(early(&yan, "y0".into()));
+        for i in 0..70 {
+            g.hold_early(early(&zed, format!("z{i}")));
+        }
+        assert_eq!(g.early.len(), 1 + MAX_EARLY_EACH);
+        assert_eq!(g.early[0].record.msg_id, "y0");
+        assert_eq!(g.early[1].record.msg_id, "z54", "Zed's own oldest went");
+
+        // The room fills with several writers: whoever holds the most gives
+        // way, and nobody who wrote is left with nothing.
+        let more: Vec<PeerId> = ["1a", "1b", "1c", "1d"].iter().map(|b| peer(b)).collect();
+        for who in &more {
+            for i in 0..MAX_EARLY_EACH {
+                g.hold_early(early(who, format!("{who}-{i}")));
+            }
+        }
+        assert_eq!(g.early.len(), MAX_EARLY);
+        assert_eq!(held_by(&g, &yan), 1);
+        for who in more.iter().chain([&zed]) {
+            assert!(held_by(&g, who) >= MAX_EARLY_EACH - 5, "{who}");
+        }
+    }
+
+    #[test]
+    fn what_waited_for_a_roster_is_not_kept_under_an_id_another_member_took() {
+        let (ana, bo, zed) = (peer("0a"), peer("0b"), peer("0f"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        core.groups
+            .get_mut(&gid(1))
+            .unwrap()
+            .mailboxes
+            .insert(zed.clone(), mailbox("77"));
+        let (version, roster) = next(held(&core), |r| r.members.push(zed.clone()));
+        let early = GroupBody {
+            gid: gid(1),
+            version,
+            roster_hash: roster_hash(&gid(1), version, &roster).unwrap(),
+            seq: 1,
+            content: words("from zed"),
+        };
+        core.take_group_body(&zed, "m1", early, None, NOW).unwrap();
+        // Ana's message takes the id while Zed's waits.
+        let said = body_of(held(&core), 1, words("from ana"));
+        core.take_group_body(&ana, "m1", said, None, NOW).unwrap();
+
+        let sealed = GroupBody::of_roster(gid(1), version, 0, roster).unwrap();
+        core.take_group_body(&ana, "r1", sealed, None, NOW).unwrap();
+        core.group_moved(&gid(1), NOW);
+        assert!(held(&core).early_ids().is_empty());
+        assert_eq!(
+            texts(&core, &gid(1)),
+            vec![(ana.to_string(), "from ana".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_kept_message_that_cannot_be_read_is_not_replaced() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        let said = body_of(held(&core), 1, words("hello"));
+        core.take_group_body(&bo, "m1", said, None, NOW).unwrap();
+        let slot = core.message_slot_of(&gid(1), "m1").unwrap();
+        core.store.put(slot.clone(), vec![0; 40]).unwrap();
+
+        for from in [&bo, &ana] {
+            let again = body_of(held(&core), 1, words("hello"));
+            let taken = core.take_group_body(from, "m1", again, None, NOW).unwrap();
+            assert!(taken.added.is_none() && taken.receipt.is_some());
+        }
+        assert_eq!(core.message_slots(&gid(1)), vec![slot]);
+    }
+
+    #[test]
+    fn one_message_is_removed_from_the_store_and_from_the_search() {
+        let (ana, bo) = (peer("0a"), peer("0b"));
+        let (mut core, _me) = in_group(&[&ana, &bo]);
+        said(&core, &gid(1), "m1", &ana, "one", 10);
+        said(&core, &gid(1), "m2", &bo, "two", 20);
+        let slot = core.message_slot_of(&gid(1), "m1").unwrap();
+        core.delete_message(&gid(1), slot.clone());
+        assert!(core.message_slot_of(&gid(1), "m1").is_none());
+        assert_eq!(core.message_slots(&gid(1)).len(), 1);
+        assert!(core.store.get(slot).is_none());
+
+        // Before a chat was ever listed, the store alone changes.
+        core.groups.insert(gid(2), group_of(gid(2), "two", &[&ana]));
+        said(&core, &gid(2), "x1", &ana, "elsewhere", 10);
+        let names = core.names.as_ref().unwrap();
+        let other = names.message(&gid(2), 10, "x1");
+        core.delete_message(&gid(2), other);
+        assert!(core.message_slots(&gid(2)).is_empty());
+
+        // With no identity there are no names, and nothing to remove.
+        let (vault, store) = (
+            Arc::new(SoftwareVault::default()),
+            Arc::new(MemoryStore::default()),
+        );
+        let blank = Core::new(config(), vault, store.clone());
+        blank.delete_messages(&gid(1));
+        blank.delete_message(&gid(1), "msg/none".into());
+        assert_eq!(store.listings(), 0);
+    }
+
+    #[test]
+    fn a_lock_while_kept_frames_are_opened_keeps_the_rest_for_the_next_unlock() {
+        let (mut core, vault, store) = core();
+        core.store_pending("hs/a/b", vec![1, 2, 3], NOW).unwrap();
+        core.store_pending("hs/a/b", vec![4, 5, 6], NOW).unwrap();
+        // One more had no room and stayed with the broker.
+        core.convo.pending.leave();
+        vault.lock();
+        core.drain_pending(NOW);
+        assert_eq!(store.list("pending/".into()).len(), 2, "they wait");
+
+        // The next unlock opens them, and only then is the rest asked for.
+        vault.unlock();
+        core.drain_pending(NOW);
+        assert!(store.list("pending/".into()).is_empty());
+        assert!(!core.convo.pending.drained(), "asked for once");
     }
 
     #[test]
