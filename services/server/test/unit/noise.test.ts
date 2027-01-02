@@ -105,9 +105,9 @@ test("each direction has its own key", () => {
 });
 
 test("the real HQC-256 library completes a handshake", async (t) => {
-  let HqcWrapper: typeof import("../reference/protocol/hqc").HqcWrapper;
+  let HqcWrapper: typeof import("../reference/protocol/hqc.js").HqcWrapper;
   try {
-    ({ HqcWrapper } = await import("../reference/protocol/hqc"));
+    ({ HqcWrapper } = await import("../reference/protocol/hqc.js"));
   } catch (e) {
     return t.skip(`native HQC library unavailable: ${(e as Error).message}`);
   }

@@ -141,6 +141,18 @@ resource "cloudflare_dns_record" "caa" {
   }
 }
 
+# Mail in the zone's name comes from the report form's provider, which signs
+# for it, and from nowhere else: a receiver is told to refuse the rest.
+resource "cloudflare_dns_record" "dmarc" {
+  count   = local.zone_owner ? 1 : 0
+  zone_id = local.zone_id
+  name    = "_dmarc.${local.env.cloudflare.zone}"
+  type    = "TXT"
+  ttl     = 3600
+  comment = "${local.name} DMARC"
+  content = "\"v=DMARC1; p=reject; sp=reject\""
+}
+
 # Per-address limits at the edge for sign-in and the username lookup, on top
 # of the origin's own. Rate-limiting rules depend on the Cloudflare plan, so
 # an environment turns them on (cloudflare.rateLimit); the free plan allows

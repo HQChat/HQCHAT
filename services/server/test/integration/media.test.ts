@@ -215,7 +215,7 @@ test("the upload log lapses with the report window", async () => {
   const { token } = await user();
   const s = await slot(token);
   await q("UPDATE media_uploads SET expires_at = now() - interval '1 second' WHERE blob_id = $1", [s.blobId]);
-  const { sweepExpired } = await import("../../src/server/db/pg");
+  const { sweepExpired } = await import("../../src/server/db/pg.js");
   const removed = await sweepExpired();
   assert.ok((removed.media_uploads ?? 0) >= 1);
   assert.equal((await q("SELECT 1 FROM media_uploads WHERE blob_id = $1", [s.blobId])).rowCount, 0);
