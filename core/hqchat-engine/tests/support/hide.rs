@@ -47,6 +47,11 @@ struct Session {
     puts: HashMap<u64, Put>,
     /// Whether the broker's stream stands between two packets.
     edge: Edge,
+    /// Acknowledgements of the client's presence, still to write.
+    acks: Vec<u8>,
+    /// The presence taken out of the stream, until the stream stands
+    /// between two packets.
+    word: Option<Vec<u8>>,
 }
 
 /// The media domain the fake gateway fetches under, and the room it has.
@@ -85,6 +90,10 @@ pub struct HideGate {
     pub down_bytes: usize,
     /// Whether the gateway makes a file's requests for its clients.
     pub files: bool,
+    /// The presence publishes the filter handed over to keep back, and how
+    /// many it acknowledged in the broker's place.
+    pub presence: Vec<Vec<u8>>,
+    pub acked: usize,
 }
 
 impl HideGate {
@@ -108,6 +117,8 @@ impl HideGate {
             profile: None,
             down_bytes: 0,
             files: true,
+            presence: Vec::new(),
+            acked: 0,
         }
     }
 
@@ -186,7 +197,7 @@ impl FakeServer {
             }
         };
         let (owner, conn, up) = (s.profile.clone(), s.conn, s.end.take());
-        // File packets are the gateway's; presence is not kept back here.
+        // File packets are the gateway's.
         let sorted = s.split.push(&up);
         let asks: Vec<Ask> = sorted
             .aside
@@ -194,7 +205,14 @@ impl FakeServer {
             .filter_map(|packet| s.files.take(packet, FILES_FREE))
             .collect();
         let mut up = sorted.now;
-        up.extend(sorted.presence.unwrap_or_default());
+        gate.acked += sorted.acks.len() / 4;
+        s.acks.extend(sorted.acks);
+        gate.presence.extend(sorted.presence.clone());
+        // Presence is not delayed here, but it goes between two packets only.
+        s.word = sorted.presence.or(s.word.take());
+        if s.split.between() {
+            up.extend(s.word.take().unwrap_or_default());
+        }
         self.mqtt_bytes(&owner, conn, &up);
         for ask in asks {
             self.hide_fetch(&id, ask);
@@ -204,6 +222,9 @@ impl FakeServer {
         let s = gate.sessions.get_mut(&id)?;
         // Broker bytes first; a file's slices fill what the answer has left.
         if s.edge.whole() {
+            // What the gateway acknowledged itself goes first.
+            let acks = std::mem::take(&mut s.acks);
+            s.end.send(&acks);
             let room = usize::try_from(request.want)
                 .unwrap_or(0)
                 .saturating_sub(s.end.unsent())
@@ -261,6 +282,8 @@ impl FakeServer {
                 files: GatewayFiles::new(if gate.files { MEDIA_BASE } else { "" }),
                 puts: HashMap::new(),
                 edge: Edge::new(),
+                acks: Vec::new(),
+                word: None,
             },
         );
         gate.opened += 1;

@@ -16,9 +16,9 @@
 use hqc::{Ciphertext, SharedSecret};
 
 use crate::hide::{
-    self, HQH, MIN_CHUNK_LEN, OPENING_ANSWER_HEAD, SESSION_ID_LEN, Session, SessionId,
+    self, HQH, MIN_CHUNK_LEN, OPENING_ANSWER_HEAD, Record, SESSION_ID_LEN, Session, SessionId,
 };
-use crate::hide_stream::{Heard, MAX_IN_FLIGHT, Role, Stream};
+use crate::hide_stream::{Heard, MAX_DATA_RECORDS, MAX_IN_FLIGHT, Role, Stream};
 use crate::noise::{HqnInitiator, HqnResponder, ServerStatic, ServerStaticPublic};
 use crate::wire::usize_from;
 use crate::{Entropy, Error, Kem};
@@ -54,8 +54,15 @@ fn take_in(
     mut each: impl FnMut(u64, Heard) -> Result<(), Error>,
 ) -> Result<bool, Error> {
     let chunks = session.open(area);
+    let mut data = 0usize;
     for chunk in &chunks {
-        let heard = stream.read(session, chunk.n, &chunk.records()?)?;
+        let records = chunk.records()?;
+        let carries = |r: &&Record<'_>| matches!(r, Record::Data { .. });
+        data = data.saturating_add(records.iter().filter(carries).count());
+        if data > MAX_DATA_RECORDS {
+            return Err(Error::Malformed("too many data records in one body"));
+        }
+        let heard = stream.read(session, chunk.n, &records)?;
         each(chunk.n, heard)?;
     }
     Ok(!chunks.is_empty())

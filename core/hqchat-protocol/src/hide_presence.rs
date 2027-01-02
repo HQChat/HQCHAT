@@ -11,11 +11,18 @@
 //! in order, and sorts them into what goes to the broker now, the presence
 //! publish to keep, and the file packets ([`crate::hide_files`]).
 //!
-//! It is a filter, not a decoder. Bytes that are not a small QoS 0 publish
-//! on a presence topic or under `$hide/` pass unread and unbuffered, a
-//! stream that is not MQTT included: the broker is the one that judges it.
-//! That holds for a file packet larger than any the client makes, too: a
-//! broker lets no client publish under `$`.
+//! It is a filter, not a decoder. Bytes that are not a small publish on a
+//! presence topic or a QoS 0 publish under `$hide/` pass unread and
+//! unbuffered, a stream that is not MQTT included: the broker is the one
+//! that judges it. That holds for a file packet larger than any the client
+//! makes, too: a broker lets no client publish under `$`.
+//!
+//! The app publishes its presence at QoS 1, and a publish kept back would
+//! keep its acknowledgement back too, or lose it when a later word takes
+//! its place. So the gateway acknowledges a presence publish itself, and
+//! what it keeps for the broker is the same publish at QoS 0, which the
+//! broker answers with nothing. Everyone who subscribes to presence does so
+//! at QoS 0, so the broker delivers the word as it would have.
 
 /// The largest presence publish kept. A larger one passes as it came: the
 /// client's own is under a hundred bytes.
@@ -30,6 +37,12 @@ const TOPIC_MOST: usize = 128;
 const PUBLISH: u8 = 3;
 /// The QoS bits of a PUBLISH's first byte.
 const QOS_BITS: u8 = 0x06;
+/// Those bits for QoS 1: the publish asks for an acknowledgement.
+const QOS_ONE: u8 = 0x02;
+/// The bit of a PUBLISH's first byte that says it was sent before.
+const DUP_BIT: u8 = 0x08;
+/// The first byte of a PUBACK, and the length of what follows it: the id.
+const PUBACK: [u8; 2] = [0x40, 2];
 
 /// What one run of stream bytes sorts into.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -43,12 +56,18 @@ pub struct Sorted {
     /// The file packets that ended in these bytes, whole and in order: for
     /// the gateway, never for the broker.
     pub aside: Vec<Vec<u8>>,
+    /// The acknowledgements of the presence publishes that ended in these
+    /// bytes and asked for one, in order: for the client, written into its
+    /// stream between two of the broker's packets.
+    pub acks: Vec<u8>,
 }
 
 /// What a packet taken out of the stream is.
 #[derive(Clone, Copy)]
 enum Kept {
     Presence,
+    /// Presence that asks for an acknowledgement: where its packet id is.
+    Asked(usize),
     File,
 }
 
@@ -116,7 +135,8 @@ fn judge(head: &[u8]) -> Verdict {
     // How much of the packet follows what is in `head`.
     let after = |read: usize| header.saturating_add(length).saturating_sub(read);
     let whole = header.saturating_add(length);
-    if first >> 4 != PUBLISH || first & QOS_BITS != 0 || whole > PACKET_MOST || length < 2 {
+    let qos = first & QOS_BITS;
+    if first >> 4 != PUBLISH || qos > QOS_ONE || whole > PACKET_MOST || length < 2 {
         return Verdict::Pass(after(head.len()));
     }
     let Some(size) = head.get(header..header.saturating_add(2)) else {
@@ -130,13 +150,54 @@ fn judge(head: &[u8]) -> Verdict {
     let Some(topic) = head.get(starts..starts.saturating_add(topic_len)) else {
         return Verdict::More;
     };
-    if is_presence(topic) && whole <= HELD_MOST {
-        Verdict::Hold(after(head.len()), Kept::Presence)
-    } else if topic.starts_with(PREFIX.as_bytes()) {
-        Verdict::Hold(after(head.len()), Kept::File)
-    } else {
-        Verdict::Pass(after(head.len()))
+    let ends = starts.saturating_add(topic_len);
+    if qos == 0 {
+        return if is_presence(topic) && whole <= HELD_MOST {
+            Verdict::Hold(after(head.len()), Kept::Presence)
+        } else if topic.starts_with(PREFIX.as_bytes()) {
+            Verdict::Hold(after(head.len()), Kept::File)
+        } else {
+            Verdict::Pass(after(head.len()))
+        };
     }
+    // Asked an acknowledgement: only presence is taken out, and only with
+    // an id a packet may have.
+    if !is_presence(topic) || whole > HELD_MOST || ends.saturating_add(2) > whole {
+        return Verdict::Pass(after(head.len()));
+    }
+    match head.get(ends..ends.saturating_add(2)) {
+        None => Verdict::More,
+        Some([0, 0]) => Verdict::Pass(after(head.len())),
+        Some(_) => Verdict::Hold(after(head.len()), Kept::Asked(ends)),
+    }
+}
+
+/// A presence publish that asked for an acknowledgement, as the broker gets
+/// it, and the acknowledgement the client gets: the publish without its id
+/// at `at`, at QoS 0 and as a first sending, and a PUBACK for that id.
+fn answered(whole: &[u8], at: usize) -> (Vec<u8>, Vec<u8>) {
+    let (front, rest) = whole.split_at(at.min(whole.len()));
+    let (id, payload) = rest.split_at(2.min(rest.len()));
+    let header = remaining(front)
+        .ok()
+        .flatten()
+        .map_or(0, |(_, header)| header);
+    let first = front
+        .first()
+        .map_or(0, |first| first & !(QOS_BITS | DUP_BIT));
+    let topic = front.get(header..).unwrap_or_default();
+    // What follows the first byte: at most HELD_MOST, so two bytes of length.
+    let length = topic.len().saturating_add(payload.len());
+    let mut plain = vec![first];
+    if length >= 0x80 {
+        plain.push(u8::try_from(length & 0x7f).unwrap_or_default() | 0x80);
+        plain.push(u8::try_from(length >> 7).unwrap_or_default());
+    } else {
+        plain.push(u8::try_from(length).unwrap_or_default());
+    }
+    plain.extend_from_slice(topic);
+    plain.extend_from_slice(payload);
+    (plain, [&PUBACK[..], id].concat())
 }
 
 impl PresenceSplit {
@@ -145,6 +206,13 @@ impl PresenceSplit {
         Self {
             state: State::Head(Vec::new()),
         }
+    }
+
+    /// Whether what went to the broker so far ends between two packets: the
+    /// only place where the publish kept back may be written. A packet whose
+    /// first bytes are still read here, or that is taken out, has not gone.
+    pub fn between(&self) -> bool {
+        matches!(self.state, State::Head(_) | State::Hold(..))
     }
 
     /// Sorts the stream's next bytes.
@@ -193,8 +261,13 @@ impl PresenceSplit {
                 State::Pass(0) => self.state = State::Head(Vec::new()),
                 State::Hold(kept, 0, what) => {
                     let whole = std::mem::take(kept);
-                    match what {
+                    match *what {
                         Kept::Presence => sorted.presence = Some(whole),
+                        Kept::Asked(at) => {
+                            let (plain, ack) = answered(&whole, at);
+                            sorted.presence = Some(plain);
+                            sorted.acks.extend(ack);
+                        }
                         Kept::File => sorted.aside.push(whole),
                     }
                     self.state = State::Head(Vec::new());
@@ -294,12 +367,133 @@ mod tests {
         assert_eq!(split.push(&[]), Sorted::default());
     }
 
+    /// A presence publish that asks for an acknowledgement, as the app
+    /// writes its own.
+    fn asked(word: &[u8], id: u16, retain: bool) -> Vec<u8> {
+        mqtt::encode(&Packet::Publish {
+            dup: false,
+            qos: QoS::AtLeastOnce,
+            retain,
+            topic: format!("u/{ME}/presence"),
+            packet_id: Some(id),
+            payload: word.to_vec(),
+        })
+        .unwrap()
+    }
+
+    fn puback(id: u16) -> Vec<u8> {
+        mqtt::encode(&Packet::Puback { packet_id: id }).unwrap()
+    }
+
     #[test]
-    fn what_is_not_a_small_plain_presence_publish_passes() {
+    fn presence_that_asks_for_an_acknowledgement_is_kept_without_one_and_acknowledged_here() {
+        let online = asked(b"{\"s\":\"online\"}", 0x1234, true);
+        let message = publish("cv/abc/1", &[9u8; 300], QoS::AtLeastOnce, false);
+        let stream = [ping(), online.clone(), message.clone()].concat();
+        for size in [1, 2, 3, 7, 64, stream.len()] {
+            let mut split = PresenceSplit::new();
+            let (mut now, mut kept, mut acks) = (Vec::new(), Vec::new(), Vec::new());
+            for run in stream.chunks(size) {
+                let sorted = split.push(run);
+                now.extend(sorted.now);
+                kept.extend(sorted.presence);
+                acks.extend(sorted.acks);
+            }
+            assert_eq!(now, [ping(), message.clone()].concat(), "in runs of {size}");
+            // The same word, retained, with no acknowledgement asked: the
+            // broker hears it as it hears a publish at QoS 0.
+            assert_eq!(kept, [presence(b"{\"s\":\"online\"}")], "in runs of {size}");
+            assert_eq!(acks, puback(0x1234), "in runs of {size}");
+        }
+    }
+
+    #[test]
+    fn the_stream_stands_between_two_packets_except_inside_one_that_passes() {
+        let message = publish("cv/abc/1", &[9u8; 300], QoS::AtLeastOnce, false);
+        let word = presence(b"{}");
+        let mut split = PresenceSplit::new();
+        assert!(split.between());
+        // A packet that passes: its bytes go as they come, so the broker is
+        // inside it until its last one.
+        let (start, end) = message.split_at(100);
+        assert_eq!(split.push(start).now, start);
+        assert!(!split.between());
+        assert_eq!(split.push(end).now, end);
+        assert!(split.between());
+        // Bytes still read, and a packet taken out, have not gone anywhere.
+        assert!(split.push(&word[..1]).now.is_empty());
+        assert!(split.between());
+        assert!(split.push(&word[1..word.len() - 1]).now.is_empty());
+        assert!(split.between());
+        assert_eq!(split.push(&word[word.len() - 1..]).presence, Some(word));
+        assert!(split.between());
+        // A stream whose lengths cannot be read never stands between two.
+        let mut lost = PresenceSplit::new();
+        lost.push(&[0x30, 0xff, 0xff, 0xff, 0xff, 0x01]);
+        assert!(!lost.between());
+    }
+
+    #[test]
+    fn every_presence_that_asked_is_acknowledged_in_order_and_the_last_is_the_one_kept() {
+        let mut again = asked(b"1", 8, false);
+        // Sent a second time, and said so.
+        again[0] |= 0x08;
+        let stream = [asked(b"0", 7, true), ping(), again, presence(b"2")].concat();
+        let sorted = PresenceSplit::new().push(&stream);
+        assert_eq!(sorted.now, ping());
+        assert_eq!(sorted.acks, [puback(7), puback(8)].concat());
+        assert_eq!(sorted.presence, Some(presence(b"2")));
+        // One that was not retained stays so, and is no longer a second sending.
+        let stream = [presence(b"2"), asked(b"1", 9, false)].concat();
+        let sorted = PresenceSplit::new().push(&stream);
+        let plain = publish(&format!("u/{ME}/presence"), b"1", QoS::AtMostOnce, false);
+        assert_eq!(sorted.presence, Some(plain));
+        assert_eq!(sorted.acks, puback(9));
+        // A word of no byte, and the longest kept.
+        for word in [vec![], vec![b'x'; HELD_MOST - 82]] {
+            let sorted = PresenceSplit::new().push(&asked(&word, 0xffff, true));
+            assert_eq!(sorted.presence, Some(presence(&word)));
+            assert_eq!(sorted.acks, puback(0xffff));
+            assert!(sorted.now.is_empty());
+        }
+    }
+
+    #[test]
+    fn presence_the_broker_would_refuse_passes_for_the_broker_to_refuse() {
+        // Exactly once, which no client of the broker uses.
+        let mut twice = asked(b"1", 7, true);
+        twice[0] = (twice[0] & !QOS_BITS) | 0x04;
+        // An acknowledgement asked under the one id no packet has.
+        let unnamed = {
+            let mut packet = asked(b"1", 7, true);
+            let at = packet.len() - 3;
+            packet[at..at + 2].copy_from_slice(&[0, 0]);
+            packet
+        };
+        // An acknowledgement asked and no room for its id.
+        let topic = format!("u/{ME}/presence");
+        let cut = publish(&topic, b"", QoS::AtMostOnce, true);
+        let mut short = cut.clone();
+        short[0] |= 0x02;
+        for packet in [twice, unnamed, short] {
+            for size in [1, 4, packet.len()] {
+                let stream = [packet.clone(), ping()].concat();
+                let mut split = PresenceSplit::new();
+                let mut now = Vec::new();
+                for run in stream.chunks(size) {
+                    let sorted = split.push(run);
+                    assert_eq!((sorted.presence, sorted.acks), (None, vec![]));
+                    now.extend(sorted.now);
+                }
+                assert_eq!(now, stream);
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_not_a_small_presence_publish_passes() {
         let topic = format!("u/{ME}/presence");
         let through = [
-            // Acknowledged: keeping it would keep its acknowledgement.
-            publish(&topic, b"1", QoS::AtLeastOnce, true),
             // Larger than any presence.
             publish(&topic, &[1u8; HELD_MOST], QoS::AtMostOnce, true),
             // Other topics, near and far.

@@ -472,6 +472,60 @@ test("the addon holds a session's files at the gateway: a PUT passed on, a piece
   assert.equal(edge.whole, true);
 });
 
+test("the addon acknowledges presence that asked, lets a piece go, and knows a session the broker accepted", () => {
+  // Presence at QoS 1: handed over as a QoS 0 publish, with the acknowledgement to write back.
+  const split = new core.HidePresenceSplit();
+  const online = publish(`u/${ME}/presence`, '{"online":true}');
+  const topicEnd = 4 + online.readUInt16BE(2);
+  const asked = Buffer.concat([
+    Buffer.from([0x33, online[1]! + 2]),
+    online.subarray(2, topicEnd),
+    Buffer.from([0x01, 0x02]),
+    online.subarray(topicEnd),
+  ]);
+  const sorted = split.push(asked);
+  assert.equal(sorted.now.length, 0);
+  assert.ok(sorted.presence.equals(online));
+  assert.ok(sorted.acks.equals(Buffer.from([0x40, 0x02, 0x01, 0x02])));
+  assert.equal(split.push(online).acks.length, 0, "presence that asked for nothing is given nothing");
+  // The broker's stream is inside a packet only while one passes through.
+  const message = publish("cv/abc/1", "sealed");
+  assert.equal(split.between, true);
+  split.push(message.subarray(0, 12));
+  assert.equal(split.between, false);
+  split.push(message.subarray(12));
+  assert.equal(split.between, true);
+
+  // A piece that was read and is let go: its room comes back, its download ends as failed.
+  const files = new core.HideFiles("https://media.example");
+  const [ask] = split.push(publish("$hide/get/3/head", "0 5000\nhttps://media.example/ff")).aside;
+  files.take(ask, 1 << 30);
+  assert.equal(files.fetched, 0, "asked for, not read yet");
+  files.got(3n, 200, 5000, randomBytes(5000));
+  assert.deepEqual([files.fetched, files.held], [5000, 5000]);
+  files.letGo();
+  assert.deepEqual([files.fetched, files.held], [0, 0]);
+  assert.deepEqual(
+    readPublishes(files.fill(4096)).map((p) => [p.topic, p.payload.toString()]),
+    [
+      ["$hide/get/3/head", "200 5000 5000"],
+      ["$hide/get/3/head", "0 0 0"],
+    ],
+    "the second word ends the download the first one announced",
+  );
+
+  // The broker's first four bytes say whether it took the session.
+  const edge = new core.HideEdge();
+  assert.equal(edge.accepted, null);
+  edge.push(Buffer.from([0x20, 0x02]));
+  assert.equal(edge.accepted, null, "not before the answer is whole");
+  edge.push(Buffer.from([0x01, 0x00]));
+  assert.equal(edge.accepted, true);
+  const refused = new core.HideEdge();
+  refused.push(Buffer.from([0x20, 0x02, 0x00, 0x05]));
+  assert.equal(refused.accepted, false);
+});
+
 // --- the sending rule on paper --------------------------------------------------------
 
 const KEPT_PROFILE = path.join(__dirname, "../../hqchat-engine/profiles/feed-site.json");

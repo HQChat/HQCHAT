@@ -340,6 +340,45 @@ fn coming_back_to_the_app_opens_a_page_and_staying_in_it_does_not() {
 }
 
 #[test]
+fn the_presence_the_engine_publishes_is_what_the_gateway_keeps_back_and_acknowledges() {
+    let server = offering_hide();
+    let mut a = Client::signed_in_with(&server, "a", hidden("a"));
+    pass(&mut [&mut a], 5_000);
+    let topic = format!("u/{}/presence", a.id());
+    let said = |server: &std::rc::Rc<std::cell::RefCell<FakeServer>>| -> Vec<Vec<u8>> {
+        let routed = &server.borrow().broker.routed;
+        let words = routed.iter().filter(|(t, _)| *t == topic);
+        words.map(|(_, word)| word.clone()).collect()
+    };
+    // The word the engine says when the link comes up is one the gateway's
+    // filter takes out of the stream and acknowledges: the one it would
+    // keep back.
+    assert_eq!(server.borrow_mut().gate().presence.len(), 1);
+    assert_eq!(server.borrow_mut().gate().acked, 1);
+    assert_eq!(said(&server), [br#"{"s":"online"}"#.to_vec()]);
+    // So is every word that follows. The engine may have 128 publishes
+    // unacknowledged and no more: more words than that are all taken out,
+    // so the gateway's acknowledgements are ones the engine accepts.
+    let turns = 150;
+    for turn in 0..turns {
+        let e = a.engine.set_presence(turn % 2 == 1, a.now);
+        a.pump(e);
+        pass(&mut [&mut a], 1_000);
+    }
+    pass(&mut [&mut a], 60_000);
+    assert_eq!(server.borrow_mut().gate().acked, 1 + turns);
+    // Of the words one request brings the last is the one handed over: a
+    // retained publish that asks for no acknowledgement. The broker hears
+    // those and no other presence.
+    let kept = server.borrow_mut().gate().presence.clone();
+    assert!(kept.iter().all(|packet| packet.first() == Some(&0x31)));
+    assert_eq!(said(&server).len(), kept.len());
+    assert_eq!(said(&server).last().unwrap(), br#"{"s":"online"}"#);
+    assert!(connected(&a));
+    assert!(dropped(&a).is_empty(), "{:?}", dropped(&a));
+}
+
+#[test]
 fn a_receipt_rides_the_next_request_and_causes_none() {
     let server = offering_hide();
     let mut a = Client::signed_in_with(&server, "a", hidden("a"));

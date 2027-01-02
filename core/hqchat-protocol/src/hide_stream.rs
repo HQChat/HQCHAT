@@ -29,6 +29,7 @@
 //! and how large a body is are the caller's to know.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Bound;
 
 use crate::hide::{DATA_HEADER_LEN, MAX_DATA, MIN_CHUNK_LEN, Record, Sealed, Session};
 use crate::{Entropy, Error};
@@ -43,6 +44,11 @@ pub const MAX_HELD_PIECES: usize = 64;
 /// and the oldest is sent again, as if reported lost: bytes that arrive
 /// twice are dropped by their offset, bytes forgotten would never arrive.
 pub const MAX_CARRIERS: usize = 64;
+
+/// How many `data` records one body carries. A sender writes no more, and
+/// a body with more is a peer that breaks the protocol: each record is work
+/// for the receiver, and an honest body has a few.
+pub const MAX_DATA_RECORDS: usize = 64;
 
 /// How many requests a session holds in flight. The client makes none past
 /// it. The gateway answers a further one as an unknown path, before it
@@ -99,56 +105,69 @@ struct Inbox {
 }
 
 impl Inbox {
+    /// Takes in the bytes of one `data` record. What it costs follows the
+    /// record and the pieces it joins, never the size of a piece it only
+    /// lands in or adds to.
     fn on_data(&mut self, offset: u64, bytes: &[u8]) -> Result<(), Error> {
         let end = offset
             .checked_add(offset_of(bytes.len()))
             .ok_or(Error::Malformed("stream bytes past the end of the stream"))?;
         // Only what is not delivered yet and inside the window is kept.
-        let mut start = offset.max(self.delivered);
+        let start = offset.max(self.delivered);
         let end = end.min(self.delivered.saturating_add(self.window));
         if start >= end {
             return Ok(());
         }
-        let skip = count_of(start.saturating_sub(offset));
-        let mut piece: Vec<u8> = bytes
-            .iter()
-            .skip(skip)
-            .take(count_of(end.saturating_sub(start)))
-            .copied()
-            .collect();
+        // The record's bytes from stream offset `from` on, up to `end`.
+        let from = |from: u64| {
+            let skip = count_of(from.saturating_sub(offset));
+            let take = count_of(end.saturating_sub(from));
+            bytes
+                .get(skip..skip.saturating_add(take))
+                .unwrap_or_default()
+        };
 
-        // A held piece that begins at or before this one and reaches it:
-        // its bytes stay, this one adds what lies past its end.
-        if let Some((&before, held)) = self.held.range(..=start).next_back() {
+        // A held piece that begins at or before this record and reaches it:
+        // its bytes stay, and the record adds what lies past its end.
+        let mut at = start;
+        let mut joined = false;
+        if let Some((&before, held)) = self.held.range_mut(..=start).next_back() {
             let before_end = before.saturating_add(offset_of(held.len()));
+            if before_end >= end {
+                // Every byte of the record is held already.
+                return Ok(());
+            }
             if before_end >= start {
-                let mut joined = held.clone();
-                joined.extend(
-                    piece
-                        .iter()
-                        .skip(count_of(before_end.saturating_sub(start))),
-                );
-                self.held.remove(&before);
-                start = before;
-                piece = joined;
+                held.extend_from_slice(from(before_end));
+                at = before;
+                joined = true;
             }
         }
-        // Held pieces that begin inside this one, or right at its end.
+        if !joined {
+            self.held.insert(start, from(start).to_vec());
+        }
+        // Held pieces that begin inside the piece the record is now part
+        // of, or right at its end, become part of it too.
         loop {
-            let piece_end = start.saturating_add(offset_of(piece.len()));
-            let Some((&inside, _)) = self.held.range(start..=piece_end).next() else {
+            let piece_end = self
+                .held
+                .get(&at)
+                .map_or(at, |piece| at.saturating_add(offset_of(piece.len())));
+            let later = (Bound::Excluded(at), Bound::Included(piece_end));
+            let Some((&inside, _)) = self.held.range(later).next() else {
                 break;
             };
-            let held = self.held.remove(&inside).unwrap_or_default();
-            let at = count_of(inside.saturating_sub(start));
-            // Held bytes stay where the two overlap; the rest is appended.
-            for (slot, byte) in piece.iter_mut().skip(at).zip(&held) {
-                *slot = *byte;
+            let next = self.held.remove(&inside).unwrap_or_default();
+            if let Some(piece) = self.held.get_mut(&at) {
+                // Held bytes stay where the two overlap; the rest is appended.
+                let begins = count_of(inside.saturating_sub(at));
+                for (slot, byte) in piece.iter_mut().skip(begins).zip(&next) {
+                    *slot = *byte;
+                }
+                let covered = piece.len().saturating_sub(begins);
+                piece.extend(next.iter().skip(covered));
             }
-            let covered = piece.len().saturating_sub(at);
-            piece.extend(held.iter().skip(covered));
         }
-        self.held.insert(start, piece);
         // Pieces neither overlap nor touch, so at most one begins here.
         if let Some(next) = self.held.remove(&self.delivered) {
             self.delivered = self.delivered.saturating_add(offset_of(next.len()));
@@ -451,7 +470,7 @@ impl Stream {
         }
         let mut spans = Vec::new();
         let mut pieces = Vec::new();
-        while stream && left > DATA_HEADER_LEN {
+        while stream && left > DATA_HEADER_LEN && spans.len() < MAX_DATA_RECORDS {
             let max = left.saturating_sub(DATA_HEADER_LEN).min(MAX_DATA);
             let Some(span) = self.outbox.take(max) else {
                 break;
@@ -617,5 +636,138 @@ impl Stream {
             }
         }
         Ok(heard)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use crate::OsEntropy;
+    use crate::noise::{SymmetricState, Transport};
+
+    /// The two ends of one session, on keys split from a fixed state.
+    fn pair() -> (Session, Session) {
+        let state = SymmetricState::new("hide stream unit tests");
+        let (up, down) = state.split();
+        let (up_again, down_again) = state.split();
+        let id = [5u8; crate::hide::SESSION_ID_LEN];
+        let transport = |send, recv| Transport {
+            send,
+            recv,
+            handshake_hash: state.h,
+        };
+        (
+            Session::new(transport(up, down), id),
+            Session::new(transport(down_again, up_again), id),
+        )
+    }
+
+    #[test]
+    fn a_body_is_written_with_a_bounded_number_of_data_records() {
+        let (mut client, mut gateway) = pair();
+        let mut sender = Stream::new(Role::Gateway, WINDOW);
+        let sent: Vec<u8> = (0..200).collect();
+        sender.send(&sent);
+        // Every byte left once, two to a body, and all of it is to go again.
+        sender.outbox.next = 200;
+        sender.outbox.again = (0..100).map(|i| (2 * i, 2 * i + 2)).collect();
+        let mut receiver = Stream::new(Role::Client, WINDOW);
+        let mut counts = Vec::new();
+        for _ in 0..2 {
+            let sealed = sender
+                .answer(&mut gateway, None, None, 8192, &mut OsEntropy)
+                .unwrap();
+            let chunks = client.open(&sealed.bytes);
+            let records = chunks[0].records().unwrap();
+            let data = |r: &&Record<'_>| matches!(r, Record::Data { .. });
+            counts.push(records.iter().filter(data).count());
+            receiver.read(&mut client, chunks[0].n, &records).unwrap();
+        }
+        assert_eq!(counts, [MAX_DATA_RECORDS, 100 - MAX_DATA_RECORDS]);
+        assert_eq!(receiver.take(), sent);
+    }
+
+    fn inbox(window: usize) -> Inbox {
+        Inbox {
+            delivered: 0,
+            window: offset_of(window),
+            held: BTreeMap::new(),
+            ready: Vec::new(),
+        }
+    }
+
+    /// Where the piece held at `offset` keeps its bytes.
+    fn place(inbox: &Inbox, offset: u64) -> *const u8 {
+        inbox.held[&offset].as_ptr()
+    }
+
+    #[test]
+    fn a_record_inside_a_held_piece_leaves_the_piece_where_it_is() {
+        let mut inbox = inbox(WINDOW);
+        let piece = vec![7u8; WINDOW - 1];
+        inbox.on_data(1, &piece).unwrap();
+        let before = place(&inbox, 1);
+        // Small records anywhere inside it, its first and last byte included:
+        // the piece is neither copied nor changed, however large it is.
+        for at in (1..WINDOW as u64).step_by(97).chain([WINDOW as u64 - 1]) {
+            inbox.on_data(at, b"x").unwrap();
+            assert_eq!(place(&inbox, 1), before, "a record at {at}");
+        }
+        inbox.on_data(1, &piece).unwrap();
+        assert_eq!(place(&inbox, 1), before, "the whole piece again");
+        assert_eq!(inbox.held.len(), 1);
+        inbox.on_data(0, b"s").unwrap();
+        assert_eq!(inbox.ready.len(), WINDOW);
+        assert_eq!(inbox.ready[0], b's');
+        assert!(inbox.ready[1..].iter().all(|b| *b == 7));
+    }
+
+    #[test]
+    fn a_record_that_adds_to_a_held_piece_extends_it_without_copying_it_each_time() {
+        let mut inbox = inbox(WINDOW);
+        let held = 200 * 1024;
+        inbox.on_data(1, &vec![7u8; held]).unwrap();
+        // A byte at a time, each record overlapping the piece's last byte:
+        // the piece moves when it outgrows its room, not once a record.
+        let (mut moves, mut at) = (0, place(&inbox, 1));
+        for n in 0..2000u64 {
+            let end = 1 + held as u64 + n;
+            inbox.on_data(end - 1, &[7, 9]).unwrap();
+            let now = place(&inbox, 1);
+            moves += usize::from(now != at);
+            at = now;
+        }
+        assert!(moves <= 4, "{moves} copies of the piece for 2000 records");
+        let piece = &inbox.held[&1];
+        assert_eq!(piece.len(), held + 2000);
+        assert!(piece[..held].iter().all(|b| *b == 7));
+        assert!(
+            piece[held..].iter().all(|b| *b == 9),
+            "held bytes stay, new ones follow"
+        );
+    }
+
+    #[test]
+    fn a_record_joins_the_pieces_it_reaches_and_what_was_held_first_stays() {
+        let mut inbox = inbox(64);
+        inbox.on_data(4, b"ef").unwrap();
+        inbox.on_data(8, b"ij").unwrap();
+        inbox.on_data(12, b"mnop").unwrap();
+        // From inside the first piece to inside the last, over the middle one.
+        inbox.on_data(5, b"FghIJklM").unwrap();
+        assert_eq!(inbox.held.len(), 1);
+        assert_eq!(&inbox.held[&4], b"efghijklmnop");
+        // A record that begins before every piece and ends inside one.
+        inbox.on_data(2, b"cdEF").unwrap();
+        assert_eq!(&inbox.held[&2], b"cdefghijklmnop");
+        // One that touches a piece's end, and one that ends where the next begins.
+        inbox.on_data(20, b"uv").unwrap();
+        inbox.on_data(16, b"qr").unwrap();
+        inbox.on_data(18, b"st").unwrap();
+        assert_eq!(inbox.held.len(), 1);
+        inbox.on_data(0, b"ab").unwrap();
+        assert_eq!(inbox.ready, b"abcdefghijklmnopqrstuv");
+        assert!(inbox.held.is_empty());
     }
 }

@@ -1,9 +1,9 @@
 import type { GatewayLimits, GatewayStats, RefusalReason } from "./gateway";
 
 /**
- * The gateway's per-address and process-wide bookkeeping: handshakes in
- * progress, established streams, handshake rate windows, the replay cache of
- * client ephemerals, and refusal counts.
+ * The gateway's bookkeeping per address, per network and for the process:
+ * handshakes in progress, established streams, handshake rate windows, the
+ * replay cache of client ephemerals, and refusal counts.
  */
 export class Admission {
   private halfOpen = 0;
@@ -12,6 +12,7 @@ export class Admission {
   private readonly handshakesByIp = new Map<string, number>();
   private readonly handshakesByPrefix = new Map<string, number>();
   private readonly connectionsByIp = new Map<string, number>();
+  private readonly connectionsByPrefix = new Map<string, number>();
   private readonly rateByIp = new Map<string, { windowStart: number; count: number }>();
   /** Ephemeral key (hex) → expiry. */
   private readonly seenEphemerals = new Map<string, number>();
@@ -29,6 +30,10 @@ export class Admission {
       return "prefix-handshakes";
     }
     if ((this.connectionsByIp.get(ip) ?? 0) >= this.limits.perIpConnections) return "ip-connections";
+    const perPrefix = this.limits.perPrefixConnections;
+    if (perPrefix !== undefined && (this.connectionsByPrefix.get(addressPrefix(ip)) ?? 0) >= perPrefix) {
+      return "prefix-connections";
+    }
     if (!this.withinRate(ip)) return "ip-rate";
     return null;
   }
@@ -52,11 +57,13 @@ export class Admission {
   connectionOpened(ip: string): void {
     this.established++;
     bump(this.connectionsByIp, ip, 1);
+    bump(this.connectionsByPrefix, addressPrefix(ip), 1);
   }
 
   connectionClosed(ip: string): void {
     this.established--;
     bump(this.connectionsByIp, ip, -1);
+    bump(this.connectionsByPrefix, addressPrefix(ip), -1);
   }
 
   countRefusal(reason: RefusalReason): void {
@@ -129,7 +136,7 @@ export function addressPrefix(ip: string): string {
   return `${hex.slice(0, 14)}/56`;
 }
 
-function bump(m: Map<string, number>, ip: string, d: number): void {
+export function bump(m: Map<string, number>, ip: string, d: number): void {
   const n = (m.get(ip) ?? 0) + d;
   if (n <= 0) m.delete(ip);
   else m.set(ip, n);

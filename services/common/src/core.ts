@@ -111,10 +111,17 @@ export interface HideGatewayEnd {
 export interface HidePresenceSplit {
   /**
    * The stream's next bytes, sorted. `presence` is the last presence publish
-   * that ended in them, whole; `aside` are the packets that carry files,
-   * which are the gateway's own (`HideFiles`) and never the broker's.
+   * that ended in them, whole and at QoS 0; `aside` are the packets that
+   * carry files, which are the gateway's own (`HideFiles`) and never the
+   * broker's; `acks` are the acknowledgements of the presence publishes that
+   * asked for one, for the client's stream.
    */
-  push(bytes: Buffer): { now: Buffer; presence?: Buffer; aside: Buffer[] };
+  push(bytes: Buffer): { now: Buffer; presence?: Buffer; aside: Buffer[]; acks: Buffer };
+  /**
+   * Whether what `now` gave so far ends between two packets: the only place
+   * where the presence kept back may be written into the broker's stream.
+   */
+  readonly between: boolean;
 }
 
 /**
@@ -151,12 +158,18 @@ export interface HideFiles {
   readonly held: number;
   /** Whether something waits to be written into the client's stream. */
   readonly pending: boolean;
+  /** Bytes of pieces that came and are not written into the client's stream yet. */
+  readonly fetched: number;
+  /** Lets go of every piece that came and is not written yet; the client is told those downloads failed. */
+  letGo(): void;
 }
 
 /** Follows a stream of MQTT packets to know when it stands between two. */
 export interface HideEdge {
   push(bytes: Buffer): void;
   readonly whole: boolean;
+  /** Whether the broker accepted the session: null until its answer to the CONNECT is whole. */
+  readonly accepted: boolean | null;
 }
 
 /** One request of a hide session, as the sending rule decides it. */
