@@ -592,3 +592,84 @@ fn a_friends_list_overtaken_by_a_block_is_not_read_as_a_friend_who_left() {
         "and the history stays"
     );
 }
+
+/// What a friend is called here, as the app reads it.
+fn called(c: &Client, id: &str) -> Option<String> {
+    let friends = c.engine.friends();
+    friends
+        .iter()
+        .find(|f| f.id == id)
+        .unwrap()
+        .username
+        .clone()
+}
+
+#[test]
+fn a_name_listed_for_two_friends_stays_with_the_one_who_had_it() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut others = [
+        Client::signed_in(&server, "b"),
+        Client::signed_in(&server, "c"),
+    ];
+    // Both orders of ids are met: each of the two is the one who had the name.
+    for had in [0, 1] {
+        let (first, second) = (others[had].id(), others[1 - had].id());
+        server.borrow_mut().users.get_mut(&first).unwrap().username = Some("alice".into());
+        server.borrow_mut().users.get_mut(&second).unwrap().username = Some("carol".into());
+        for o in &mut others {
+            if !a.engine.friends().iter().any(|f| f.id == o.id()) {
+                Client::befriend(&mut a, o);
+            }
+        }
+        a.start(a.now);
+        assert_eq!(called(&a, &first).as_deref(), Some("alice"));
+        assert_eq!(called(&a, &second).as_deref(), Some("carol"));
+
+        server.borrow_mut().users.get_mut(&second).unwrap().username = Some("Alice".into());
+        a.start(a.now);
+        assert_eq!(called(&a, &first).as_deref(), Some("alice"));
+        assert_eq!(called(&a, &second), None, "the other goes by their id");
+    }
+}
+
+#[test]
+fn a_name_no_username_can_be_is_not_shown() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    // The first letter is Cyrillic.
+    server.borrow_mut().users.get_mut(&b.id()).unwrap().username = Some("\u{430}lice".into());
+    a.start(a.now);
+    assert_eq!(called(&a, &b.id()), None);
+}
+
+#[test]
+fn prekey_secrets_nobody_uses_do_not_pile_up() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut sizes = Vec::new();
+    for _ in 0..12 {
+        // Every key is claimed, and nothing ever comes of it.
+        server
+            .borrow_mut()
+            .users
+            .get_mut(&a.id())
+            .unwrap()
+            .one_time
+            .clear();
+        // The pool is looked at after each sign-in.
+        a.start(a.now.saturating_add(13 * 3600 * 1000));
+        assert!(
+            !server.borrow().users[&a.id()].one_time.is_empty(),
+            "the pool is refilled"
+        );
+        sizes.push(a.store.get("state".into()).unwrap().len());
+    }
+    assert!(
+        sizes[0] < sizes[3],
+        "secrets are kept for the keys given out: {sizes:?}"
+    );
+    assert_eq!(sizes[8], sizes[11], "and no more than that: {sizes:?}");
+}
