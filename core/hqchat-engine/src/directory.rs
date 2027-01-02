@@ -25,6 +25,10 @@ use crate::types::{CoreError, InviteView, ReportInput, SentInviteView};
 pub(crate) const PREKEY_POOL: u32 = 8;
 /// Replenish once the published pool falls to this.
 pub(crate) const PREKEY_REPLENISH_AT: u32 = 4;
+/// One-time secrets kept at most, eight pools: far more than can be on
+/// their way at once, since a pool is refilled only while this client is
+/// online and taking what comes.
+pub(crate) const PREKEY_SECRETS_KEPT: usize = 64;
 
 /// The safety number of two ids: SHA-256 of the two raw ids sorted and
 /// concatenated, as 12 groups of 5 digits in 3 rows. Both sides compute the
@@ -181,15 +185,35 @@ impl Core {
             if let Ok(was) = PeerId::parse(&text("was")) {
                 moved_from.insert(was);
             }
-            let username = row
-                .get("username")
-                .and_then(Value::as_str)
-                .filter(|u| !u.is_empty())
-                .map(str::to_owned);
+            let username = listed_name(row);
             // Both follow the lanes, by the server's word. A server from
             // before the lanes says nothing, which reads as "shared".
             let split = row.get("split").and_then(Value::as_bool) == Some(true);
             live.insert(id, (username, convo, handshake, split));
+        }
+        // A name belongs to one account. Listed for two, it stays with the
+        // one already called that here, and the other goes by its id.
+        let mut holders: BTreeMap<String, PeerId> = BTreeMap::new();
+        for (id, (username, _, _, _)) in &live {
+            let Some(name) = username.as_deref().map(str::to_lowercase) else {
+                continue;
+            };
+            let holds = self
+                .peers
+                .get(id)
+                .and_then(|p| p.username.as_deref())
+                .is_some_and(|held| held.eq_ignore_ascii_case(&name));
+            if holds || !holders.contains_key(&name) {
+                holders.insert(name, id.clone());
+            }
+        }
+        for (id, (username, _, _, _)) in &mut live {
+            let held = username
+                .as_deref()
+                .and_then(|name| holders.get(&name.to_lowercase()));
+            if held.is_some_and(|holder| holder != id) {
+                *username = None;
+            }
         }
 
         let mut subscribe: Vec<(String, QoS)> = Vec::new();
@@ -321,14 +345,9 @@ impl Core {
             .iter()
             .filter_map(|r| {
                 let id = PeerId::parse(&r.get("id")?.as_str()?.to_lowercase()).ok()?;
-                let username = r
-                    .get("username")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
                 Some(InviteView {
                     id: id.to_string(),
-                    username,
+                    username: listed_name(r).unwrap_or_default(),
                 })
             })
             .collect();
@@ -712,6 +731,10 @@ impl Core {
             p.one_time.insert(id, secret);
             minted.push(json!({ "id": id, "prekey": hex::encode(public.as_bytes()) }));
         }
+        // A key claimed and never used would be kept for ever: the oldest go.
+        while p.one_time.len() > PREKEY_SECRETS_KEPT {
+            p.one_time.pop_first();
+        }
         if medium.is_empty() && minted.is_empty() {
             return;
         }
@@ -764,6 +787,15 @@ impl Core {
             self.publish_prekeys(now, 0);
         }
     }
+}
+
+/// The username a row of the server's gives. One with a character no username
+/// has is none at all: two names that differ must look different.
+pub(crate) fn listed_name(row: &Value) -> Option<String> {
+    row.get("username")
+        .and_then(Value::as_str)
+        .filter(|u| !u.is_empty() && u.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .map(str::to_owned)
 }
 
 /// An identity record as `GET /peer/{id}/key` returns it, checked for shape

@@ -23,6 +23,7 @@ use hqchat_protocol::topics::{self, TopicId};
 use serde_json::{Value, json};
 
 use crate::core::Core;
+use crate::directory::listed_name;
 use crate::effect::{Action, Effect, Method};
 use crate::group::{CoMember, Group, HeldRoster, Invitee};
 use crate::http::{Answer, Pending};
@@ -52,13 +53,6 @@ fn text(row: &Value, key: &str) -> Option<String> {
     row.get(key).and_then(Value::as_str).map(str::to_lowercase)
 }
 
-fn name_of(row: &Value) -> Option<String> {
-    row.get("username")
-        .and_then(Value::as_str)
-        .filter(|u| !u.is_empty())
-        .map(str::to_owned)
-}
-
 /// A group id as the server writes it: 64 hex characters.
 pub(crate) fn group_id(hex: &str) -> Option<GroupId> {
     let bytes: [u8; 32] = hex::decode(hex.to_lowercase()).ok()?.try_into().ok()?;
@@ -75,7 +69,7 @@ impl Listed {
             .map(|m| {
                 Some(ListedMember {
                     id: PeerId::parse(&text(m, "id")?).ok()?,
-                    username: name_of(m),
+                    username: listed_name(m),
                     mailbox: TopicId::parse(&text(m, "mailbox_id")?).ok()?,
                 })
             })
@@ -88,7 +82,7 @@ impl Listed {
                     .filter_map(|i| {
                         Some(Invitee {
                             id: PeerId::parse(&text(i, "id")?).ok()?,
-                            username: name_of(i),
+                            username: listed_name(i),
                             sent_at: i.get("sent_at").and_then(Value::as_i64).unwrap_or(0),
                         })
                     })
