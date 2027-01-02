@@ -395,6 +395,40 @@ fn a_member_who_leaves_is_dropped_from_the_admins_roster() {
 }
 
 #[test]
+fn an_admin_who_leaves_without_handing_over_leaves_the_group_with_no_admin() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+    sync(&mut b);
+    settle(&mut [&mut a, &mut b]);
+    assert!(!group(&b, &gid).frozen);
+
+    let e = a.engine.leave_group(gid.clone(), support::NOW);
+    run(&mut a, e);
+    settle(&mut [&mut a, &mut b]);
+    assert!(!a.seen.iter().any(|e| matches!(
+        e,
+        Effect::ActionFailed {
+            action: Action::GroupLeave,
+            ..
+        }
+    )));
+    assert!(group(&a, &gid).left, "kept on the device, read-only");
+    assert_eq!(server.borrow().groups[&gid].admin, None);
+
+    // The one who stays has a group nobody can change, and is not made its
+    // admin.
+    sync(&mut b);
+    settle(&mut [&mut a, &mut b]);
+    let g = group(&b, &gid);
+    assert!(g.frozen && !g.left);
+    assert_ne!(g.admin, Some(b.id()));
+}
+
+#[test]
 fn the_admin_hands_the_group_over_before_leaving_it() {
     let server = FakeServer::shared();
     let mut a = Client::signed_in(&server, "a");
@@ -402,11 +436,6 @@ fn the_admin_hands_the_group_over_before_leaving_it() {
     Client::befriend(&mut a, &mut b);
     let gid = create(&mut a, "trip");
     join(&mut a, &mut b, &gid);
-
-    let e = a.engine.leave_group(gid.clone(), support::NOW);
-    run(&mut a, e);
-    assert!(failed(&a, Action::GroupLeave, "ADMIN_MUST_HAND_OVER"));
-    assert!(!group(&a, &gid).left);
 
     let e = a.engine.hand_over_group(gid.clone(), b.id());
     run(&mut a, e);

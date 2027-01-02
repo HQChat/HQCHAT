@@ -588,27 +588,12 @@ impl Core {
         });
     }
 
-    /// Leaves a group. Its admin hands it over first, unless they are alone
-    /// in it; the server refuses otherwise.
+    /// Leaves a group. An admin who leaves without handing the group over
+    /// leaves it with no admin: it stays as it is for those who remain, and
+    /// nobody is made its admin.
     pub fn leave_group(&mut self, gid: &GroupId, now: i64) -> Result<(), CoreError> {
-        let g = self
-            .groups
-            .get(gid)
-            .filter(|g| !g.is_read_only())
-            .ok_or_else(|| CoreError::State("not a group this user is in".into()))?;
-        // The server refuses an admin who leaves others behind: nothing is
-        // said to the members before the role is handed over.
-        let alone = g
-            .roster
-            .as_ref()
-            .is_none_or(|r| r.roster.members.len() <= 1);
-        if !alone && self.me.as_ref().is_some_and(|me| g.is_admin(me)) && !g.frozen {
-            self.emit(Effect::ActionFailed {
-                action: Action::GroupLeave,
-                status: 0,
-                code: "ADMIN_MUST_HAND_OVER".into(),
-            });
-            return Ok(());
+        if self.groups.get(gid).is_none_or(Group::is_read_only) {
+            return Err(CoreError::State("not a group this user is in".into()));
         }
         // The members hear it from this user first, while their mailboxes
         // are still the ones held here.
