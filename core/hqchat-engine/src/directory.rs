@@ -6,8 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use hqc::KeyPair;
 use hqchat_protocol::PeerId;
 use hqchat_protocol::identity::IdentityRecord;
@@ -571,29 +569,32 @@ impl Core {
         };
         body.insert("peer".into(), json!(peer_id.as_str()));
         body.insert("category".into(), json!(r.reason));
+        let mut file = None;
         match quoted {
             Some(HandedIn::Text { msg_id, text }) => {
                 body.insert("excerpt".into(), json!(text));
                 body.insert("messageId".into(), json!(msg_id));
             }
             Some(HandedIn::File { msg_id, sealed }) => {
-                body.insert("evidence".into(), json!(STANDARD.encode(sealed)));
                 body.insert("messageId".into(), json!(msg_id));
+                file = Some(sealed);
             }
             None => {}
         }
         if let Some(note) = r.note.as_deref().filter(|n| !n.is_empty()) {
             body.insert("note".into(), json!(note));
         }
-        let body = Value::Object(body);
+        let block = r.block.then_some(peer_id);
+        // A file goes to the storage first, and the report names it.
+        if let Some(sealed) = file {
+            return self.file_report(body, block, sealed);
+        }
         self.request(
             Method::Post,
             "/report",
-            Some(body),
+            Some(Value::Object(body)),
             true,
-            Pending::Report {
-                block: r.block.then_some(peer_id),
-            },
+            Pending::Report { block },
         );
         Ok(())
     }

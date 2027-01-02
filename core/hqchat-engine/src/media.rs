@@ -38,10 +38,11 @@ use hqchat_protocol::group::{GroupId, GroupMessage};
 use hqchat_protocol::media::{self, BlobRef, MediaKind, MediaPointer, Sealer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::core::Core;
-use crate::effect::{Effect, Method};
+use crate::effect::{Action, Effect, Method};
 use crate::http::{Answer, Pending};
 use crate::persist::{self, Chat, ChatRef, StoredAttachment, StoredMessage};
 use crate::ports::FileSource;
@@ -157,7 +158,23 @@ enum Stage {
     },
 }
 
-/// Files on the move. Holds ids only: secrets stay in the store.
+/// Where the sealed files of reports under way are kept in the store.
+const REPORT_FILES: &str = "report/";
+
+/// A report whose file is on its way to the storage: what the report says,
+/// who to block once it is filed, and the sealed file as the store keeps it.
+#[derive(Debug)]
+pub(crate) struct Filing {
+    body: serde_json::Map<String, Value>,
+    block: Option<PeerId>,
+    /// The store's key of the sealed file.
+    key: String,
+    len: u64,
+    hash: [u8; 32],
+}
+
+/// Files on the move. Holds ids, and the reports whose file is on its way:
+/// secrets stay in the store.
 #[derive(Default, Debug)]
 pub(crate) struct Media {
     /// Files still to upload, in order; read from the store on first use.
@@ -172,6 +189,10 @@ pub(crate) struct Media {
     downloads: HashMap<u64, (Chat, String)>,
     /// Upload jobs: job → message id.
     puts: HashMap<u64, String>,
+    /// Reports whose file is going up: job → the report and its blob's id.
+    filings: HashMap<u64, (Filing, [u8; 32])>,
+    /// The store's keys of the files of reports under way.
+    filing: BTreeSet<String>,
     next_job: u64,
     /// Types allowed per person, as bits; read at the unlock.
     allowed: HashMap<PeerId, u8>,
@@ -940,8 +961,114 @@ impl Core {
         });
     }
 
+    /// Files a report that hands in a file. The sealed file goes to the
+    /// storage as an upload of this account, and the report then names it:
+    /// no request carries the file itself to the API.
+    pub(crate) fn file_report(
+        &mut self,
+        body: serde_json::Map<String, Value>,
+        block: Option<PeerId>,
+        sealed: Vec<u8>,
+    ) -> Result<(), CoreError> {
+        // What a report that never ended left behind.
+        for left in self.store.list(REPORT_FILES.to_owned()) {
+            if !self.media.filing.contains(&left) {
+                self.store.delete(left);
+            }
+        }
+        let hash: [u8; 32] = Sha256::digest(&sealed).into();
+        let len = u64::try_from(sealed.len()).unwrap_or(u64::MAX);
+        let key = format!("{REPORT_FILES}{}", hex::encode(hash));
+        self.store.put(key.clone(), sealed)?;
+        self.media.filing.insert(key.clone());
+        self.request(
+            Method::Post,
+            "/media/upload",
+            Some(json!({ "size": len, "sha256": hex::encode(hash) })),
+            true,
+            Pending::ReportSlot(Box::new(Filing {
+                body,
+                block,
+                key,
+                len,
+                hash,
+            })),
+        );
+        Ok(())
+    }
+
+    /// The slot for a report's file: the file goes up, by the shell or, in
+    /// hide mode, inside the carrier.
+    pub(crate) fn on_report_slot(&mut self, filing: Filing, a: Answer) {
+        if !a.ok() {
+            self.end_filing(&filing.key);
+            return self.fail(Action::Report, &a);
+        }
+        let slot = a.str("blobId").and_then(hex32).zip(
+            a.body
+                .get("upload")
+                .and_then(|slot| upload_of(slot, filing.len, &filing.hash)),
+        );
+        // The sealed file must be there to send.
+        let kept = self.store.list(filing.key.clone()).contains(&filing.key);
+        let (Some((blob_id, (url, headers))), true) = (slot, kept) else {
+            self.end_filing(&filing.key);
+            return self.report_not_filed(0);
+        };
+        let job = self.next_media_job();
+        let key = filing.key.clone();
+        self.media.filings.insert(job, (filing, blob_id));
+        if self.config.mode == Mode::Hide {
+            let body = self.store.get(key).unwrap_or_default();
+            return self.hide_upload(job, &url, &headers, body);
+        }
+        self.emit(Effect::Upload {
+            job,
+            url,
+            headers,
+            key,
+        });
+    }
+
+    /// A report's file is in the storage, or could not be put there: the
+    /// report goes out naming it, or fails.
+    fn on_report_uploaded(&mut self, filing: Filing, blob_id: [u8; 32], status: u16) {
+        self.end_filing(&filing.key);
+        if !(200..300).contains(&status) {
+            return self.report_not_filed(status);
+        }
+        let mut body = filing.body;
+        body.insert("evidenceBlob".into(), json!(hex::encode(blob_id)));
+        self.request(
+            Method::Post,
+            "/report",
+            Some(Value::Object(body)),
+            true,
+            Pending::Report {
+                block: filing.block,
+            },
+        );
+    }
+
+    /// The sealed file of a report is kept only while it goes up.
+    fn end_filing(&mut self, key: &str) {
+        self.media.filing.remove(key);
+        self.store.delete(key.to_owned());
+    }
+
+    fn report_not_filed(&mut self, status: u16) {
+        self.emit(Effect::ActionFailed {
+            action: Action::Report,
+            status,
+            code: String::new(),
+        });
+    }
+
     /// The PUT is through: the pointer gets its id and goes out.
     pub fn on_uploaded(&mut self, job: u64, status: u16, now: i64) {
+        if let Some((filing, blob_id)) = self.media.filings.remove(&job) {
+            return self.on_report_uploaded(filing, blob_id, status);
+        }
         let Some(msg_id) = self.media.puts.remove(&job) else {
             return;
         };
