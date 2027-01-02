@@ -279,6 +279,8 @@ data class ChatState(
     val clockSkew: Set<String> = emptySet(),
     /** Files fetched or failing in this run, by message id; a file kept from before shows as absent. */
     val media: Map<String, MediaState> = emptyMap(),
+    /** How far the upload of an outgoing message's file is, from 0 to 1, by message id; none once it is through or has failed. */
+    val uploading: Map<String, Float> = emptyMap(),
     val groups: List<GroupChat> = emptyList(),
     /** Invitations to groups the user has not answered. */
     val groupInvites: List<GroupInviteView> = emptyList(),
@@ -427,6 +429,7 @@ class ChatStore(
                     conversations = s.conversations.mapValues { emptyList() },
                     groupConversations = s.groupConversations.mapValues { emptyList() },
                     media = emptyMap(),
+                    uploading = emptyMap(),
                     contacts = s.contacts.map { it.copy(lastMessage = null) },
                     groups = s.groups.map { it.copy(lastMessage = null) },
                 )
@@ -766,6 +769,14 @@ class ChatStore(
         onEffect?.invoke(effect)
     }
 
+    /** The shell's word on an upload: the bytes of [msgId]'s file that have left, and of how many. */
+    fun uploadProgress(msgId: String, sent: Long, total: Long) {
+        if (total <= 0) return
+        val fraction = (sent.toDouble() / total).coerceIn(0.0, 1.0).toFloat()
+        // Only for an upload under way: a late word must not bring the bar back.
+        _state.update { if (msgId in it.uploading) it.copy(uploading = it.uploading + (msgId to fraction)) else it }
+    }
+
     private fun applyLocked(effect: Effect) {
         when (effect) {
             is Effect.MessageAdded -> {
@@ -785,6 +796,8 @@ class ChatStore(
             is Effect.MessageStatus -> {
                 _state.update { s ->
                     s.copy(
+                        // Sent, or failed: the upload is over either way.
+                        uploading = if (effect.status == Delivery.SENDING) s.uploading else s.uploading - effect.msgId,
                         conversations =
                             s.conversations.mapValues { (_, list) ->
                                 list.map { if (it.msgId == effect.msgId) it.copy(delivery = effect.status) else it }
@@ -847,6 +860,8 @@ class ChatStore(
             is Effect.ActionDone -> resume(effect.action, null)
             is Effect.ActionFailed -> resume(effect.action, AppError.of(effect.action, effect.status, effect.code))
             is Effect.AccountDeleted -> onAccountDeleted?.invoke()
+            // A message's file starts its way up; a file that is no message's shows nowhere.
+            is Effect.Upload -> effect.msgId?.let { id -> _state.update { it.copy(uploading = it.uploading + (id to 0f)) } }
             is Effect.MediaReady -> _state.update { it.copy(media = it.media + (effect.msgId to MediaState.Ready)) }
             is Effect.MediaFailed -> _state.update { it.copy(media = it.media + (effect.msgId to MediaState.Failed(effect.reason))) }
             else -> Unit

@@ -165,6 +165,28 @@ final class HQChatUITests: XCTestCase {
                       "The photo should open through the sandbox once allowed")
     }
 
+    /// A tap on a photo opens it at full size, and "close" goes back to the
+    /// conversation.
+    func testAPhotoOpensAtFullSizeAndCloses() {
+        let app = launchDemoApp()
+        let sarah = app.staticTexts["sarah_k"]
+        XCTAssertTrue(sarah.waitForExistence(timeout: 20))
+        sarah.tap()
+        let allow = app.buttons["allow photos from @sarah_k"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 20))
+        allow.tap()
+        let picture = app.images["picture"]
+        XCTAssertTrue(picture.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.images["picture-full"].exists)
+        picture.tap()
+        XCTAssertTrue(app.images["picture-full"].waitForExistence(timeout: 5), "A tap opens the photo at full size")
+        app.buttons["picture-close"].tap()
+        XCTAssertTrue(app.textViews["type a message…"].firstMatch.waitForExistence(timeout: 5)
+                      || app.textFields["type a message…"].firstMatch.waitForExistence(timeout: 1),
+                      "Closing goes back to the conversation")
+        XCTAssertFalse(app.images["picture-full"].exists)
+    }
+
     /// A file goes to the moderators only sealed to the operator's key: a build
     /// without one says so, and reports the person instead.
     func testReportingAPhotoWithoutTheModerationKeyWithholdsIt() {

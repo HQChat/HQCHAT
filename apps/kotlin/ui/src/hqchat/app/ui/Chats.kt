@@ -305,6 +305,7 @@ fun ConversationScreen(
                                 media,
                                 allow = { kind -> scope.launch { runCatching { chat.setMediaAllowed(peer, kind, true) }.onFailure { error = it.message } } },
                                 fetch = { scope.launch { runCatching { chat.fetchMedia(peer, m.msgId) }.onFailure { error = it.message } } },
+                                sending = state.uploading[m.msgId],
                             )
                     }
                 }
@@ -348,7 +349,7 @@ fun ConversationScreen(
                     Text("@$name signs in with a different key now, which makes them a separate contact.", style = ui(13.sp, color = HQColor.textOnCard))
                 }
             else -> {
-                var preparing by remember { mutableStateOf<MediaKind?>(null) }
+                var preparing by remember { mutableStateOf<Preparing?>(null) }
                 val pick =
                     media?.rememberPicker(
                         preparing = { preparing = it },
@@ -362,17 +363,18 @@ fun ConversationScreen(
                             error = it
                         },
                     )
-                when (preparing) {
-                    null -> {}
-                    MediaKind.VIDEO -> Text("preparing the video… this can take a minute", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
-                    else -> Text("preparing the photo…", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
+                preparing?.let { now ->
+                    PreparingRow(now) {
+                        pick?.cancel?.invoke()
+                        preparing = null
+                    }
                 }
                 Composer(
                     attach =
                         pick?.let {
                             {
                                 error = null
-                                it()
+                                it.open()
                             }
                         },
                 ) { text ->

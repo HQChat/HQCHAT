@@ -39,6 +39,8 @@ class DemoChat(
     groups: Boolean = false,
     /** The profile runs the group; otherwise Sarah does. */
     admin: Boolean = true,
+    /** Milo's conversation ends with a photo of ours on its way up, this far. */
+    uploading: Float? = null,
 ) : Chat {
     data class Report(val peer: String, val category: String, val note: String?, val block: Boolean, val msgId: String? = null)
 
@@ -63,7 +65,7 @@ class DemoChat(
                 listOf(
                     file(MILO, PHOTO_ID, MediaKind.IMAGE),
                     file(MILO, VIDEO_ID, MediaKind.VIDEO),
-                ),
+                ) + if (uploading != null) listOf(file(MILO, OWN_PHOTO_ID, MediaKind.IMAGE, outgoing = true)) else emptyList(),
         )
 
     private val _state =
@@ -80,10 +82,14 @@ class DemoChat(
                 unlocked = unlocked,
                 myId = ME,
                 media = ready.associateWith { MediaState.Ready },
+                uploading = if (uploading != null) mapOf(OWN_PHOTO_ID to uploading) else emptyMap(),
                 groups = if (groups) listOf(hike(admin)) else emptyList(),
                 groupInvites = if (groups) listOf(GroupInviteView(group = BOOKS, from = JORDAN, fromUsername = "jordan", members = 5u, sentAt = 1_700_000_000_000L)) else emptyList(),
             ),
         )
+
+    /** Our photo is through, as the engine would report it. */
+    fun uploaded() = _state.update { it.copy(uploading = emptyMap()) }
 
     /** The link, as the engine would report it. */
     fun connection(state: ConnState) = _state.update { it.copy(connection = state) }
@@ -156,13 +162,14 @@ class DemoChat(
         peer: String,
         id: String,
         kind: MediaKind,
+        outgoing: Boolean = false,
     ) = Message(
         msgId = id,
         peer = peer,
-        outgoing = false,
+        outgoing = outgoing,
         text = "",
         at = clock++,
-        delivery = null,
+        delivery = if (outgoing) Delivery.SENDING else null,
         attachment = Attachment.Media(MediaSummary(kind, 640u, 480u, 0u, 2_400_000u, ByteArray(0), "")),
     )
 
@@ -386,6 +393,7 @@ class DemoChat(
         val BOOKS = "b".repeat(64)
         val MADE = "c".repeat(64)
         const val PHOTO_ID = "milo-photo"
+        const val OWN_PHOTO_ID = "own-photo"
         const val VIDEO_ID = "milo-video"
         val SARAH = "5".repeat(64)
         val MILO = "6".repeat(64)

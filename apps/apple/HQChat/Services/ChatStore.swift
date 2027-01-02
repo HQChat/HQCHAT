@@ -44,6 +44,9 @@ final class ChatStore: ObservableObject {
     })
     /// Files being fetched, here, or failed, by message id; none until asked.
     @Published private(set) var media: [String: MediaState] = [:]
+    /// How far the upload of an outgoing message's file is, from 0 to 1, by
+    /// message id; none once it is through or has failed.
+    @Published private(set) var uploading: [String: Double] = [:]
 
     /// Where a message's file has got to on this device.
     enum MediaState: Equatable {
@@ -145,9 +148,13 @@ final class ChatStore: ObservableObject {
                 await hooks.unlock(reason)
                 return false
             },
-            onEffect: { effect in Task { @MainActor in hooks.effect(effect) } }
+            onEffect: { effect in Task { @MainActor in hooks.effect(effect) } },
+            onUploadProgress: { msgId, sent, total in
+                Task { @MainActor in hooks.uploaded(msgId, sent, total) }
+            }
         )
         hooks.effect = { [weak self] effect in self?.apply(effect) }
+        hooks.uploaded = { [weak self] msgId, sent, total in self?.noteUpload(msgId, sent: sent, of: total) }
         hooks.unlock = { [weak self] reason in await self?.unlock(reason: reason) }
         myID = engine.myId()
     }
@@ -305,6 +312,7 @@ final class ChatStore: ObservableObject {
         _ = engine.lock()
         isUnlocked = false
         media = [:]
+        uploading = [:]
         conversations = conversations.mapValues { _ in [] }
         // The list's previews are message text too.
         lastMessages = [:]
@@ -406,6 +414,13 @@ final class ChatStore: ObservableObject {
             throw Self.appError(error)
         }
         reloadContacts()
+    }
+
+    /// The shell's word on an upload: the bytes that have left, and of how many.
+    private func noteUpload(_ msgID: String, sent: Int64, of total: Int64) {
+        // Only for an upload under way: a late word must not bring the bar back.
+        guard total > 0, uploading[msgID] != nil else { return }
+        uploading[msgID] = min(max(Double(sent) / Double(total), 0), 1)
     }
 
     /// Fetches a message's file; `media[msgID]` follows it.
@@ -824,6 +839,8 @@ final class ChatStore: ObservableObject {
             reloadContacts()
         case let .messageStatus(msgId, status):
             let next = ChatMessage.DeliveryStatus(status)
+            // Sent, or failed: the upload is over either way.
+            if next != .sending { uploading[msgId] = nil }
             for (peer, list) in conversations {
                 if let i = list.firstIndex(where: { $0.id == msgId }) {
                     conversations[peer]?[i].deliveryStatus = next
@@ -887,7 +904,11 @@ final class ChatStore: ObservableObject {
             Log.storage.error("[ChatStore] \(reason)")
         case .tierChanged, .http, .carry, .`open`, .write, .close, .timer, .needUnlock:
             break
-        case .upload, .download:
+        case let .upload(_, _, _, _, msgId):
+            // A message's file starts its way up; a file that is no
+            // message's shows nowhere.
+            if let msgId { uploading[msgId] = 0 }
+        case .download:
             break
         case let .mediaReady(_, msgId, _):
             media[msgId] = .ready
@@ -1221,5 +1242,6 @@ private final class DemoFiles: @unchecked Sendable {
 /// The shell's callbacks, filled in once the store exists.
 private final class Hooks: @unchecked Sendable {
     var effect: @MainActor (Effect) -> Void = { _ in }
+    var uploaded: @MainActor (String, Int64, Int64) -> Void = { _, _, _ in }
     var unlock: @MainActor (UnlockReason) async -> Void = { _ in }
 }

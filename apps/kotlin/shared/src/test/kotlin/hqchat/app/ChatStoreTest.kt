@@ -829,6 +829,37 @@ class ChatStoreTest {
     }
 
     @Test
+    fun anOutgoingFilesUploadIsFollowedUntilTheMessageIsSentOrFails() =
+        runBlocking {
+            val s = store()
+            s.unlock()
+            s.uploadProgress("f1", 10, 100)
+            assertTrue(s.state.value.uploading.isEmpty(), "no bar for an upload that never started")
+            s.apply(Effect.Upload(1u, "https://media.test/a", emptyList(), "media/aa/f1", "f1"))
+            // A file that is no message's, a report's, shows nowhere.
+            s.apply(Effect.Upload(2u, "https://media.test/b", emptyList(), "report/bb", null))
+            assertEquals(mapOf("f1" to 0f), s.state.value.uploading)
+            s.uploadProgress("f1", 25, 100)
+            assertEquals(0.25f, s.state.value.uploading["f1"])
+            s.uploadProgress("f1", 0, 0)
+            s.uploadProgress("f1", 300, 100)
+            assertEquals(1f, s.state.value.uploading["f1"], "never past the whole")
+            s.apply(Effect.MessageStatus("f1", Delivery.SENDING))
+            assertEquals(1f, s.state.value.uploading["f1"], "still on its way")
+            s.apply(Effect.MessageStatus("f1", Delivery.SENT))
+            assertTrue(s.state.value.uploading.isEmpty())
+            s.uploadProgress("f1", 100, 100)
+            assertTrue(s.state.value.uploading.isEmpty(), "a late word does not bring the bar back")
+            // A failed one ends the same way, and a lock forgets what is left.
+            s.apply(Effect.Upload(3u, "https://media.test/c", emptyList(), "media/aa/f2", "f2"))
+            s.apply(Effect.MessageStatus("f2", Delivery.FAILED))
+            assertTrue(s.state.value.uploading.isEmpty())
+            s.apply(Effect.Upload(4u, "https://media.test/d", emptyList(), "media/aa/f3", "f3"))
+            s.lock()
+            assertTrue(s.state.value.uploading.isEmpty(), "nothing of a file is kept on screen once locked")
+        }
+
+    @Test
     fun aFilesStateFollowsTheEngineAndALockForgetsIt() =
         runBlocking {
             val s = store()
