@@ -36,7 +36,46 @@ class AppErrorTest {
             assertEquals(words, e.message, code)
             assertEquals(code, e.code)
         }
-        assertEquals("The server refused that (500).", AppError.of(Action.INVITE, 500u, "").message)
+    }
+
+    @Test
+    fun aRefusalNobodyWroteWordsForIsNeverShownAsItCame() {
+        val cases =
+            listOf(
+                Triple(400, "INVALID_FIELD", "That couldn't be done. Try again."),
+                Triple(400, "", "That couldn't be done. Try again."),
+                Triple(429, "", "Too many requests. Wait a moment and try again."),
+                Triple(500, "", "The server had a problem. Try again in a moment."),
+                Triple(503, "INTERNAL", "The server had a problem. Try again in a moment."),
+            )
+        for ((status, code, words) in cases) {
+            val e = AppError.of(Action.REPORT, status.toUShort(), code)
+            assertEquals(words, e.message, "$status $code")
+            assertFalse(e.message.any { it.isDigit() || it == '_' }, e.message)
+        }
+    }
+
+    @Test
+    fun aCodeOnAGroupReadsAsTheGroups() {
+        assertEquals("That group is no longer there.", AppError.of(Action.GROUP_ACCEPT, 404u, "NOT_FOUND").message)
+        assertEquals("Only a contact of yours can be invited.", AppError.of(Action.GROUP_INVITE, 403u, "NOT_FRIENDS").message)
+    }
+
+    @Test
+    fun theWordsKeptInTheAppAreTheCores() {
+        assertEquals(hqchat.core.failureWords(Action.INVITE, 0u, ""), AppError.unreachable.message)
+        assertEquals(hqchat.core.noAnswerWords(), AppError.noAnswer.message)
+        assertEquals(hqchat.core.failureWords(Action.INVITE, 0u, "LOCKED"), AppError.locked.message)
+        assertEquals(hqchat.core.failureWords(Action.INVITE, 400u, ""), AppError.notDone.message)
+    }
+
+    @Test
+    fun whateverIsThrownIsShownInWords() {
+        val refused = AppError.of(Action.INVITE, 404u, "USER_NOT_FOUND")
+        assertEquals("No account with that username.", (refused as Throwable).words())
+        // An exception with no message, or with one that is not for a person.
+        assertEquals("That couldn't be done. Try again.", IllegalStateException().words())
+        assertEquals("That couldn't be done. Try again.", java.io.IOException("ECONNRESET at line 4").words())
     }
 
     @Test
@@ -44,8 +83,14 @@ class AppErrorTest {
         assertEquals("Nothing can be sent to this contact.", AppError.of(CoreException.NotAFriend()).message)
         assertEquals("They haven't finished setting up yet. Try again in a moment.", AppError.of(CoreException.NoPrekeys()).message)
         assertEquals(AppError.Kind.LOCKED, AppError.of(CoreException.Locked()).kind)
-        val other = AppError.of(CoreException.Protocol("bad frame"))
-        assertFalse(other.message.contains("Exception"), other.message)
+        // The core's own reason goes to the log, not to the person.
+        for (e in listOf(CoreException.Protocol("bad frame"), CoreException.Store("EIO"), CoreException.State("x"))) {
+            val said = AppError.of(e)
+            assertFalse(said.message.contains("Exception") || said.message.contains(":"), said.message)
+            assertEquals(e, said.cause)
+        }
+        // The vault is the app's: its reason is written for the person, who may be able to act on it.
+        assertEquals("The device key couldn't be used: set a screen lock", AppError.of(CoreException.Vault("set a screen lock")).message)
     }
 
     @Test

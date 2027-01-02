@@ -59,6 +59,7 @@ struct MainAppView: View {
             // Above the platform fork, so both shells show them.
             ConnectionBanner(appState: appState)
             AppStatusBanners(appState: appState)
+            if let chat = appState.chat { LockedBanner(chat: chat) }
             adaptiveContent
         }
         #if os(iOS)

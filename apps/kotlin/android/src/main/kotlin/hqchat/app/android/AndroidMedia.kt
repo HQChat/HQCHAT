@@ -10,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -18,7 +20,9 @@ import hqchat.app.AppError
 import hqchat.app.Chat
 import hqchat.app.ui.Clip
 import hqchat.app.ui.MediaSupport
+import hqchat.app.ui.Picker
 import hqchat.app.ui.Picture
+import hqchat.app.ui.Preparing
 import hqchat.app.ui.Shown
 import hqchat.core.MediaJob
 import hqchat.core.MediaKind
@@ -39,6 +43,7 @@ import hqchat.core.mediaVideoInfo
 import hqchat.core.mediaVideoLimits
 import hqchat.core.safetyBlur
 import hqchat.core.videoSendLimits
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -257,36 +262,48 @@ class AndroidMedia(
 
     @Composable
     override fun rememberPicker(
-        preparing: (MediaKind) -> Unit,
+        preparing: (Preparing) -> Unit,
         send: suspend (OutgoingFile) -> Unit,
         failed: (String) -> Unit,
-    ): () -> Unit {
+    ): Picker {
         val scope = rememberCoroutineScope()
+        // The file being made ready, to stop it.
+        val work = remember { mutableStateOf<Job?>(null) }
         val launcher =
             rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
-                scope.launch {
-                    val video = app.contentResolver.getType(uri)?.startsWith("video/") == true
-                    preparing(if (video) MediaKind.VIDEO else MediaKind.IMAGE)
-                    val file =
-                        try {
-                            if (video) prepareVideo(uri) else prepare(uri)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: VideoTooLong) {
-                            failed("Videos can be up to ${videoSendLimits().maxDurationMs.toInt() / 1000} seconds long.")
-                            return@launch
-                        } catch (_: Exception) {
-                            null
+                work.value =
+                    scope.launch {
+                        val video = app.contentResolver.getType(uri)?.startsWith("video/") == true
+                        val kind = if (video) MediaKind.VIDEO else MediaKind.IMAGE
+                        preparing(Preparing(kind))
+                        val file =
+                            try {
+                                if (video) prepareVideo(uri) { preparing(Preparing(kind, it)) } else prepare(uri)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: VideoTooLong) {
+                                failed("Videos can be up to ${videoSendLimits().maxDurationMs.toInt() / 1000} seconds long.")
+                                return@launch
+                            } catch (_: Exception) {
+                                null
+                            }
+                        // From here it is sent: cancelling stops nothing.
+                        work.value = null
+                        when {
+                            file != null -> send(file)
+                            video -> failed("That video couldn't be prepared for sending.")
+                            else -> failed("That photo couldn't be prepared for sending.")
                         }
-                    when {
-                        file != null -> send(file)
-                        video -> failed("That video couldn't be prepared for sending.")
-                        else -> failed("That photo couldn't be prepared for sending.")
                     }
-                }
             }
-        return { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+        return Picker(
+            open = { launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+            cancel = {
+                work.value?.cancel()
+                work.value = null
+            },
+        )
     }
 
     /** The picked photo, decoded with rotation applied, re-encoded in the sandbox, with a blurred preview. */
@@ -313,23 +330,33 @@ class AndroidMedia(
      * AAC in a new MP4 that carries nothing else of the original, its first
      * minute, at a size and bitrate a chat can carry. The core's structure
      * check then reads the result, as it will on the receiver's phone, and
-     * the phone gives its first frame for the blurred preview. The export is
-     * a file for as long as this runs, in the app's own cache.
+     * the phone gives its first frame for the blurred preview. The export
+     * stays a file in the app's own cache ([OutgoingFile.path]): the core
+     * reads it from there a piece at a time, and the store removes it once
+     * it has. An export nobody sent goes with the next one made an hour on.
+     * [progress] hears how far the export is, from 0 to 1, on the main
+     * thread; cancelling stops the export and removes what it wrote.
      */
-    internal suspend fun prepareVideo(uri: Uri): OutgoingFile {
+    internal suspend fun prepareVideo(
+        uri: Uri,
+        progress: (Float) -> Unit = {},
+    ): OutgoingFile {
         val longest = videoSendLimits().maxDurationMs.toLong()
         val pick = withContext(Dispatchers.IO) { pickedVideo(app, uri) }
         // A minute and a few frames is still a minute: the export keeps the first 60 s.
         if (pick.durationMs > longest + 1000) throw VideoTooLong()
         val dir = File(app.cacheDir, "outgoing-video")
-        val out = File(dir, "video.mp4")
+        val out = File(dir, "${java.util.UUID.randomUUID()}.mp4")
+        var kept = false
         try {
             withContext(Dispatchers.IO) {
-                // Whatever an export that was cut short left behind goes first.
-                dir.deleteRecursively()
-                if (!dir.mkdirs()) throw IllegalStateException("no room for the export")
+                // Whatever an export that was cut short or never sent left
+                // behind goes first; one made just now may still be going out.
+                val old = System.currentTimeMillis() - STALE_EXPORT_MS
+                dir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.deleteRecursively() }
+                if (!dir.isDirectory && !dir.mkdirs()) throw IllegalStateException("no room for the export")
             }
-            exportVideo(app, uri, out, firstMs = longest.takeIf { pick.durationMs > it }, pick)
+            exportVideo(app, uri, out, firstMs = longest.takeIf { pick.durationMs > it }, pick, progress)
             return withContext(Dispatchers.IO) {
                 val content = out.readBytes()
                 val info = checkedVideo(content) ?: throw IllegalStateException("not a video")
@@ -340,13 +367,25 @@ class AndroidMedia(
                     // The file says how the picture is stored; the frame, how it stands.
                     val turned = (poster.width > poster.height) != (info.width > info.height)
                     val (w, h) = if (turned) info.height to info.width else info.width to info.height
-                    OutgoingFile(MediaKind.VIDEO, content, preview(poster), w, h, (info.durationUs / 1000u).toUInt(), "")
+                    val file =
+                        OutgoingFile(
+                            MediaKind.VIDEO,
+                            ByteArray(0),
+                            preview(poster),
+                            w,
+                            h,
+                            (info.durationUs / 1000u).toUInt(),
+                            "",
+                            out.path,
+                        )
+                    kept = true
+                    file
                 } finally {
                     poster.recycle()
                 }
             }
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) { dir.deleteRecursively() }
+            if (!kept) withContext(NonCancellable + Dispatchers.IO) { out.delete() }
         }
     }
 
@@ -412,6 +451,9 @@ class AndroidMedia(
 
         /** The longest side of a video's poster, in pixels. */
         const val POSTER_SIDE = 960
+
+        /** An export still in the cache after this long was never sent. */
+        const val STALE_EXPORT_MS = 60 * 60 * 1000L
 
         /** The longest side of a still the safety engine rates, in pixels. */
         const val STILL_SIDE = 448

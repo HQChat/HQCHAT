@@ -2,6 +2,7 @@
 //! services/server/test/scenarios/messaging.test.ts, plus what the Apple app
 //! adds (statuses, the locked queue, simultaneous starts, history at rest).
 
+mod forge;
 mod support;
 
 use hqchat_engine::{Delivery, Effect};
@@ -40,6 +41,40 @@ fn texts(c: &Client, from: &Client) -> Vec<String> {
 
 fn unread(c: &Client) -> u32 {
     c.engine.friends()[0].unread
+}
+
+#[test]
+fn a_text_writes_what_changed_and_leaves_the_account_record_alone() {
+    let (_server, mut a, mut b) = pair();
+    send(&mut a, &b, "first");
+    settle(&mut [&mut a, &mut b]);
+    let writes = |c: &Client| (c.store.writes_to("state"), c.store.writes_to("activity"));
+    let (a_before, b_before) = (writes(&a), writes(&b));
+
+    for text in ["one", "two", "three"] {
+        send(&mut a, &b, text);
+        settle(&mut [&mut a, &mut b]);
+    }
+    let (a_after, b_after) = (writes(&a), writes(&b));
+    assert_eq!(a_after.0, a_before.0, "sending writes no account record");
+    assert_eq!(b_after.0, b_before.0, "receiving writes none either");
+    // The unread count is one small write for each text received.
+    assert_eq!(b_after.1 - b_before.1, 3);
+    assert_eq!(unread(&b), 4);
+
+    // Reading them is one more, and still no account record.
+    let e = b.engine.mark_read(a.id()).unwrap();
+    b.pump(e);
+    assert_eq!(writes(&b), (b_after.0, b_after.1 + 1));
+
+    // What was counted and what waits to be sent are there after a restart.
+    send(&mut a, &b, "after reading");
+    settle(&mut [&mut a, &mut b]);
+    let restarted =
+        hqchat_engine::Engine::new(support::config("b"), b.vault.clone(), b.store.clone()).unwrap();
+    restarted.unlock(NOW).unwrap();
+    assert_eq!(restarted.friends()[0].unread, 1);
+    assert_eq!(b.store.writes_to("state"), b_after.0, "nor does unlocking");
 }
 
 #[test]
@@ -186,6 +221,85 @@ fn frames_that_arrive_locked_wait_for_the_unlock_with_a_notification_meanwhile()
     assert_eq!(b.engine.friends()[0].unread, 2, "opened, still unread");
     assert!(!b.store.snapshot().keys().any(|k| k.starts_with("pending/")));
     assert_eq!(status(&a, &b, &id), Some(Delivery::Delivered));
+}
+
+#[test]
+fn a_frame_with_no_room_while_locked_stays_with_the_broker_and_opens_after_the_unlock() {
+    let (server, mut a, mut b) = pair();
+    send(&mut a, &b, "opening");
+    settle(&mut [&mut a, &mut b]);
+    b.engine.lock();
+    b.vault.lock();
+    // Where a's frames for b go, and one of them.
+    let routed = server.borrow().broker.routed.len();
+    send(&mut a, &b, "first while locked");
+    settle(&mut [&mut a, &mut b]);
+    let (topic, frame) = server.borrow().broker.routed[routed..]
+        .iter()
+        .find(|(t, _)| t.starts_with("cv/"))
+        .cloned()
+        .expect("a's frame");
+    let kept = |b: &Client| {
+        let keys = b.store.snapshot();
+        keys.keys().filter(|k| k.starts_with("pending/")).count()
+    };
+    assert_eq!(kept(&b), 1);
+
+    // The same sender fills its share: what comes after is not kept, and is
+    // not acknowledged either.
+    let listings = b.store.listings();
+    let conn = forge::conn_of(&b);
+    let mut acknowledged = 0;
+    for pid in 0..300u16 {
+        let e = b
+            .engine
+            .on_bytes(conn, forge::publish_bytes(&topic, 1000 + pid, &frame), NOW);
+        acknowledged += e
+            .iter()
+            .filter(|e| matches!(e, Effect::Write { bytes, .. } if bytes.first() == Some(&0x40)))
+            .count();
+        b.pump(e);
+    }
+    assert_eq!(kept(&b), 250, "one sender's share");
+    assert_eq!(acknowledged, 249);
+    assert!(b.store.listings() - listings <= 1, "counted, not listed");
+
+    // After the unlock everything kept is opened, and the connection is
+    // opened anew for the broker to send the rest again.
+    b.vault.unlock();
+    let before = b.seen.len();
+    let e = b.engine.unlock(NOW).unwrap();
+    b.pump(e);
+    settle(&mut [&mut a, &mut b]);
+    assert!(kept(&b) == 0);
+    assert_eq!(texts(&b, &a), ["opening", "first while locked"]);
+    assert!(
+        b.seen[before..]
+            .iter()
+            .any(|e| matches!(e, Effect::Close { .. })),
+        "a new connection"
+    );
+    send(&mut a, &b, "after the unlock");
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&b, &a).len(), 3, "and it works");
+}
+
+#[test]
+fn a_handshake_frame_that_arrives_locked_waits_for_the_unlock_too() {
+    let (_s, mut a, mut b) = pair();
+    // a's first message goes out, and a is locked before b answers.
+    send(&mut a, &b, "first");
+    a.engine.lock();
+    a.vault.lock();
+    settle(&mut [&mut a, &mut b]);
+    assert!(a.store.snapshot().keys().any(|k| k.starts_with("pending/")));
+    assert!(texts(&b, &a).is_empty(), "b still waits for a's proof");
+
+    a.vault.unlock();
+    let e = a.engine.unlock(NOW).unwrap();
+    a.pump(e);
+    settle(&mut [&mut a, &mut b]);
+    assert_eq!(texts(&b, &a), ["first"]);
 }
 
 #[test]

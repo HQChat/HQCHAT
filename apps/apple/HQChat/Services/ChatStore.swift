@@ -21,6 +21,8 @@ final class ChatStore: ObservableObject {
     @Published private(set) var isUnlocked = false
     /// The user declined the unlock; screens offer to ask again.
     @Published private(set) var unlockDeclined = false
+    /// The user said yes but the core could not open its keys.
+    @Published private(set) var unlockFailed = false
     /// Messages of the conversations opened so far, oldest first, by peer.
     @Published private(set) var conversations: [String: [ChatMessage]] = [:]
     /// Friends who asked to reset the secure session, waiting for an answer.
@@ -35,6 +37,9 @@ final class ChatStore: ObservableObject {
     @Published private(set) var groups: [GroupChat] = []
     /// Invitations to groups, not answered yet.
     @Published private(set) var groupInvites: [GroupInviteView] = []
+    /// Something to tell the admin on a group's screen, by group: the
+    /// invitations that did not go when it was made.
+    @Published private(set) var groupNotices: [String: String] = [:]
     /// Messages of the groups opened so far, oldest first, by group; a
     /// message's `peer` is whoever wrote it.
     @Published private(set) var groupConversations: [String: [ChatMessage]] = [:]
@@ -44,6 +49,9 @@ final class ChatStore: ObservableObject {
     })
     /// Files being fetched, here, or failed, by message id; none until asked.
     @Published private(set) var media: [String: MediaState] = [:]
+    /// How far the upload of an outgoing message's file is, from 0 to 1, by
+    /// message id; none once it is through or has failed.
+    @Published private(set) var uploading: [String: Double] = [:]
 
     /// Where a message's file has got to on this device.
     enum MediaState: Equatable {
@@ -62,13 +70,8 @@ final class ChatStore: ObservableObject {
     private var lastMessages: [String: ChatMessage] = [:]
     /// The same for groups, by group.
     private var lastGroupMessages: [String: ChatMessage] = [:]
-    /// Callers waiting for the server's answer to an action, oldest first.
-    private var waiters: [Action: [Waiter]] = [:]
-
-    private struct Waiter {
-        let id = UUID()
-        let continuation: CheckedContinuation<Void, Error>
-    }
+    /// The server's answers to the actions under way, each to whoever asked.
+    private let answers = ActionAnswers()
     /// Friends accepted on this device, greeted once their key is pinned.
     private var toGreet: Set<String> = []
     private var username: String?
@@ -112,6 +115,7 @@ final class ChatStore: ObservableObject {
         #else
         let device = Device.macos
         #endif
+        let files = try FileStore(root: root)
         let engine = try Engine(
             config: Config(serverUrl: server.absoluteString, profileId: profileID.uuidString, device: device,
                            hqnPins: Deployment.hqnKeyPins, mediaUrl: Deployment.mediaURL,
@@ -120,7 +124,7 @@ final class ChatStore: ObservableObject {
                            },
                            hide: hide),
             vault: vault,
-            store: try FileStore(root: root)
+            store: files
         )
         let session = URLSession(configuration: .ephemeral, delegate: TLSPinningDelegate(), delegateQueue: nil)
         let http = URLSessionHTTP(session: session)
@@ -128,13 +132,17 @@ final class ChatStore: ObservableObject {
         self.http = http
         self.baseURL = server
         let hooks = Hooks()
+        // One reader: what the core did reaches the store in the order it
+        // did it, so an action's answer never passes what came before it.
+        let effects = Inbox<Effect> { effect in await hooks.effect(effect) }
         shell = CoreShell(
             engine: engine,
             baseURL: server,
             http: http,
             connections: connections?(session) ?? PlatformConnections(webSocketSession: session),
             // Its own session: presigned URLs never meet the API's pinned one.
-            media: URLSessionMediaTransfer(),
+            // An upload is read from the store's own file.
+            media: URLSessionMediaTransfer { files.fileURL(for: $0) },
             // The API's pinned session: hide bodies go to the same host.
             carrier: URLSessionCarrier(session: session),
             // The store unlocks the engine itself, so it knows it is unlocked;
@@ -143,9 +151,13 @@ final class ChatStore: ObservableObject {
                 await hooks.unlock(reason)
                 return false
             },
-            onEffect: { effect in Task { @MainActor in hooks.effect(effect) } }
+            onEffect: { effect in effects.put(effect) },
+            onUploadProgress: { msgId, sent, total in
+                Task { @MainActor in hooks.uploaded(msgId, sent, total) }
+            }
         )
         hooks.effect = { [weak self] effect in self?.apply(effect) }
+        hooks.uploaded = { [weak self] msgId, sent, total in self?.noteUpload(msgId, sent: sent, of: total) }
         hooks.unlock = { [weak self] reason in await self?.unlock(reason: reason) }
         myID = engine.myId()
     }
@@ -154,7 +166,7 @@ final class ChatStore: ObservableObject {
     /// previews, so the screens run without a server or an Enclave.
     init(demo contacts: [Contact], conversations: [String: [ChatMessage]], myID: String,
          groups: [GroupChat] = [], groupConversations: [String: [ChatMessage]] = [:],
-         groupInvites: [GroupInviteView] = []) {
+         groupInvites: [GroupInviteView] = [], groupNotices: [String: String] = [:], locked: Bool = false) {
         profileID = UUID()
         engine = nil
         shell = nil
@@ -165,8 +177,10 @@ final class ChatStore: ObservableObject {
         self.groups = groups
         self.groupConversations = groupConversations
         self.groupInvites = groupInvites
+        self.groupNotices = groupNotices
         self.myID = myID
-        isUnlocked = true
+        isUnlocked = !locked
+        unlockDeclined = locked
         connection = .connected
     }
 
@@ -267,7 +281,11 @@ final class ChatStore: ObservableObject {
 
     @discardableResult
     private func unlock(reason: UnlockReason, retry: Bool = false) async -> Bool {
-        guard let engine, let shell else { return isUnlocked }
+        guard let engine, let shell else {
+            // Demo mode: asking is enough.
+            if retry { (isUnlocked, unlockDeclined) = (true, false) }
+            return isUnlocked
+        }
         if isUnlocked { return true }
         await MessageKeyGate.shared.unlock(reason: Self.prompt(reason), retry: retry || reason != .read)
         guard MessageKeyGate.shared.isUnlocked else {
@@ -278,6 +296,7 @@ final class ChatStore: ObservableObject {
             try await shell.perform { engine, now in try engine.unlock(now: now) }
             isUnlocked = true
             unlockDeclined = false
+            unlockFailed = false
             let previous = myID
             myID = engine.myId()
             if let id = myID, id != previous { onIDChanged?(id) }
@@ -292,8 +311,17 @@ final class ChatStore: ObservableObject {
             return false
         } catch {
             Log.keys.error("[ChatStore] the core could not open its keys: \(String(describing: error))")
+            unlockFailed = true
             return false
         }
+    }
+
+    /// The keys are locked and the last unlock did not open them: the lists
+    /// are empty for that reason, and the screen says so with the way out.
+    /// False while an unlock is being asked, so the notice does not flash
+    /// under the prompt.
+    var isLocked: Bool {
+        !isUnlocked && (unlockDeclined || unlockFailed)
     }
 
     /// Forgets the opened keys (background, profile switch). Frames that
@@ -303,6 +331,7 @@ final class ChatStore: ObservableObject {
         _ = engine.lock()
         isUnlocked = false
         media = [:]
+        uploading = [:]
         conversations = conversations.mapValues { _ in [] }
         // The list's previews are message text too.
         lastMessages = [:]
@@ -338,10 +367,23 @@ final class ChatStore: ObservableObject {
         conversations[peer] ?? []
     }
 
+    /// Runs a read whose failure has nobody to be told: it is logged, and nil
+    /// comes back. Locked keys are no failure: the read comes with the unlock.
+    private nonisolated static func noting<T>(_ what: String, _ body: () throws -> T) -> T? {
+        do {
+            return try body()
+        } catch CoreError.Locked {
+            return nil
+        } catch {
+            Log.storage.error("[ChatStore] \(what, privacy: .public) failed: \(String(describing: error))")
+            return nil
+        }
+    }
+
     /// Loads (or reloads) the conversation with `peer` from the core.
     func loadConversation(_ peer: String, limit: UInt32 = 500) {
         guard let engine, !peer.isEmpty else { return }
-        guard let page = try? engine.history(peer: peer, before: nil, limit: limit) else {
+        guard let page = Self.noting("reading a conversation", { try engine.history(peer: peer, before: nil, limit: limit) }) else {
             if conversations[peer] == nil { conversations[peer] = [] }
             return
         }
@@ -355,18 +397,47 @@ final class ChatStore: ObservableObject {
         engine?.fingerprint(peer: peer)
     }
 
+    /// What an exact-username lookup came back with.
+    enum Lookup: Equatable {
+        case found(UserListItem)
+        /// The server answered: no account has that username.
+        case notFound
+        /// The server was not reached, or did not answer the question.
+        case failed(AppError)
+    }
+
     /// Exact-username lookup → client id; usernames are not browsable.
-    func lookup(username: String) async -> UserListItem? {
+    func lookup(username: String) async -> Lookup {
         guard let http, let baseURL,
               var components = URLComponents(url: baseURL.appendingPathComponent("users"),
-                                             resolvingAgainstBaseURL: false) else { return nil }
+                                             resolvingAgainstBaseURL: false) else {
+            return Self.demoLinkIsDown ? .failed(.network(.cannotConnectToHost)) : .notFound
+        }
         components.queryItems = [URLQueryItem(name: "username", value: username)]
-        guard let url = components.url else { return nil }
+        guard let url = components.url else { return .notFound }
         let (status, body) = await http.perform(method: .get, url: url, bearer: nil, body: Data())
+        return Self.lookupAnswer(status: status, body: body)
+    }
+
+    /// Reads the server's answer to a lookup. Only a 404, or a 200 that
+    /// names nobody, says there is no such account: anything else is a
+    /// failure, and says so.
+    nonisolated static func lookupAnswer(status: UInt16, body: Data) -> Lookup {
         struct Answer: Decodable { let username: String; let id: String? }
-        guard status == 200, let answer = try? JSONDecoder().decode(Answer.self, from: body),
-              let id = answer.id else { return nil }
-        return UserListItem(username: answer.username, id: id)
+        struct Refusal: Decodable { let error: String? }
+        switch status {
+        case 200:
+            guard let answer = try? JSONDecoder().decode(Answer.self, from: body) else {
+                return .failed(appError(action: .invite, status: 502, code: ""))
+            }
+            guard let id = answer.id else { return .notFound }
+            return .found(UserListItem(username: answer.username, id: id))
+        case 404:
+            return .notFound
+        default:
+            let code = (try? JSONDecoder().decode(Refusal.self, from: body))?.error ?? ""
+            return .failed(appError(action: .invite, status: status, code: code))
+        }
     }
 
     // MARK: - Actions
@@ -406,6 +477,13 @@ final class ChatStore: ObservableObject {
         reloadContacts()
     }
 
+    /// The shell's word on an upload: the bytes that have left, and of how many.
+    private func noteUpload(_ msgID: String, sent: Int64, of total: Int64) {
+        // Only for an upload under way: a late word must not bring the bar back.
+        guard total > 0, uploading[msgID] != nil else { return }
+        uploading[msgID] = min(max(Double(sent) / Double(total), 0), 1)
+    }
+
     /// Fetches a message's file; `media[msgID]` follows it.
     func fetchMedia(_ peer: String, _ msgID: String) async throws {
         guard let shell else {
@@ -426,6 +504,7 @@ final class ChatStore: ObservableObject {
 
     /// Sends a prepared file (re-encoded, with its blurred preview).
     func sendFile(_ file: OutgoingFile, to peer: String) async throws {
+        defer { Self.discard(file) }
         guard let shell else { return demoSendFile(file, to: peer) }
         if !isUnlocked, !(await unlock(retry: true)) {
             throw AppError.keychain("Unlock Frncaa to send files.")
@@ -441,14 +520,14 @@ final class ChatStore: ObservableObject {
     /// decoded in the sandbox. Nil while locked or not here.
     nonisolated func mediaContent(_ peer: String, _ msgID: String) -> Data? {
         guard let engine else { return demoFiles[msgID] }
-        return try? engine.mediaContent(peer: peer, msgId: msgID)
+        return Self.noting("reading a file") { try engine.mediaContent(peer: peer, msgId: msgID) }
     }
 
     /// The same, wherever the message was written: a conversation or a group.
     nonisolated func mediaContent(_ m: ChatMessage) -> Data? {
         guard let group = m.group else { return mediaContent(m.peer, m.id) }
         guard let engine else { return demoFiles[m.id] }
-        return try? engine.groupMediaContent(group: group, msgId: m.id)
+        return Self.noting("reading a file") { try engine.groupMediaContent(group: group, msgId: m.id) }
     }
 
     /// Re-sends a failed message under its id.
@@ -508,10 +587,11 @@ final class ChatStore: ObservableObject {
                 block: Bool, group: String? = nil) async throws {
         let input = ReportInput(peer: contact.peerID, reason: category,
                                 msgId: messageID, note: note, block: block, group: group)
-        try await perform(.report) { engine, _ in engine.report(report: input) }
-        if block {
-            // The block follows the report; its answer refreshes the list.
-            try await wait(for: .block)
+        let ask = try await perform(.report) { engine, _ in engine.report(report: input) }
+        if block, shell != nil {
+            // The block follows the report under the report's number; its
+            // answer refreshes the list.
+            try await answer(.block, ask: ask)
         }
     }
 
@@ -558,7 +638,7 @@ final class ChatStore: ObservableObject {
     /// Steps the ratchet with `peer` on the next message.
     func rotateKeys(_ peer: String) async throws {
         guard let shell else { return }
-        if !isUnlocked, !(await unlock(retry: true)) { return }
+        if !isUnlocked, !(await unlock(retry: true)) { throw Self.locked }
         do {
             try await shell.perform { engine, _ in try engine.rotateKeys(peer: peer) }
         } catch {
@@ -571,7 +651,7 @@ final class ChatStore: ObservableObject {
     /// this accepts theirs.
     func resetSession(_ peer: String) async throws {
         guard let shell else { return }
-        if !isUnlocked, !(await unlock(retry: true)) { return }
+        if !isUnlocked, !(await unlock(retry: true)) { throw Self.locked }
         do {
             try await shell.perform { engine, now in try engine.resetSession(peer: peer, now: now) }
             resetRequests.remove(peer)
@@ -583,13 +663,14 @@ final class ChatStore: ObservableObject {
     /// Accepts the reset `peer` asked for.
     func acceptReset(_ peer: String) async throws {
         guard let shell else { return }
-        if !isUnlocked, !(await unlock(retry: true)) { return }
-        resetRequests.remove(peer)
+        if !isUnlocked, !(await unlock(retry: true)) { throw Self.locked }
         do {
             try await shell.perform { engine, now in try engine.acceptReset(peer: peer, now: now) }
         } catch {
             throw Self.appError(error)
         }
+        // Only once it is accepted: a refusal leaves the question on the screen.
+        resetRequests.remove(peer)
     }
 
     /// Declines the reset `peer` asked for; the session stands.
@@ -614,7 +695,7 @@ final class ChatStore: ObservableObject {
     /// from then on.
     func loadGroupConversation(_ group: String, limit: UInt32 = 500) {
         guard let engine, !group.isEmpty else { return }
-        guard let page = try? engine.groupHistory(group: group, before: nil, limit: limit) else {
+        guard let page = Self.noting("reading a group", { try engine.groupHistory(group: group, before: nil, limit: limit) }) else {
             if groupConversations[group] == nil { groupConversations[group] = [] }
             return
         }
@@ -639,6 +720,7 @@ final class ChatStore: ObservableObject {
 
     /// Sends a prepared file to a group: one upload, its pointer to each member.
     func sendFile(_ file: OutgoingFile, toGroup group: String) async throws {
+        defer { Self.discard(file) }
         guard let shell else { return demoSendToGroup("", file, group) }
         if !isUnlocked, !(await unlock(retry: true)) {
             throw AppError.keychain("Unlock Frncaa to send files.")
@@ -679,9 +761,23 @@ final class ChatStore: ObservableObject {
         guard let id = groups.map(\.id).first(where: { !before.contains($0) }) else {
             throw AppError.unknown("The group was not made. Try again.")
         }
-        for peer in peers { try await inviteToGroup(id, peer: peer) }
+        // The group exists from here on: an invitation that does not go is
+        // said on the group, and the group is returned all the same, so
+        // nobody makes it a second time.
+        var refused: [AppError] = []
+        for peer in peers {
+            do { try await inviteToGroup(id, peer: peer) } catch { refused.append(Self.appError(error)) }
+        }
         reloadGroups()
+        if let first = refused.first {
+            groupNotices[id] = GroupWords.notInvited(refused.count, of: peers.count, why: first.userMessage)
+        }
         return id
+    }
+
+    /// The admin read what was said on `group`'s screen.
+    func dismissGroupNotice(_ group: String) {
+        groupNotices[group] = nil
     }
 
     /// Renames a group (its admin only); the members learn the name sealed.
@@ -752,8 +848,7 @@ final class ChatStore: ObservableObject {
             try await action()
         } catch AppError.validation {
             guard let g = groups.first(where: { $0.id == group }), !g.iAmAdmin else { throw AppError.validation(Self.groupRefused) }
-            throw AppError.server(code: "NOT_ADMIN",
-                                  message: GroupWords.refusal("NOT_ADMIN") ?? Self.groupRefused)
+            throw Self.appError(action: .groupRemove, status: 403, code: "NOT_ADMIN")
         }
     }
 
@@ -820,6 +915,8 @@ final class ChatStore: ObservableObject {
             reloadContacts()
         case let .messageStatus(msgId, status):
             let next = ChatMessage.DeliveryStatus(status)
+            // Sent, or failed: the upload is over either way.
+            if next != .sending { uploading[msgId] = nil }
             for (peer, list) in conversations {
                 if let i = list.firstIndex(where: { $0.id == msgId }) {
                     conversations[peer]?[i].deliveryStatus = next
@@ -871,10 +968,11 @@ final class ChatStore: ObservableObject {
             }
             let name = contacts.first { $0.peerID == peer }?.username ?? String(peer.prefix(8))
             NotificationService.shared.notifyMessage(from: name)
-        case let .actionDone(action):
-            resume(action, with: .success(()))
-        case let .actionFailed(action, status, code):
-            resume(action, with: .failure(Self.appError(action: action, status: status, code: code)))
+        case .actionDone, .actionFailed:
+            answers.take(effect)
+        case .actionStarted:
+            // Read by whoever ran the command, from what the command returned.
+            break
         case .accountDeleted:
             onAccountDeleted?()
         case let .dropped(reason):
@@ -883,7 +981,11 @@ final class ChatStore: ObservableObject {
             Log.storage.error("[ChatStore] \(reason)")
         case .tierChanged, .http, .carry, .`open`, .write, .close, .timer, .needUnlock:
             break
-        case .upload, .download:
+        case let .upload(_, _, _, _, msgId):
+            // A message's file starts its way up; a file that is no
+            // message's shows nowhere.
+            if let msgId { uploading[msgId] = 0 }
+        case .download:
             break
         case let .mediaReady(_, msgId, _):
             media[msgId] = .ready
@@ -910,7 +1012,7 @@ final class ChatStore: ObservableObject {
         guard let engine else { return }
         let friends = engine.friends().map { f -> Contact in
             if lastMessages[f.id] == nil, isUnlocked,
-               let last = try? engine.history(peer: f.id, before: nil, limit: 1).first {
+               let last = Self.noting("reading a conversation", { try engine.history(peer: f.id, before: nil, limit: 1) })?.first {
                 lastMessages[f.id] = ChatMessage(last)
             }
             return Contact(f, lastMessage: lastMessages[f.id])
@@ -946,7 +1048,7 @@ final class ChatStore: ObservableObject {
         guard let engine else { return }
         groups = engine.groups().map { g in
             if lastGroupMessages[g.id] == nil, isUnlocked,
-               let last = try? engine.groupHistory(group: g.id, before: nil, limit: 1).last {
+               let last = Self.noting("reading a group", { try engine.groupHistory(group: g.id, before: nil, limit: 1) })?.last {
                 lastGroupMessages[g.id] = ChatMessage(last)
             }
             return GroupChat(g, lastMessage: lastGroupMessages[g.id])
@@ -1012,7 +1114,11 @@ final class ChatStore: ObservableObject {
             toGreet.remove(peer)
             guard c.lastMessage == nil, isUnlocked else { continue }
             let me = username ?? "someone"
-            Task { try? await send("hello @\(c.username), i'm @\(me).", to: peer) }
+            Task {
+                do { try await send("hello @\(c.username), i'm @\(me).", to: peer) } catch {
+                    Log.app.error("[ChatStore] the greeting was not sent: \(String(describing: error))")
+                }
+            }
         }
     }
 
@@ -1024,63 +1130,50 @@ final class ChatStore: ObservableObject {
     // MARK: - Waiting for the server
 
     /// Runs `command` and waits for the server's answer to `action`.
-    private func perform(_ action: Action, _ command: @escaping (Engine, Int64) -> [Effect]) async throws {
-        guard let shell else { return }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            enqueue(action, continuation)
-            Task { await shell.perform(command) }
-        }
-    }
-
-    /// Waits for the server's answer to an action already under way.
-    private func wait(for action: Action) async throws {
-        guard shell != nil else { return }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            enqueue(action, continuation)
-        }
-    }
-
-    /// Queues a waiter. An answer that never comes (the link is down and
-    /// stays down) fails it after 30 s rather than leaving a screen waiting.
+    /// Returns the number the core gave the command: what the command leads
+    /// to (a report that also blocks) is answered under the same number.
     @discardableResult
-    private func enqueue(_ action: Action, _ continuation: CheckedContinuation<Void, Error>) -> UUID {
-        let waiter = Waiter(continuation: continuation)
-        waiters[action, default: []].append(waiter)
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 30_000_000_000)
-            guard let self, let i = self.waiters[action]?.firstIndex(where: { $0.id == waiter.id }) else { return }
-            self.waiters[action]?.remove(at: i).continuation.resume(throwing: AppError.network(.timedOut))
-        }
-        return waiter.id
+    private func perform(_ action: Action, _ command: @escaping (Engine, Int64) -> [Effect]) async throws -> UInt64 {
+        guard let shell else { return try await demoAnswer() }
+        return try await answer(action, in: await shell.perform(command))
     }
 
     /// Runs a command the core itself may refuse (locked, not this user's
     /// group) and waits for the server's answer to `action`.
+    @discardableResult
     private func perform(_ action: Action,
-                         refusable command: @escaping (Engine, Int64) throws -> [Effect]) async throws {
-        guard let shell else { return }
-        if !isUnlocked, !(await unlock(retry: true)) {
-            throw AppError.keychain("Unlock Frncaa to do that.")
+                         refusable command: @escaping (Engine, Int64) throws -> [Effect]) async throws -> UInt64 {
+        guard let shell else { return try await demoAnswer() }
+        if !isUnlocked, !(await unlock(retry: true)) { throw Self.locked }
+        let effects: [Effect]
+        do {
+            effects = try await shell.perform(command)
+        } catch {
+            // Nothing went to the server, so no answer will come.
+            throw Self.appError(error)
         }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let waiter = enqueue(action, continuation)
-            Task {
-                do {
-                    try await shell.perform(command)
-                } catch {
-                    // Nothing went to the server, so no answer will come.
-                    guard let i = self.waiters[action]?.firstIndex(where: { $0.id == waiter }) else { return }
-                    self.waiters[action]?.remove(at: i).continuation.resume(throwing: Self.appError(error))
-                }
-            }
-        }
+        return try await answer(action, in: effects)
     }
 
-    /// Answers the oldest waiter for `action`.
-    private func resume(_ action: Action, with result: Result<Void, Error>) {
-        guard let waiter = waiters[action]?.first else { return }
-        waiters[action]?.removeFirst()
-        waiter.continuation.resume(with: result)
+    /// Waits for the answer to the command whose effects these are.
+    private func answer(_ action: Action, in effects: [Effect]) async throws -> UInt64 {
+        // A command that took nothing up has no answer to wait for.
+        guard let ask = ActionAnswers.ask(of: action, in: effects) else { throw AppError.network(.timedOut) }
+        try await answer(action, ask: ask)
+        return ask
+    }
+
+    /// Waits for the answer to `action` under the number `ask`. An answer
+    /// that never comes (the link is down and stays down) fails after 30 s
+    /// rather than leaving a screen waiting.
+    private func answer(_ action: Action, ask: UInt64) async throws {
+        do {
+            try await answers.answer(to: action, ask: ask)
+        } catch let refusal as ActionAnswers.Refusal {
+            throw Self.appError(action: refusal.action, status: refusal.status, code: refusal.code)
+        } catch is ActionAnswers.NoAnswer {
+            throw AppError.network(.timedOut)
+        }
     }
 
     // MARK: - Platform
@@ -1100,54 +1193,76 @@ final class ChatStore: ObservableObject {
 
     // MARK: - Errors
 
-    /// A server refusal or an unreachable server, in the app's words.
+    /// A server refusal or an unreachable server. The words are the core's
+    /// (`failureWords`), the same on every app: never a code, never a status.
     nonisolated static func appError(action: Action, status: UInt16, code: String) -> AppError {
         if status == 0 && code.isEmpty { return .network(.cannotConnectToHost) }
-        if Self.groupActions.contains(action), let words = GroupWords.refusal(code) {
-            return .server(code: code, message: words)
-        }
-        let message: String
-        switch code {
-        case "USER_NOT_FOUND", "NOT_FOUND": message = "No account with that username."
-        case "USERNAME_TAKEN": message = "That username is already taken. Try another."
-        case "USERNAME_RESERVED": message = "That username is reserved. Try another."
-        case "INVALID_USERNAME": message = "That username isn't allowed. Try another."
-        case "USERNAME_REQUIRED": message = "Choose a username first."
-        case "ALREADY_FRIENDS": message = "You're already connected."
-        case "SELF_INVITE": message = "You can't invite yourself."
-        case "FRIEND_LIMIT": message = "The contact limit has been reached."
-        case "NOT_FRIENDS", "NOT_A_MEMBER", "NO_CONVERSATION": message = "You're not connected with that person."
-        case "RATE_LIMITED": message = "Too many requests. Wait a moment and try again."
-        case "LOCKED": message = "Unlock Frncaa to do that."
-        case "NOT_REPORTABLE": message = "Only a message they sent can be reported."
-        case "": message = "The server refused that (\(status))."
-        default: message = code
-        }
-        return .server(code: code.isEmpty ? nil : code, message: message)
+        return .server(code: code.isEmpty ? nil : code,
+                       message: failureWords(action: action, status: status, code: code))
     }
 
-    private nonisolated static let groupActions: Set<Action> = [
-        .groupCreate, .groupInvite, .groupCancel, .groupAccept, .groupDecline,
-        .groupRemove, .groupHandOver, .groupLeave,
-    ]
+    /// What a group says when it has no room left.
+    nonisolated static var groupFull: String {
+        failureWords(action: .groupInvite, status: 409, code: "GROUP_FULL")
+    }
 
-    /// The core's own refusals.
+    /// What an action says when the keys are locked and the unlock was refused.
+    nonisolated static var locked: AppError {
+        .keychain(failureWords(action: .invite, status: 0, code: "LOCKED"))
+    }
+
+    /// The core's own refusals. Its reason is for the log, not for the person.
     nonisolated static func appError(_ error: Error) -> AppError {
         switch error {
         case CoreError.State: return .validation(groupRefused)
         case CoreError.NotAFriend: return .validation("Nothing can be sent to this contact.")
         case CoreError.NoPrekeys: return .crypto("They haven't finished setting up yet. Try again in a moment.")
-        case CoreError.Locked: return .keychain("Unlock Frncaa to do that.")
-        default: return .from(error)
+        case CoreError.Locked: return locked
+        case CoreError.Vault:
+            Log.keys.error("[ChatStore] \(String(describing: error))")
+            return .keychain("The device key couldn't be used.")
+        case CoreError.Store:
+            Log.storage.error("[ChatStore] \(String(describing: error))")
+            return .unknown("Your messages couldn't be saved.")
+        default:
+            if !(error is AppError), !(error is URLError) {
+                Log.app.error("[ChatStore] \(String(describing: error))")
+            }
+            return .from(error)
         }
+    }
+
+    /// A video comes as its export on the disk, which the core reads a
+    /// piece at a time: the export goes once the core has had it, sent or not.
+    private static func discard(_ file: OutgoingFile) {
+        if let path = file.path { try? FileManager.default.removeItem(atPath: path) }
     }
 
     // MARK: - Demo
 
+    /// Demo mode with no link (`DEMO_LINK=down`): the server is not reached.
+    private static var demoLinkIsDown: Bool {
+        ProcessInfo.processInfo.environment["DEMO_LINK"] == "down"
+    }
+
+    /// What demo mode answers an action with: done at once, or, with no
+    /// link, a failure after the wait a person would see.
+    private func demoAnswer() async throws -> UInt64 {
+        guard Self.demoLinkIsDown else { return 0 }
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        throw AppError.network(.cannotConnectToHost)
+    }
+
+    /// What a prepared file holds, wherever it is kept: demo mode has no
+    /// core to read an export from the disk.
+    private static func content(of file: OutgoingFile) -> Data {
+        file.path.flatMap { FileManager.default.contents(atPath: $0) } ?? file.content
+    }
+
     /// A file in demo mode, as if a friend had sent it and it had arrived.
     func demoReceive(_ file: OutgoingFile, from peer: String, at date: Date) {
         let id = UUID().uuidString
-        demoFiles[id] = file.content
+        demoFiles[id] = Self.content(of: file)
         let m = ChatMessage(id: id, peer: peer, isOutgoing: false, content: "", timestamp: date,
                             deliveryStatus: .sent, attachment: Self.summary(file))
         conversations[peer, default: []].append(m)
@@ -1156,7 +1271,7 @@ final class ChatStore: ObservableObject {
 
     private func demoSendFile(_ file: OutgoingFile, to peer: String) {
         let id = UUID().uuidString
-        demoFiles[id] = file.content
+        demoFiles[id] = Self.content(of: file)
         let m = ChatMessage(id: id, peer: peer, isOutgoing: true, content: "", timestamp: Date(),
                             deliveryStatus: .sent, attachment: Self.summary(file))
         conversations[peer, default: []].append(m)
@@ -1166,13 +1281,13 @@ final class ChatStore: ObservableObject {
 
     private static func summary(_ f: OutgoingFile) -> MediaSummary {
         MediaSummary(kind: f.kind, width: f.width, height: f.height, durationMs: f.durationMs,
-                     blobLen: UInt64(f.content.count), preview: f.preview, name: f.name)
+                     blobLen: UInt64(content(of: f).count), preview: f.preview, name: f.name)
     }
 
     private func demoSendToGroup(_ text: String, _ file: OutgoingFile?, _ group: String) {
         let id = UUID().uuidString
         if let file {
-            demoFiles[id] = file.content
+            demoFiles[id] = Self.content(of: file)
             media[id] = .ready
         }
         let others = max((groups.first { $0.id == group }?.members.count ?? 1) - 1, 0)
@@ -1205,5 +1320,6 @@ private final class DemoFiles: @unchecked Sendable {
 /// The shell's callbacks, filled in once the store exists.
 private final class Hooks: @unchecked Sendable {
     var effect: @MainActor (Effect) -> Void = { _ in }
+    var uploaded: @MainActor (String, Int64, Int64) -> Void = { _, _, _ in }
     var unlock: @MainActor (UnlockReason) async -> Void = { _ in }
 }

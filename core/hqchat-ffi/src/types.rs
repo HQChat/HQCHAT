@@ -527,6 +527,11 @@ pub struct OutgoingFile {
     pub duration_ms: u32,
     /// A file name to show, if any.
     pub name: String,
+    /// Where the converted file is on the disk, when `content` is left
+    /// empty: the engine reads and seals it a piece at a time, so a long
+    /// video is never held whole. The caller removes the file afterwards.
+    #[uniffi(default = None)]
+    pub path: Option<String>,
 }
 
 impl std::fmt::Debug for OutgoingFile {
@@ -879,10 +884,19 @@ pub enum Effect {
     FriendsChanged,
     /// Read `invites` and `sent_invites`.
     InvitesChanged,
+    /// A command took up an action; its answer carries the same `ask`.
+    ActionStarted {
+        /// Which.
+        action: Action,
+        /// This command's number, never 0.
+        ask: u64,
+    },
     /// The server accepted an action.
     ActionDone {
         /// Which.
         action: Action,
+        /// The number of the command that led to it; 0 when none did.
+        ask: u64,
     },
     /// A friend came online or left.
     PresenceChanged {
@@ -927,6 +941,8 @@ pub enum Effect {
         status: u16,
         /// The server's code.
         code: String,
+        /// The number of the command that led to it; 0 when none did.
+        ask: u64,
     },
     /// The account and this profile's data are gone.
     AccountDeleted,
@@ -940,8 +956,9 @@ pub enum Effect {
         /// What, and why.
         reason: String,
     },
-    /// PUT `body` to `url` with exactly these headers, no cookie and no
-    /// authorization; answer with `on_uploaded`.
+    /// PUT the blob the store holds under `key` to `url` with exactly these
+    /// headers, no cookie and no authorization, sent from where the store
+    /// keeps it and not read whole; answer with `on_uploaded`.
     Upload {
         /// Correlates the answer.
         job: u64,
@@ -949,8 +966,11 @@ pub enum Effect {
         url: String,
         /// The headers to send, and no others.
         headers: Vec<Header>,
-        /// The sealed blob.
-        body: Vec<u8>,
+        /// The store's key of the sealed blob.
+        key: String,
+        /// The message whose file this is, for the upload's progress; none
+        /// for a file that is no message's.
+        msg_id: Option<String>,
     },
     /// GET `url` with no cookie and no authorization, reading at most
     /// `max_bytes` (status 0 past it); answer with `on_downloaded`.
@@ -1142,8 +1162,13 @@ impl Effect {
             },
             core::Effect::FriendsChanged => Effect::FriendsChanged,
             core::Effect::InvitesChanged => Effect::InvitesChanged,
-            core::Effect::ActionDone { action } => Effect::ActionDone {
+            core::Effect::ActionStarted { action, ask } => Effect::ActionStarted {
                 action: Action::of(action),
+                ask,
+            },
+            core::Effect::ActionDone { action, ask } => Effect::ActionDone {
+                action: Action::of(action),
+                ask,
             },
             core::Effect::PresenceChanged { peer, online } => {
                 Effect::PresenceChanged { peer, online }
@@ -1164,10 +1189,12 @@ impl Effect {
                 action,
                 status,
                 code,
+                ask,
             } => Effect::ActionFailed {
                 action: Action::of(action),
                 status,
                 code,
+                ask,
             },
             core::Effect::AccountDeleted => Effect::AccountDeleted,
             core::Effect::Dropped { reason } => Effect::Dropped { reason },
@@ -1176,7 +1203,8 @@ impl Effect {
                 job,
                 url,
                 headers,
-                body,
+                key,
+                msg_id,
             } => Effect::Upload {
                 job,
                 url,
@@ -1184,7 +1212,8 @@ impl Effect {
                     .into_iter()
                     .map(|(name, value)| Header { name, value })
                     .collect(),
-                body,
+                key,
+                msg_id,
             },
             core::Effect::Download {
                 job,
@@ -1250,6 +1279,33 @@ impl Action {
     }
 }
 
+impl From<Action> for core::Action {
+    fn from(a: Action) -> Self {
+        match a {
+            Action::GroupCreate => core::Action::GroupCreate,
+            Action::GroupInvite => core::Action::GroupInvite,
+            Action::GroupCancel => core::Action::GroupCancel,
+            Action::GroupAccept => core::Action::GroupAccept,
+            Action::GroupDecline => core::Action::GroupDecline,
+            Action::GroupRemove => core::Action::GroupRemove,
+            Action::GroupHandOver => core::Action::GroupHandOver,
+            Action::GroupLeave => core::Action::GroupLeave,
+            Action::SignIn => core::Action::SignIn,
+            Action::SetUsername => core::Action::SetUsername,
+            Action::Invite => core::Action::Invite,
+            Action::Accept => core::Action::Accept,
+            Action::Cancel => core::Action::Cancel,
+            Action::Remove => core::Action::Remove,
+            Action::Block => core::Action::Block,
+            Action::Unblock => core::Action::Unblock,
+            Action::Report => core::Action::Report,
+            Action::DeleteAccount => core::Action::DeleteAccount,
+            Action::RegisterPush => core::Action::RegisterPush,
+            Action::PublishPrekeys => core::Action::PublishPrekeys,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1301,6 +1357,30 @@ mod tests {
                 path: "/sync".into(),
                 body: vec![7; 1024],
                 wait_ms: 75_000,
+            }
+        );
+    }
+
+    #[test]
+    fn an_upload_names_the_blob_the_store_holds() {
+        let asked = core::Effect::Upload {
+            job: 4,
+            url: "https://media.example/up/1".into(),
+            headers: vec![("content-length".into(), "3133".into())],
+            key: "media/c/m".into(),
+            msg_id: Some("m".into()),
+        };
+        assert_eq!(
+            Effect::of(asked),
+            Effect::Upload {
+                job: 4,
+                url: "https://media.example/up/1".into(),
+                headers: vec![Header {
+                    name: "content-length".into(),
+                    value: "3133".into(),
+                }],
+                key: "media/c/m".into(),
+                msg_id: Some("m".into()),
             }
         );
     }
@@ -1375,6 +1455,37 @@ mod tests {
         );
     }
 
+    // An app names an action back to the core, to ask what to say of its
+    // failure: each goes over as itself.
+    #[test]
+    fn every_action_is_named_back_to_the_core_as_itself() {
+        let all = [
+            core::Action::SignIn,
+            core::Action::SetUsername,
+            core::Action::Invite,
+            core::Action::Accept,
+            core::Action::Cancel,
+            core::Action::Remove,
+            core::Action::Block,
+            core::Action::Unblock,
+            core::Action::Report,
+            core::Action::DeleteAccount,
+            core::Action::RegisterPush,
+            core::Action::PublishPrekeys,
+            core::Action::GroupCreate,
+            core::Action::GroupInvite,
+            core::Action::GroupCancel,
+            core::Action::GroupAccept,
+            core::Action::GroupDecline,
+            core::Action::GroupRemove,
+            core::Action::GroupHandOver,
+            core::Action::GroupLeave,
+        ];
+        for action in all {
+            assert_eq!(core::Action::from(Action::of(action)), action);
+        }
+    }
+
     #[test]
     fn every_action_on_a_group_is_answered_by_name() {
         let pairs = [
@@ -1389,19 +1500,31 @@ mod tests {
         ];
         for (from, to) in pairs {
             assert_eq!(
-                Effect::of(core::Effect::ActionDone { action: from }),
-                Effect::ActionDone { action: to }
+                Effect::of(core::Effect::ActionStarted {
+                    action: from,
+                    ask: 7
+                }),
+                Effect::ActionStarted { action: to, ask: 7 }
+            );
+            assert_eq!(
+                Effect::of(core::Effect::ActionDone {
+                    action: from,
+                    ask: 7
+                }),
+                Effect::ActionDone { action: to, ask: 7 }
             );
             assert_eq!(
                 Effect::of(core::Effect::ActionFailed {
                     action: from,
                     status: 409,
                     code: "GROUP_FULL".into(),
+                    ask: 7,
                 }),
                 Effect::ActionFailed {
                     action: to,
                     status: 409,
                     code: "GROUP_FULL".into(),
+                    ask: 7,
                 }
             );
         }

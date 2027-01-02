@@ -20,6 +20,7 @@ import hqchat.core.PushToken
 import hqchat.core.ReportInput
 import hqchat.core.SentInviteView
 import hqchat.core.UnlockReason
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -279,11 +280,15 @@ data class ChatState(
     val clockSkew: Set<String> = emptySet(),
     /** Files fetched or failing in this run, by message id; a file kept from before shows as absent. */
     val media: Map<String, MediaState> = emptyMap(),
+    /** How far the upload of an outgoing message's file is, from 0 to 1, by message id; none once it is through or has failed. */
+    val uploading: Map<String, Float> = emptyMap(),
     val groups: List<GroupChat> = emptyList(),
     /** Invitations to groups the user has not answered. */
     val groupInvites: List<GroupInviteView> = emptyList(),
     /** The groups that are open, by group id; a message is whoever's `peer` says. */
     val groupConversations: Map<String, List<Message>> = emptyMap(),
+    /** Something to tell the admin on a group's screen, by group: invitations that did not go when it was made. */
+    val groupNotices: Map<String, String> = emptyMap(),
 ) {
     val unread: UInt get() = contacts.filter { it.kind == Contact.Kind.FRIEND }.fold(0u) { sum, c -> sum + c.unread }
 
@@ -296,6 +301,9 @@ private const val GROUP_REFUSED = "That can't be done in this group any more."
 
 /** How long an invitation waits before going once more, after the server said the group had just changed. */
 private const val STALE_RETRY_MS = 700L
+
+/** How many answers with nobody waiting for them yet are kept; the oldest goes first. */
+private const val EARLY_KEPT = 32
 
 /**
  * The open profile's conversations as the screens read them, and every action
@@ -312,6 +320,8 @@ class ChatStore(
     private val answerTimeoutMs: Long = 30_000,
     /** The build carries the moderation key, so a file can be reported with the file. */
     override val canReportFiles: Boolean = false,
+    /** Told of a failure there is nobody to tell on the screen: what was tried, and what it threw (the log). */
+    private val note: (String, Throwable) -> Unit = { _, _ -> },
 ) : Chat, AutoCloseable {
     /** One engine command, by name (the log, tests) and body. */
     class Command(val name: String, val body: (Engine, Long) -> List<Effect>)
@@ -351,7 +361,14 @@ class ChatStore(
 
     private val lastMessages = HashMap<String, Message>()
     private val lastGroupMessages = HashMap<String, Message>()
-    private val waiters = HashMap<Action, ArrayDeque<CompletableDeferred<Unit>>>()
+
+    /** An action under way: the number the core gave its command, and which action. */
+    private data class Ask(val ask: ULong, val action: Action)
+
+    private val waiting = HashMap<Ask, CompletableDeferred<Unit>>()
+
+    /** Answers that came before anyone waited for them, oldest first; null is an accepted one. */
+    private val early = LinkedHashMap<Ask, AppError?>()
     private val toGreet = HashSet<String>()
 
     /** Requests already announced; null until the server's first list. */
@@ -405,19 +422,19 @@ class ChatStore(
      * sealed until an unlock and never asks for one itself.
      */
     suspend fun enterForeground() {
-        runCatching { commands.run(Command("setPresence") { e, now -> e.setPresence(true, now) }) }
+        noting("setPresence") { commands.run(Command("setPresence") { e, now -> e.setPresence(true, now) }) }
         unlock(UnlockReason.READ)
     }
 
     /** Leaving the front: offline, so the server's push wakes this device, and the keys are dropped. */
     suspend fun enterBackground() {
-        runCatching { commands.run(Command("setPresence") { e, now -> e.setPresence(false, now) }) }
+        noting("setPresence") { commands.run(Command("setPresence") { e, now -> e.setPresence(false, now) }) }
         lock()
     }
 
     /** Drops the keys and every text on screen. */
     suspend fun lock() {
-        runCatching { commands.run(Command("lock") { e, _ -> e.lock() }) }
+        noting("lock") { commands.run(Command("lock") { e, _ -> e.lock() }) }
         synchronized(lock) {
             lastMessages.clear()
             lastGroupMessages.clear()
@@ -427,6 +444,7 @@ class ChatStore(
                     conversations = s.conversations.mapValues { emptyList() },
                     groupConversations = s.groupConversations.mapValues { emptyList() },
                     media = emptyMap(),
+                    uploading = emptyMap(),
                     contacts = s.contacts.map { it.copy(lastMessage = null) },
                     groups = s.groups.map { it.copy(lastMessage = null) },
                 )
@@ -452,7 +470,7 @@ class ChatStore(
     }
 
     override suspend fun retry(msgId: String) {
-        runCatching { commands.run(Command("retry") { e, now -> e.retry(msgId, now) }) }
+        noting("retry") { commands.run(Command("retry") { e, now -> e.retry(msgId, now) }) }
     }
 
     override suspend fun invite(username: String) = perform(Action.INVITE, Command("invite") { e, _ -> e.invite(username) })
@@ -489,11 +507,9 @@ class ChatStore(
         block: Boolean,
     ) {
         val input = ReportInput(peer = peer, reason = category, msgId = msgId, note = note, block = block)
-        if (!block) return perform(Action.REPORT, Command("report") { e, _ -> e.report(input) })
-        // The block follows the report; its answer refreshes the list.
-        val blocked = waiter(Action.BLOCK)
-        perform(Action.REPORT, Command("report") { e, _ -> e.report(input) })
-        await(Action.BLOCK, blocked)
+        val ask = performNumbered(Action.REPORT, Command("report") { e, _ -> e.report(input) })
+        // The block follows the report, under the report's number; its answer refreshes the list.
+        if (block) answer(Action.BLOCK, ask)
     }
 
     suspend fun setUsername(name: String) {
@@ -503,12 +519,12 @@ class ChatStore(
 
     suspend fun deleteAccount() = perform(Action.DELETE_ACCOUNT, Command("deleteAccount") { e, _ -> e.deleteAccount() })
 
-    suspend fun registerPush(token: PushToken) = runCatching { commands.run(Command("registerPush") { e, _ -> e.registerPush(token) }) }
+    suspend fun registerPush(token: PushToken) = noting("registerPush") { commands.run(Command("registerPush") { e, _ -> e.registerPush(token) }) }
 
     override suspend fun markRead(peer: String) {
         val unread = _state.value.contacts.any { it.id == peer && it.unread > 0u }
         if (!_state.value.unlocked || !unread) return
-        runCatching { commands.run(Command("markRead") { e, _ -> e.markRead(peer) }) }
+        noting("markRead") { commands.run(Command("markRead") { e, _ -> e.markRead(peer) }) }
     }
 
     override suspend fun setVerified(
@@ -564,8 +580,20 @@ class ChatStore(
         peer: String,
         file: OutgoingFile,
     ) {
-        if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
-        run(Command("sendFile") { e, now -> e.sendFile(peer, file, now) })
+        try {
+            if (!_state.value.unlocked && !unlock(UnlockReason.SEND)) throw AppError.locked
+            run(Command("sendFile") { e, now -> e.sendFile(peer, file, now) })
+        } finally {
+            discard(file)
+        }
+    }
+
+    /**
+     * A video comes as its export on the disk, which the core reads a piece
+     * at a time: the export goes once the core has had it, sent or not.
+     */
+    private fun discard(file: OutgoingFile) {
+        file.path?.let { java.io.File(it).delete() }
     }
 
     override fun mediaContent(
@@ -599,10 +627,27 @@ class ChatStore(
         perform(Action.GROUP_CREATE, Command("createGroup") { e, _ -> e.createGroup(name) })
         val made = reads.groups().firstOrNull { it.id !in before }?.id ?: throw AppError(AppError.Kind.OTHER, "The group was not made. Try again.")
         synchronized(lock) { reloadGroups() }
-        for (peer in inviting) inviteToGroup(made, peer)
+        // The group exists from here on: an invitation that does not go is said on the group,
+        // and the group is returned all the same, so nobody makes it a second time.
+        val refused =
+            inviting.mapNotNull { peer ->
+                try {
+                    inviteToGroup(made, peer)
+                    null
+                } catch (e: AppError) {
+                    e
+                }
+            }
         synchronized(lock) { reloadGroups() }
+        refused.firstOrNull()?.let { first ->
+            val notice = Presentation.notInvited(refused.size, inviting.size, first.message)
+            _state.update { it.copy(groupNotices = it.groupNotices + (made to notice)) }
+        }
         return made
     }
+
+    /** The admin read what was said on [group]'s screen. */
+    override fun dismissGroupNotice(group: String) = _state.update { it.copy(groupNotices = it.groupNotices - group) }
 
     override suspend fun renameGroup(
         group: String,
@@ -691,7 +736,7 @@ class ChatStore(
     override suspend fun markGroupRead(group: String) {
         val unread = _state.value.groups.any { it.id == group && it.unread > 0u }
         if (!_state.value.unlocked || !unread) return
-        runCatching { commands.run(Command("markGroupRead") { e, _ -> e.markGroupRead(group) }) }
+        noting("markGroupRead") { commands.run(Command("markGroupRead") { e, _ -> e.markGroupRead(group) }) }
     }
 
     override suspend fun fetchGroupMedia(
@@ -712,8 +757,12 @@ class ChatStore(
         group: String,
         file: OutgoingFile,
     ) {
-        unlockToWrite()
-        run(Command("sendGroupFile") { e, now -> e.sendGroupFile(group, file, now) })
+        try {
+            unlockToWrite()
+            run(Command("sendGroupFile") { e, now -> e.sendGroupFile(group, file, now) })
+        } finally {
+            discard(file)
+        }
     }
 
     override fun groupMediaContent(
@@ -731,11 +780,9 @@ class ChatStore(
         block: Boolean,
     ) {
         val input = ReportInput(peer = member, reason = category, msgId = msgId, note = note, block = block, group = group)
-        if (!block) return perform(Action.REPORT, Command("report") { e, _ -> e.report(input) })
+        val ask = performNumbered(Action.REPORT, Command("report") { e, _ -> e.report(input) })
         // The block follows the report, as for a friend.
-        val blocked = waiter(Action.BLOCK)
-        perform(Action.REPORT, Command("report") { e, _ -> e.report(input) })
-        await(Action.BLOCK, blocked)
+        if (block) answer(Action.BLOCK, ask)
     }
 
     private suspend fun unlockToWrite() {
@@ -748,6 +795,14 @@ class ChatStore(
     fun apply(effect: Effect) {
         synchronized(lock) { applyLocked(effect) }
         onEffect?.invoke(effect)
+    }
+
+    /** The shell's word on an upload: the bytes of [msgId]'s file that have left, and of how many. */
+    fun uploadProgress(msgId: String, sent: Long, total: Long) {
+        if (total <= 0) return
+        val fraction = (sent.toDouble() / total).coerceIn(0.0, 1.0).toFloat()
+        // Only for an upload under way: a late word must not bring the bar back.
+        _state.update { if (msgId in it.uploading) it.copy(uploading = it.uploading + (msgId to fraction)) else it }
     }
 
     private fun applyLocked(effect: Effect) {
@@ -769,6 +824,8 @@ class ChatStore(
             is Effect.MessageStatus -> {
                 _state.update { s ->
                     s.copy(
+                        // Sent, or failed: the upload is over either way.
+                        uploading = if (effect.status == Delivery.SENDING) s.uploading else s.uploading - effect.msgId,
                         conversations =
                             s.conversations.mapValues { (_, list) ->
                                 list.map { if (it.msgId == effect.msgId) it.copy(delivery = effect.status) else it }
@@ -828,9 +885,11 @@ class ChatStore(
                 // The held init carries a message: bring them to the conversation.
                 notices.message(_state.value.contacts.firstOrNull { it.id == effect.peer }?.username ?: effect.peer.take(8))
             }
-            is Effect.ActionDone -> resume(effect.action, null)
-            is Effect.ActionFailed -> resume(effect.action, AppError.of(effect.action, effect.status, effect.code))
+            is Effect.ActionDone -> settle(Ask(effect.ask, effect.action), null)
+            is Effect.ActionFailed -> settle(Ask(effect.ask, effect.action), AppError.of(effect.action, effect.status, effect.code))
             is Effect.AccountDeleted -> onAccountDeleted?.invoke()
+            // A message's file starts its way up; a file that is no message's shows nowhere.
+            is Effect.Upload -> effect.msgId?.let { id -> _state.update { it.copy(uploading = it.uploading + (id to 0f)) } }
             is Effect.MediaReady -> _state.update { it.copy(media = it.media + (effect.msgId to MediaState.Ready)) }
             is Effect.MediaFailed -> _state.update { it.copy(media = it.media + (effect.msgId to MediaState.Failed(effect.reason))) }
             else -> Unit
@@ -850,7 +909,7 @@ class ChatStore(
         val friends =
             reads.friends().map { f ->
                 if (lastMessages[f.id] == null && unlocked) {
-                    runCatching { reads.history(f.id, 1u).lastOrNull() }.getOrNull()?.let { lastMessages[f.id] = it }
+                    noting("history") { reads.history(f.id, 1u).lastOrNull() }?.let { lastMessages[f.id] = it }
                 }
                 Contact.of(f, lastMessages[f.id])
             }
@@ -904,7 +963,7 @@ class ChatStore(
         val groups =
             reads.groups().map { g ->
                 if (lastGroupMessages[g.id] == null && unlocked) {
-                    runCatching { reads.groupHistory(g.id, 1u).lastOrNull() }.getOrNull()?.let { lastGroupMessages[g.id] = it }
+                    noting("groupHistory") { reads.groupHistory(g.id, 1u).lastOrNull() }?.let { lastGroupMessages[g.id] = it }
                 }
                 GroupChat.of(g, lastGroupMessages[g.id])
             }
@@ -923,7 +982,7 @@ class ChatStore(
 
     private fun loadGroupConversation(group: String) {
         if (group.isEmpty()) return
-        val page = runCatching { reads.groupHistory(group, 500u) }.getOrNull()
+        val page = noting("groupHistory") { reads.groupHistory(group, 500u) }
         _state.update { s ->
             if (page == null) {
                 if (s.groupConversations.containsKey(group)) s else s.copy(groupConversations = s.groupConversations + (group to emptyList()))
@@ -936,7 +995,7 @@ class ChatStore(
 
     private fun loadConversation(peer: String) {
         if (peer.isEmpty()) return
-        val page = runCatching { reads.history(peer, 500u) }.getOrNull()
+        val page = noting("history") { reads.history(peer, 500u) }
         _state.update { s ->
             if (page == null) {
                 if (s.conversations.containsKey(peer)) s else s.copy(conversations = s.conversations + (peer to emptyList()))
@@ -955,7 +1014,7 @@ class ChatStore(
             toGreet -= peer
             if (c.lastMessage != null || !_state.value.unlocked) continue
             val me = username ?: "someone"
-            scope.launch { runCatching { send("hello @${c.username}, i'm @$me.", peer) } }
+            scope.launch { noting("greeting") { send("hello @${c.username}, i'm @$me.", peer) } }
         }
     }
 
@@ -969,44 +1028,90 @@ class ChatStore(
         }
     }
 
+    /**
+     * Runs [body] when a failure has nobody to be told: [note] gets it, and null comes back.
+     * Locked keys are no failure: what was asked waits for the unlock.
+     */
+    private inline fun <T> noting(
+        what: String,
+        body: () -> T,
+    ): T? =
+        try {
+            body()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CoreException.Locked) {
+            null
+        } catch (e: Exception) {
+            if ((e as? AppError)?.kind != AppError.Kind.LOCKED) note(what, e)
+            null
+        }
+
+    /** Runs [command] and waits for the server's answer to [action]. */
     private suspend fun perform(
         action: Action,
         command: Command,
     ) {
-        val answer = waiter(action)
-        try {
-            commands.run(command)
-        } catch (e: CoreException) {
-            drop(action, answer)
-            throw AppError.of(e)
-        }
-        await(action, answer)
+        performNumbered(action, command)
     }
 
-    private fun waiter(action: Action): CompletableDeferred<Unit> =
-        CompletableDeferred<Unit>().also { synchronized(lock) { waiters.getOrPut(action) { ArrayDeque() }.addLast(it) } }
-
-    private suspend fun await(
+    /**
+     * [perform], and the number the core gave the command ([Effect.ActionStarted]). The answer
+     * carries it, so two actions of one kind under way at once each get their own; what the
+     * command leads to (a report that also blocks) is answered under the same number.
+     */
+    private suspend fun performNumbered(
         action: Action,
-        answer: CompletableDeferred<Unit>,
+        command: Command,
+    ): ULong {
+        val effects =
+            try {
+                commands.run(command)
+            } catch (e: CoreException) {
+                throw AppError.of(e)
+            }
+        val ask =
+            effects.firstNotNullOfOrNull { e -> (e as? Effect.ActionStarted)?.takeIf { it.action == action }?.ask }
+                ?: throw AppError.noAnswer
+        answer(action, ask)
+        return ask
+    }
+
+    /** Waits for the answer to [action] under the number [ask]; it may be in already. */
+    private suspend fun answer(
+        action: Action,
+        ask: ULong,
     ) {
-        if (withTimeoutOrNull(answerTimeoutMs) { answer.await() } == null) {
-            drop(action, answer)
+        val key = Ask(ask, action)
+        val waiter =
+            synchronized(lock) {
+                if (key in early) {
+                    early.remove(key)?.let { throw it }
+                    return
+                }
+                CompletableDeferred<Unit>().also { waiting[key] = it }
+            }
+        // An answer that never comes (the link is down and stays down) must not leave a screen waiting.
+        if (withTimeoutOrNull(answerTimeoutMs) { waiter.await() } == null) {
+            synchronized(lock) { waiting.remove(key) }
             throw AppError.noAnswer
         }
     }
 
-    private fun drop(
-        action: Action,
-        answer: CompletableDeferred<Unit>,
-    ) = synchronized(lock) { waiters[action]?.remove(answer) }
-
-    private fun resume(
-        action: Action,
+    /** An answer came: it goes to whoever waits for it, or is kept for whoever will. */
+    private fun settle(
+        key: Ask,
         error: AppError?,
     ) {
-        val waiter = waiters[action]?.removeFirstOrNull() ?: return
-        if (error == null) waiter.complete(Unit) else waiter.completeExceptionally(error)
+        val waiter = waiting.remove(key)
+        if (waiter != null) {
+            if (error == null) waiter.complete(Unit) else waiter.completeExceptionally(error)
+            return
+        }
+        // What the core did on its own is nobody's to wait for.
+        if (key.ask == 0uL) return
+        early[key] = error
+        if (early.size > EARLY_KEPT) early.remove(early.keys.first())
     }
 
     override fun close() = scope.cancel()

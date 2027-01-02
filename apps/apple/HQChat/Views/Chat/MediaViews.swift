@@ -50,6 +50,9 @@ struct MediaBlock: View {
     let summary: MediaSummary
     let contact: Contact
     let state: ChatStore.MediaState?
+    /// How far the upload of this outgoing file is, from 0 to 1; nil when
+    /// none is under way.
+    var sending: Double?
     let media: MediaService
     let allow: (MediaKind) -> Void
     let fetch: () -> Void
@@ -62,8 +65,32 @@ struct MediaBlock: View {
             // A tap fetches it whole: it is checked and opened once it is here.
             TapToLoad(summary: summary, state: state, fetch: fetch)
         } else {
-            FileView(message: message, summary: summary, state: state, media: media, fetch: fetch)
+            VStack(alignment: .leading, spacing: 6) {
+                FileView(message: message, summary: summary, state: state, media: media, fetch: fetch)
+                if message.isOutgoing, let sending { SendingBar(fraction: sending) }
+            }
         }
+    }
+}
+
+/// How far an outgoing file's upload is, under the file.
+private struct SendingBar: View {
+    let fraction: Double
+
+    var body: some View {
+        let percent = Int((min(max(fraction, 0), 1) * 100).rounded())
+        VStack(alignment: .leading, spacing: 4) {
+            ProgressView(value: min(max(fraction, 0), 1))
+                .tint(HQColor.green)
+                .accessibilityHidden(true)
+            Text("sending · \(percent)%")
+                .font(HQFont.mono(13))
+                .foregroundColor(HQColor.textSecond)
+        }
+        .frame(width: 260, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("sending, \(percent) percent")
+        .accessibilityIdentifier("sending-progress")
     }
 }
 
@@ -90,7 +117,7 @@ private struct OptInCard: View {
             .accessibilityIdentifier("opt-in:\(MediaWords.label(kind))")
         }
         .padding(14)
-        .frame(width: 290, alignment: .leading)
+        .frame(maxWidth: 290, alignment: .leading)
         .background(HQColor.surface)
         .overlay(Rectangle().stroke(HQColor.purpleLight.opacity(0.55), lineWidth: 1))
     }
@@ -158,7 +185,7 @@ private struct FileView: View {
             }
             .confirmationDialog(isVideo ? "Show this video?" : "Show this picture?", isPresented: $confirming,
                                 titleVisibility: .visible) {
-                Button("show") { reveal() }
+                Button("Show") { reveal() }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Frncaa's on-device check rated it explicit. It runs only on this device and tells no one, and it can be wrong.")
@@ -178,7 +205,7 @@ private struct FileView: View {
                 .foregroundColor(HQColor.textPrimary)
                 .lineLimit(40)
                 .padding(12)
-                .frame(width: 290, alignment: .leading)
+                .frame(maxWidth: 290, alignment: .leading)
                 .background(HQColor.surface)
                 .overlay(Rectangle().stroke(HQColor.surfaceBorder, lineWidth: 1))
                 .accessibilityIdentifier("text-file")
@@ -249,6 +276,9 @@ private struct PictureView: View {
     let neverShow: Bool
     let showAnyway: () -> Void
 
+    /// The picture is open at full size.
+    @State private var opened = false
+
     var body: some View {
         ZStack(alignment: .bottom) {
             Image(picture.image, scale: 1, label: Text(picture.blurred ? "blurred picture" : "picture"))
@@ -256,9 +286,78 @@ private struct PictureView: View {
                 .scaledToFill()
                 .frame(width: 260, height: 260 / ratio(picture.image))
                 .clipped()
+                .contentShape(Rectangle())
+                // A blurred picture is opened by "show anyway" first.
+                .onTapGesture { if !picture.blurred { opened = true } }
+                .accessibilityAddTraits(picture.blurred ? [] : .isButton)
+                .accessibilityHint(picture.blurred ? "" : "opens at full size")
             if picture.blurred { Flagged(tier: picture.tier, neverShow: neverShow, showAnyway: showAnyway) }
         }
         .accessibilityIdentifier(picture.blurred ? "picture-blurred" : "picture")
+        #if os(iOS)
+        .fullScreenCover(isPresented: $opened) { PictureViewer(image: picture.image) }
+        #else
+        .sheet(isPresented: $opened) { PictureViewer(image: picture.image).frame(minWidth: 480, minHeight: 480) }
+        #endif
+    }
+}
+
+/// A picture at full size, on black: pinch or double-tap to zoom, drag to
+/// move it once zoomed, "close" to go back. It is the picture the bubble
+/// shows, already checked and decoded; nothing is written outside the app.
+private struct PictureViewer: View {
+    let image: CGImage
+
+    @Environment(\.dismiss) private var dismiss
+    /// The zoom kept between gestures, and the one a pinch under way adds.
+    @State private var zoom: CGFloat = 1
+    @GestureState private var pinch: CGFloat = 1
+    /// Where the picture was moved to, and where a drag under way moves it.
+    @State private var offset: CGSize = .zero
+    @GestureState private var drag: CGSize = .zero
+
+    private static let most: CGFloat = 5
+
+    private var scale: CGFloat { min(max(zoom * pinch, 1), Self.most) }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            Image(image, scale: 1, label: Text("picture at full size"))
+                .resizable()
+                .scaledToFit()
+                .scaleEffect(scale)
+                .offset(x: offset.width + drag.width, y: offset.height + drag.height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    MagnifyGesture()
+                        .updating($pinch) { value, state, _ in state = value.magnification }
+                        .onEnded { value in
+                            zoom = min(max(zoom * value.magnification, 1), Self.most)
+                            if zoom == 1 { offset = .zero }
+                        }
+                )
+                .simultaneousGesture(
+                    DragGesture()
+                        .updating($drag) { value, state, _ in if zoom > 1 { state = value.translation } }
+                        .onEnded { value in
+                            guard zoom > 1 else { return }
+                            offset.width += value.translation.width
+                            offset.height += value.translation.height
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        if zoom > 1 { zoom = 1; offset = .zero } else { zoom = 2.5 }
+                    }
+                }
+                .accessibilityIdentifier("picture-full")
+            Button("close") { dismiss() }
+                .buttonStyle(HQCompactButtonStyle())
+                .padding(16)
+                .accessibilityIdentifier("picture-close")
+        }
     }
 }
 
@@ -375,7 +474,7 @@ private struct Note: View {
             .font(HQFont.mono(13))
             .foregroundColor(HQColor.textSecond)
             .padding(12)
-            .frame(width: 290, alignment: .leading)
+            .frame(maxWidth: 290, alignment: .leading)
             .background(HQColor.surface)
             .overlay(Rectangle().stroke(HQColor.surfaceBorder, lineWidth: 1))
     }

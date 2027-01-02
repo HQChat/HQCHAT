@@ -133,6 +133,8 @@ struct PersistenceController {
             Log.storage.error("[Persistence] ❌ Could not open the store to compact it")
             return false
         }
+        // A container that was just released can hold the file a moment longer.
+        sqlite3_busy_timeout(db, 2_000)
         for sql in ["PRAGMA wal_checkpoint(TRUNCATE)", "VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"] {
             guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
                 Log.storage.error("[Persistence] ❌ Compacting the store failed at \(sql): \(String(cString: sqlite3_errmsg(db)))")
@@ -245,8 +247,14 @@ struct PersistenceController {
             groupInvites = [GroupInviteView(group: id("group:climb"), from: id("mike99"), fromUsername: "mike99",
                                             members: 8, sentAt: now.addingTimeInterval(-300).milliseconds)]
         }
+        // DEMO_NOTICE=1: a group whose first invitations did not all go;
+        // DEMO_LOCKED=1: keys whose unlock was refused.
+        let env = ProcessInfo.processInfo.environment
+        let notices = env["DEMO_NOTICE"] == "1"
+            ? [id("group:hike"): GroupWords.notInvited(1, of: 2, why: ChatStore.groupFull)] : [:]
         let store = ChatStore(demo: contacts, conversations: [sarah: messages], myID: me,
-                              groups: groups, groupConversations: groupTalk, groupInvites: groupInvites)
+                              groups: groups, groupConversations: groupTalk, groupInvites: groupInvites,
+                              groupNotices: notices, locked: env["DEMO_LOCKED"] == "1")
         // A photo from sarah, made here and re-encoded in the media sandbox as
         // a sent one is: it shows behind the opt-in, then opens through the
         // sandbox and the safety engine like any received file.

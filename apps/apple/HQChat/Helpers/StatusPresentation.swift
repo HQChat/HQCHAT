@@ -83,6 +83,22 @@ struct HQBanner: View {
     }
 }
 
+// MARK: - Working
+
+/// What a row shows in place of its actions while one of them waits for the
+/// server's answer.
+struct HQWorking: View {
+    var text = "working…"
+
+    var body: some View {
+        Text(text)
+            .font(HQFont.mono(12, weight: .medium))
+            .foregroundColor(HQColor.textMuted)
+            .frame(minHeight: HQMetric.compact)
+            .accessibilityIdentifier("working")
+    }
+}
+
 // MARK: - Empty state
 
 /// The "nothing here yet" screen, anchored on the app mark. Replaces four
@@ -173,6 +189,26 @@ extension View {
     }
 }
 
+// MARK: - Reset
+
+extension View {
+    /// The question before every profile on this device goes, the same
+    /// wherever it is asked.
+    ///
+    /// `alert`, not `confirmationDialog`: on iOS 26 the dialog's cancel action
+    /// never reaches the view hierarchy, so the only way out of an
+    /// irreversible prompt was tapping the dimmed area behind it. An alert
+    /// renders both buttons, and backing out stays a deliberate choice.
+    func hqResetAlert(_ asking: Binding<Bool>, reset: @escaping () -> Void) -> some View {
+        alert("Reset all data on this device?", isPresented: asking) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reset", role: .destructive, action: reset)
+        } message: {
+            Text("Every profile, key, contact and message on this device is deleted. Your accounts stay on the server, but without their keys they can't be used again. To remove an account, delete it instead.")
+        }
+    }
+}
+
 // MARK: - App-wide status banners
 
 /// Status that is true of the whole session, wherever the user is. Rendered
@@ -183,6 +219,22 @@ struct AppStatusBanners: View {
     var body: some View {
         if let announcement = appState.announcement {
             AnnouncementBanner(announcement: announcement, dismiss: { appState.dismissAnnouncement() })
+        }
+    }
+}
+
+/// The keys are locked and the unlock was refused or failed: says why the
+/// lists are empty, with the way out.
+struct LockedBanner: View {
+    @ObservedObject var chat: ChatStore
+
+    var body: some View {
+        if chat.isLocked {
+            HQBanner(kind: .warning,
+                     text: chat.unlockFailed ? "locked: your keys couldn't be opened" : "locked: unlock to read your messages",
+                     actionTitle: "unlock",
+                     action: { Task { await chat.unlock(retry: true) } })
+                .accessibilityIdentifier("locked-notice")
         }
     }
 }

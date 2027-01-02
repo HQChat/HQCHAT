@@ -40,6 +40,7 @@ final class DictionaryStore: Store, @unchecked Sendable {
     private let lock = NSLock()
     func get(key: String) -> Data? { lock.withLock { blobs[key] } }
     func put(key: String, value: Data) throws { lock.withLock { blobs[key] = value } }
+    func append(key: String, value: Data) throws { lock.withLock { blobs[key, default: Data()].append(value) } }
     func delete(key: String) { lock.withLock { _ = blobs.removeValue(forKey: key) } }
     func list(prefix: String) -> [String] { lock.withLock { blobs.keys.filter { $0.hasPrefix(prefix) }.sorted() } }
 }
@@ -81,6 +82,30 @@ final class Prompts: @unchecked Sendable {
         return answer
     }
     var asked: [UnlockReason] { lock.withLock { reasons } }
+}
+
+/// Takes every upload, says it is halfway, and answers 200.
+final class HalfwayTransfer: MediaTransfer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [String] = []
+    var keys: [String] { lock.withLock { asked } }
+
+    func upload(url: String, headers: [Header], key: String,
+                sent: @escaping @Sendable (Int64, Int64) -> Void) async -> UInt16 {
+        sent(5, 10)
+        lock.withLock { asked.append(key) }
+        return 200
+    }
+
+    func download(url: String, maxBytes: UInt64) async -> MediaAnswer { MediaAnswer(status: 0, body: Data()) }
+}
+
+/// What the shell said of uploads, from whichever thread said it.
+final class HeardUploads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var said: [(String, Int64, Int64)] = []
+    func add(_ msgId: String, _ sent: Int64, _ total: Int64) { lock.withLock { said.append((msgId, sent, total)) } }
+    var all: [(String, Int64, Int64)] { lock.withLock { said } }
 }
 
 final class CoreShellTests: XCTestCase {
@@ -125,6 +150,29 @@ final class CoreShellTests: XCTestCase {
         try await eventually("the sign-in after the unlock") { !http.requests.isEmpty }
         XCTAssertEqual(prompts.asked, [.signIn])
         XCTAssertEqual(http.requests.first?.url.path, "/auth/init")
+    }
+
+    func testAnUploadsProgressReachesTheAppOnlyForAMessagesFile() async throws {
+        let engine = try Engine(config: config, vault: SoftwareVault(), store: DictionaryStore())
+        let media = HalfwayTransfer()
+        let heard = HeardUploads()
+        let shell = CoreShell(
+            engine: engine, baseURL: base, http: FakeHTTP(), connections: NoConnections(), media: media,
+            askToUnlock: { _ in false }, onEffect: { _ in },
+            onUploadProgress: { msgId, sent, total in heard.add(msgId, sent, total) }
+        )
+        await shell.perform { _, _ -> [Effect] in
+            [
+                .upload(job: 1, url: "https://media.test/a", headers: [], key: "media/aa/m1", msgId: "m1"),
+                // A file that is no message's: a report's.
+                .upload(job: 2, url: "https://media.test/b", headers: [], key: "report/bb", msgId: nil),
+            ]
+        }
+        try await eventually("both uploads") { media.keys.count == 2 }
+        try await eventually("the word on the message's file") { !heard.all.isEmpty }
+        XCTAssertEqual(heard.all.map(\.0), ["m1"])
+        XCTAssertEqual(heard.all.first?.1, 5)
+        XCTAssertEqual(heard.all.first?.2, 10)
     }
 
     func testARefusedPromptSendsNothing() async throws {

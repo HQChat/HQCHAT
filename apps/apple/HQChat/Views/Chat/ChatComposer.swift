@@ -57,8 +57,8 @@ struct ChatComposer: View {
         .frame(maxWidth: .infinity)
         .hqFieldBox(focused: isFocused, minHeight: HQMetric.tap)
         .contentShape(Rectangle())
+        // Never disabled while a message goes: that would close the keyboard.
         .onTapGesture { focused.wrappedValue = true }
-        .disabled(isSending)
     }
 
     private var attachButton: some View {

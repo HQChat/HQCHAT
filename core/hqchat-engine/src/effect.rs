@@ -206,10 +206,22 @@ pub enum Effect {
     GroupsChanged,
     /// The invitations to groups changed; read `Engine::group_invites`.
     GroupInvitesChanged,
+    /// A command took up a user action. Its answer, `ActionDone` or
+    /// `ActionFailed`, carries the same `ask`: two of one kind under way at
+    /// once are told apart by it.
+    ActionStarted {
+        /// Which action.
+        action: Action,
+        /// This command's number, never 0.
+        ask: u64,
+    },
     /// A user action the server accepted.
     ActionDone {
         /// Which action.
         action: Action,
+        /// The number of the command that led to it (`ActionStarted`); 0
+        /// when the core did it on its own.
+        ask: u64,
     },
     /// A friend came online or went offline.
     PresenceChanged {
@@ -253,6 +265,9 @@ pub enum Effect {
         status: u16,
         /// The server's `error` code, or the core's; empty when there is none.
         code: String,
+        /// The number of the command that led to it (`ActionStarted`); 0
+        /// when the core did it on its own.
+        ask: u64,
     },
     /// The account is deleted on the server and this profile's data is gone.
     AccountDeleted,
@@ -267,9 +282,10 @@ pub enum Effect {
         /// What could not be saved, and why.
         reason: String,
     },
-    /// PUT `body` to `url` with exactly these headers and no others (no
-    /// cookie, no authorization: the URL is presigned). Answer with
-    /// `Engine::on_uploaded`.
+    /// PUT the blob the store holds under `key` to `url`, with exactly these
+    /// headers and no others (no cookie, no authorization: the URL is
+    /// presigned). The shell sends it from where its store keeps it, so a
+    /// large blob is never held whole. Answer with `Engine::on_uploaded`.
     Upload {
         /// Correlates the answer.
         job: u64,
@@ -277,8 +293,11 @@ pub enum Effect {
         url: String,
         /// Header names and values, sent as given.
         headers: Vec<(String, String)>,
-        /// The sealed blob.
-        body: Vec<u8>,
+        /// The store's key of the sealed blob.
+        key: String,
+        /// The message whose file this is, so an app can show how far the
+        /// upload is; none for a file that is no message's.
+        msg_id: Option<String>,
     },
     /// GET `url`, with no cookie and no authorization, reading at most
     /// `max_bytes`: stop and answer status 0 past it. Answer with

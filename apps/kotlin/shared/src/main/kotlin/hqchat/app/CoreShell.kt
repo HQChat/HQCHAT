@@ -45,8 +45,18 @@ fun interface BodyCarrier {
  * failure is status 0.
  */
 interface MediaTransfer {
-    /** PUTs [body] to the presigned [url] with exactly [headers]. */
-    suspend fun upload(url: String, headers: List<Header>, body: ByteArray): UShort
+    /**
+     * PUTs the blob the store keeps under [key] to the presigned [url] with
+     * exactly [headers], from the disk: a sealed video is not read into
+     * memory to be sent. [sent] hears, as the bytes leave, how many have
+     * and of how many.
+     */
+    suspend fun upload(
+        url: String,
+        headers: List<Header>,
+        key: String,
+        sent: (Long, Long) -> Unit = { _, _ -> },
+    ): UShort
 
     /** GETs [url], reading at most [maxBytes]: status 0 past it. */
     suspend fun download(url: String, maxBytes: ULong): HttpAnswer
@@ -102,6 +112,8 @@ class CoreShell(
     private val clock: () -> Long = System::currentTimeMillis,
     private val askToUnlock: suspend (UnlockReason) -> Boolean,
     private val onEffect: (Effect) -> Unit,
+    /** For a message's file on its way up: the message, the bytes that have left and how many there are. */
+    private val onUploadProgress: ((String, Long, Long) -> Unit)? = null,
 ) : AutoCloseable {
     private val base: URI? = runCatching { URI(baseUrl) }.getOrNull()
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "hqchat-core-shell").apply { isDaemon = true } }
@@ -209,7 +221,11 @@ class CoreShell(
     private fun upload(effect: Effect.Upload) {
         val transfer = media ?: return handle(engine.onUploaded(effect.job, 0u, clock()))
         scope.launch {
-            val status = transfer.upload(effect.url, effect.headers, effect.body)
+            val msgId = effect.msgId
+            val status =
+                transfer.upload(effect.url, effect.headers, effect.key) { sent, total ->
+                    if (msgId != null) onUploadProgress?.invoke(msgId, sent, total)
+                }
             handle(engine.onUploaded(effect.job, status, clock()))
         }
     }

@@ -11,6 +11,9 @@ struct ContactsView: View {
 
     @State private var path = NavigationPath()
     @State private var appError: AppError?
+    /// The rows whose action waits for the server: an answer can take as
+    /// long as the link is slow.
+    @State private var busy: Set<String> = []
     @State private var friendToRemove: Contact?
     @State private var friendToBlock: Contact?
     /// The rows with swipe actions, so their swipes don't also change tab.
@@ -87,7 +90,7 @@ struct ContactsView: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Block", role: .destructive) { block(friend) }
             } message: { friend in
-                Text("Block \(friend.username)? They can no longer reach you and cannot add you again. Your conversation stays on this device, read-only, and you can unblock them later.")
+                Text(ContactWords.block(friend.username))
             }
         }
     }
@@ -99,17 +102,19 @@ struct ContactsView: View {
                 Section(header: HQFieldLabel(text: "invited to a group · \(chat.groupInvites.count)", tint: HQColor.green)) {
                     ForEach(chat.groupInvites, id: \.group) { invite in
                         GroupInviteRow(invite: invite,
-                                       onJoin: { run { try await chat.acceptGroup(invite.group) } },
-                                       onDecline: { run { try await chat.declineGroup(invite.group) } })
+                                       onJoin: { run(row: invite.group) { try await chat.acceptGroup(invite.group) } },
+                                       onDecline: { run(row: invite.group) { try await chat.declineGroup(invite.group) } },
+                                       working: busy.contains(invite.group))
                             .hqListRow()
                     }
                 }
             }
             section("wants to connect", incoming, tint: HQColor.purpleLight) { friend in
-                ContactRow(friend: friend, onAccept: { accept(friend) }, onCancel: { cancel(friend) })
+                ContactRow(friend: friend, onAccept: { accept(friend) }, onCancel: { cancel(friend) },
+                           working: busy.contains(friend.peerID))
             }
             section("invites you sent", outgoing, tint: HQColor.warning) { friend in
-                ContactRow(friend: friend, onCancel: { cancel(friend) })
+                ContactRow(friend: friend, onCancel: { cancel(friend) }, working: busy.contains(friend.peerID))
             }
             // A contact opens its own screen, where message, verify, block and
             // remove are rows with names. The swipes stay as shortcuts.
@@ -193,11 +198,11 @@ struct ContactsView: View {
     // MARK: Actions
 
     private func accept(_ friend: Contact) {
-        run { try await chat.accept(friend) }
+        run(row: friend.peerID) { try await chat.accept(friend) }
     }
 
     private func cancel(_ friend: Contact) {
-        run { try await chat.cancel(friend) }
+        run(row: friend.peerID) { try await chat.cancel(friend) }
     }
 
     /// By id, not by handle: after an identity change two rows share a handle.
@@ -209,10 +214,16 @@ struct ContactsView: View {
         run { try await chat.block(friend) }
     }
 
-    /// Runs a friend-graph action, surfacing its error.
-    private func run(_ action: @escaping () async throws -> Void) {
+    /// Runs a friend-graph action, surfacing its error. With a `row`, that
+    /// row is busy until the answer is in, and takes no second action meanwhile.
+    private func run(row: String? = nil, _ action: @escaping () async throws -> Void) {
+        if let row {
+            guard !busy.contains(row) else { return }
+            busy.insert(row)
+        }
         Task {
             do { try await action() } catch { appError = .from(error) }
+            if let row { busy.remove(row) }
         }
     }
 

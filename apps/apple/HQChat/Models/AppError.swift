@@ -44,10 +44,12 @@ enum AppError: Error, Identifiable, Equatable {
                 return "You're offline. Check Wi-Fi or cellular and try again."
             case .networkConnectionLost:
                 return "The connection dropped. Reconnecting automatically."
+            // These two are the core's sentences (`words.rs`), said the same
+            // on every app; a test holds them equal.
             case .timedOut:
-                return "The server took too long to respond."
+                return "The server didn't answer. Try again."
             case .cannotConnectToHost, .cannotFindHost:
-                return "Can't reach the server right now."
+                return "Can't reach the server. Check your connection and try again."
             case .secureConnectionFailed, .serverCertificateUntrusted,
                  .serverCertificateHasBadDate, .serverCertificateNotYetValid,
                  .serverCertificateHasUnknownRoot:
@@ -77,10 +79,22 @@ enum AppError: Error, Identifiable, Equatable {
         }
     }
 
+    /// What is said of a failure that has no words of its own: never a
+    /// code, a status or an error's own description.
+    static let notDone = "That couldn't be done. Try again."
+
     /// Wrap an arbitrary `Error`, preserving transport detail where possible.
+    /// An error this app did not write is shown as `notDone`: its own text
+    /// is for a log, not for a person.
     static func from(_ error: Error) -> AppError {
         if let appError = error as? AppError { return appError }
         if let urlError = error as? URLError { return .network(urlError.code) }
-        return .unknown(error.localizedDescription)
+        if let worded = error as? WordedError { return .keychain(worded.words) }
+        return .unknown(notDone)
     }
+}
+
+/// An error of this app's that carries the sentence to show for it.
+protocol WordedError: Error {
+    var words: String { get }
 }

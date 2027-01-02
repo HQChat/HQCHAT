@@ -3,7 +3,7 @@
 
 use hqchat_protocol::media::{
     self, BlobRef, FileSecret, HEADER_BYTES, MediaKind, MediaPointer, Opener, SEGMENT_BYTES,
-    TAG_BYTES,
+    Sealer, TAG_BYTES,
 };
 use hqchat_protocol::{Entropy, Error, OsEntropy};
 
@@ -160,6 +160,183 @@ fn a_seal_is_reproducible_from_its_entropy() {
     let (s2, b) = media::seal(&plain, &mut Counting(0)).unwrap();
     assert_eq!(s1.as_bytes(), s2.as_bytes());
     assert_eq!(a.blob, b.blob);
+}
+
+/// What sealing gave for these lengths, under the secret `Counting(7)`
+/// draws, when a file was sealed in one call over all its bytes: the blob's
+/// length, its segments and its SHA-256.
+const SEALED_AT_ONCE: [(usize, u64, u32, &str); 8] = [
+    (
+        0,
+        69,
+        1,
+        "7f06a334db815bc9294716d2e621f46d90a0482ea67bc94296c75269c7c6d0d6",
+    ),
+    (
+        1,
+        71,
+        1,
+        "5cfdcf2505f29909d3b2d4a9e710adca37f4a416709cf454975dcfe505d72879",
+    ),
+    (
+        65527,
+        65597,
+        1,
+        "0e2dd8a27bc5eaa590b97dd83945214dcc4e7df8e7f8da326d8b7eb8325bf70f",
+    ),
+    (
+        65528,
+        65597,
+        1,
+        "4fc5a940c21bbaff54658cca7534d18da151cf81514428eaa8418b9a52cb46e5",
+    ),
+    (
+        65529,
+        67661,
+        2,
+        "abac38fd23043f96f77f4a2c403255ebf46cb8b4a4d4e96baabc4eec0288ddf0",
+    ),
+    (
+        131072,
+        135261,
+        3,
+        "e01c912918939ae2926d2a5b8febe315bc8795e47f91450b7c367d63e74368b2",
+    ),
+    (
+        200000,
+        200813,
+        4,
+        "c14ac7363b5dac5fa9c0f30baf4fab5d662a0ad01bd42ee39aeb5a745f8162e5",
+    ),
+    (
+        1000003,
+        1016109,
+        16,
+        "9ea95b11f750b4fa7805beb109b35e6084ccd4c486ddf0b50baf042b04fff3dd",
+    ),
+];
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Seals `content` handed over in pieces of `piece` bytes, taking what is
+/// sealed away after every piece as a sender writing it to a file does.
+fn sealed_in_pieces(content: &[u8], piece: usize, secret: &FileSecret) -> (Vec<u8>, BlobRef) {
+    let mut blob = Vec::new();
+    let mut out = Vec::new();
+    let mut sealer = Sealer::new(content.len() as u64, secret, &mut out).unwrap();
+    assert_eq!(out.len(), HEADER_BYTES);
+    for part in content.chunks(piece.max(1)) {
+        sealer.push(part, &mut out).unwrap();
+        blob.append(&mut out);
+    }
+    let blob_ref = sealer.finish(&mut out).unwrap();
+    blob.append(&mut out);
+    (blob, blob_ref)
+}
+
+#[test]
+fn a_seal_gives_the_blob_it_always_gave() {
+    for (len, blob_len, segments, hash) in SEALED_AT_ONCE {
+        let (_, sealed) = media::seal(&content(len), &mut Counting(7)).unwrap();
+        assert_eq!(
+            (sealed.blob_len, sealed.segments),
+            (blob_len, segments),
+            "{len}"
+        );
+        assert_eq!(hex(&sealed.hash), hash, "{len}");
+        assert_eq!(hex(&sha256(&sealed.blob)), hash, "{len}");
+    }
+}
+
+#[test]
+fn a_file_sealed_piece_by_piece_is_the_blob_sealed_at_once() {
+    for (len, blob_len, segments, hash) in SEALED_AT_ONCE {
+        let file = content(len);
+        let (secret, whole) = media::seal(&file, &mut Counting(7)).unwrap();
+        for piece in [1_000_003, SEGMENT_BYTES, SEGMENT_BYTES - 8, 4096, 4097, 1] {
+            // A byte at a time is slow on the larger files and adds nothing.
+            if piece == 1 && len > 70_000 {
+                continue;
+            }
+            let (blob, blob_ref) = sealed_in_pieces(&file, piece, &secret);
+            assert_eq!(hex(&blob_ref.hash), hash, "{len} by {piece}");
+            assert_eq!((blob_ref.blob_len, blob_ref.segments), (blob_len, segments));
+            assert_eq!(blob, whole.blob, "{len} by {piece}");
+            assert_eq!(
+                media::open(&blob, &secret, &blob_ref).unwrap().as_slice(),
+                file
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sealer_says_the_blob_it_will_give_before_it_has_the_file() {
+    let secret = FileSecret::from_bytes([3; 32]);
+    for (len, blob_len, segments, _) in SEALED_AT_ONCE {
+        let sealer = Sealer::new(len as u64, &secret, &mut Vec::new()).unwrap();
+        assert_eq!((sealer.blob_len(), sealer.segments()), (blob_len, segments));
+    }
+    // A fresh one draws its secret, and a length over the largest file or
+    // past what the machine counts is refused before anything is read.
+    let mut out = Vec::new();
+    let (first, _) = Sealer::fresh(10, &mut Counting(0), &mut out).unwrap();
+    let (second, _) = Sealer::fresh(10, &mut Counting(9), &mut out).unwrap();
+    assert_ne!(first.as_bytes(), second.as_bytes());
+    assert_eq!(out.len(), 2 * HEADER_BYTES);
+    for len in [media::MAX_CONTENT_BYTES as u64 + 1, u64::MAX] {
+        assert!(Sealer::new(len, &secret, &mut out).is_err(), "{len}");
+    }
+    struct Dry;
+    impl Entropy for Dry {
+        fn fill(&mut self, _: &mut [u8]) -> Result<(), Error> {
+            Err(Error::Invalid("no entropy"))
+        }
+    }
+    assert!(Sealer::fresh(10, &mut Dry, &mut out).is_err());
+}
+
+#[test]
+fn a_file_longer_or_shorter_than_it_was_said_to_be_is_refused() {
+    let secret = FileSecret::from_bytes([5; 32]);
+    let file = content(100_000);
+    // One byte too many, in the piece that brings it.
+    let mut out = Vec::new();
+    let mut sealer = Sealer::new(99_999, &secret, &mut out).unwrap();
+    sealer.push(&file[..50_000], &mut out).unwrap();
+    assert!(sealer.push(&file[50_000..], &mut out).is_err());
+    // One byte too few, when the file is said to be whole.
+    let mut out = Vec::new();
+    let mut sealer = Sealer::new(100_001, &secret, &mut out).unwrap();
+    sealer.push(&file, &mut out).unwrap();
+    assert!(sealer.finish(&mut out).is_err());
+}
+
+#[test]
+fn a_sealer_printed_shows_nothing_of_its_keys() {
+    let secret = FileSecret::from_bytes([5; 32]);
+    let sealer = Sealer::new(10, &secret, &mut Vec::new()).unwrap();
+    assert_eq!(format!("{sealer:?}"), "Sealer(..)");
+}
+
+#[test]
+fn what_a_sealer_hands_over_is_sealed_already() {
+    // A file of one repeated byte: no run of it is in what comes out, at
+    // any moment, so nothing is handed over before it is sealed.
+    let secret = FileSecret::from_bytes([8; 32]);
+    let file = vec![0xa5u8; 3 * SEGMENT_BYTES + 17];
+    let mut out = Vec::new();
+    let mut sealer = Sealer::new(file.len() as u64, &secret, &mut out).unwrap();
+    for part in file.chunks(10_000) {
+        sealer.push(part, &mut out).unwrap();
+        assert!(!out.windows(16).any(|w| w == [0xa5; 16]));
+        // Only whole segments leave: the header, then segments with tags.
+        assert_eq!((out.len() - HEADER_BYTES) % (SEGMENT_BYTES + TAG_BYTES), 0);
+    }
+    sealer.finish(&mut out).unwrap();
+    assert!(!out.windows(16).any(|w| w == [0xa5; 16]));
 }
 
 #[test]

@@ -1,5 +1,6 @@
 import Foundation
 import HQChatCore
+import os
 
 /// One request to the home server. Returns status 0 when the server could not
 /// be reached, which the engine reads as unreachable.
@@ -53,6 +54,7 @@ public protocol ConnectionFactory: Sendable {
 /// calls are synchronous and thread-safe; the actor keeps the shell's own
 /// state (open connections, the timer) consistent.
 public actor CoreShell {
+    private let log = Logger(subsystem: "app.hqchat", category: "shell")
     public let engine: Engine
     private let baseURL: URL
     private let http: any HTTPPerformer
@@ -61,9 +63,19 @@ public actor CoreShell {
     private let media: (any MediaTransfer)?
     private let clock: @Sendable () -> Int64
     private let onEffect: @Sendable (Effect) -> Void
+    private let onUploadProgress: (@Sendable (String, Int64, Int64) -> Void)?
     private let askToUnlock: @Sendable (UnlockReason) async -> Bool
     private var open: [UInt64: any ByteConnection] = [:]
     private var timer: Task<Void, Never>?
+    /// What the connections report, in the order they reported it.
+    private var inbox: Inbox<ConnectionEvent>?
+
+    /// One thing a connection reported.
+    private enum ConnectionEvent: Sendable {
+        case opened(UInt64)
+        case received(UInt64, Data)
+        case closed(UInt64, String?)
+    }
 
     /// - Parameters:
     ///   - media: moves sealed files to and from the media domain; without
@@ -74,6 +86,8 @@ public actor CoreShell {
     ///     the vault can use the device key; true to go ahead with the unlock.
     ///   - onEffect: every effect, after the shell carried out its part; the
     ///     app updates its UI from these (messages, statuses, friends, …).
+    ///   - onUploadProgress: for a message's file on its way up: the message,
+    ///     the bytes that have left and how many there are.
     public init(
         engine: Engine,
         baseURL: URL,
@@ -83,7 +97,8 @@ public actor CoreShell {
         carrier: (any BodyCarrier)? = nil,
         clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
         askToUnlock: @escaping @Sendable (UnlockReason) async -> Bool,
-        onEffect: @escaping @Sendable (Effect) -> Void
+        onEffect: @escaping @Sendable (Effect) -> Void,
+        onUploadProgress: (@Sendable (String, Int64, Int64) -> Void)? = nil
     ) {
         self.engine = engine
         self.baseURL = baseURL
@@ -94,6 +109,7 @@ public actor CoreShell {
         self.clock = clock
         self.askToUnlock = askToUnlock
         self.onEffect = onEffect
+        self.onUploadProgress = onUploadProgress
     }
 
     /// Signs in and connects, or asks for the unlock first.
@@ -151,8 +167,13 @@ public actor CoreShell {
             schedule(at)
         case let .needUnlock(reason):
             Task { await self.unlock(reason) }
-        case let .upload(job, url, headers, body):
-            transfer(job) { await $0.upload(url: url, headers: headers, body: body) } done: { engine, status, now in
+        case let .upload(job, url, headers, key, msgId):
+            let told = onUploadProgress
+            transfer(job) {
+                await $0.upload(url: url, headers: headers, key: key) { sent, total in
+                    if let msgId { told?(msgId, sent, total) }
+                }
+            } done: { engine, status, now in
                 engine.onUploaded(job: job, status: status, now: now)
             }
         case let .download(job, url, maxBytes):
@@ -205,12 +226,31 @@ public actor CoreShell {
     }
 
     private func connect(_ conn: UInt64, _ endpoint: Endpoint) {
+        let inbox = reports()
         let events = ConnectionEvents(
-            opened: { Task { await self.opened(conn) } },
-            received: { bytes in Task { await self.received(conn, bytes) } },
-            closed: { failure in Task { await self.closed(conn, failure) } }
+            opened: { inbox.put(.opened(conn)) },
+            received: { bytes in inbox.put(.received(conn, bytes)) },
+            closed: { failure in inbox.put(.closed(conn, failure)) }
         )
         open[conn] = connections.open(endpoint, events: events)
+    }
+
+    /// Where connections report. A connection calls back from its own
+    /// thread; its reports reach the engine one at a time, in the order it
+    /// made them: bytes handed over out of order end the link.
+    private func reports() -> Inbox<ConnectionEvent> {
+        if let inbox { return inbox }
+        let made = Inbox<ConnectionEvent> { [weak self] event in await self?.take(event) }
+        inbox = made
+        return made
+    }
+
+    private func take(_ event: ConnectionEvent) {
+        switch event {
+        case let .opened(conn): opened(conn)
+        case let .received(conn, bytes): received(conn, bytes)
+        case let .closed(conn, failure): closed(conn, failure)
+        }
     }
 
     private func opened(_ conn: UInt64) {
@@ -245,8 +285,12 @@ public actor CoreShell {
 
     private func unlock(_ reason: UnlockReason) async {
         guard await askToUnlock(reason) else { return }
-        // A vault that still refuses surfaces again as needUnlock; nothing to do here.
-        if let effects = try? engine.unlock(now: clock()) { handle(effects) }
+        do {
+            handle(try engine.unlock(now: clock()))
+        } catch {
+            // The engine asks again (needUnlock) when something waits for the keys.
+            log.error("the unlock failed: \(String(describing: error))")
+        }
     }
 
     private func deliver(_ result: (Engine, Int64) -> [Effect]) {

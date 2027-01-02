@@ -148,7 +148,7 @@ test("the form asks for a username, a reason, a description and an optional emai
   assert.doesNotMatch(body, /<script(?! type="application\/ld\+json")/);
 });
 
-test("the reasons are the server's categories, with the labels the app shows", async () => {
+test("the reasons are the server's categories, with the labels the apps show", async () => {
   const body = await (await open(reportEnv())).text();
   const shown = [...body.matchAll(/name="category" value="([a-z]+)"[^>]*><span>([^<]+)<\/span>/g)].map((m) => [
     m[1],
@@ -163,9 +163,9 @@ test("the reasons are the server's categories, with the labels the app shows", a
     "the form and the server disagree on categories",
   );
   const app = [
-    ...repo("apps/apple/HQChat/Views/Chat/ReportSheet.swift").matchAll(/Category\(id: "([a-z]+)", label: "([^"]+)"\)/g),
+    ...repo("core/hqchat-engine/src/words.rs").matchAll(/ReportCategory \{\s+id: "([a-z]+)",\s+label: "([^"]+)",/g),
   ].map((m) => [m[1], m[2]]);
-  assert.deepEqual(shown, app, "the form and the app's report sheet disagree");
+  assert.deepEqual(shown, app, "the form and the apps' report screen disagree");
 });
 
 test("it is not at /report, which is the apps' own API", async () => {

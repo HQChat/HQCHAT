@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,19 +41,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import hqchat.app.AppError
 import hqchat.app.Chat
 import hqchat.app.ChatState
 import hqchat.app.Contact
 import hqchat.app.GroupChat
 import hqchat.app.Presentation
+import hqchat.app.words
 import hqchat.core.Attachment
 import hqchat.core.Delivery
 import hqchat.core.MediaKind
@@ -303,8 +310,9 @@ fun ConversationScreen(
                                 contact,
                                 state.media[m.msgId],
                                 media,
-                                allow = { kind -> scope.launch { runCatching { chat.setMediaAllowed(peer, kind, true) }.onFailure { error = it.message } } },
-                                fetch = { scope.launch { runCatching { chat.fetchMedia(peer, m.msgId) }.onFailure { error = it.message } } },
+                                allow = { kind -> scope.launch { runCatching { chat.setMediaAllowed(peer, kind, true) }.onFailure { error = it.words() } } },
+                                fetch = { scope.launch { runCatching { chat.fetchMedia(peer, m.msgId) }.onFailure { error = it.words() } } },
+                                sending = state.uploading[m.msgId],
                             )
                     }
                 }
@@ -328,8 +336,8 @@ fun ConversationScreen(
                     style = ui(13.sp, color = HQColor.textOnCard),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    InlineAction("accept", { scope.launch { runCatching { chat.acceptReset(peer) }.onFailure { error = it.message } } }, tint = HQColor.green)
-                    InlineAction("decline", { scope.launch { runCatching { chat.declineReset(peer) }.onFailure { error = it.message } } }, tint = HQColor.dangerLight)
+                    InlineAction("accept", { scope.launch { runCatching { chat.acceptReset(peer) }.onFailure { error = it.words() } } }, tint = HQColor.green)
+                    InlineAction("decline", { scope.launch { runCatching { chat.declineReset(peer) }.onFailure { error = it.words() } } }, tint = HQColor.dangerLight)
                 }
             }
         }
@@ -340,7 +348,7 @@ fun ConversationScreen(
                         Text("blocked", style = mono(13.sp, FontWeight.Bold, HQColor.warning))
                         Text("nothing can be sent to @$name, and they can't add you again.", style = ui(13.sp, color = HQColor.textOnCard))
                     }
-                    InlineAction("unblock", { scope.launch { runCatching { chat.unblock(peer) }.onFailure { error = it.message } } }, tint = HQColor.warning)
+                    InlineAction("unblock", { scope.launch { runCatching { chat.unblock(peer) }.onFailure { error = it.words() } } }, tint = HQColor.warning)
                 }
             contact?.vanished == true ->
                 Column(Modifier.padding(horizontal = HQMetric.gutter, vertical = 6.dp).card(HQColor.warning)) {
@@ -348,36 +356,37 @@ fun ConversationScreen(
                     Text("@$name signs in with a different key now, which makes them a separate contact.", style = ui(13.sp, color = HQColor.textOnCard))
                 }
             else -> {
-                var preparing by remember { mutableStateOf<MediaKind?>(null) }
+                var preparing by remember { mutableStateOf<Preparing?>(null) }
                 val pick =
                     media?.rememberPicker(
                         preparing = { preparing = it },
                         send = { file ->
                             preparing = null
                             val failure = runCatching { chat.sendFile(peer, file) }.exceptionOrNull()
-                            error = failure?.let { (it as? AppError)?.message ?: "It wasn't sent." }
+                            error = failure?.words()
                         },
                         failed = {
                             preparing = null
                             error = it
                         },
                     )
-                when (preparing) {
-                    null -> {}
-                    MediaKind.VIDEO -> Text("preparing the video… this can take a minute", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
-                    else -> Text("preparing the photo…", Modifier.padding(horizontal = HQMetric.gutter).testTag("preparing"), style = mono(12.sp, color = HQColor.textSecond))
+                preparing?.let { now ->
+                    PreparingRow(now) {
+                        pick?.cancel?.invoke()
+                        preparing = null
+                    }
                 }
                 Composer(
                     attach =
                         pick?.let {
                             {
                                 error = null
-                                it()
+                                it.open()
                             }
                         },
                 ) { text ->
                     val failure = runCatching { chat.send(text, peer) }.exceptionOrNull()
-                    error = failure?.let { (it as? AppError)?.message ?: "Not sent." }
+                    error = failure?.words()
                     failure == null
                 }
             }
@@ -396,10 +405,7 @@ fun ConversationScreen(
             onDismiss = close,
             file = file?.let(Presentation::kindLabel),
             fileHandedIn = msgId != null,
-        ) { category, note, alsoBlock ->
-            close()
-            scope.launch { runCatching { chat.report(peer, category, note, msgId, alsoBlock) }.onFailure { error = it.message } }
-        }
+        ) { category, note, alsoBlock -> chat.report(peer, category, note, msgId, alsoBlock) }
     }
 }
 
@@ -427,7 +433,7 @@ internal fun UnlockToRead(
 internal fun Bubble(
     m: Message,
     retry: () -> Unit,
-    /** Theirs only: a long press reports it. */
+    /** Theirs only: offered on a long press. */
     report: (() -> Unit)?,
     /** In a group, how many of those it was sealed for have it, in place of "sent" and "delivered". */
     reach: String? = null,
@@ -436,13 +442,45 @@ internal fun Bubble(
 ) {
     val time = remember(m.at) { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(m.at)) }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (m.outgoing) Arrangement.End else Arrangement.Start) {
-        val pressToReport = if (report != null) Modifier.pointerInput(m.msgId) { detectTapGestures(onLongPress = { report() }) } else Modifier
+        // A long press offers what can be done with a message; a screen reader gets the same as actions.
+        var menu by remember { mutableStateOf(false) }
+        @Suppress("DEPRECATION")
+        val clipboard = LocalClipboardManager.current
+        val offers =
+            buildList<Pair<String, () -> Unit>> {
+                if (m.text.isNotBlank()) add("copy" to { clipboard.setText(AnnotatedString(m.text)) })
+                if (report != null) add("report" to report)
+            }
+        val press = if (offers.isEmpty()) Modifier else Modifier.pointerInput(m.msgId) { detectTapGestures(onLongPress = { menu = true }) }
+        val spoken =
+            Modifier.semantics {
+                customActions =
+                    offers.map { (label, act) ->
+                        CustomAccessibilityAction(label) {
+                            act()
+                            true
+                        }
+                    }
+            }
+        DropdownMenu(menu, onDismissRequest = { menu = false }, containerColor = HQColor.menu) {
+            for ((label, act) in offers) {
+                DropdownMenuItem(
+                    text = { Text(label, style = ui(16.sp, color = if (label == "report") HQColor.dangerLight else HQColor.textPrimary)) },
+                    onClick = {
+                        menu = false
+                        act()
+                    },
+                    modifier = Modifier.testTag("message-$label"),
+                )
+            }
+        }
         Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (m.attachment != null) Box(pressToReport) { attachment() }
+            if (m.attachment != null) Box(press) { attachment() }
             if (m.attachment == null || m.text.isNotBlank()) Text(
                 m.text,
                 Modifier
-                    .then(pressToReport)
+                    .then(press)
+                    .then(spoken)
                     .background(HQColor.surface)
                     .background(if (m.outgoing) HQColor.green.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f))
                     .border(1.dp, if (m.outgoing) HQColor.green.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.18f))
@@ -459,7 +497,8 @@ internal fun Bubble(
                     Delivery.FAILED -> "not sent" to HQColor.dangerLight
                 }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(time.lowercase(), style = mono(12.sp, color = HQColor.textSecond))
+                // A file with no words of its own is acted on from its time.
+                Text(time.lowercase(), if (m.text.isBlank()) spoken else Modifier, style = mono(12.sp, color = HQColor.textSecond))
                 if (status != null) Text(status, style = mono(12.sp, FontWeight.Medium, color))
                 // A key, not a word to aim at.
                 if (m.delivery == Delivery.FAILED) InlineAction("retry", retry, tint = HQColor.dangerLight)

@@ -76,9 +76,12 @@ private struct HQButtonChrome: View {
         label
             .font(font)
             .foregroundColor(ink)
-            .lineLimit(1)
+            // A second line for large text or a narrow screen, where the button is as wide as it can be.
+            .lineLimit(fills ? 2 : 1)
+            .multilineTextAlignment(.center)
             .minimumScaleFactor(0.75)
             .padding(.horizontal, 14)
+            .padding(.vertical, fills ? 6 : 0)
             .frame(maxWidth: fills ? .infinity : nil, minHeight: height)
             .background(fill)
             .overlay(Rectangle().stroke(outline, lineWidth: 1))

@@ -8,7 +8,7 @@ mod support;
 
 use hqchat_engine::{Action, Effect, GroupView};
 use support::groups::FakeGroup;
-use support::{Client, FakeServer, settle};
+use support::{Client, FakeServer, done, settle};
 
 type Server = std::rc::Rc<std::cell::RefCell<FakeServer>>;
 
@@ -82,9 +82,7 @@ fn creating_a_group_makes_its_creator_the_admin_and_only_member() {
     assert!(g.members[0].me && !g.members[0].friend);
     assert!(!g.left && !g.frozen && g.invited.is_empty());
     assert!(a.seen.contains(&Effect::GroupsChanged));
-    assert!(a.seen.contains(&Effect::ActionDone {
-        action: Action::GroupCreate
-    }));
+    assert!(done(&a.seen, Action::GroupCreate));
     assert!(
         server
             .borrow()
@@ -339,9 +337,7 @@ fn removing_a_member_takes_them_out_and_moves_everyone_to_a_new_mailbox() {
     sync(&mut c);
 
     assert_eq!(member_ids(&a, &gid), sorted(vec![a.id(), b.id()]));
-    assert!(a.seen.contains(&Effect::ActionDone {
-        action: Action::GroupRemove
-    }));
+    assert!(done(&a.seen, Action::GroupRemove));
     assert!(
         group(&c, &gid).left,
         "the one removed keeps what was said, read-only"
@@ -376,9 +372,7 @@ fn a_member_who_leaves_is_dropped_from_the_admins_roster() {
     settle(&mut [&mut a, &mut b]);
 
     assert!(group(&b, &gid).left, "what was said stays, read-only");
-    assert!(b.seen.contains(&Effect::ActionDone {
-        action: Action::GroupLeave
-    }));
+    assert!(done(&b.seen, Action::GroupLeave));
     assert_eq!(member_ids(&a, &gid), vec![a.id()]);
 
     // The roster itself dropped Bo: a server that lists him again does not
@@ -395,6 +389,40 @@ fn a_member_who_leaves_is_dropped_from_the_admins_roster() {
 }
 
 #[test]
+fn an_admin_who_leaves_without_handing_over_leaves_the_group_with_no_admin() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+    sync(&mut b);
+    settle(&mut [&mut a, &mut b]);
+    assert!(!group(&b, &gid).frozen);
+
+    let e = a.engine.leave_group(gid.clone(), support::NOW);
+    run(&mut a, e);
+    settle(&mut [&mut a, &mut b]);
+    assert!(!a.seen.iter().any(|e| matches!(
+        e,
+        Effect::ActionFailed {
+            action: Action::GroupLeave,
+            ..
+        }
+    )));
+    assert!(group(&a, &gid).left, "kept on the device, read-only");
+    assert_eq!(server.borrow().groups[&gid].admin, None);
+
+    // The one who stays has a group nobody can change, and is not made its
+    // admin.
+    sync(&mut b);
+    settle(&mut [&mut a, &mut b]);
+    let g = group(&b, &gid);
+    assert!(g.frozen && !g.left);
+    assert_ne!(g.admin, Some(b.id()));
+}
+
+#[test]
 fn the_admin_hands_the_group_over_before_leaving_it() {
     let server = FakeServer::shared();
     let mut a = Client::signed_in(&server, "a");
@@ -402,11 +430,6 @@ fn the_admin_hands_the_group_over_before_leaving_it() {
     Client::befriend(&mut a, &mut b);
     let gid = create(&mut a, "trip");
     join(&mut a, &mut b, &gid);
-
-    let e = a.engine.leave_group(gid.clone(), support::NOW);
-    run(&mut a, e);
-    assert!(failed(&a, Action::GroupLeave, "ADMIN_MUST_HAND_OVER"));
-    assert!(!group(&a, &gid).left);
 
     let e = a.engine.hand_over_group(gid.clone(), b.id());
     run(&mut a, e);
@@ -602,6 +625,169 @@ fn a_group_created_whose_answer_never_came_is_given_back() {
         server.borrow().groups.is_empty(),
         "it only took one of the user's places"
     );
+}
+
+/// Starts a read of the directory and stops where the list of groups is
+/// asked for: the server has answered, and the answer is on its way.
+fn list_on_its_way(c: &mut Client) -> (support::OnItsWay, Vec<Effect>) {
+    let mut reading = c.engine.start(
+        c.now,
+        hqchat_engine::NetworkInfo {
+            key: "test".into(),
+            expensive: false,
+        },
+    );
+    // The block list, the invites, the friends: then the groups.
+    for _ in 0..3 {
+        c.pump_one_http(&mut reading);
+    }
+    let list = c.ask(&mut reading).expect("the groups are asked for");
+    (list, reading)
+}
+
+#[test]
+fn a_list_read_before_an_invitation_was_accepted_does_not_undo_it() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    let e = a.engine.invite_to_group(gid.clone(), b.id());
+    run(&mut a, e);
+    sync(&mut b);
+
+    let (list, reading) = list_on_its_way(&mut b);
+    let e = b.engine.accept_group(gid.clone());
+    run(&mut b, e);
+    let late = b.hear(list);
+    b.pump(late);
+    b.pump(reading);
+
+    assert!(!group(&b, &gid).left, "joined, and still held");
+    assert!(server.borrow().groups[&gid].has(&b.id()));
+    assert!(
+        server
+            .borrow()
+            .subscriptions(&b.id())
+            .iter()
+            .any(|t| t.starts_with("gm/"))
+    );
+}
+
+#[test]
+fn a_list_read_while_a_group_is_being_created_leaves_the_new_group_alone() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+
+    // The server has made the group; its answer is on its way when a list
+    // that names the group arrives.
+    let mut creating = a.engine.create_group("trip".into()).unwrap();
+    let created = a.ask(&mut creating).unwrap();
+    sync(&mut a);
+    assert_eq!(server.borrow().groups.len(), 1, "not given back");
+    let made = a.hear(created);
+    a.pump(made);
+    a.pump(creating);
+
+    let held = a.engine.groups();
+    assert_eq!(held.len(), 1);
+    assert!(!held[0].left && held[0].name.as_deref() == Some("trip"));
+    assert!(server.borrow().groups.contains_key(&held[0].id));
+}
+
+#[test]
+fn a_list_read_before_a_group_was_created_does_not_show_it_as_left() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+
+    let (list, reading) = list_on_its_way(&mut a);
+    let gid = create(&mut a, "trip");
+    let late = a.hear(list);
+    a.pump(late);
+    a.pump(reading);
+
+    assert!(!group(&a, &gid).left);
+    assert!(
+        server
+            .borrow()
+            .subscriptions(&a.id())
+            .iter()
+            .any(|t| t.starts_with("gm/"))
+    );
+}
+
+#[test]
+fn a_group_whose_creation_failed_on_the_way_back_is_given_back_at_once() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+
+    let mut creating = a.engine.create_group("trip".into()).unwrap();
+    let mut created = a.ask(&mut creating).unwrap();
+    // A list read meanwhile leaves the group alone: its answer is due.
+    sync(&mut a);
+    assert_eq!(server.borrow().groups.len(), 1);
+    // The answer is lost: the request is reported as failed.
+    created.status = 0;
+    created.body = Vec::new();
+    let failed = a.hear(created);
+    a.pump(failed);
+
+    assert!(a.engine.groups().is_empty());
+    assert!(
+        server.borrow().groups.is_empty(),
+        "the list is read, and it is left"
+    );
+}
+
+#[test]
+fn a_list_read_before_a_group_was_left_does_not_bring_it_back() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    join(&mut a, &mut b, &gid);
+    sync(&mut b);
+    settle(&mut [&mut a, &mut b]);
+    assert!(!group(&b, &gid).left);
+
+    let (list, reading) = list_on_its_way(&mut b);
+    let e = b.engine.leave_group(gid.clone(), support::NOW);
+    run(&mut b, e);
+    let late = b.hear(list);
+    b.pump(late);
+    b.pump(reading);
+
+    assert!(group(&b, &gid).left);
+    assert!(
+        !server
+            .borrow()
+            .subscriptions(&b.id())
+            .iter()
+            .any(|t| t.starts_with("gm/"))
+    );
+}
+
+#[test]
+fn a_list_read_before_an_invitation_was_declined_does_not_show_it_again() {
+    let server = FakeServer::shared();
+    let mut a = Client::signed_in(&server, "a");
+    let mut b = Client::signed_in(&server, "b");
+    Client::befriend(&mut a, &mut b);
+    let gid = create(&mut a, "trip");
+    let e = a.engine.invite_to_group(gid.clone(), b.id());
+    run(&mut a, e);
+    sync(&mut b);
+    assert_eq!(b.engine.group_invites().len(), 1);
+
+    let (list, reading) = list_on_its_way(&mut b);
+    let e = b.engine.decline_group(gid.clone());
+    run(&mut b, e);
+    let late = b.hear(list);
+    b.pump(late);
+    b.pump(reading);
+
+    assert!(b.engine.group_invites().is_empty());
 }
 
 #[test]

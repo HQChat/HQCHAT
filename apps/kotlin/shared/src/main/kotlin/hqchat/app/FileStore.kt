@@ -85,6 +85,44 @@ class FileStore(private val root: Path) : Store {
         }
     }
 
+    /**
+     * Adds [value] to the end of the blob, which it makes when there is
+     * none, and forces it to the disk: how the core writes a sealed video a
+     * run at a time. The core keeps no message for such a blob until its
+     * last run is in.
+     */
+    override fun append(key: String, value: ByteArray) {
+        val path = path(key) ?: throw StoreException.Write("bad key $key")
+        synchronized(lock) {
+            try {
+                val made = !path.exists()
+                val created = if (made) createDirectories(path.parent) else emptyList()
+                val ownerOnly = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+                FileChannel.open(
+                    path,
+                    setOf(StandardOpenOption.CREATE, StandardOpenOption.APPEND),
+                    ownerOnly,
+                ).use { channel ->
+                    val buffer = java.nio.ByteBuffer.wrap(value)
+                    while (buffer.hasRemaining()) channel.write(buffer)
+                    channel.force(true)
+                }
+                if (made) {
+                    forceDirectory(path.parent)
+                    for (dir in created) forceDirectory(dir.parent)
+                }
+            } catch (e: IOException) {
+                throw StoreException.Write(e.message ?: e.javaClass.simpleName)
+            }
+        }
+    }
+
+    /**
+     * Where the blob under [key] is kept, for what sends it from the disk
+     * without reading it whole (an upload); `null` for a key with no file.
+     */
+    fun file(key: String): Path? = path(key)
+
     override fun delete(key: String) {
         val path = path(key) ?: return
         synchronized(lock) {

@@ -22,6 +22,9 @@ struct NewGroupView: View {
             && !trimmed.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
+    /// What a name that is not valid is told.
+    static let nameRule = "A group needs a name, and a short one: 64 letters at most, fewer with accents or emoji."
+
     /// Contacts who can be written to, by name.
     private var contacts: [Contact] {
         chat.contacts
@@ -52,7 +55,7 @@ struct NewGroupView: View {
                     } else {
                         HQGroup(title: picked.isEmpty ? "invite contacts" : "invite contacts · \(picked.count) picked",
                                 tint: HQColor.green,
-                                footer: picked.count >= room ? GroupWords.refusal("GROUP_FULL")?.lowercased() : nil) {
+                                footer: picked.count >= room ? ChatStore.groupFull.lowercased() : nil) {
                             ForEach(Array(contacts.enumerated()), id: \.element.id) { i, contact in
                                 if i > 0 { HQRowDivider() }
                                 PickRow(contact: contact, picked: picked.contains(contact.peerID)) {
@@ -236,7 +239,7 @@ struct InviteToGroupView: View {
         Task {
             do {
                 try await action()
-            } catch let AppError.server(code, message) where code.flatMap(GroupWords.refusal) != nil {
+            } catch let AppError.server(code, message) where code.map(GroupWords.refusals.contains) == true {
                 refusal = message
             } catch {
                 appError = .from(error)

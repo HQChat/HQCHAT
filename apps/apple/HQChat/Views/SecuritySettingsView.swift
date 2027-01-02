@@ -51,7 +51,7 @@ struct SecuritySettingsView: View {
             if tier.isReduced {
                 protectionRow(icon: "exclamationmark.triangle.fill",
                               title: "Reduced protection",
-                              detail: "This profile uses quick unlock: one authentication per launch, then its key is held in memory. Anyone who can unlock this device can open the identity and read its messages, and it is not bound to the current Face ID enrolment. Fixed at creation — enrolling Face ID now does not upgrade this profile, only a new one.",
+                              detail: "This profile uses quick unlock: one authentication per launch, then its key is held in memory. Anyone who can unlock this device can open the identity and read its messages, and it is not bound to the current \(DeviceAuthCapability.biometryName) enrolment. Fixed at creation — enrolling it now does not upgrade this profile, only a new one.",
                               ok: false)
             }
             protectionRow(icon: "key.horizontal.fill",

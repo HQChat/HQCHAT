@@ -26,7 +26,7 @@ struct ChatView: View {
     /// The system picker is up.
     @State private var picking = false
     /// What was picked, while it is re-encoded for sending.
-    @State private var preparing: MediaKind?
+    @State private var preparing: Preparing?
 
     /// The contact, or a placeholder for a moment after they are removed.
     private var friend: Contact {
@@ -52,13 +52,7 @@ struct ChatView: View {
             }
             transcript
             if let preparing {
-                Text(preparing == .video ? "preparing the video… this can take a minute" : "preparing the photo…")
-                    .font(HQFont.mono(13))
-                    .foregroundColor(HQColor.textSecond)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    .accessibilityIdentifier("preparing")
+                PreparingRow(preparing: preparing) { self.preparing = nil }
             }
             ChatComposer(friend: friend, text: $messageText, isSending: isSending,
                          focused: $composerFocused, onSend: sendMessage,
@@ -93,7 +87,7 @@ struct ChatView: View {
             }
         }
         .mediaPicker(isPresented: $picking, media: chat.mediaService,
-                     preparing: { preparing = $0 },
+                     preparing: $preparing,
                      send: { file in
                          preparing = nil
                          do { try await chat.sendFile(file, to: peer) } catch { appError = .from(error) }
@@ -172,7 +166,8 @@ struct ChatView: View {
                                 attachment: message.attachment.map { summary in
                                     AnyView(MediaBlock(
                                         message: message, summary: summary, contact: friend,
-                                        state: chat.media[message.id], media: chat.mediaService,
+                                        state: chat.media[message.id], sending: chat.uploading[message.id],
+                                        media: chat.mediaService,
                                         allow: { kind in run { try await chat.setMediaAllowed(peer, kind, true) } },
                                         fetch: { run { try await chat.fetchMedia(peer, message.id) } }))
                                 })
@@ -186,6 +181,8 @@ struct ChatView: View {
             // Dragging or tapping the transcript dismisses the keyboard; the bubbles' own gestures still win.
             .scrollDismissesKeyboard(.interactively)
             .onTapGesture { composerFocused = false }
+            // A file's bubble grows once its picture is ready: whoever is at the end stays there.
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onChange(of: messages.count) { _, _ in scrollToBottom(proxy, after: 0) }
             // Focusing the composer shrinks the list; follow the bottom once the keyboard has resized it.
             .onChange(of: composerFocused) { _, focused in
@@ -258,9 +255,10 @@ struct ChatView: View {
                 // failed send stays visible and retryable.
                 try await chat.send(text, to: peer)
             } catch {
-                // Refused before it was stored (locked, not a friend): keep the text.
+                // Refused before it was stored (locked, not a friend): keep the text,
+                // ahead of whatever was typed since.
                 appError = .from(error)
-                messageText = text
+                messageText = messageText.isEmpty ? text : text + "\n" + messageText
             }
             isSending = false
         }

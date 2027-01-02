@@ -89,10 +89,49 @@ class ChatStoreTest {
         var answer: (String) -> List<Effect> = { emptyList() }
         var fail: CoreException? = null
 
+        /** The number each command that takes up an action was given, as the core gives them. */
+        private val asks = mutableListOf<Pair<String, ULong>>()
+
+        /** The number the latest [name] was given. */
+        fun ask(name: String): ULong = synchronized(ran) { asks.last { it.first == name }.second }
+
         override suspend fun run(command: ChatStore.Command): List<Effect> {
-            synchronized(ran) { ran += command.name }
-            fail?.let { throw it }
-            return answer(command.name)
+            fail?.let {
+                synchronized(ran) { ran += command.name }
+                throw it
+            }
+            val started =
+                synchronized(ran) {
+                    val action = ACTIONS[command.name]
+                    val ask = (asks.size + 1).toULong()
+                    if (action != null) asks += command.name to ask
+                    ran += command.name
+                    action?.let { Effect.ActionStarted(it, ask) }
+                }
+            return listOfNotNull(started) + answer(command.name)
+        }
+
+        private companion object {
+            val ACTIONS =
+                mapOf(
+                    "invite" to Action.INVITE,
+                    "accept" to Action.ACCEPT,
+                    "cancel" to Action.CANCEL,
+                    "remove" to Action.REMOVE,
+                    "block" to Action.BLOCK,
+                    "unblock" to Action.UNBLOCK,
+                    "report" to Action.REPORT,
+                    "setUsername" to Action.SET_USERNAME,
+                    "deleteAccount" to Action.DELETE_ACCOUNT,
+                    "createGroup" to Action.GROUP_CREATE,
+                    "inviteToGroup" to Action.GROUP_INVITE,
+                    "cancelGroupInvite" to Action.GROUP_CANCEL,
+                    "acceptGroup" to Action.GROUP_ACCEPT,
+                    "declineGroup" to Action.GROUP_DECLINE,
+                    "removeFromGroup" to Action.GROUP_REMOVE,
+                    "handOverGroup" to Action.GROUP_HAND_OVER,
+                    "leaveGroup" to Action.GROUP_LEAVE,
+                )
         }
     }
 
@@ -125,9 +164,10 @@ class ChatStoreTest {
     private val shell = Shell()
     private val notices = Notices()
     private var prompt: (UnlockReason) -> Boolean = { true }
+    private val noted = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Throwable>>()
 
     private fun store(timeoutMs: Long = 2_000) =
-        ChatStore(reads, shell, { prompt(it) }, notices, timeoutMs).also { s ->
+        ChatStore(reads, shell, { prompt(it) }, notices, timeoutMs, note = { what, e -> noted += what to e }).also { s ->
             shell.answer = { name -> if (name == "unlock") listOf(Effect.FriendsChanged) else emptyList() }
             s.username = "me"
         }
@@ -346,7 +386,7 @@ class ChatStoreTest {
             val created = scope.async { s.createGroup("trio") }
             while (shell.ran.none { it == "createGroup" }) delay(5)
             assertFalse(created.isCompleted)
-            s.apply(Effect.ActionDone(Action.GROUP_CREATE))
+            s.apply(Effect.ActionDone(Action.GROUP_CREATE, shell.ask("createGroup")))
             created.await()
 
             val refusals =
@@ -366,11 +406,11 @@ class ChatStoreTest {
                 val before = shell.ran.count { it == "inviteToGroup" }
                 val invite = scope.async { s.inviteToGroup(trio, bob) }
                 while (shell.ran.count { it == "inviteToGroup" } == before) delay(5)
-                s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, code))
+                s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, code, shell.ask("inviteToGroup")))
                 if (code == "STALE_VERSION") {
                     // Sent once more by itself; refused again, it is said.
                     while (shell.ran.count { it == "inviteToGroup" } == before + 1) delay(5)
-                    s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, code))
+                    s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, code, shell.ask("inviteToGroup")))
                 }
                 assertEquals(words, assertFailsWith<AppError> { invite.await() }.message)
             }
@@ -391,13 +431,56 @@ class ChatStoreTest {
             }
             val answered = scope.async { s.createGroup("trio", listOf(alice, bob)) }
             while (shell.ran.none { it == "createGroup" }) delay(5)
-            s.apply(Effect.ActionDone(Action.GROUP_CREATE))
+            s.apply(Effect.ActionDone(Action.GROUP_CREATE, shell.ask("createGroup")))
             while (shell.ran.count { it == "inviteToGroup" } < 1) delay(5)
-            s.apply(Effect.ActionDone(Action.GROUP_INVITE))
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE, shell.ask("inviteToGroup")))
             while (shell.ran.count { it == "inviteToGroup" } < 2) delay(5)
-            s.apply(Effect.ActionDone(Action.GROUP_INVITE))
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE, shell.ask("inviteToGroup")))
             assertEquals(trio, answered.await())
             assertEquals(listOf("8".repeat(64), trio), s.state.value.groups.map { it.id })
+        }
+
+    @Test
+    fun aGroupWhoseInvitationsDoNotAllGoIsStillTheGroupThatWasMade() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            shell.answer = { name ->
+                if (name == "createGroup") reads.groups = listOf(group(admin = me))
+                emptyList()
+            }
+            val answered = scope.async { s.createGroup("trio", listOf(alice, bob)) }
+            while (shell.ran.none { it == "createGroup" }) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_CREATE, shell.ask("createGroup")))
+            // The first invitation is refused; the second still goes.
+            while (shell.ran.count { it == "inviteToGroup" } < 1) delay(5)
+            s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 403u, "NOT_FRIENDS", shell.ask("inviteToGroup")))
+            while (shell.ran.count { it == "inviteToGroup" } < 2) delay(5)
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE, shell.ask("inviteToGroup")))
+
+            assertEquals(trio, answered.await(), "the group exists: it is returned, not made again")
+            assertEquals(1, shell.ran.count { it == "createGroup" })
+            assertEquals(
+                "1 of 2 invitations didn't go: only a contact of yours can be invited. invite them again from the group's page.",
+                s.state.value.groupNotices[trio],
+            )
+            s.dismissGroupNotice(trio)
+            assertTrue(s.state.value.groupNotices.isEmpty())
+        }
+
+    @Test
+    fun aGroupThatCouldNotBeMadeIsAFailureAndSaysNothingOnAnyGroup() =
+        runBlocking {
+            val s = store()
+            reads.locked = false
+            assertTrue(s.unlock())
+            val answered = scope.async { runCatching { s.createGroup("trio", listOf(alice)) } }
+            while (shell.ran.none { it == "createGroup" }) delay(5)
+            s.apply(Effect.ActionFailed(Action.GROUP_CREATE, 409u, "GROUP_LIMIT", shell.ask("createGroup")))
+            assertEquals("You're in as many groups as an account can be.", answered.await().exceptionOrNull()?.message)
+            assertTrue(shell.ran.none { it == "inviteToGroup" })
+            assertTrue(s.state.value.groupNotices.isEmpty())
         }
 
     @Test
@@ -408,9 +491,9 @@ class ChatStoreTest {
             s.apply(Effect.GroupsChanged)
             val invite = scope.async { s.inviteToGroup(trio, bob) }
             while (shell.ran.count { it == "inviteToGroup" } < 1) delay(5)
-            s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, "STALE_VERSION"))
+            s.apply(Effect.ActionFailed(Action.GROUP_INVITE, 409u, "STALE_VERSION", shell.ask("inviteToGroup")))
             while (shell.ran.count { it == "inviteToGroup" } < 2) delay(5)
-            s.apply(Effect.ActionDone(Action.GROUP_INVITE))
+            s.apply(Effect.ActionDone(Action.GROUP_INVITE, shell.ask("inviteToGroup")))
             invite.await()
             assertEquals(2, shell.ran.count { it == "inviteToGroup" })
         }
@@ -462,10 +545,13 @@ class ChatStoreTest {
             for ((name, action, call) in actions) {
                 val done = scope.async { call() }
                 while (shell.ran.none { it == name }) delay(5)
-                s.apply(Effect.ActionDone(Action.INVITE))
+                s.apply(Effect.ActionDone(Action.INVITE, shell.ask(name)))
                 delay(20)
                 assertFalse(done.isCompleted, "$name is not answered by another action's answer")
-                s.apply(Effect.ActionDone(action))
+                s.apply(Effect.ActionDone(action, shell.ask(name) + 100uL))
+                delay(20)
+                assertFalse(done.isCompleted, "$name is not answered by another command's answer")
+                s.apply(Effect.ActionDone(action, shell.ask(name)))
                 done.await()
             }
             s.renameGroup(trio, "four")
@@ -563,10 +649,10 @@ class ChatStoreTest {
             val s = store()
             val report = scope.async { s.reportInGroup(trio, bob, "harassment", null, "5", block = true) }
             while (shell.ran.none { it == "report" }) delay(5)
-            s.apply(Effect.ActionDone(Action.REPORT))
+            s.apply(Effect.ActionDone(Action.REPORT, shell.ask("report")))
             delay(20)
             assertFalse(report.isCompleted, "the block follows the report")
-            s.apply(Effect.ActionDone(Action.BLOCK))
+            s.apply(Effect.ActionDone(Action.BLOCK, shell.ask("report")))
             report.await()
         }
 
@@ -619,8 +705,67 @@ class ChatStoreTest {
             val invite = scope.async { s.invite("bob") }
             while (shell.ran.none { it == "invite" }) delay(5)
             assertFalse(invite.isCompleted)
-            s.apply(Effect.ActionDone(Action.INVITE))
+            s.apply(Effect.ActionDone(Action.INVITE, shell.ask("invite")))
             invite.await()
+        }
+
+    @Test
+    fun twoActionsOfOneKindEachGetTheirOwnAnswerWhenTheAnswersCross() =
+        runBlocking {
+            val s = store()
+            val first = scope.async { runCatching { s.block(alice) } }
+            while (shell.ran.count { it == "block" } < 1) delay(5)
+            val one = shell.ask("block")
+            val second = scope.async { runCatching { s.block(bob) } }
+            while (shell.ran.count { it == "block" } < 2) delay(5)
+            val two = shell.ask("block")
+            // The server answers the second before the first.
+            s.apply(Effect.ActionFailed(Action.BLOCK, 404u, "USER_NOT_FOUND", two))
+            s.apply(Effect.ActionDone(Action.BLOCK, one))
+            assertTrue(first.await().isSuccess, "the first block was accepted")
+            assertEquals("No account with that username.", second.await().exceptionOrNull()?.message)
+        }
+
+    @Test
+    fun anAnswerThatIsInBeforeTheCommandReturnsIsNotLost() =
+        runBlocking {
+            val s = store()
+            // The shell hands the answer over while the command is still returning.
+            shell.answer = { name ->
+                if (name == "invite") s.apply(Effect.ActionDone(Action.INVITE, 1uL))
+                if (name == "block") s.apply(Effect.ActionFailed(Action.BLOCK, 0u, "", 2uL))
+                emptyList()
+            }
+            s.invite("bob")
+            assertEquals(AppError.Kind.NETWORK, assertFailsWith<AppError> { s.block(bob) }.kind)
+        }
+
+    @Test
+    fun anAnswerThatComesAfterItsWaiterGaveUpReachesNobodyElse() =
+        runBlocking {
+            val s = store(timeoutMs = 60)
+            assertEquals(AppError.noAnswer, assertFailsWith<AppError> { s.accept(alice) })
+            val late = shell.ask("accept")
+            val next = scope.async { runCatching { s.accept(bob) } }
+            while (shell.ran.count { it == "accept" } < 2) delay(5)
+            s.apply(Effect.ActionFailed(Action.ACCEPT, 409u, "ALREADY_FRIENDS", late))
+            s.apply(Effect.ActionDone(Action.ACCEPT, shell.ask("accept")))
+            assertTrue(next.await().isSuccess, "the late refusal was the first accept's")
+        }
+
+    @Test
+    fun answersNobodyWaitsForDoNotPileUpAndACommandThatStartedNothingFails() =
+        runBlocking {
+            val s = store(timeoutMs = 60)
+            // What the core did on its own, and more answers than are kept.
+            s.apply(Effect.ActionDone(Action.PUBLISH_PREKEYS, 0uL))
+            for (ask in 1..40) s.apply(Effect.ActionFailed(Action.INVITE, 500u, "", (1000 + ask).toULong()))
+            // None of them is this invite's.
+            assertEquals(AppError.noAnswer, assertFailsWith<AppError> { s.invite("bob") })
+
+            // A command that comes back without a number has no answer to wait for.
+            val unnumbered = ChatStore(reads, { emptyList() }, { prompt(it) }, notices, 2_000)
+            assertEquals(AppError.noAnswer, assertFailsWith<AppError> { unnumbered.invite("bob") })
         }
 
     @Test
@@ -629,7 +774,7 @@ class ChatStoreTest {
             val s = store()
             val invite = scope.async { s.invite("nobody") }
             while (shell.ran.none { it == "invite" }) delay(5)
-            s.apply(Effect.ActionFailed(Action.INVITE, 404u, "USER_NOT_FOUND"))
+            s.apply(Effect.ActionFailed(Action.INVITE, 404u, "USER_NOT_FOUND", shell.ask("invite")))
             val e = assertFailsWith<AppError> { invite.await() }
             assertEquals("No account with that username.", e.message)
         }
@@ -701,6 +846,21 @@ class ChatStoreTest {
             scope.cancel()
             assertEquals(1, asked, "the launch and the return to the front each asked")
             assertEquals(1, shell.ran.count { it == "unlock" })
+        }
+
+    @Test
+    fun aFailureWithNobodyToTellIsNotedAndLockedKeysAreNone() =
+        runBlocking {
+            val s = store()
+            val broken = CoreException.Store("EIO")
+            shell.fail = broken
+            s.retry("m1")
+            assertEquals(listOf<Pair<String, Throwable>>("retry" to broken), noted.toList())
+            // The keys are locked: what was asked waits for the unlock, and nothing failed.
+            shell.fail = CoreException.Locked()
+            s.retry("m1")
+            s.lock()
+            assertEquals(1, noted.size)
         }
 
     @Test
@@ -804,7 +964,7 @@ class ChatStoreTest {
             s.apply(Effect.InvitesChanged)
             val accept = scope.async { s.accept(bob) }
             while (shell.ran.none { it == "accept" }) delay(5)
-            s.apply(Effect.ActionDone(Action.ACCEPT))
+            s.apply(Effect.ActionDone(Action.ACCEPT, shell.ask("accept")))
             accept.await()
             reads.invites = emptyList()
             reads.friends = listOf(friend(bob, "bob", hasKey = false))
@@ -827,6 +987,37 @@ class ChatStoreTest {
         assertEquals(setOf(MediaKind.IMAGE), byName.getValue("alice").mediaAllowed)
         assertEquals(emptySet(), byName.getValue("bob").mediaAllowed, "none until allowed")
     }
+
+    @Test
+    fun anOutgoingFilesUploadIsFollowedUntilTheMessageIsSentOrFails() =
+        runBlocking {
+            val s = store()
+            s.unlock()
+            s.uploadProgress("f1", 10, 100)
+            assertTrue(s.state.value.uploading.isEmpty(), "no bar for an upload that never started")
+            s.apply(Effect.Upload(1u, "https://media.test/a", emptyList(), "media/aa/f1", "f1"))
+            // A file that is no message's, a report's, shows nowhere.
+            s.apply(Effect.Upload(2u, "https://media.test/b", emptyList(), "report/bb", null))
+            assertEquals(mapOf("f1" to 0f), s.state.value.uploading)
+            s.uploadProgress("f1", 25, 100)
+            assertEquals(0.25f, s.state.value.uploading["f1"])
+            s.uploadProgress("f1", 0, 0)
+            s.uploadProgress("f1", 300, 100)
+            assertEquals(1f, s.state.value.uploading["f1"], "never past the whole")
+            s.apply(Effect.MessageStatus("f1", Delivery.SENDING))
+            assertEquals(1f, s.state.value.uploading["f1"], "still on its way")
+            s.apply(Effect.MessageStatus("f1", Delivery.SENT))
+            assertTrue(s.state.value.uploading.isEmpty())
+            s.uploadProgress("f1", 100, 100)
+            assertTrue(s.state.value.uploading.isEmpty(), "a late word does not bring the bar back")
+            // A failed one ends the same way, and a lock forgets what is left.
+            s.apply(Effect.Upload(3u, "https://media.test/c", emptyList(), "media/aa/f2", "f2"))
+            s.apply(Effect.MessageStatus("f2", Delivery.FAILED))
+            assertTrue(s.state.value.uploading.isEmpty())
+            s.apply(Effect.Upload(4u, "https://media.test/d", emptyList(), "media/aa/f3", "f3"))
+            s.lock()
+            assertTrue(s.state.value.uploading.isEmpty(), "nothing of a file is kept on screen once locked")
+        }
 
     @Test
     fun aFilesStateFollowsTheEngineAndALockForgetsIt() =
@@ -868,6 +1059,34 @@ class ChatStoreTest {
             s.setMediaAllowed(alice, MediaKind.IMAGE, true)
             s.sendFile(alice, OutgoingFile(MediaKind.IMAGE, byteArrayOf(9), byteArrayOf(), 1u, 1u, 0u, ""))
             assertEquals(listOf("setMediaAllowed", "sendFile"), shell.ran.takeLast(2))
+        }
+
+    @Test
+    fun aVideoSentFromTheDiskLeavesNoExportBehind() =
+        runBlocking {
+            val s = store()
+            s.unlock()
+            val dir = java.nio.file.Files.createTempDirectory("export-")
+            try {
+                fun export() = dir.resolve("video.mp4").toFile().apply { writeBytes(byteArrayOf(1, 2, 3)) }
+                fun video(at: java.io.File) = OutgoingFile(MediaKind.VIDEO, ByteArray(0), byteArrayOf(), 1u, 1u, 1u, "", at.path)
+                // Once the core has had it, to a friend or to a group.
+                val toFriend = export()
+                s.sendFile(alice, video(toFriend))
+                assertFalse(toFriend.exists())
+                val toGroup = export()
+                s.sendFileToGroup("g1", video(toGroup))
+                assertFalse(toGroup.exists())
+                assertEquals(listOf("sendFile", "sendGroupFile"), shell.ran.takeLast(2))
+                // And when it could not be sent.
+                shell.fail = CoreException.State("no room for it")
+                val refused = export()
+                assertFailsWith<AppError> { s.sendFile(alice, video(refused)) }
+                assertFalse(refused.exists())
+                shell.fail = null
+            } finally {
+                dir.toFile().deleteRecursively()
+            }
         }
 
     @Test

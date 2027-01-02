@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 
 use hqchat_engine::{Store, StoreError};
 
+#[cfg(test)]
+#[path = "store_append_tests.rs"]
+mod append_tests;
+
 pub struct DirStore {
     root: PathBuf,
 }
@@ -73,6 +77,13 @@ impl Store for DirStore {
         write_durably(dir, &tmp, &path, &value).map_err(|e| StoreError::Write(e.to_string()))
     }
 
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), StoreError> {
+        let bad_key = || StoreError::Write(format!("bad key {key}"));
+        let path = self.path(&key).ok_or_else(bad_key)?;
+        let dir = path.parent().ok_or_else(bad_key)?;
+        append_durably(dir, &path, &value).map_err(|e| StoreError::Write(e.to_string()))
+    }
+
     fn delete(&self, key: String) {
         if let Some(path) = self.path(&key) {
             let _ = fs::remove_file(path);
@@ -86,6 +97,19 @@ impl Store for DirStore {
         out.sort();
         out
     }
+}
+
+/// Adds `value` to the end of the file at `path`, which it makes when there
+/// is none, and syncs it.
+fn append_durably(dir: &Path, path: &Path, value: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut options = OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    file.write_all(value)?;
+    file.sync_all()
 }
 
 /// Writes `value` to `tmp`, syncs it, renames it over `path`, then syncs

@@ -15,6 +15,8 @@ struct ContactRow: View {
     /// Withdraws an invite sent, or declines one received.
     var onCancel: (() -> Void)?
     var onUnblock: (() -> Void)?
+    /// An answer is on its way to the server: the row says so in place of its actions.
+    var working = false
 
     enum Style { case conversation, contact }
 
@@ -44,7 +46,9 @@ struct ContactRow: View {
             }
             // A received invite is a question; its two answers get a line of
             // their own, side by side and equally easy to press.
-            if friend.inviteStatus == .inviteReceived, let onAccept {
+            if friend.inviteStatus == .inviteReceived, working {
+                HQWorking()
+            } else if friend.inviteStatus == .inviteReceived, let onAccept {
                 HStack(spacing: 10) {
                     if let onCancel {
                         Button("decline", action: onCancel)
@@ -87,6 +91,7 @@ struct ContactRow: View {
                         Text(friend.peerID.prefix(6))
                             .font(HQFont.mono(12))
                             .foregroundColor(HQColor.textDim)
+                            .accessibilityHidden(true)
                     }
                     Spacer(minLength: 4)
                     if style == .conversation, let stamp {
@@ -132,7 +137,9 @@ struct ContactRow: View {
 
     @ViewBuilder
     private var trailing: some View {
-        if friend.inviteStatus == .inviteSent, let onCancel {
+        if friend.inviteStatus == .inviteSent, working {
+            HQWorking()
+        } else if friend.inviteStatus == .inviteSent, let onCancel {
             // An invite you sent can be withdrawn.
             Button("withdraw", action: onCancel)
                 .buttonStyle(HQCompactButtonStyle())

@@ -9,7 +9,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import hqchat.app.ui.Clip
 import hqchat.app.ui.MediaSupport
+import hqchat.app.ui.Picker
 import hqchat.app.ui.Picture
+import hqchat.app.ui.Preparing
 import hqchat.app.ui.Shown
 import hqchat.core.MediaKind
 import hqchat.core.MediaSummary
@@ -20,9 +22,12 @@ import hqchat.core.SafetyTier
 class FakeMedia(
     private val tier: SafetyTier = SafetyTier.CLEAR,
     override val neverShowSensitive: Boolean = false,
-    /** What the picker "picks": it then stays preparing it. */
-    private val picks: MediaKind? = null,
+    /** What the picker "picks": it then stays preparing it, this far. */
+    private val picks: Preparing? = null,
 ) : MediaSupport {
+    /** How many times the screen stopped what was being prepared. */
+    var cancelled = 0
+
     /** Every message opened, and whether clear. */
     val opened = mutableListOf<Pair<String, Boolean>>()
 
@@ -54,8 +59,8 @@ class FakeMedia(
 
     @Composable
     override fun rememberPicker(
-        preparing: (MediaKind) -> Unit,
+        preparing: (Preparing) -> Unit,
         send: suspend (OutgoingFile) -> Unit,
         failed: (String) -> Unit,
-    ): () -> Unit = { picks?.let(preparing) }
+    ): Picker = Picker(open = { picks?.let(preparing) }, cancel = { cancelled += 1 })
 }

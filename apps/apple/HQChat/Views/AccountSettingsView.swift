@@ -13,11 +13,16 @@ struct AccountSettingsView: View {
     let profileManager: ProfileManager?
 
     @State private var isEditingUsername = false
+    /// The new username is with the server: the key says so and takes no second press.
+    @State private var isSavingUsername = false
     @State private var draftUsername = ""
     @State private var appError: AppError?
     @State private var showingResetConfirm = false
     @State private var showingDeleteAccountConfirm = false
     @State private var isDeletingAccount = false
+    /// The server did not confirm the deletion: why, while the question of
+    /// what to do about it is on the screen.
+    @State private var accountKept: AppError?
 
     private var fingerprint: String? {
         guard let id = profileManager?.currentProfile?.peerID, !id.isEmpty else { return nil }
@@ -69,39 +74,27 @@ struct AccountSettingsView: View {
         .inlineNavTitle()
         #endif
         .hqError($appError)
-        // `alert`, not `confirmationDialog`: on iOS 26 the dialog's cancel action
-        // never reaches the view hierarchy, so the only way out of an
-        // irreversible prompt was tapping the dimmed area behind it. An alert
-        // renders both buttons, and backing out stays a deliberate choice.
-        .alert("Reset all data?", isPresented: $showingResetConfirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Reset everything", role: .destructive) {
-                Task {
-                    await appState.disconnectSession()
-                    _ = DataResetService.resetAllData(modelContext: modelContext, profileManager: profileManager)
-                    appState.hasActiveProfile = false
-                    dismiss()
-                }
+        .hqResetAlert($showingResetConfirm) {
+            Task {
+                await appState.disconnectSession()
+                _ = DataResetService.resetAllData(modelContext: modelContext, profileManager: profileManager)
+                appState.hasActiveProfile = false
+                dismiss()
             }
-        } message: {
-            Text("This permanently deletes all profiles, keys, contacts, and messages on this device. Your account on the server is left untouched.")
         }
         .alert("Delete your account?", isPresented: $showingDeleteAccountConfirm) {
             Button("Cancel", role: .cancel) {}
-            Button("Delete account", role: .destructive) {
-                isDeletingAccount = true
-                Task {
-                    do {
-                        try await appState.deleteAccount()
-                        dismiss()
-                    } catch {
-                        appError = .from(error)
-                    }
-                    isDeletingAccount = false
-                }
-            }
+            Button("Delete account", role: .destructive) { deleteAccount() }
         } message: {
             Text("This permanently deletes this account from the server — username, contacts, push token, and any queued messages — and erases this profile from this device. Your other profiles are kept. This cannot be undone.")
+        }
+        .alert("Your account is still on the server",
+               isPresented: Binding(get: { accountKept != nil }, set: { if !$0 { accountKept = nil } })) {
+            Button("Try again") { deleteAccount() }
+            Button("Erase from this device only", role: .destructive) { deleteAccount(fromThisDeviceOnly: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(accountKept?.userMessage ?? "") Nothing was deleted. Try again, or erase this profile from this device only: the account then stays on the server, and nobody can open or delete it afterwards.")
         }
     }
 
@@ -131,9 +124,9 @@ struct AccountSettingsView: View {
                     }
                     .buttonStyle(HQSecondaryButtonStyle())
 
-                    Button("save") { saveUsername() }
+                    Button(isSavingUsername ? "saving…" : "save") { saveUsername() }
                         .buttonStyle(HQPrimaryButtonStyle(height: HQMetric.control))
-                        .disabled(!canSaveUsername)
+                        .disabled(!canSaveUsername || isSavingUsername)
                 }
             } else {
                 HStack {
@@ -193,7 +186,7 @@ struct AccountSettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Button("reset all data on this device") { showingResetConfirm = true }
                     .buttonStyle(HQDangerButtonStyle())
-                Text("Deletes every profile, key, contact, and message stored here. Your server account survives.")
+                Text("Deletes every profile, key, contact and message stored here. Your accounts stay on the server, but without their keys they can't be used again.")
                     .font(HQFont.ui(13.5))
                     .foregroundColor(HQColor.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -225,9 +218,28 @@ struct AccountSettingsView: View {
 
     // MARK: - Actions
 
+    /// Deletes the account. When the server does not confirm, nothing is
+    /// deleted and the person is asked what to do.
+    private func deleteAccount(fromThisDeviceOnly: Bool = false) {
+        guard !isDeletingAccount else { return }
+        isDeletingAccount = true
+        Task {
+            do {
+                try await appState.deleteAccount(fromThisDeviceOnly: fromThisDeviceOnly)
+                dismiss()
+            } catch let kept as AppState.AccountStillOnServer {
+                accountKept = kept.why
+            } catch {
+                appError = .from(error)
+            }
+            isDeletingAccount = false
+        }
+    }
+
     private func saveUsername() {
         let name = UsernameRule.normalized(draftUsername)
-        guard canSaveUsername else { return }
+        guard canSaveUsername, !isSavingUsername else { return }
+        isSavingUsername = true
         Task {
             do {
                 try await chat.setUsername(name)
@@ -237,6 +249,7 @@ struct AccountSettingsView: View {
                 // Server rejections (taken, length, reserved) are shown, not swallowed.
                 appError = .from(error)
             }
+            isSavingUsername = false
         }
     }
 }

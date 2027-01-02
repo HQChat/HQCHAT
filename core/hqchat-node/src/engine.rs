@@ -81,7 +81,8 @@ pub struct JsMessage {
 pub struct JsEffect {
     /// `http`, `carry`, `open`, `write`, `close`, `timer`, `needUnlock`, `messageAdded`,
     /// `messageStatus`, `friendsChanged`, `invitesChanged`, `presenceChanged`,
-    /// `connection`, `tierChanged`, `notify`, `actionFailed`, `accountDeleted`,
+    /// `connection`, `tierChanged`, `notify`, `actionStarted`, `actionDone`,
+    /// `actionFailed`, `accountDeleted`,
     /// `dropped`, `groupsChanged`, `groupInvitesChanged`, `messageReceipts`,
     /// `notifyGroup`.
     pub kind: String,
@@ -127,6 +128,9 @@ pub struct JsEffect {
     pub status: Option<u32>,
     /// actionFailed: the server's code.
     pub code: Option<String>,
+    /// actionStarted: the command's number; actionDone, actionFailed: the
+    /// number of the command that led to it, 0 when none did.
+    pub ask: Option<i64>,
     /// notifyGroup, mediaReady, mediaFailed: the group.
     pub group: Option<String>,
     /// messageReceipts: how many members confirmed the message.
@@ -258,8 +262,14 @@ fn js(effect: Effect) -> JsEffect {
             group: Some(group),
             ..k("notifyGroup")
         },
-        Effect::ActionDone { action } => JsEffect {
+        Effect::ActionStarted { action, ask } => JsEffect {
             action: Some(camel(action)),
+            ask: Some(to_js(ask)),
+            ..k("actionStarted")
+        },
+        Effect::ActionDone { action, ask } => JsEffect {
+            action: Some(camel(action)),
+            ask: Some(to_js(ask)),
             ..k("actionDone")
         },
         Effect::PresenceChanged { peer, online } => JsEffect {
@@ -291,10 +301,12 @@ fn js(effect: Effect) -> JsEffect {
             action,
             status,
             code,
+            ask,
         } => JsEffect {
             action: Some(camel(action)),
             status: Some(status.into()),
             code: Some(code),
+            ask: Some(to_js(ask)),
             ..k("actionFailed")
         },
         Effect::AccountDeleted => k("accountDeleted"),

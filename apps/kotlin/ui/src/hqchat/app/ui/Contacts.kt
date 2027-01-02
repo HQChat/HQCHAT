@@ -42,6 +42,7 @@ import hqchat.app.Chat
 import hqchat.app.Contact
 import hqchat.app.Presentation
 import hqchat.app.UsernameRule
+import hqchat.app.words
 import hqchat.core.MediaKind
 import kotlinx.coroutines.launch
 
@@ -55,7 +56,17 @@ fun ContactsScreen(
     val state by chat.state.collectAsState()
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
-    val act = { block: suspend () -> Unit -> scope.launch { error = runCatching { block() }.exceptionOrNull()?.message } }
+    // The rows whose action waits for the server: an answer can take as long as the link is slow.
+    var busy by remember { mutableStateOf(setOf<String>()) }
+    val act = { row: String, block: suspend () -> Unit ->
+        if (row !in busy) {
+            busy = busy + row
+            scope.launch {
+                error = runCatching { block() }.exceptionOrNull()?.words()
+                busy = busy - row
+            }
+        }
+    }
     val received = state.contacts.filter { it.kind == Contact.Kind.INVITE_RECEIVED }
     val sent = state.contacts.filter { it.kind == Contact.Kind.INVITE_SENT }
     val friends = state.contacts.filter { it.kind == Contact.Kind.FRIEND }
@@ -69,16 +80,22 @@ fun ContactsScreen(
         if (state.groupInvites.isNotEmpty()) {
             item { SectionTitle("invited to a group · ${state.groupInvites.size}", HQColor.green) }
             items(state.groupInvites, key = { "g:" + it.group }) { invite ->
-                GroupInviteRow(invite, join = { act { chat.acceptGroup(invite.group) } }, decline = { act { chat.declineGroup(invite.group) } })
+                val row = "g:" + invite.group
+                GroupInviteRow(invite, join = { act(row) { chat.acceptGroup(invite.group) } }, decline = { act(row) { chat.declineGroup(invite.group) } }, working = row in busy)
             }
         }
         if (received.isNotEmpty()) {
             item { SectionTitle("requests", HQColor.purpleLight) }
             items(received, key = { "r:" + it.id }) { c ->
+                val row = "r:" + c.id
                 ContactRow(c, onClick = null, trailing = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        InlineAction("decline", { act { chat.cancel(c) } }, Modifier.testTag("decline:${c.username}"), tint = null)
-                        InlineAction("accept", { act { chat.accept(c.id) } }, Modifier.testTag("accept:${c.username}"))
+                    if (row in busy) {
+                        Working()
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            InlineAction("decline", { act(row) { chat.cancel(c) } }, Modifier.testTag("decline:${c.username}"), tint = null)
+                            InlineAction("accept", { act(row) { chat.accept(c.id) } }, Modifier.testTag("accept:${c.username}"))
+                        }
                     }
                 })
             }
@@ -86,13 +103,18 @@ fun ContactsScreen(
         if (sent.isNotEmpty()) {
             item { SectionTitle("sent", HQColor.warning) }
             items(sent, key = { "s:" + it.id }) { c ->
+                val row = "s:" + c.id
                 ContactRow(c, onClick = null, trailing = {
-                    InlineAction("withdraw", { act { chat.cancel(c) } }, Modifier.testTag("cancel:${c.username}"), tint = null)
+                    if (row in busy) {
+                        Working()
+                    } else {
+                        InlineAction("withdraw", { act(row) { chat.cancel(c) } }, Modifier.testTag("cancel:${c.username}"), tint = null)
+                    }
                 })
             }
         }
-        item { SectionTitle("friends", HQColor.green) }
-        if (friends.isEmpty()) item { Text("no friends yet: send a request.", Modifier.padding(vertical = 12.dp), style = ui(14.sp, color = HQColor.textMuted)) }
+        item { SectionTitle("contacts", HQColor.green) }
+        if (friends.isEmpty()) item { Text("no contacts yet: send a request.", Modifier.padding(vertical = 12.dp), style = ui(14.sp, color = HQColor.textMuted)) }
         // The chevron says the row opens their screen, where everything about them is.
         items(friends, key = { "f:" + it.id }) { c ->
             ContactRow(c, onClick = { open(c.id) }, trailing = { Icon(Icons.forward, contentDescription = null, Modifier.size(18.dp), tint = HQColor.textSecond) })
@@ -130,11 +152,13 @@ fun ContactScreen(
     var asking by remember { mutableStateOf<Ask?>(null) }
     var reporting by remember { mutableStateOf(false) }
     val run = { block: suspend () -> Unit ->
-        scope.launch { error = runCatching { block() }.exceptionOrNull()?.message }
+        scope.launch { error = runCatching { block() }.exceptionOrNull()?.words() }
         Unit
     }
 
     Header("contacts/$name", back = back)
+    // Above what scrolls: an action at the end of the screen that fails is still told here.
+    ErrorText(error)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(HQMetric.gutter),
         verticalArrangement = Arrangement.spacedBy(22.dp),
@@ -152,7 +176,6 @@ fun ContactScreen(
         } else {
             PrimaryButton("message", message, icon = Icons.chats)
         }
-        ErrorText(error)
 
         val verified = contact.verified && !contact.vanished
         Group("encryption", if (verified) HQColor.green else HQColor.warning) {
@@ -230,17 +253,14 @@ fun ContactScreen(
     }
 
     if (reporting) {
-        ReportDialog(name, uploadsText = false, onDismiss = { reporting = false }) { category, note, alsoBlock ->
-            reporting = false
-            run { chat.report(peer, category, note, null, alsoBlock) }
-        }
+        ReportDialog(name, uploadsText = false, onDismiss = { reporting = false }) { category, note, alsoBlock -> chat.report(peer, category, note, null, alsoBlock) }
     }
     when (asking) {
         null -> Unit
         Ask.BLOCK ->
             Confirm(
                 title = "Block $name?",
-                text = "They can't message you or see you online. You can unblock them later.",
+                text = "They can't message you, see you online or add you again. Your conversation stays on this phone, read-only, and you can unblock them later.",
                 action = "block",
                 onConfirm = {
                     asking = null
@@ -263,7 +283,7 @@ fun ContactScreen(
                     val gone = contact
                     if (gone != null) {
                         scope.launch {
-                            error = runCatching { chat.remove(gone) }.exceptionOrNull()?.message
+                            error = runCatching { chat.remove(gone) }.exceptionOrNull()?.words()
                             if (error == null) removed()
                         }
                     }
@@ -300,7 +320,7 @@ fun AddContactScreen(
         scope.launch {
             val failure = runCatching { chat.invite(UsernameRule.normalized(name)) }.exceptionOrNull()
             busy = false
-            if (failure == null) back() else error = failure.message
+            if (failure == null) back() else error = failure.words()
         }
     }
 

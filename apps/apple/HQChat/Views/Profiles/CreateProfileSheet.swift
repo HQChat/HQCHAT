@@ -78,7 +78,7 @@ struct CreateProfileSheet: View {
                     if let rejection {
                         note(rejection, color: HQColor.warning, mono: true)
                     } else {
-                        note("how friends find and add you · \(UsernameRule.hint)")
+                        note("how people find and add you · \(UsernameRule.hint)")
                     }
 
                     protectionSection
@@ -178,7 +178,7 @@ struct CreateProfileSheet: View {
             HQFieldLabel(text: "home server (optional)", tint: HQColor.textSecond)
                 .padding(.top, 28).padding(.bottom, 9)
             HQTextField(placeholder: "wss://… (leave blank for default)", text: $serverURL, monospaced: true, ascii: true)
-            note("the server this profile connects to. friends must share it.")
+            note("the server this profile connects to. your contacts must share it.")
         } else {
             Button { showingServer = true } label: {
                 HQNavRow(icon: "server.rack", tint: HQColor.textSecond,
@@ -268,9 +268,9 @@ struct CreateProfileSheet: View {
         if capability.offersWeakerAlternative {
             VStack(spacing: 10) {
                 protectionOption(.biometryCurrentSet,
-                                 icon: "faceid",
+                                 icon: DeviceAuthCapability.biometrySymbol,
                                  title: "Secure",
-                                 subtitle: "Face ID every time your keys are used")
+                                 subtitle: "\(DeviceAuthCapability.biometryName) every time your keys are used")
                 protectionOption(.userPresence,
                                  icon: "bolt.fill",
                                  title: "Quick unlock",
@@ -293,7 +293,7 @@ struct CreateProfileSheet: View {
         case .none:
             return "Choose how this profile unlocks. It is fixed when the profile is created and cannot be changed later."
         case .userPresence:
-            return "One unlock — Face ID or your passcode, whichever this device has — then the key stays in memory until the app closes. Anyone who can unlock this device can open this identity and read its messages. Fixed when the profile is created; it cannot be changed later."
+            return "One unlock — \(DeviceAuthCapability.biometryName) or your passcode, whichever this device has — then the key stays in memory until the app closes. Anyone who can unlock this device can open this identity and read its messages. Fixed when the profile is created; it cannot be changed later."
         case .biometryCurrentSet:
             return "Fixed when the profile is created — it cannot be changed later."
         }

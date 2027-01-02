@@ -41,6 +41,7 @@ use crate::effect::{Effect, Method};
 use crate::fanout::Taken;
 use crate::http::{Answer, Pending};
 use crate::net::InFlight;
+use crate::pending::{Counted, Full};
 use crate::persist::{self, StoredMessage, StoredPending};
 use crate::schedule::Schedule;
 use crate::types::{CoreError, Delivery};
@@ -55,12 +56,11 @@ const MAX_CHALLENGES_PER_PEER: usize = 4;
 /// every frame until answered, so a first burst is a handful of frames; what
 /// is refused here comes again with `UNANSWERED_RESEND`.
 const MAX_HELD_FRAMES: usize = 8;
-/// Bytes held across every open challenge, for unproven frames.
-const MAX_HELD_BYTES: usize = 2 * 1024 * 1024;
-/// Frames kept sealed for the unlock, and how many of them may be first
-/// contacts: an inbox init is the one frame a stranger can make.
-const MAX_PENDING_FRAMES: usize = 1000;
-const MAX_PENDING_INITS: usize = 64;
+/// Bytes held across every open challenge, for unproven frames, and how
+/// many of them under one name: anyone who may publish an init can name any
+/// friend, so one name never takes the room of the others.
+const MAX_HELD_BYTES: usize = 4 * 1024 * 1024;
+const MAX_HELD_BYTES_EACH: usize = 512 * 1024;
 /// First contacts kept from someone who is not a friend yet, and their bytes
 /// in all: a friend's app greets the moment it accepts a request, which can
 /// come before this client has read its list of friends again. Anyone can
@@ -158,8 +158,8 @@ pub(crate) struct Convo {
     /// Friends whose simultaneous init we yielded to: resend once theirs opens.
     yielded: HashSet<PeerId>,
     pending_seq: u64,
-    /// First contacts kept for the unlock since the last drain.
-    pending_inits: usize,
+    /// The room for frames kept for the unlock, and who uses it.
+    pub(crate) pending: crate::pending::Pending,
     /// Friends our init has not been answered by: when to send it again, and
     /// how many times it went.
     pub(crate) unanswered: HashMap<PeerId, (i64, u32)>,
@@ -995,6 +995,8 @@ impl Core {
     fn keep_for_unlock(&mut self, topic: &str, payload: Vec<u8>, now: i64) {
         let Some(me) = self.me.clone() else { return };
         let mut group = None;
+        // Whose frame the topic says it is, and whether it is a first contact.
+        let mut from = None;
         let notify = if topic.starts_with("hs/")
             || (topic.starts_with("gm/") && handshake::is_frame(&payload))
         {
@@ -1028,23 +1030,37 @@ impl Core {
             if in_group {
                 group = self.group_of_mailbox(topic);
             }
+            from = Some((f.header.sender.clone(), matches!(f.header.kind, Kind::Init)));
             match f.header.kind {
                 Kind::Receipt => None,
                 Kind::Init => Some(None),
                 _ => Some(Some(f.header.sender)),
             }
         };
-        if notify == Some(None) {
-            if self.convo.pending_inits >= MAX_PENDING_INITS {
+        let counted = match &from {
+            Some((name, true)) => Counted::Init(name),
+            Some((sender, false)) => Counted::From(sender),
+            None => Counted::Unnamed,
+        };
+        if !self.convo.pending.counted() {
+            let kept = self.store.list(persist::PENDING_PREFIX.into()).len();
+            self.convo.pending.count(kept);
+        }
+        match self.convo.pending.room(&counted) {
+            Ok(()) => {}
+            Err(Full::Inits) => {
                 return self.drop_frame("too many first contacts while locked");
             }
-            self.convo.pending_inits = self.convo.pending_inits.saturating_add(1);
-        }
-        if self.store.list(persist::PENDING_PREFIX.into()).len() >= MAX_PENDING_FRAMES {
-            return self.drop_frame("too many frames waiting for the unlock");
+            Err(Full::Frames) => {
+                // Not acknowledged: the broker keeps it, and sends it again
+                // on the connection opened after the unlock.
+                self.convo.pending.leave();
+                self.write_failed = true;
+                return self.drop_frame("no room for a frame until the unlock");
+            }
         }
         match self.store_pending(topic, payload, now) {
-            Ok(()) => {}
+            Ok(()) => self.convo.pending.add(&counted),
             Err(e @ CoreError::Store(_)) => self.storage_failed("a frame for the unlock", &e),
             Err(e) => {
                 return self.drop_frame(format!("could not keep a frame for the unlock: {e:?}"));
@@ -1100,6 +1116,7 @@ impl Core {
     /// Opens, in arrival order, the frames that came while locked.
     pub fn drain_pending(&mut self, now: i64) {
         let slots = self.store.list(persist::PENDING_PREFIX.into());
+        let mut locked_again = false;
         for slot in slots {
             let opened = self
                 .store
@@ -1113,11 +1130,14 @@ impl Core {
                     self.on_frame(&p.topic, p.payload, now);
                 }
                 // Locked again mid-drain: the rest waits for the next unlock.
-                Err(CoreError::Vault(_)) => break,
+                Err(CoreError::Vault(_)) => {
+                    locked_again = true;
+                    break;
+                }
                 Err(_) => self.store.delete(slot),
             }
         }
-        self.convo.pending_inits = 0;
+        let left = self.convo.pending.drained();
         // What was opened is now counted as unread messages.
         let mut changed = false;
         for p in self.peers.values_mut() {
@@ -1134,6 +1154,13 @@ impl Core {
         }
         if waited {
             self.emit(Effect::GroupsChanged);
+        }
+        // What had no room stayed with the broker: now that there is room,
+        // a new connection has it sent again.
+        match (left, locked_again) {
+            (true, false) => self.connect_anew(now),
+            (true, true) => self.convo.pending.leave(),
+            (false, _) => {}
         }
     }
 
@@ -1302,14 +1329,22 @@ impl Core {
         if !answerable {
             return self.drop_frame("init to a prekey period this client does not open");
         }
-        let held_bytes: usize = self
-            .convo
-            .challenges
-            .values()
-            .flat_map(|c| &c.held)
-            .map(|(f, a)| f.payload.len().saturating_add(a.len()))
-            .sum();
-        if held_bytes.saturating_add(frame.payload.len()) > MAX_HELD_BYTES {
+        let (mut held, mut held_for_peer) = (0_usize, 0_usize);
+        for c in self.convo.challenges.values() {
+            let bytes: usize = c
+                .held
+                .iter()
+                .map(|(f, a)| f.payload.len().saturating_add(a.len()))
+                .sum();
+            held = held.saturating_add(bytes);
+            if c.peer == *peer {
+                held_for_peer = held_for_peer.saturating_add(bytes);
+            }
+        }
+        let size = frame.payload.len();
+        if held_for_peer.saturating_add(size) > MAX_HELD_BYTES_EACH
+            || held.saturating_add(size) > MAX_HELD_BYTES
+        {
             return self.drop_frame("too much held for unproven inits");
         }
         if let Some(open) = self.convo.challenges.get_mut(&transcript) {

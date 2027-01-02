@@ -181,7 +181,6 @@ fn a_photo_to_a_group_is_uploaded_once_and_every_member_opens_it() {
 
 #[test]
 fn a_photo_reported_from_a_group_reaches_the_operator_sealed() {
-    use base64::Engine as _;
     let (server, mut a, mut b, mut c, gid) = trio();
     allow_photos(&mut b, &a);
     let mine = send_photo(&mut a, &gid);
@@ -201,9 +200,8 @@ fn a_photo_reported_from_a_group_reaches_the_operator_sealed() {
     assert_eq!(filed["group"], gid.as_str());
     assert_eq!(filed["messageId"], mine.msg_id.as_str());
     assert!(filed.get("excerpt").is_none(), "a file is never quoted");
-    let sealed = base64::engine::general_purpose::STANDARD
-        .decode(filed["evidence"].as_str().unwrap())
-        .unwrap();
+    let blob = filed["evidenceBlob"].as_str().expect("names a blob");
+    let sealed = s.media[blob].bytes.clone().expect("uploaded");
     let key = support::moderator();
     let opened = hqchat_protocol::evidence::open(&sealed, &key.public, &key.secret).unwrap();
     assert_eq!(*opened.file, photo().content);

@@ -179,8 +179,10 @@ struct ContactDetailView: View {
                             subtitle: rotationRequested
                                 ? "asked: new keys with your next message, or with the one after their reply"
                                 : "new keys with your next message, or with the one after their reply") {
-                    rotationRequested = true
-                    run { try await chat.rotateKeys(peer) }
+                    run {
+                        try await chat.rotateKeys(peer)
+                        rotationRequested = true
+                    }
                 }
                 HQRowDivider()
                 HQActionRow(icon: "arrow.counterclockwise", tint: HQColor.warning,
@@ -287,7 +289,7 @@ struct ContactDetailView: View {
     private func confirmationMessage(_ what: Confirmation) -> String {
         switch what {
         case .block:
-            return "Block \(friend.username)? They can no longer reach you and cannot add you again. Your conversation stays on this device, read-only, and you can unblock them later."
+            return ContactWords.block(friend.username)
         case .remove:
             // A vanished identity has no friendship left to end; only the history goes.
             return friend.isVanished

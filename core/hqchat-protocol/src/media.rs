@@ -281,6 +281,172 @@ impl Sealed {
     }
 }
 
+/// Seals a file handed over piece by piece, so that neither the file nor
+/// the blob is ever held whole: the sender says the length first, gives the
+/// bytes in the order they come, and takes away what is sealed as it goes.
+/// The blob is the one [`seal`] gives for the same bytes and secret.
+pub struct Sealer {
+    keys: Keys,
+    header: [u8; HEADER_BYTES],
+    layout: Layout,
+    /// Bytes of the stream still to come: the file's, then the padding.
+    content_left: usize,
+    padding_left: usize,
+    /// The segment being filled, in the clear until it is full.
+    segment: Zeroizing<Vec<u8>>,
+    /// Segments sealed so far.
+    index: u32,
+    hash: Sha256,
+    written: usize,
+}
+
+impl fmt::Debug for Sealer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Sealer(..)")
+    }
+}
+
+impl Sealer {
+    /// Starts the blob of a file of `content_len` bytes under a known
+    /// secret: its header is appended to `out`.
+    pub fn new(content_len: u64, secret: &FileSecret, out: &mut Vec<u8>) -> Result<Self, Error> {
+        let content_len = usize::try_from(content_len)
+            .ok()
+            .filter(|len| *len <= MAX_CONTENT_BYTES)
+            .ok_or(Error::Invalid("media: file too large"))?;
+        let prefixed = LENGTH_BYTES
+            .checked_add(content_len)
+            .ok_or(Error::Invalid("media: file too large"))?;
+        let layout =
+            Layout::of_stream(padme(prefixed)?).ok_or(Error::Invalid("media: file too large"))?;
+        let keys = Keys::derive(secret);
+        let header = header(&layout, &keys.commitment)?;
+        let mut segment = Zeroizing::new(Vec::with_capacity(SEGMENT_BYTES));
+        let said =
+            u64::try_from(content_len).map_err(|_| Error::Invalid("media: file too large"))?;
+        segment.extend_from_slice(&said.to_be_bytes());
+        let mut sealer = Sealer {
+            keys,
+            header,
+            layout,
+            content_left: content_len,
+            padding_left: layout.stream.saturating_sub(prefixed),
+            segment,
+            index: 0,
+            hash: Sha256::new(),
+            written: 0,
+        };
+        sealer.write(&header, out);
+        Ok(sealer)
+    }
+
+    /// As [`Sealer::new`], under a fresh secret drawn from `entropy`.
+    pub fn fresh(
+        content_len: u64,
+        entropy: &mut dyn Entropy,
+        out: &mut Vec<u8>,
+    ) -> Result<(FileSecret, Self), Error> {
+        let mut secret = FileSecret(Zeroizing::new([0u8; 32]));
+        entropy.fill(secret.0.as_mut())?;
+        let sealer = Self::new(content_len, &secret, out)?;
+        Ok((secret, sealer))
+    }
+
+    /// The length of the blob this gives once the file is whole.
+    pub fn blob_len(&self) -> u64 {
+        // A blob's length is within the largest file's, far below 2⁶⁴.
+        u64::try_from(self.layout.blob).unwrap_or(u64::MAX)
+    }
+
+    /// How many sealed segments the blob holds.
+    pub fn segments(&self) -> u32 {
+        self.layout.segments
+    }
+
+    /// Counts and hashes bytes of the blob on their way out.
+    fn write(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
+        self.hash.update(bytes);
+        self.written = self.written.saturating_add(bytes.len());
+        out.extend_from_slice(bytes);
+    }
+
+    /// Seals the segment being filled and appends it to `out`.
+    fn seal_segment(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
+        let nonce = self.keys.nonce(self.index, self.layout.is_last(self.index));
+        let mut segment = core::mem::take(&mut self.segment);
+        let tag = self
+            .keys
+            .cipher
+            .encrypt_in_place_detached(&nonce, &self.header, segment.as_mut_slice())
+            .map_err(|_| Error::Invalid("media: segment too large"))?;
+        self.write(&segment, out);
+        self.write(&tag, out);
+        segment.clear();
+        self.segment = segment;
+        self.index = self
+            .index
+            .checked_add(1)
+            .ok_or(Error::Invalid("media: too many segments"))?;
+        Ok(())
+    }
+
+    /// Takes bytes of the stream into segments, sealing each one as it
+    /// fills.
+    fn take(&mut self, mut bytes: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        while !bytes.is_empty() {
+            let room = SEGMENT_BYTES.saturating_sub(self.segment.len());
+            let (now, later) = bytes.split_at(room.min(bytes.len()));
+            self.segment.extend_from_slice(now);
+            if self.segment.len() == SEGMENT_BYTES {
+                self.seal_segment(out)?;
+            }
+            bytes = later;
+        }
+        Ok(())
+    }
+
+    /// The file's next bytes. Every segment they complete is sealed and
+    /// appended to `out`; bytes past the length said at the start are
+    /// refused.
+    pub fn push(&mut self, content: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+        self.content_left = self
+            .content_left
+            .checked_sub(content.len())
+            .ok_or(Error::Invalid(
+                "media: more bytes than the file was said to hold",
+            ))?;
+        self.take(content, out)
+    }
+
+    /// The file is whole: the padding and the last segment are appended to
+    /// `out`. A file shorter than the length said at the start is refused.
+    pub fn finish(mut self, out: &mut Vec<u8>) -> Result<BlobRef, Error> {
+        if self.content_left != 0 {
+            return Err(Error::Invalid(
+                "media: fewer bytes than the file was said to hold",
+            ));
+        }
+        let zeros = [0u8; 4096];
+        while self.padding_left > 0 {
+            let n = self.padding_left.min(zeros.len());
+            self.take(zeros.get(..n).unwrap_or(&zeros), out)?;
+            self.padding_left = self.padding_left.saturating_sub(n);
+        }
+        if !self.segment.is_empty() {
+            self.seal_segment(out)?;
+        }
+        if self.index != self.layout.segments || self.written != self.layout.blob {
+            return Err(Error::Invalid("media: blob layout"));
+        }
+        let blob_len = self.blob_len();
+        Ok(BlobRef {
+            hash: self.hash.finalize().into(),
+            blob_len,
+            segments: self.layout.segments,
+        })
+    }
+}
+
 /// Seals `content` under a fresh secret drawn from `entropy`.
 pub fn seal(content: &[u8], entropy: &mut dyn Entropy) -> Result<(FileSecret, Sealed), Error> {
     let mut secret = FileSecret(Zeroizing::new([0u8; 32]));
@@ -293,58 +459,22 @@ pub fn seal(content: &[u8], entropy: &mut dyn Entropy) -> Result<(FileSecret, Se
 /// same file and secret give the same blob: a moderator holding a reported
 /// file and its pointer can show that this exact blob was uploaded.
 pub fn reseal(content: &[u8], secret: &FileSecret) -> Result<Sealed, Error> {
-    if content.len() > MAX_CONTENT_BYTES {
-        return Err(Error::Invalid("media: file too large"));
-    }
-    let padded = padme(
-        LENGTH_BYTES
-            .checked_add(content.len())
-            .ok_or(Error::Invalid("media: file too large"))?,
-    )?;
-    let layout = Layout::of_stream(padded).ok_or(Error::Invalid("media: file too large"))?;
-    let keys = Keys::derive(secret);
-    let header = header(&layout, &keys.commitment)?;
-
     let content_len =
         u64::try_from(content.len()).map_err(|_| Error::Invalid("media: file too large"))?;
-    let mut stream = Zeroizing::new(Vec::with_capacity(layout.stream));
-    stream.extend_from_slice(&content_len.to_be_bytes());
-    stream.extend_from_slice(content);
-    stream.resize(layout.stream, 0);
-
-    // The blob holds a segment's plaintext until that segment is sealed in
-    // place, so it is wiped if anything fails on the way.
-    let mut blob = Zeroizing::new(Vec::with_capacity(layout.blob));
-    blob.extend_from_slice(&header);
-    let mut sealed_segments: u32 = 0;
-    for (index, chunk) in (0..layout.segments).zip(stream.chunks(SEGMENT_BYTES)) {
-        let start = blob.len();
-        blob.extend_from_slice(chunk);
-        let buffer = blob
-            .get_mut(start..)
-            .ok_or(Error::Invalid("media: segment out of range"))?;
-        let tag = keys
-            .cipher
-            .encrypt_in_place_detached(&keys.nonce(index, layout.is_last(index)), &header, buffer)
-            .map_err(|_| Error::Invalid("media: segment too large"))?;
-        blob.extend_from_slice(&tag);
-        sealed_segments = index
-            .checked_add(1)
-            .ok_or(Error::Invalid("media: too many segments"))?;
-    }
-    if sealed_segments != layout.segments || blob.len() != layout.blob {
-        return Err(Error::Invalid("media: blob layout"));
-    }
-
-    let blob = core::mem::take(&mut *blob);
-    let blob_len =
-        u64::try_from(blob.len()).map_err(|_| Error::Invalid("media: file too large"))?;
-    let hash = Sha256::digest(&blob).into();
+    let mut blob = Vec::new();
+    let mut sealer = Sealer::new(content_len, secret, &mut blob)?;
+    blob.reserve_exact(sealer.layout.blob.saturating_sub(blob.len()));
+    sealer.push(content, &mut blob)?;
+    let BlobRef {
+        hash,
+        blob_len,
+        segments,
+    } = sealer.finish(&mut blob)?;
     Ok(Sealed {
         blob,
         hash,
         blob_len,
-        segments: layout.segments,
+        segments,
     })
 }
 
@@ -719,5 +849,20 @@ impl MediaPointer {
             preview,
             name,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blob_that_is_not_as_long_as_its_layout_says_is_refused() {
+        let secret = FileSecret::from_bytes([5; 32]);
+        let mut out = Vec::new();
+        let mut sealer = Sealer::new(3, &secret, &mut out).unwrap();
+        sealer.push(&[1, 2, 3], &mut out).unwrap();
+        sealer.layout.blob += 1;
+        assert!(sealer.finish(&mut out).is_err());
     }
 }

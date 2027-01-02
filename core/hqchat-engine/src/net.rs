@@ -281,7 +281,7 @@ impl Core {
     }
 
     pub fn on_transport(&mut self, a: Answer, now: i64) {
-        self.net.hqn = parse_hqn(&a);
+        self.net.hqn = parse_hqn(&a, local_server(&self.config.server_url));
         self.net.hide = parse_hide(&a);
         // One key serves both carriers, and the pins hold it on both.
         let served = parse_key(&a);
@@ -922,6 +922,15 @@ impl Core {
         self.schedule(now);
     }
 
+    /// Opens the connection anew: the broker sends again, on the new one,
+    /// every frame it was not acknowledged.
+    pub(crate) fn connect_anew(&mut self, now: i64) {
+        if let Some(conn) = self.net.conn.as_ref().map(|c| c.id) {
+            self.drop_conn(conn, now, false);
+            self.connect(now);
+        }
+    }
+
     /// The next attempt, one backoff step later (2 s doubling to 30 s).
     fn back_off(&mut self, now: i64) {
         self.net.backoff_ms = self
@@ -967,8 +976,17 @@ impl Core {
         self.connect(now);
     }
 
-    /// A timer fired or the shell resumed.
+    /// A timer fired or the shell resumed. What the engine writes then
+    /// (what is sent again, a group's copies at their pace, a list read
+    /// again) is nothing the person did: on a hide link it rides the
+    /// requests that come.
     pub fn tick(&mut self, now: i64) {
+        let slow = std::mem::replace(&mut self.net.slow, true);
+        self.on_tick(now);
+        self.net.slow = slow;
+    }
+
+    fn on_tick(&mut self, now: i64) {
         // Woken before the deadline asked for (Node's loop clock lags behind
         // after a long burst of crypto): that timer is spent, so the same
         // deadline is asked for again. Otherwise nothing is left armed, and a
@@ -1074,13 +1092,70 @@ pub fn hqn_key_fingerprint(key: &ServerStaticPublic) -> String {
     hex::encode(h.finalize())
 }
 
-/// The gateway from `/auth/transport`, when enabled and well-formed.
-fn parse_hqn(a: &Answer) -> Option<HqnInfo> {
+/// Whether anyone on the internet can reach `addr`: not loopback, private,
+/// link-local, carrier NAT or unspecified, and not an IPv4 address written
+/// as IPv6. The server keeps the same list for the addresses it looks up.
+fn public_addr(addr: &std::net::IpAddr) -> bool {
+    match addr {
+        std::net::IpAddr::V4(v4) => {
+            let [first, second, ..] = v4.octets();
+            let carrier_nat = first == 100 && (64..128).contains(&second);
+            !(first == 0
+                || carrier_nat
+                || v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local())
+        }
+        std::net::IpAddr::V6(v6) => {
+            let [first, ..] = v6.segments();
+            let unique_local = first & 0xfe00 == 0xfc00;
+            let link_local = first & 0xffc0 == 0xfe80;
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || unique_local
+                || link_local
+                || v6.to_ipv4_mapped().is_some())
+        }
+    }
+}
+
+/// The host a URL names, without its port or brackets.
+fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    }
+}
+
+/// Whether the server this build names is on this machine or this network:
+/// a development stack, whose gateway is there too.
+fn local_server(server_url: &str) -> bool {
+    let host = host_of(server_url);
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|addr| !public_addr(&addr))
+}
+
+/// The gateway from `/auth/transport`, when enabled and well-formed. The
+/// server says where it is, and the shell dials what it says: an address on
+/// the person's own machine or network is not taken from it, unless the
+/// build's own server is there (`local`).
+fn parse_hqn(a: &Answer, local: bool) -> Option<HqnInfo> {
+    let usable = |addr: &str| {
+        addr.parse::<std::net::IpAddr>()
+            .is_ok_and(|addr| local || public_addr(&addr))
+    };
     let h = a.body.get("hqn")?;
     if !a.ok() || h.get("enabled").and_then(Value::as_bool) == Some(false) {
         return None;
     }
     let host = h.get("host")?.as_str()?.to_owned();
+    if host.parse::<std::net::IpAddr>().is_ok() && !usable(&host) {
+        return None;
+    }
     let port = u16::try_from(h.get("port")?.as_u64()?).ok()?;
     let server = parse_key(a)?;
     let addrs = h
@@ -1090,7 +1165,7 @@ fn parse_hqn(a: &Answer) -> Option<HqnInfo> {
             served
                 .iter()
                 .filter_map(Value::as_str)
-                .filter(|a| a.parse::<std::net::IpAddr>().is_ok())
+                .filter(|a| usable(a))
                 .take(HQN_ADDRS_MAX)
                 .map(str::to_owned)
                 .collect()
@@ -1124,6 +1199,24 @@ mod tests {
         for _ in 0..200 {
             assert!((PING_AFTER_MIN_MS..=PING_AFTER_MAX_MS).contains(&ping_after()));
         }
+    }
+
+    #[test]
+    fn a_url_names_its_host_whatever_surrounds_it() {
+        for (url, host) in [
+            ("https://hqchat.app", "hqchat.app"),
+            ("https://hqchat.app/", "hqchat.app"),
+            ("http://localhost:3000/x?y#z", "localhost"),
+            ("http://[::1]:3000", "::1"),
+            ("10.0.2.2:3000", "10.0.2.2"),
+            ("", ""),
+        ] {
+            assert_eq!(host_of(url), host, "{url}");
+        }
+        assert!(local_server("http://LOCALHOST:3000"));
+        assert!(local_server("http://192.168.1.20:3000"));
+        assert!(!local_server("https://hqchat.app"));
+        assert!(!local_server("https://203.0.113.7"));
     }
 
     #[test]

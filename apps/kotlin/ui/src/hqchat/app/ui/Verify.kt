@@ -7,7 +7,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +35,8 @@ import androidx.compose.ui.unit.sp
 import hqchat.app.Chat
 import hqchat.app.Contact
 import hqchat.app.Presentation
+import hqchat.app.words
+import hqchat.core.reportCategories
 import kotlinx.coroutines.launch
 
 /**
@@ -66,12 +71,14 @@ fun VerifyScreen(
             return@Column
         }
         FieldLabel("safety number", tint = HQColor.purpleLight)
-        Text(
-            number,
-            Modifier.card(HQColor.purpleLight, 18.dp),
-            style = mono(20.sp, FontWeight.SemiBold, HQColor.textPrimary).copy(letterSpacing = 1.sp, lineHeight = 30.sp),
-            textAlign = TextAlign.Center,
-        )
+        SelectionContainer {
+            Text(
+                number,
+                Modifier.card(HQColor.purpleLight, 18.dp),
+                style = mono(20.sp, FontWeight.SemiBold, HQColor.textPrimary).copy(letterSpacing = 1.sp, lineHeight = 30.sp),
+                textAlign = TextAlign.Center,
+            )
+        }
         val verified = contact?.verified == true
         if (verified) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -81,7 +88,7 @@ fun VerifyScreen(
         }
         ErrorText(error, inset = 0.dp)
         val toggle = {
-            scope.launch { error = runCatching { chat.setVerified(peer, !verified) }.exceptionOrNull()?.message }
+            scope.launch { error = runCatching { chat.setVerified(peer, !verified) }.exceptionOrNull()?.words() }
         }
         if (verified) {
             OutlineButton("mark as not verified", { toggle() })
@@ -91,9 +98,11 @@ fun VerifyScreen(
     }
 }
 
-private val CATEGORIES = listOf("spam", "harassment", "impersonation", "illegal content", "other")
-
-/** What to report, an optional note, and whether to block too. */
+/**
+ * What to report, an optional note, and whether to block too. It stays open
+ * until the answer: a report that did not go says why with what was filled
+ * in still there, and one that did is confirmed.
+ */
 @Composable
 fun ReportDialog(
     name: String,
@@ -104,11 +113,42 @@ fun ReportDialog(
     file: String? = null,
     /** The file goes with the report, sealed to the moderators; false on a build that can't hand files in. */
     fileHandedIn: Boolean = false,
-    onSend: (category: String, note: String?, block: Boolean) -> Unit,
+    /** Files the report; throws what there is to say when it does not go. */
+    onSend: suspend (category: String, note: String?, block: Boolean) -> Unit,
 ) {
+    val categories = remember { reportCategories() }
     var category by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf("") }
     var block by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var sent by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val send = { what: String ->
+        sending = true
+        error = null
+        scope.launch {
+            error = runCatching { onSend(what, note.trim().ifEmpty { null }, block) }.exceptionOrNull()?.words()
+            sending = false
+            sent = error == null
+        }
+    }
+    if (sent) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = HQColor.menu,
+            title = { Text("Report sent", style = ui(18.sp, FontWeight.SemiBold, HQColor.textPrimary)) },
+            text = {
+                Text(
+                    if (block) "Frncaa's moderators will read it. $name is blocked." else "Frncaa's moderators will read it.",
+                    Modifier.testTag("report-sent"),
+                    style = ui(15.sp, color = HQColor.textOnCard),
+                )
+            },
+            confirmButton = { OutlineButton("done", onDismiss, Modifier.testTag("report-done")) },
+        )
+        return
+    }
     val title =
         when {
             file != null && fileHandedIn -> "Report this $file"
@@ -116,11 +156,11 @@ fun ReportDialog(
             else -> "Report $name"
         }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!sending) onDismiss() },
         containerColor = HQColor.menu,
         title = { Text(title, style = ui(18.sp, FontWeight.SemiBold, HQColor.textPrimary)) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (file != null && fileHandedIn) {
                     Text(
                         "This $file is sent to Frncaa's moderators with your report, sealed so only they can open it, and can't be taken back. Your other messages stay encrypted.",
@@ -140,23 +180,24 @@ fun ReportDialog(
                     Text("The report goes to Frncaa's moderators with $name's username. Your messages stay encrypted.")
                 }
                 // Each a row as tall as a button: the row is the choice, not its 20 dp ring.
-                for (c in CATEGORIES) {
+                for (c in categories) {
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = HQMetric.tap).selectable(selected = c == category, role = Role.RadioButton, onClick = { category = c }),
+                        Modifier.fillMaxWidth().heightIn(min = HQMetric.tap).selectable(selected = c.id == category, role = Role.RadioButton, onClick = { category = c.id }),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        RadioButton(selected = c == category, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = HQColor.green, unselectedColor = HQColor.textSecond))
-                        Text(c, Modifier.padding(start = 10.dp), style = ui(16.sp, color = HQColor.textPrimary))
+                        RadioButton(selected = c.id == category, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = HQColor.green, unselectedColor = HQColor.textSecond))
+                        Text(c.label, Modifier.padding(start = 10.dp), style = ui(16.sp, color = HQColor.textPrimary))
                     }
                 }
                 OutlinedTextField(note, { note = it.take(500) }, Modifier.fillMaxWidth(), label = { Text("note (optional)") }, maxLines = 3)
                 SwitchRow("also block $name", block, { block = it }, Modifier.padding(top = 8.dp).testTag("also-block"), inset = 0.dp)
+                ErrorText(error, inset = 0.dp)
             }
         },
         confirmButton = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlineButton("cancel", onDismiss, Modifier.weight(1f))
-                OutlineButton("send report", { category?.let { onSend(it, note.trim().ifEmpty { null }, block) } }, Modifier.weight(1f), danger = true, enabled = category != null)
+                OutlineButton("cancel", onDismiss, Modifier.weight(1f), enabled = !sending)
+                OutlineButton(if (sending) "sending…" else "send report", { category?.let { send(it) } }, Modifier.weight(1f), danger = true, enabled = category != null && !sending)
             }
         },
     )

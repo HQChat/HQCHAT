@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::core::Core;
 use crate::effect::{Action, CloseReason, Effect};
 use crate::import::Import;
-use crate::ports::{KeyVault, Store, VaultError};
+use crate::ports::{FileSource, KeyVault, Store, VaultError};
 use crate::types::{
     Config, CoreError, FriendView, Message, NetworkInfo, OutgoingFile, PushToken, ReportInput,
 };
@@ -49,6 +49,8 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         let mut core = self.core();
         core.out.clear();
+        // Nothing the app called is being served until a command says so.
+        core.ask = 0;
         let result = catch_unwind(AssertUnwindSafe(|| {
             let done = f(&mut core);
             // Whatever the call wrote to a hide link leaves in one go.
@@ -60,6 +62,19 @@ impl Engine {
             Ok(r) => r.map(|()| effects),
             Err(_) => Err(panicked()),
         }
+    }
+
+    /// Runs a command that takes up a user action: it is numbered first
+    /// (`Effect::ActionStarted`), and its answer carries the number.
+    fn act(
+        &self,
+        action: Action,
+        f: impl FnOnce(&mut Core) -> Result<(), CoreError>,
+    ) -> Result<Vec<Effect>, CoreError> {
+        self.run(|c| {
+            c.started(action);
+            f(c)
+        })
     }
 
     /// Runs a read under the same guard as [`Engine::run`].
@@ -209,6 +224,20 @@ impl Engine {
         self.run(|c| c.send_file(&peer, file, now))
     }
 
+    /// As [`Engine::send_file`], for a file read from `source` a piece at a
+    /// time, so a long video is never held whole: what `file` says of it is
+    /// sent, and `file.content` is not read.
+    pub fn send_file_from(
+        &self,
+        peer: String,
+        file: OutgoingFile,
+        source: &mut dyn FileSource,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let peer = hqchat_protocol::PeerId::parse(&peer)?;
+        self.run(|c| c.send_file_from(&peer, file, source, now))
+    }
+
     /// Brings the file of a message to this device. `MediaReady` follows
     /// once it is here and checked, at once when it already was;
     /// `MediaFailed` when it cannot be had.
@@ -265,7 +294,7 @@ impl Engine {
 
     /// Sends a friend request to a username.
     pub fn invite(&self, username: String) -> Vec<Effect> {
-        self.run(|c| {
+        self.act(Action::Invite, |c| {
             c.invite(&username);
             Ok(())
         })
@@ -275,7 +304,7 @@ impl Engine {
     /// Withdraws a friend request sent to `peer` (a username or id), or
     /// declines one received from them.
     pub fn cancel(&self, peer: String) -> Vec<Effect> {
-        self.run(|c| {
+        self.act(Action::Cancel, |c| {
             c.cancel(&peer);
             Ok(())
         })
@@ -290,7 +319,7 @@ impl Engine {
 
     /// Accepts a friend request.
     pub fn accept(&self, peer: String) -> Vec<Effect> {
-        self.run(|c| {
+        self.act(Action::Accept, |c| {
             c.friendship(
                 Action::Accept,
                 "/friends/accept",
@@ -303,7 +332,7 @@ impl Engine {
 
     /// Removes a friend and forgets the session.
     pub fn remove(&self, peer: String) -> Vec<Effect> {
-        self.run(|c| {
+        self.act(Action::Remove, |c| {
             c.friendship(
                 Action::Remove,
                 "/friends/remove",
@@ -316,7 +345,7 @@ impl Engine {
 
     /// Blocks a user.
     pub fn block(&self, peer: String) -> Vec<Effect> {
-        self.run(|c| {
+        self.act(Action::Block, |c| {
             c.friendship(
                 Action::Block,
                 "/friends/block",
@@ -331,7 +360,7 @@ impl Engine {
     /// two invite each other again, and the kept conversation is removed
     /// with the next directory sync, as after any unfriend.
     pub fn unblock(&self, peer: String) -> Vec<Effect> {
-        self.run(|c| {
+        self.act(Action::Unblock, |c| {
             c.friendship(
                 Action::Unblock,
                 "/friends/unblock",
@@ -384,23 +413,29 @@ impl Engine {
     /// core refuses before sending fails like one the server refused, with
     /// status 0 and a code naming why, so no screen waits for an answer.
     pub fn report(&self, report: ReportInput) -> Vec<Effect> {
-        self.run(|c| c.report(&report)).unwrap_or_else(|e| {
+        self.act(Action::Report, |c| {
+            let Err(e) = c.report(&report) else {
+                return Ok(());
+            };
             let code = match e {
                 CoreError::NotAFriend => "NOT_FRIENDS",
                 CoreError::Vault(VaultError::Locked) => "LOCKED",
                 _ => "NOT_REPORTABLE",
             };
-            vec![Effect::ActionFailed {
+            c.emit(Effect::ActionFailed {
                 action: Action::Report,
                 status: 0,
                 code: code.into(),
-            }]
+                ask: c.ask,
+            });
+            Ok(())
         })
+        .unwrap_or_default()
     }
 
     /// Claims a username.
     pub fn set_username(&self, username: String) -> Vec<Effect> {
-        self.run(|c| {
+        self.act(Action::SetUsername, |c| {
             c.set_username(&username);
             Ok(())
         })
@@ -409,7 +444,7 @@ impl Engine {
 
     /// Deletes the account on the server, then this profile's data.
     pub fn delete_account(&self) -> Vec<Effect> {
-        self.run(|c| {
+        self.act(Action::DeleteAccount, |c| {
             c.delete_account();
             Ok(())
         })
@@ -418,7 +453,7 @@ impl Engine {
 
     /// Registers this device for push wake-ups.
     pub fn register_push(&self, token: PushToken) -> Vec<Effect> {
-        self.run(|c| {
+        self.act(Action::RegisterPush, |c| {
             c.register_push(&token);
             Ok(())
         })
@@ -429,7 +464,7 @@ impl Engine {
 
     /// Creates a group named `name` with this user as its admin.
     pub fn create_group(&self, name: String) -> Result<Vec<Effect>, CoreError> {
-        self.run(|c| c.create_group(&name))
+        self.act(Action::GroupCreate, |c| c.create_group(&name))
     }
 
     /// Renames a group this user is the admin of.
@@ -479,19 +514,19 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         let group = group_id(group)?;
         let peer = hqchat_protocol::PeerId::parse(peer)?;
-        self.run(|c| c.group_admin(action, &group, &peer))
+        self.act(action, |c| c.group_admin(action, &group, &peer))
     }
 
     /// Accepts an invitation to a group.
     pub fn accept_group(&self, group: String) -> Result<Vec<Effect>, CoreError> {
         let group = group_id(&group)?;
-        self.run(|c| c.accept_group(&group))
+        self.act(Action::GroupAccept, |c| c.accept_group(&group))
     }
 
     /// Declines an invitation to a group.
     pub fn decline_group(&self, group: String) -> Result<Vec<Effect>, CoreError> {
         let group = group_id(&group)?;
-        self.run(|c| {
+        self.act(Action::GroupDecline, |c| {
             c.decline_group(&group);
             Ok(())
         })
@@ -500,7 +535,7 @@ impl Engine {
     /// Leaves a group. Its history stays on this device, read-only.
     pub fn leave_group(&self, group: String, now: i64) -> Result<Vec<Effect>, CoreError> {
         let group = group_id(&group)?;
-        self.run(|c| c.leave_group(&group, now))
+        self.act(Action::GroupLeave, |c| c.leave_group(&group, now))
     }
 
     /// Sends `text` to a group: it is kept once and sealed for each member
@@ -526,6 +561,18 @@ impl Engine {
     ) -> Result<Vec<Effect>, CoreError> {
         let group = group_id(&group)?;
         self.run(|c| c.send_group_file(&group, file, now))
+    }
+
+    /// As [`Engine::send_group_file`], for a file read from `source`.
+    pub fn send_group_file_from(
+        &self,
+        group: String,
+        file: OutgoingFile,
+        source: &mut dyn FileSource,
+        now: i64,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let group = group_id(&group)?;
+        self.run(|c| c.send_group_file_from(&group, file, source, now))
     }
 
     /// Brings the file of a group's message to this device, as

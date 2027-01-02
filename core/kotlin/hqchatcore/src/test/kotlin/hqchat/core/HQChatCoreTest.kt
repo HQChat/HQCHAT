@@ -82,6 +82,10 @@ class MapStore : Store {
         blobs[key] = value
     }
 
+    @Synchronized override fun append(key: String, value: ByteArray) {
+        blobs[key] = (blobs[key] ?: ByteArray(0)) + value
+    }
+
     @Synchronized override fun delete(key: String) {
         blobs.remove(key)
     }
@@ -105,7 +109,7 @@ class HQChatCoreTest {
         val store = MapStore()
         Engine(config, SoftwareVault(), store).use { engine ->
             assertEquals(listOf<Effect>(Effect.TierChanged(Tier.SOFTWARE)), engine.createIdentity(System.currentTimeMillis()))
-            assertEquals(2, store.count, "the identity and its prekey schedule are stored, sealed")
+            assertEquals(3, store.count, "the identity, its prekey schedule and what messages change are stored, sealed")
 
             val started = engine.start(0, NetworkInfo(key = "wifi", expensive = false))
             val posts = started.filterIsInstance<Effect.Http>().filter { it.method == Method.POST }
@@ -146,12 +150,14 @@ class HQChatCoreTest {
             assertFailsWith<CoreException.State> { engine.leaveGroup(gid, now) }
             assertFailsWith<CoreException.State> { engine.inviteToGroup(gid, peerA) }
 
-            val asked = engine.createGroup("Friends").filterIsInstance<Effect.Http>().single { it.path == "/groups/create" }
+            val effects = engine.createGroup("Friends")
+            val ask = effects.filterIsInstance<Effect.ActionStarted>().single { it.action == Action.GROUP_CREATE }.ask
+            val asked = effects.filterIsInstance<Effect.Http>().single { it.path == "/groups/create" }
             val answer =
                 """{"group":{"id":"$gid","version":1,"admin":"$me","members":[{"id":"$me","mailbox_id":"${"d".repeat(64)}"}],"invited":[]}}"""
             val created = engine.onHttp(asked.req, 200u, answer.encodeToByteArray(), now)
             assertEquals(true, created.contains(Effect.GroupsChanged))
-            assertEquals(true, created.contains(Effect.ActionDone(Action.GROUP_CREATE)))
+            assertEquals(true, created.contains(Effect.ActionDone(Action.GROUP_CREATE, ask)))
 
             val group = engine.groups().single()
             assertEquals(gid, group.id)

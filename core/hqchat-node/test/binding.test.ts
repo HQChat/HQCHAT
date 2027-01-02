@@ -178,8 +178,14 @@ test("the Engine creates a group, writes to it and reads it back", () => {
     const refused = e.report(me, "spam", null, false, null, gid);
     assert.deepEqual(
       refused.map((x: { kind: string; action?: string; code?: string }) => [x.kind, x.action, x.code]),
-      [["actionFailed", "report", "NOT_REPORTABLE"]],
+      [
+        ["actionStarted", "report", undefined],
+        ["actionFailed", "report", "NOT_REPORTABLE"],
+      ],
     );
+    // The refusal carries the number the command was given.
+    assert.ok(refused[0].ask > 0);
+    assert.equal(refused[1].ask, refused[0].ask);
     const filed = e.report("ab".repeat(32), "spam", null, false, null, gid).find((x: { kind: string }) => x.kind === "http");
     assert.equal(filed.path, "/report");
     assert.deepEqual(JSON.parse(filed.body.toString()), { group: gid, peer: "ab".repeat(32), category: "spam" });

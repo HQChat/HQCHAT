@@ -70,13 +70,13 @@ struct ProfileRow: View {
         }
         .hqCard(selected: isActive, padding: 12)
         .hqCornerBrackets(HQColor.green, show: isActive)
-        .alert("Delete Profile", isPresented: $showingDeleteConfirmation) {
+        .alert("Delete this profile?", isPresented: $showingDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 onDelete()
             }
         } message: {
-            Text("Are you sure you want to delete @\(profile.username)? This will also delete all friends and messages for this profile.")
+            Text("@\(profile.username)'s keys, contacts and messages are deleted from this device. The account stays on the server, but without its key it can't be used again.")
         }
     }
 }

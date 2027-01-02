@@ -63,6 +63,8 @@ pub struct Broker {
     /// The addresses `/auth/transport` gives for the gateway: anything JSON
     /// holds, so a test can serve what is not an address.
     pub gateway_addrs: Vec<serde_json::Value>,
+    /// The name the gateway is described under, when not the usual one.
+    pub gateway_host: Option<String>,
     /// Gateway hosts (names or addresses) where nothing answers.
     pub silent_hosts: Vec<String>,
     /// The path `/auth/transport` gives for the gateway's WebSocket: anything

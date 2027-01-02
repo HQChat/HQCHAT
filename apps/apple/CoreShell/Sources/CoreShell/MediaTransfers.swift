@@ -17,10 +17,21 @@ public struct MediaAnswer: Sendable, Equatable {
 
 /// Moves sealed blobs to and from the media domain, through presigned URLs.
 public protocol MediaTransfer: Sendable {
-    /// PUTs `body` to `url` with exactly `headers` (the signature covers them).
-    func upload(url: String, headers: [Header], body: Data) async -> UInt16
+    /// PUTs the blob the store keeps under `key` to `url` with exactly
+    /// `headers` (the signature covers them), from the disk: a sealed video
+    /// is not read into memory to be sent. `sent` hears, as the bytes leave,
+    /// how many have and of how many.
+    func upload(url: String, headers: [Header], key: String,
+                sent: @escaping @Sendable (Int64, Int64) -> Void) async -> UInt16
     /// GETs the blob, at most `maxBytes`.
     func download(url: String, maxBytes: UInt64) async -> MediaAnswer
+}
+
+public extension MediaTransfer {
+    /// An upload nobody follows.
+    func upload(url: String, headers: [Header], key: String) async -> UInt16 {
+        await upload(url: url, headers: headers, key: key) { _, _ in }
+    }
 }
 
 /// [`MediaTransfer`] through its own URLSession: the home server's pinned
@@ -29,14 +40,17 @@ public protocol MediaTransfer: Sendable {
 /// for files of a few megabytes on mobile data. Only `https://` is fetched.
 public final class URLSessionMediaTransfer: MediaTransfer, @unchecked Sendable {
     private let session: URLSession
+    /// Where the store keeps the blob under a key (`FileStore.fileURL`).
+    private let blob: @Sendable (String) -> URL?
 
-    public convenience init() {
-        self.init(configuration: .ephemeral)
+    public convenience init(blob: @escaping @Sendable (String) -> URL?) {
+        self.init(configuration: .ephemeral, blob: blob)
     }
 
     /// `configuration` is the base (tests add a URLProtocol to it); cookies,
     /// cache and timeouts are set here whatever it says.
-    init(configuration config: URLSessionConfiguration) {
+    init(configuration config: URLSessionConfiguration, blob: @escaping @Sendable (String) -> URL?) {
+        self.blob = blob
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCache = nil
@@ -49,13 +63,16 @@ public final class URLSessionMediaTransfer: MediaTransfer, @unchecked Sendable {
 
     deinit { session.invalidateAndCancel() }
 
-    public func upload(url: String, headers: [Header], body: Data) async -> UInt16 {
-        guard let target = Self.https(url) else { return 0 }
+    public func upload(url: String, headers: [Header], key: String,
+                       sent: @escaping @Sendable (Int64, Int64) -> Void) async -> UInt16 {
+        guard let target = Self.https(url), let file = blob(key),
+              FileManager.default.isReadableFile(atPath: file.path) else { return 0 }
         var request = URLRequest(url: target)
         request.httpMethod = "PUT"
         // The presigned signature covers these: sent as given, and no others of ours.
         for h in headers { request.setValue(h.value, forHTTPHeaderField: h.name) }
-        let answer = await CappedTransfer.run(session: session, request: request, upload: body, cap: 64 * 1024)
+        let answer = await CappedTransfer.run(session: session, request: request, upload: .file(file), cap: 64 * 1024,
+                                               sent: sent)
         return answer.status
     }
 
@@ -89,18 +106,36 @@ final class CappedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     }
 
     private let cap: UInt64
+    /// Hears how much of the body has left, and of how much.
+    private let sent: (@Sendable (Int64, Int64) -> Void)?
     private let lock = NSLock()
     private var answer = Answer()
     private var continuation: CheckedContinuation<Answer, Never>?
 
-    private init(cap: UInt64) { self.cap = cap }
+    private init(cap: UInt64, sent: (@Sendable (Int64, Int64) -> Void)?) {
+        self.cap = cap
+        self.sent = sent
+    }
 
-    static func run(session: URLSession, request: URLRequest, upload: Data?, cap: UInt64) async -> Answer {
-        let transfer = CappedTransfer(cap: cap)
+    /// What a request sends as its body.
+    enum Body {
+        /// Bytes held in memory.
+        case bytes(Data)
+        /// A file, read from the disk as it goes.
+        case file(URL)
+    }
+
+    static func run(session: URLSession, request: URLRequest, upload: Body?, cap: UInt64,
+                    sent: (@Sendable (Int64, Int64) -> Void)? = nil) async -> Answer {
+        let transfer = CappedTransfer(cap: cap, sent: sent)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { cont in
                 transfer.lock.withLock { transfer.continuation = cont }
-                let task = upload.map { session.uploadTask(with: request, from: $0) } ?? session.dataTask(with: request)
+                let task: URLSessionTask = switch upload {
+                case .bytes(let bytes): session.uploadTask(with: request, from: bytes)
+                case .file(let file): session.uploadTask(with: request, fromFile: file)
+                case nil: session.dataTask(with: request)
+                }
                 task.delegate = transfer
                 transfer.lock.withLock { transfer.task = task }
                 task.resume()
@@ -135,6 +170,11 @@ final class CappedTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
             return false
         }
         if over { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        sent?(totalBytesSent, totalBytesExpectedToSend)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

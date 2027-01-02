@@ -8,7 +8,9 @@ import HQChatCore
 /// picture and its first sound track go into the export, up to the longest
 /// length HQChat sends, so nothing else of the original (location, device,
 /// other tracks) is carried over. The result is checked as the receiver
-/// will check it before it is sent.
+/// will check it before it is sent, and stays a file: the core reads it from
+/// the disk a piece at a time (`OutgoingFile.path`), and whoever sends it
+/// removes it.
 struct VideoPreparer {
     let media: MediaService
 
@@ -19,7 +21,9 @@ struct VideoPreparer {
     /// the core's number, the same on every phone.
     private static let bitsPerSecond = Double(videoSendLimits().bitrate)
 
-    func prepare(_ url: URL) async throws -> OutgoingFile {
+    /// `progress` hears how far the export is, from 0 to 1. Cancelling the
+    /// task stops the export and leaves no file.
+    func prepare(_ url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> OutgoingFile {
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
         let longest = Double(videoSendLimits().maxDurationMs) / 1000
@@ -27,9 +31,21 @@ struct VideoPreparer {
         if duration.seconds > longest + 1 { throw MediaServiceError.videoTooLong }
         let out = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString).appendingPathExtension("mp4")
-        defer { try? FileManager.default.removeItem(at: out) }
-        try await export(asset, first: min(duration.seconds, longest), to: out)
-        let content = try Data(contentsOf: out)
+        do {
+            try await export(asset, first: min(duration.seconds, longest), to: out, progress: progress)
+            try Task.checkCancellation()
+            return try await checked(out)
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            throw error
+        }
+    }
+
+    /// The export at `out`, checked and described, with its blurred preview.
+    private func checked(_ out: URL) async throws -> OutgoingFile {
+        // Mapped for the check and the first frame, not kept: what goes to
+        // the core is where the export is.
+        let content = try Data(contentsOf: out, options: .alwaysMapped)
         guard let info = try await media.checkedVideo(content), let video = VideoBytes(content) else {
             throw MediaServiceError.cannotPrepare
         }
@@ -37,12 +53,13 @@ struct VideoPreparer {
         // The export stands upright; if a file ever keeps a turn instead, the
         // poster says which way it shows.
         let turned = (poster.width > poster.height) != (info.width > info.height)
-        return OutgoingFile(kind: .video, content: content, preview: try await media.previewJPEG(poster),
+        return OutgoingFile(kind: .video, content: Data(), preview: try await media.previewJPEG(poster),
                             width: turned ? info.height : info.width, height: turned ? info.width : info.height,
-                            durationMs: UInt32(clamping: info.durationUs / 1000), name: "")
+                            durationMs: UInt32(clamping: info.durationUs / 1000), name: "", path: out.path)
     }
 
-    private func export(_ asset: AVAsset, first seconds: Double, to out: URL) async throws {
+    private func export(_ asset: AVAsset, first seconds: Double, to out: URL,
+                        progress: @escaping @Sendable (Double) -> Void) async throws {
         guard let picture = try await asset.loadTracks(withMediaType: .video).first else {
             throw MediaServiceError.cannotPrepare
         }
@@ -69,6 +86,14 @@ struct VideoPreparer {
         session.shouldOptimizeForNetworkUse = true
         session.metadataItemFilter = .forSharing()
         session.fileLengthLimit = Int64(seconds * Self.bitsPerSecond / 8)
+        let watching = Task {
+            for await state in session.states(updateInterval: 0.25) {
+                if case let .exporting(now) = state { progress(now.fractionCompleted) }
+            }
+        }
+        defer { watching.cancel() }
         try await session.export(to: out, as: .mp4)
+        // All of it: said here, as a short export ends between two reports.
+        progress(1)
     }
 }

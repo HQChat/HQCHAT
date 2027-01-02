@@ -919,6 +919,7 @@ public protocol EngineProtocol: AnyObject, Sendable {
     /**
      * Sends a file, already converted in the sandbox: sealed, kept here,
      * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     * A file that names its `path` is read from the disk a piece at a time.
      */
     func sendFile(peer: String, file: OutgoingFile, now: Int64) throws  -> [Effect]
     
@@ -1740,6 +1741,7 @@ open func rotateKeys(peer: String)throws  -> [Effect]  {
     /**
      * Sends a file, already converted in the sandbox: sealed, kept here,
      * uploaded, then its pointer sent. `retry` takes a failed upload up again.
+     * A file that names its `path` is read from the disk a piece at a time.
      */
 open func sendFile(peer: String, file: OutgoingFile, now: Int64)throws  -> [Effect]  {
     return try  FfiConverterSequenceTypeEffect.lift(try rustCallWithError(FfiConverterTypeCoreError_lift) {
@@ -2529,6 +2531,12 @@ public protocol Store: AnyObject, Sendable {
     func put(key: String, value: Data) throws 
     
     /**
+     * Adds `value` to the end of the blob under `key`, making the blob when
+     * there is none, durably: how a sealed video is written a run at a time.
+     */
+    func append(key: String, value: Data) throws 
+    
+    /**
      * Removes the blob under `key`.
      */
     func delete(key: String) 
@@ -2614,6 +2622,20 @@ open func get(key: String) -> Data?  {
 open func put(key: String, value: Data)throws   {try rustCallWithError(FfiConverterTypeStoreError_lift) {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_method_store_put(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(key),
+        FfiConverterData.lower(value),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Adds `value` to the end of the blob under `key`, making the blob when
+     * there is none, durably: how a sealed video is written a run at a time.
+     */
+open func append(key: String, value: Data)throws   {try rustCallWithError(FfiConverterTypeStoreError_lift) {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_method_store_append(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(key),
         FfiConverterData.lower(value),uniffiCallStatus
@@ -2711,6 +2733,33 @@ fileprivate struct UniffiCallbackInterfaceStore {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return try uniffiObj.put(
+                     key: try FfiConverterString.lift(key),
+                     value: try FfiConverterData.lift(value)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCallWithError(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn,
+                lowerError: FfiConverterTypeStoreError_lower
+            )
+        },
+        append: { (
+            uniffiHandle: UInt64,
+            key: RustBuffer,
+            value: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeStore.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try uniffiObj.append(
                      key: try FfiConverterString.lift(key),
                      value: try FfiConverterData.lift(value)
                 )
@@ -5678,6 +5727,12 @@ public struct OutgoingFile: Equatable, Hashable {
      * A file name to show, if any.
      */
     public var name: String
+    /**
+     * Where the converted file is on the disk, when `content` is left
+     * empty: the engine reads and seals it a piece at a time, so a long
+     * video is never held whole. The caller removes the file afterwards.
+     */
+    public var path: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5702,7 +5757,12 @@ public struct OutgoingFile: Equatable, Hashable {
          */durationMs: UInt32, 
         /**
          * A file name to show, if any.
-         */name: String) {
+         */name: String, 
+        /**
+         * Where the converted file is on the disk, when `content` is left
+         * empty: the engine reads and seals it a piece at a time, so a long
+         * video is never held whole. The caller removes the file afterwards.
+         */path: String? = nil) {
         self.kind = kind
         self.content = content
         self.preview = preview
@@ -5710,6 +5770,7 @@ public struct OutgoingFile: Equatable, Hashable {
         self.height = height
         self.durationMs = durationMs
         self.name = name
+        self.path = path
     }
 
     
@@ -5734,7 +5795,8 @@ public struct FfiConverterTypeOutgoingFile: FfiConverterRustBuffer {
                 width: FfiConverterUInt32.read(from: &buf), 
                 height: FfiConverterUInt32.read(from: &buf), 
                 durationMs: FfiConverterUInt32.read(from: &buf), 
-                name: FfiConverterString.read(from: &buf)
+                name: FfiConverterString.read(from: &buf), 
+                path: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -5746,6 +5808,7 @@ public struct FfiConverterTypeOutgoingFile: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.height, into: &buf)
         FfiConverterUInt32.write(value.durationMs, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.path, into: &buf)
     }
 }
 
@@ -5762,6 +5825,75 @@ public func FfiConverterTypeOutgoingFile_lift(_ buf: RustBuffer) throws -> Outgo
 #endif
 public func FfiConverterTypeOutgoingFile_lower(_ value: OutgoingFile) -> RustBuffer {
     return FfiConverterTypeOutgoingFile.lower(value)
+}
+
+
+/**
+ * One thing a report can be about.
+ */
+public struct ReportCategory: Equatable, Hashable {
+    /**
+     * What goes in `ReportInput::reason`.
+     */
+    public var id: String
+    /**
+     * What the person reads.
+     */
+    public var label: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * What goes in `ReportInput::reason`.
+         */id: String, 
+        /**
+         * What the person reads.
+         */label: String) {
+        self.id = id
+        self.label = label
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ReportCategory: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReportCategory: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReportCategory {
+        return
+            try ReportCategory(
+                id: FfiConverterString.read(from: &buf), 
+                label: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReportCategory, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.label, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReportCategory_lift(_ buf: RustBuffer) throws -> ReportCategory {
+    return try FfiConverterTypeReportCategory.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReportCategory_lower(_ value: ReportCategory) -> RustBuffer {
+    return FfiConverterTypeReportCategory.lower(value)
 }
 
 
@@ -7166,12 +7298,26 @@ public enum Effect: Equatable, Hashable {
      */
     case invitesChanged
     /**
+     * A command took up an action; its answer carries the same `ask`.
+     */
+    case actionStarted(
+        /**
+         * Which.
+         */action: Action, 
+        /**
+         * This command's number, never 0.
+         */ask: UInt64
+    )
+    /**
      * The server accepted an action.
      */
     case actionDone(
         /**
          * Which.
-         */action: Action
+         */action: Action, 
+        /**
+         * The number of the command that led to it; 0 when none did.
+         */ask: UInt64
     )
     /**
      * A friend came online or left.
@@ -7239,7 +7385,10 @@ public enum Effect: Equatable, Hashable {
          */status: UInt16, 
         /**
          * The server's code.
-         */code: String
+         */code: String, 
+        /**
+         * The number of the command that led to it; 0 when none did.
+         */ask: UInt64
     )
     /**
      * The account and this profile's data are gone.
@@ -7262,8 +7411,9 @@ public enum Effect: Equatable, Hashable {
          */reason: String
     )
     /**
-     * PUT `body` to `url` with exactly these headers, no cookie and no
-     * authorization; answer with `on_uploaded`.
+     * PUT the blob the store holds under `key` to `url` with exactly these
+     * headers, no cookie and no authorization, sent from where the store
+     * keeps it and not read whole; answer with `on_uploaded`.
      */
     case upload(
         /**
@@ -7276,8 +7426,12 @@ public enum Effect: Equatable, Hashable {
          * The headers to send, and no others.
          */headers: [Header], 
         /**
-         * The sealed blob.
-         */body: Data
+         * The store's key of the sealed blob.
+         */key: String, 
+        /**
+         * The message whose file this is, for the upload's progress; none
+         * for a file that is no message's.
+         */msgId: String?
     )
     /**
      * GET `url` with no cookie and no authorization, reading at most
@@ -7409,58 +7563,61 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
         
         case 11: return .invitesChanged
         
-        case 12: return .actionDone(action: try FfiConverterTypeAction.read(from: &buf)
+        case 12: return .actionStarted(action: try FfiConverterTypeAction.read(from: &buf), ask: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 13: return .presenceChanged(peer: try FfiConverterString.read(from: &buf), online: try FfiConverterBool.read(from: &buf)
+        case 13: return .actionDone(action: try FfiConverterTypeAction.read(from: &buf), ask: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 14: return .connection(state: try FfiConverterTypeConnState.read(from: &buf)
+        case 14: return .presenceChanged(peer: try FfiConverterString.read(from: &buf), online: try FfiConverterBool.read(from: &buf)
         )
         
-        case 15: return .tierChanged(tier: try FfiConverterTypeTier.read(from: &buf)
+        case 15: return .connection(state: try FfiConverterTypeConnState.read(from: &buf)
         )
         
-        case 16: return .resetRequested(peer: try FfiConverterString.read(from: &buf)
+        case 16: return .tierChanged(tier: try FfiConverterTypeTier.read(from: &buf)
         )
         
-        case 17: return .clockSkew(peer: try FfiConverterString.read(from: &buf)
+        case 17: return .resetRequested(peer: try FfiConverterString.read(from: &buf)
         )
         
-        case 18: return .notify(peer: try FfiConverterOptionString.read(from: &buf)
+        case 18: return .clockSkew(peer: try FfiConverterString.read(from: &buf)
         )
         
-        case 19: return .actionFailed(action: try FfiConverterTypeAction.read(from: &buf), status: try FfiConverterUInt16.read(from: &buf), code: try FfiConverterString.read(from: &buf)
+        case 19: return .notify(peer: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 20: return .accountDeleted
-        
-        case 21: return .dropped(reason: try FfiConverterString.read(from: &buf)
+        case 20: return .actionFailed(action: try FfiConverterTypeAction.read(from: &buf), status: try FfiConverterUInt16.read(from: &buf), code: try FfiConverterString.read(from: &buf), ask: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 22: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
+        case 21: return .accountDeleted
+        
+        case 22: return .dropped(reason: try FfiConverterString.read(from: &buf)
         )
         
-        case 23: return .upload(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeHeader.read(from: &buf), body: try FfiConverterData.read(from: &buf)
+        case 23: return .storageFailed(reason: try FfiConverterString.read(from: &buf)
         )
         
-        case 24: return .download(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
+        case 24: return .upload(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeHeader.read(from: &buf), key: try FfiConverterString.read(from: &buf), msgId: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 25: return .mediaReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
+        case 25: return .download(job: try FfiConverterUInt64.read(from: &buf), url: try FfiConverterString.read(from: &buf), maxBytes: try FfiConverterUInt64.read(from: &buf)
         )
         
-        case 26: return .mediaFailed(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), reason: try FfiConverterTypeMediaFailure.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
+        case 26: return .mediaReady(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 27: return .groupsChanged
-        
-        case 28: return .groupInvitesChanged
-        
-        case 29: return .messageReceipts(msgId: try FfiConverterString.read(from: &buf), delivered: try FfiConverterUInt32.read(from: &buf), recipients: try FfiConverterUInt32.read(from: &buf)
+        case 27: return .mediaFailed(peer: try FfiConverterString.read(from: &buf), msgId: try FfiConverterString.read(from: &buf), reason: try FfiConverterTypeMediaFailure.read(from: &buf), group: try FfiConverterOptionString.read(from: &buf)
         )
         
-        case 30: return .notifyGroup(group: try FfiConverterString.read(from: &buf)
+        case 28: return .groupsChanged
+        
+        case 29: return .groupInvitesChanged
+        
+        case 30: return .messageReceipts(msgId: try FfiConverterString.read(from: &buf), delivered: try FfiConverterUInt32.read(from: &buf), recipients: try FfiConverterUInt32.read(from: &buf)
+        )
+        
+        case 31: return .notifyGroup(group: try FfiConverterString.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -7534,87 +7691,96 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             writeInt(&buf, Int32(11))
         
         
-        case let .actionDone(action):
+        case let .actionStarted(action,ask):
             writeInt(&buf, Int32(12))
             FfiConverterTypeAction.write(action, into: &buf)
+            FfiConverterUInt64.write(ask, into: &buf)
+            
+        
+        case let .actionDone(action,ask):
+            writeInt(&buf, Int32(13))
+            FfiConverterTypeAction.write(action, into: &buf)
+            FfiConverterUInt64.write(ask, into: &buf)
             
         
         case let .presenceChanged(peer,online):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(14))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterBool.write(online, into: &buf)
             
         
         case let .connection(state):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(15))
             FfiConverterTypeConnState.write(state, into: &buf)
             
         
         case let .tierChanged(tier):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(16))
             FfiConverterTypeTier.write(tier, into: &buf)
             
         
         case let .resetRequested(peer):
-            writeInt(&buf, Int32(16))
-            FfiConverterString.write(peer, into: &buf)
-            
-        
-        case let .clockSkew(peer):
             writeInt(&buf, Int32(17))
             FfiConverterString.write(peer, into: &buf)
             
         
-        case let .notify(peer):
+        case let .clockSkew(peer):
             writeInt(&buf, Int32(18))
+            FfiConverterString.write(peer, into: &buf)
+            
+        
+        case let .notify(peer):
+            writeInt(&buf, Int32(19))
             FfiConverterOptionString.write(peer, into: &buf)
             
         
-        case let .actionFailed(action,status,code):
-            writeInt(&buf, Int32(19))
+        case let .actionFailed(action,status,code,ask):
+            writeInt(&buf, Int32(20))
             FfiConverterTypeAction.write(action, into: &buf)
             FfiConverterUInt16.write(status, into: &buf)
             FfiConverterString.write(code, into: &buf)
+            FfiConverterUInt64.write(ask, into: &buf)
             
         
         case .accountDeleted:
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(21))
         
         
         case let .dropped(reason):
-            writeInt(&buf, Int32(21))
-            FfiConverterString.write(reason, into: &buf)
-            
-        
-        case let .storageFailed(reason):
             writeInt(&buf, Int32(22))
             FfiConverterString.write(reason, into: &buf)
             
         
-        case let .upload(job,url,headers,body):
+        case let .storageFailed(reason):
             writeInt(&buf, Int32(23))
+            FfiConverterString.write(reason, into: &buf)
+            
+        
+        case let .upload(job,url,headers,key,msgId):
+            writeInt(&buf, Int32(24))
             FfiConverterUInt64.write(job, into: &buf)
             FfiConverterString.write(url, into: &buf)
             FfiConverterSequenceTypeHeader.write(headers, into: &buf)
-            FfiConverterData.write(body, into: &buf)
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterOptionString.write(msgId, into: &buf)
             
         
         case let .download(job,url,maxBytes):
-            writeInt(&buf, Int32(24))
+            writeInt(&buf, Int32(25))
             FfiConverterUInt64.write(job, into: &buf)
             FfiConverterString.write(url, into: &buf)
             FfiConverterUInt64.write(maxBytes, into: &buf)
             
         
         case let .mediaReady(peer,msgId,group):
-            writeInt(&buf, Int32(25))
+            writeInt(&buf, Int32(26))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterString.write(msgId, into: &buf)
             FfiConverterOptionString.write(group, into: &buf)
             
         
         case let .mediaFailed(peer,msgId,reason,group):
-            writeInt(&buf, Int32(26))
+            writeInt(&buf, Int32(27))
             FfiConverterString.write(peer, into: &buf)
             FfiConverterString.write(msgId, into: &buf)
             FfiConverterTypeMediaFailure.write(reason, into: &buf)
@@ -7622,22 +7788,22 @@ public struct FfiConverterTypeEffect: FfiConverterRustBuffer {
             
         
         case .groupsChanged:
-            writeInt(&buf, Int32(27))
-        
-        
-        case .groupInvitesChanged:
             writeInt(&buf, Int32(28))
         
         
-        case let .messageReceipts(msgId,delivered,recipients):
+        case .groupInvitesChanged:
             writeInt(&buf, Int32(29))
+        
+        
+        case let .messageReceipts(msgId,delivered,recipients):
+            writeInt(&buf, Int32(30))
             FfiConverterString.write(msgId, into: &buf)
             FfiConverterUInt32.write(delivered, into: &buf)
             FfiConverterUInt32.write(recipients, into: &buf)
             
         
         case let .notifyGroup(group):
-            writeInt(&buf, Int32(30))
+            writeInt(&buf, Int32(31))
             FfiConverterString.write(group, into: &buf)
             
         }
@@ -9741,6 +9907,31 @@ fileprivate struct FfiConverterSequenceTypeMessage: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeReportCategory: FfiConverterRustBuffer {
+    typealias SwiftType = [ReportCategory]
+
+    public static func write(_ value: [ReportCategory], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeReportCategory.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ReportCategory] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ReportCategory]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeReportCategory.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeSentInviteView: FfiConverterRustBuffer {
     typealias SwiftType = [SentInviteView]
 
@@ -9819,6 +10010,42 @@ public func coreApiVersion() -> UInt32  {
     return try!  FfiConverterUInt32.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_hqchat_ffi_fn_func_core_api_version(uniffiCallStatus
+    )
+})
+}
+/**
+ * What to tell the person when `action` failed with `status` and `code`
+ * (`Effect::ActionFailed`): the same words on every app, and never the
+ * code or the status as they came.
+ */
+public func failureWords(action: Action, status: UInt16, code: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_failure_words(
+        FfiConverterTypeAction_lower(action),
+        FfiConverterUInt16.lower(status),
+        FfiConverterString.lower(code),uniffiCallStatus
+    )
+})
+}
+/**
+ * What to tell the person when no answer to an action came in time.
+ */
+public func noAnswerWords() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_no_answer_words(uniffiCallStatus
+    )
+})
+}
+/**
+ * What a report can be about, in the order a screen lists it: the
+ * categories the server takes.
+ */
+public func reportCategories() -> [ReportCategory]  {
+    return try!  FfiConverterSequenceTypeReportCategory.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_hqchat_ffi_fn_func_report_categories(uniffiCallStatus
     )
 })
 }
@@ -10054,6 +10281,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_func_core_api_version() != 53909) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_hqchat_ffi_checksum_func_failure_words() != 14239) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_no_answer_words() != 9047) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_func_report_categories() != 22067) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_hqchat_ffi_checksum_func_media_accept_isolated() != 16294) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10252,7 +10488,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_engine_rotate_keys() != 57255) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_method_engine_send_file() != 50832) {
+    if (uniffi_hqchat_ffi_checksum_method_engine_send_file() != 9033) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_engine_send_group_file() != 64790) {
@@ -10315,10 +10551,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hqchat_ffi_checksum_method_store_put() != 13036) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_method_store_delete() != 51947) {
+    if (uniffi_hqchat_ffi_checksum_method_store_append() != 50407) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hqchat_ffi_checksum_method_store_list() != 29488) {
+    if (uniffi_hqchat_ffi_checksum_method_store_delete() != 1409) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hqchat_ffi_checksum_method_store_list() != 37148) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hqchat_ffi_checksum_method_safetyengine_review() != 58104) {

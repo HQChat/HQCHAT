@@ -26,12 +26,15 @@ mod import;
 mod jitter;
 mod media;
 mod net;
+mod pending;
 mod persist;
 mod ports;
 mod roster;
 mod schedule;
+mod slots;
 pub mod software;
 mod types;
+pub mod words;
 
 pub use directory::safety_number;
 pub use effect::{Action, CloseReason, ConnState, Effect, Endpoint, Method, UnlockReason};
@@ -41,7 +44,7 @@ pub use import::{
     Import, ImportIdentity, ImportMessage, ImportPeer, ImportPending, ImportPrekeys, ImportSchedule,
 };
 pub use net::hqn_key_fingerprint;
-pub use ports::{KeyVault, Store, StoreError, Tier, VaultError};
+pub use ports::{FileSource, KeyVault, Store, StoreError, Tier, VaultError};
 pub use schedule::{build_tree, seeded_record};
 pub use types::{
     Attachment, Config, CoreError, Delivery, Device, FriendView, GroupInviteView, GroupInviteeView,

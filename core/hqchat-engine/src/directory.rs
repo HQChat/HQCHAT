@@ -6,8 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use hqc::KeyPair;
 use hqchat_protocol::PeerId;
 use hqchat_protocol::identity::IdentityRecord;
@@ -27,6 +25,10 @@ use crate::types::{CoreError, InviteView, ReportInput, SentInviteView};
 pub(crate) const PREKEY_POOL: u32 = 8;
 /// Replenish once the published pool falls to this.
 pub(crate) const PREKEY_REPLENISH_AT: u32 = 4;
+/// One-time secrets kept at most, eight pools: far more than can be on
+/// their way at once, since a pool is refilled only while this client is
+/// online and taking what comes.
+pub(crate) const PREKEY_SECRETS_KEPT: usize = 64;
 
 /// The safety number of two ids: SHA-256 of the two raw ids sorted and
 /// concatenated, as 12 groups of 5 digits in 3 rows. Both sides compute the
@@ -183,15 +185,35 @@ impl Core {
             if let Ok(was) = PeerId::parse(&text("was")) {
                 moved_from.insert(was);
             }
-            let username = row
-                .get("username")
-                .and_then(Value::as_str)
-                .filter(|u| !u.is_empty())
-                .map(str::to_owned);
+            let username = listed_name(row);
             // Both follow the lanes, by the server's word. A server from
             // before the lanes says nothing, which reads as "shared".
             let split = row.get("split").and_then(Value::as_bool) == Some(true);
             live.insert(id, (username, convo, handshake, split));
+        }
+        // A name belongs to one account. Listed for two, it stays with the
+        // one already called that here, and the other goes by its id.
+        let mut holders: BTreeMap<String, PeerId> = BTreeMap::new();
+        for (id, (username, _, _, _)) in &live {
+            let Some(name) = username.as_deref().map(str::to_lowercase) else {
+                continue;
+            };
+            let holds = self
+                .peers
+                .get(id)
+                .and_then(|p| p.username.as_deref())
+                .is_some_and(|held| held.eq_ignore_ascii_case(&name));
+            if holds || !holders.contains_key(&name) {
+                holders.insert(name, id.clone());
+            }
+        }
+        for (id, (username, _, _, _)) in &mut live {
+            let held = username
+                .as_deref()
+                .and_then(|name| holders.get(&name.to_lowercase()));
+            if held.is_some_and(|holder| holder != id) {
+                *username = None;
+            }
         }
 
         let mut subscribe: Vec<(String, QoS)> = Vec::new();
@@ -323,14 +345,9 @@ impl Core {
             .iter()
             .filter_map(|r| {
                 let id = PeerId::parse(&r.get("id")?.as_str()?.to_lowercase()).ok()?;
-                let username = r
-                    .get("username")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
                 Some(InviteView {
                     id: id.to_string(),
-                    username,
+                    username: listed_name(r).unwrap_or_default(),
                 })
             })
             .collect();
@@ -349,9 +366,7 @@ impl Core {
             Some(friend) if self.shares_group(id) => self.keep_as_member(friend),
             _ => self.forget_session(id),
         }
-        for slot in self.message_slots(id) {
-            self.store.delete(slot);
-        }
+        self.delete_messages(id);
         self.forget_media(id);
     }
 
@@ -400,7 +415,7 @@ impl Core {
 
     pub fn on_then_sync(&mut self, action: Action, a: Answer) {
         if a.ok() {
-            self.emit(Effect::ActionDone { action });
+            self.done(action);
         } else {
             self.fail(action, &a);
         }
@@ -429,9 +444,7 @@ impl Core {
             self.persist_state();
         }
         self.emit(Effect::InvitesChanged);
-        self.emit(Effect::ActionDone {
-            action: Action::Invite,
-        });
+        self.done(Action::Invite);
         self.sync_directory();
     }
 
@@ -453,9 +466,7 @@ impl Core {
         self.sent.retain(|s| !s.to.eq_ignore_ascii_case(peer));
         self.persist_state();
         self.emit(Effect::InvitesChanged);
-        self.emit(Effect::ActionDone {
-            action: Action::Cancel,
-        });
+        self.done(Action::Cancel);
         self.sync_directory();
     }
 
@@ -573,29 +584,32 @@ impl Core {
         };
         body.insert("peer".into(), json!(peer_id.as_str()));
         body.insert("category".into(), json!(r.reason));
+        let mut file = None;
         match quoted {
             Some(HandedIn::Text { msg_id, text }) => {
                 body.insert("excerpt".into(), json!(text));
                 body.insert("messageId".into(), json!(msg_id));
             }
             Some(HandedIn::File { msg_id, sealed }) => {
-                body.insert("evidence".into(), json!(STANDARD.encode(sealed)));
                 body.insert("messageId".into(), json!(msg_id));
+                file = Some(sealed);
             }
             None => {}
         }
         if let Some(note) = r.note.as_deref().filter(|n| !n.is_empty()) {
             body.insert("note".into(), json!(note));
         }
-        let body = Value::Object(body);
+        let block = r.block.then_some(peer_id);
+        // A file goes to the storage first, and the report names it.
+        if let Some(sealed) = file {
+            return self.file_report(body, block, sealed);
+        }
         self.request(
             Method::Post,
             "/report",
-            Some(body),
+            Some(Value::Object(body)),
             true,
-            Pending::Report {
-                block: r.block.then_some(peer_id),
-            },
+            Pending::Report { block },
         );
         Ok(())
     }
@@ -604,9 +618,7 @@ impl Core {
         if !a.ok() {
             return self.fail(Action::Report, &a);
         }
-        self.emit(Effect::ActionDone {
-            action: Action::Report,
-        });
+        self.done(Action::Report);
         if let Some(peer) = block {
             self.friendship(
                 Action::Block,
@@ -719,6 +731,10 @@ impl Core {
             p.one_time.insert(id, secret);
             minted.push(json!({ "id": id, "prekey": hex::encode(public.as_bytes()) }));
         }
+        // A key claimed and never used would be kept for ever: the oldest go.
+        while p.one_time.len() > PREKEY_SECRETS_KEPT {
+            p.one_time.pop_first();
+        }
         if medium.is_empty() && minted.is_empty() {
             return;
         }
@@ -771,6 +787,15 @@ impl Core {
             self.publish_prekeys(now, 0);
         }
     }
+}
+
+/// The username a row of the server's gives. One with a character no username
+/// has is none at all: two names that differ must look different.
+pub(crate) fn listed_name(row: &Value) -> Option<String> {
+    row.get("username")
+        .and_then(Value::as_str)
+        .filter(|u| !u.is_empty() && u.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .map(str::to_owned)
 }
 
 /// An identity record as `GET /peer/{id}/key` returns it, checked for shape

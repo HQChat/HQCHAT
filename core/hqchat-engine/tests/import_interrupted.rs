@@ -29,6 +29,9 @@ impl Store for FailingStore {
         }
         self.inner.put(key, value)
     }
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), StoreError> {
+        self.inner.append(key, value)
+    }
     fn delete(&self, key: String) {
         self.inner.delete(key)
     }

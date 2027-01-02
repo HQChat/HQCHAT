@@ -20,7 +20,7 @@ struct GroupChatView: View {
     @State private var reportDraft: GroupReport?
     @FocusState private var composerFocused: Bool
     @State private var picking = false
-    @State private var preparing: MediaKind?
+    @State private var preparing: Preparing?
 
     /// A report and whom it is about.
     private struct GroupReport: Identifiable {
@@ -45,12 +45,7 @@ struct GroupChatView: View {
             }
             transcript
             if let preparing {
-                Text(preparing == .video ? "preparing the video… this can take a minute" : "preparing the photo…")
-                    .font(HQFont.mono(13))
-                    .foregroundColor(HQColor.textSecond)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
+                PreparingRow(preparing: preparing) { self.preparing = nil }
             }
             composer
                 .padding(.horizontal, HQMetric.gutter)
@@ -62,7 +57,7 @@ struct GroupChatView: View {
             ReportSheet(friend: report.sender, draft: report.draft, group: group) { _ in }
         }
         .mediaPicker(isPresented: $picking, media: chat.mediaService,
-                     preparing: { preparing = $0 },
+                     preparing: $preparing,
                      send: { file in
                          preparing = nil
                          do { try await chat.sendFile(file, toGroup: group) } catch { appError = .from(error) }
@@ -103,6 +98,11 @@ struct GroupChatView: View {
 
     @ViewBuilder
     private var banners: some View {
+        // Said once, when the group was made: which of its first invitations did not go.
+        if let notice = chat.groupNotices[group] {
+            HQBanner(kind: .warning, text: notice, actionTitle: "ok", action: { chat.dismissGroupNotice(group) })
+                .accessibilityIdentifier("group-notice")
+        }
         if info.frozen, !info.left {
             HQBanner(kind: .warning, text: "this group has no admin any more: nobody can be added or removed")
         }
@@ -211,6 +211,8 @@ struct GroupChatView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .scrollDismissesKeyboard(.interactively)
             .onTapGesture { composerFocused = false }
+            // A file's bubble grows once its picture is ready: whoever is at the end stays there.
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onChange(of: messages.count) { _, _ in scrollToBottom(proxy, after: 0) }
             .onChange(of: composerFocused) { _, focused in
                 if focused { scrollToBottom(proxy, after: 0.1) }
@@ -239,7 +241,8 @@ struct GroupChatView: View {
                 attachment: message.attachment.map { summary in
                     AnyView(MediaBlock(
                         message: message, summary: summary, contact: sender,
-                        state: chat.media[message.id], media: chat.mediaService,
+                        state: chat.media[message.id], sending: chat.uploading[message.id],
+                        media: chat.mediaService,
                         allow: { kind in run { try await chat.setMediaAllowed(message.peer, kind, true) } },
                         fetch: { run { try await chat.fetchGroupMedia(group, message.id) } }))
                 },
@@ -265,6 +268,7 @@ struct GroupChatView: View {
         .onTapGesture { if member != nil { open(.member(group: group, member: peer)) } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(info.name(of: peer))\(member?.friend == false ? ", not a contact" : "")")
+        .accessibilityAddTraits(member == nil ? [] : .isButton)
     }
 
     /// Whoever wrote `message`, in the shape a contact's screens take: the
@@ -313,9 +317,10 @@ struct GroupChatView: View {
             do {
                 try await chat.sendToGroup(text, group: group)
             } catch {
-                // Refused before it was stored: keep the text.
+                // Refused before it was stored: keep the text,
+                // ahead of whatever was typed since.
                 appError = .from(error)
-                messageText = text
+                messageText = messageText.isEmpty ? text : text + "\n" + messageText
             }
             isSending = false
         }

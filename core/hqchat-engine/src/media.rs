@@ -35,21 +35,43 @@ use hqchat_protocol::OsEntropy;
 use hqchat_protocol::PeerId;
 use hqchat_protocol::evidence;
 use hqchat_protocol::group::{GroupId, GroupMessage};
-use hqchat_protocol::media::{self, MediaKind, MediaPointer};
+use hqchat_protocol::media::{self, BlobRef, MediaKind, MediaPointer, Sealer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::core::Core;
-use crate::effect::{Effect, Method};
+use crate::effect::{Action, Effect, Method};
 use crate::http::{Answer, Pending};
 use crate::persist::{self, Chat, ChatRef, StoredAttachment, StoredMessage};
+use crate::ports::FileSource;
 use crate::types::{CoreError, Delivery, MediaFailure, Message, Mode, OutgoingFile};
 
 /// Bytes fetched on their own from one friend per day; past it a file waits
 /// for a tap. A friend cannot make this device download gigabytes.
 const AUTO_BUDGET_BYTES: u64 = 100 * 1024 * 1024;
 const DAY_MS: i64 = 86_400_000;
+/// About how much of a sealed blob is handed to the store at a time.
+const RUN_BYTES: usize = 1024 * 1024;
+
+/// A file held in memory, read as one from the disk is.
+struct Held<'a>(&'a [u8]);
+
+impl FileSource for Held<'_> {
+    fn total(&self) -> u64 {
+        u64::try_from(self.0.len()).unwrap_or(u64::MAX)
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        let (now, later) = self.0.split_at(buf.len().min(self.0.len()));
+        for (slot, byte) in buf.iter_mut().zip(now) {
+            *slot = *byte;
+        }
+        self.0 = later;
+        Ok(now.len())
+    }
+}
 /// Received messages looked at for files to fetch when a type is allowed.
 const BACKLOG_ON_ALLOW: usize = 50;
 
@@ -136,7 +158,25 @@ enum Stage {
     },
 }
 
-/// Files on the move. Holds ids only: secrets stay in the store.
+/// Where the sealed files of reports under way are kept in the store.
+const REPORT_FILES: &str = "report/";
+
+/// A report whose file is on its way to the storage: what the report says,
+/// who to block once it is filed, and the sealed file as the store keeps it.
+#[derive(Debug)]
+pub(crate) struct Filing {
+    body: serde_json::Map<String, Value>,
+    block: Option<PeerId>,
+    /// The store's key of the sealed file.
+    key: String,
+    len: u64,
+    hash: [u8; 32],
+    /// The command that reported (`Core::ask`).
+    ask: u64,
+}
+
+/// Files on the move. Holds ids, and the reports whose file is on its way:
+/// secrets stay in the store.
 #[derive(Default, Debug)]
 pub(crate) struct Media {
     /// Files still to upload, in order; read from the store on first use.
@@ -151,6 +191,10 @@ pub(crate) struct Media {
     downloads: HashMap<u64, (Chat, String)>,
     /// Upload jobs: job → message id.
     puts: HashMap<u64, String>,
+    /// Reports whose file is going up: job → the report and its blob's id.
+    filings: HashMap<u64, (Filing, [u8; 32])>,
+    /// The store's keys of the files of reports under way.
+    filing: BTreeSet<String>,
     next_job: u64,
     /// Types allowed per person, as bits; read at the unlock.
     allowed: HashMap<PeerId, u8>,
@@ -538,20 +582,29 @@ impl Core {
 
     // ── Sending ────────────────────────────────────────────────────────────
 
-    /// Seals `file` and keeps the blob: the pointer, still without its blob
-    /// id, and where the blob sits.
+    /// Seals the file `source` gives and keeps the blob: the pointer, still
+    /// without its blob id, and where the blob sits. The file is read and
+    /// sealed a segment at a time and the blob written in runs of
+    /// [`RUN_BYTES`], so neither is held whole; `file.content` is not read.
     fn seal_file(
         &mut self,
         chat: ChatRef<'_>,
         msg_id: &str,
         file: OutgoingFile,
+        source: &mut dyn FileSource,
     ) -> Result<(Vec<u8>, String), CoreError> {
-        let (secret, sealed) = media::seal(&file.content, &mut OsEntropy).map_err(protocol)?;
-        let pointer = MediaPointer {
+        let mut sealed = Vec::new();
+        let (secret, sealer) =
+            Sealer::fresh(source.total(), &mut OsEntropy, &mut sealed).map_err(protocol)?;
+        let mut pointer = MediaPointer {
             kind: file.kind,
             blob_id: [0; 32],
             secret,
-            blob: sealed.blob_ref(),
+            blob: BlobRef {
+                hash: [0; 32],
+                blob_len: sealer.blob_len(),
+                segments: sealer.segments(),
+            },
             delete_token: Zeroizing::new([0; 32]),
             width: file.width,
             height: file.height,
@@ -559,11 +612,51 @@ impl Core {
             preview: file.preview,
             name: file.name,
         };
-        // Refuses a preview, name or size out of bounds before anything is kept.
-        let bytes = pointer.encode().map_err(protocol)?;
+        // Refuses a preview, name or size out of bounds before anything is
+        // read or kept.
+        pointer.encode().map_err(protocol)?;
         let blob_slot = self.media_slot(chat, msg_id)?;
-        self.store.put(blob_slot.clone(), sealed.blob)?;
-        Ok((bytes, blob_slot))
+        match self.seal_into(&blob_slot, sealer, sealed, source) {
+            Ok(blob) => {
+                pointer.blob = blob;
+                Ok((pointer.encode().map_err(protocol)?, blob_slot))
+            }
+            Err(e) => {
+                // Nothing of a blob that is not whole stays.
+                self.store.delete(blob_slot);
+                Err(e)
+            }
+        }
+    }
+
+    /// Reads `source` to its end through `sealer` and appends what is
+    /// sealed to the store under `slot`.
+    fn seal_into(
+        &self,
+        slot: &str,
+        mut sealer: Sealer,
+        mut sealed: Vec<u8>,
+        source: &mut dyn FileSource,
+    ) -> Result<BlobRef, CoreError> {
+        let mut piece = Zeroizing::new(vec![0u8; media::SEGMENT_BYTES]);
+        loop {
+            let read = source
+                .read(&mut piece)
+                .map_err(|e| CoreError::State(format!("the file could not be read: {e}")))?;
+            // A count past the buffer is no read at all: the file then ends
+            // short of its length, which the sealer refuses.
+            let Some(bytes) = piece.get(..read).filter(|bytes| !bytes.is_empty()) else {
+                break;
+            };
+            sealer.push(bytes, &mut sealed).map_err(protocol)?;
+            if sealed.len() >= RUN_BYTES {
+                self.store
+                    .append(slot.to_owned(), std::mem::take(&mut sealed))?;
+            }
+        }
+        let blob = sealer.finish(&mut sealed).map_err(protocol)?;
+        self.store.append(slot.to_owned(), sealed)?;
+        Ok(blob)
     }
 
     /// Stores the message of a sealed file and lists it for upload. A write
@@ -590,8 +683,7 @@ impl Core {
         if let Err(e) = self.save_uploads() {
             self.media.uploads.pop();
             if let Some(names) = self.names.as_ref() {
-                self.store
-                    .delete(names.message(chat, record.at, &record.msg_id));
+                self.delete_message(chat, names.message(chat, record.at, &record.msg_id));
             }
             self.store.delete(blob_slot);
             return Err(e);
@@ -603,7 +695,20 @@ impl Core {
     pub fn send_file(
         &mut self,
         peer: &PeerId,
+        mut file: OutgoingFile,
+        now: i64,
+    ) -> Result<(), CoreError> {
+        let content = std::mem::take(&mut file.content);
+        self.send_file_from(peer, file, &mut Held(&content), now)
+    }
+
+    /// As `send_file`, for a file read from `source`: what `file` says of
+    /// it is sent, and its `content` is not read.
+    pub fn send_file_from(
+        &mut self,
+        peer: &PeerId,
         file: OutgoingFile,
+        source: &mut dyn FileSource,
         now: i64,
     ) -> Result<(), CoreError> {
         self.unlocked()?;
@@ -616,7 +721,7 @@ impl Core {
         }
         self.load_uploads()?;
         let msg_id = crate::convo::new_msg_id()?;
-        let (bytes, blob_slot) = self.seal_file(peer.into(), &msg_id, file)?;
+        let (bytes, blob_slot) = self.seal_file(peer.into(), &msg_id, file, source)?;
         let record = StoredMessage {
             format: persist::MESSAGE_FORMAT,
             msg_id: msg_id.clone(),
@@ -639,7 +744,19 @@ impl Core {
     pub fn send_group_file(
         &mut self,
         gid: &GroupId,
+        mut file: OutgoingFile,
+        now: i64,
+    ) -> Result<(), CoreError> {
+        let content = std::mem::take(&mut file.content);
+        self.send_group_file_from(gid, file, &mut Held(&content), now)
+    }
+
+    /// As `send_group_file`, for a file read from `source`.
+    pub fn send_group_file_from(
+        &mut self,
+        gid: &GroupId,
         file: OutgoingFile,
+        source: &mut dyn FileSource,
         now: i64,
     ) -> Result<(), CoreError> {
         self.unlocked()?;
@@ -649,7 +766,7 @@ impl Core {
             .ok_or_else(|| CoreError::State("not a group this user is in".into()))?;
         self.load_uploads()?;
         let msg_id = crate::convo::new_msg_id()?;
-        let (bytes, blob_slot) = self.seal_file(gid.into(), &msg_id, file)?;
+        let (bytes, blob_slot) = self.seal_file(gid.into(), &msg_id, file, source)?;
         let sending = persist::delivery_byte(Delivery::Sending);
         // Its place in this user's count is given when it goes, not now:
         // words written while it uploads go before it.
@@ -813,17 +930,19 @@ impl Core {
             let (url, headers) = upload_of(a.body.get("upload")?, blob.blob_len, &blob.hash)?;
             Some((blob_id, token, url, headers))
         });
-        let body = self
+        // The blob must be there to send. Asked of the store's listing: a
+        // read would bring the whole blob into memory.
+        let key = self
             .media_slot(chat, &msg_id)
             .ok()
-            .and_then(|slot| self.store.get(slot));
-        let (Some((blob_id, delete_token, url, headers)), Some(body)) = (parsed, body) else {
+            .filter(|slot| self.store.list(slot.clone()).contains(slot));
+        let (Some((blob_id, delete_token, url, headers)), Some(key)) = (parsed, key) else {
             return self.upload_failed(chat, &msg_id, false);
         };
         let job = self.next_media_job();
         self.media.puts.insert(job, msg_id.clone());
         self.media.active.insert(
-            msg_id,
+            msg_id.clone(),
             Stage::Put {
                 job,
                 blob_id,
@@ -831,19 +950,133 @@ impl Core {
             },
         );
         if self.config.mode == Mode::Hide {
-            // Nothing leaves the carrier: the gateway makes the PUT.
+            // Nothing leaves the carrier: the gateway makes the PUT, of
+            // bytes the session carries, so here the blob is read whole.
+            let body = self.store.get(key).unwrap_or_default();
             return self.hide_upload(job, &url, &headers, body);
         }
         self.emit(Effect::Upload {
             job,
             url,
             headers,
-            body,
+            key,
+            msg_id: Some(msg_id),
+        });
+    }
+
+    /// Files a report that hands in a file. The sealed file goes to the
+    /// storage as an upload of this account, and the report then names it:
+    /// no request carries the file itself to the API.
+    pub(crate) fn file_report(
+        &mut self,
+        body: serde_json::Map<String, Value>,
+        block: Option<PeerId>,
+        sealed: Vec<u8>,
+    ) -> Result<(), CoreError> {
+        // What a report that never ended left behind.
+        for left in self.store.list(REPORT_FILES.to_owned()) {
+            if !self.media.filing.contains(&left) {
+                self.store.delete(left);
+            }
+        }
+        let hash: [u8; 32] = Sha256::digest(&sealed).into();
+        let len = u64::try_from(sealed.len()).unwrap_or(u64::MAX);
+        let key = format!("{REPORT_FILES}{}", hex::encode(hash));
+        self.store.put(key.clone(), sealed)?;
+        self.media.filing.insert(key.clone());
+        self.request(
+            Method::Post,
+            "/media/upload",
+            Some(json!({ "size": len, "sha256": hex::encode(hash) })),
+            true,
+            Pending::ReportSlot(Box::new(Filing {
+                body,
+                block,
+                key,
+                len,
+                hash,
+                ask: self.ask,
+            })),
+        );
+        Ok(())
+    }
+
+    /// The slot for a report's file: the file goes up, by the shell or, in
+    /// hide mode, inside the carrier.
+    pub(crate) fn on_report_slot(&mut self, filing: Filing, a: Answer) {
+        if !a.ok() {
+            self.end_filing(&filing.key);
+            return self.fail(Action::Report, &a);
+        }
+        let slot = a.str("blobId").and_then(hex32).zip(
+            a.body
+                .get("upload")
+                .and_then(|slot| upload_of(slot, filing.len, &filing.hash)),
+        );
+        // The sealed file must be there to send.
+        let kept = self.store.list(filing.key.clone()).contains(&filing.key);
+        let (Some((blob_id, (url, headers))), true) = (slot, kept) else {
+            self.end_filing(&filing.key);
+            return self.report_not_filed(0);
+        };
+        let job = self.next_media_job();
+        let key = filing.key.clone();
+        self.media.filings.insert(job, (filing, blob_id));
+        if self.config.mode == Mode::Hide {
+            let body = self.store.get(key).unwrap_or_default();
+            return self.hide_upload(job, &url, &headers, body);
+        }
+        self.emit(Effect::Upload {
+            job,
+            url,
+            headers,
+            key,
+            msg_id: None,
+        });
+    }
+
+    /// A report's file is in the storage, or could not be put there: the
+    /// report goes out naming it, or fails.
+    fn on_report_uploaded(&mut self, filing: Filing, blob_id: [u8; 32], status: u16) {
+        self.end_filing(&filing.key);
+        if !(200..300).contains(&status) {
+            return self.report_not_filed(status);
+        }
+        let mut body = filing.body;
+        body.insert("evidenceBlob".into(), json!(hex::encode(blob_id)));
+        self.request(
+            Method::Post,
+            "/report",
+            Some(Value::Object(body)),
+            true,
+            Pending::Report {
+                block: filing.block,
+            },
+        );
+    }
+
+    /// The sealed file of a report is kept only while it goes up.
+    fn end_filing(&mut self, key: &str) {
+        self.media.filing.remove(key);
+        self.store.delete(key.to_owned());
+    }
+
+    fn report_not_filed(&mut self, status: u16) {
+        self.emit(Effect::ActionFailed {
+            action: Action::Report,
+            status,
+            code: String::new(),
+            ask: self.ask,
         });
     }
 
     /// The PUT is through: the pointer gets its id and goes out.
     pub fn on_uploaded(&mut self, job: u64, status: u16, now: i64) {
+        if let Some((filing, blob_id)) = self.media.filings.remove(&job) {
+            // The file went up for the command that reported.
+            self.ask = filing.ask;
+            return self.on_report_uploaded(filing, blob_id, status);
+        }
         let Some(msg_id) = self.media.puts.remove(&job) else {
             return;
         };

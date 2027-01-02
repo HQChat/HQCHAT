@@ -24,7 +24,7 @@ first.
 | `screen` | `#070809` | header and composer bars |
 | `panel` | `#0a0b10` | raised panels |
 | `green` / `greenBright` / `greenDeep` | `#16c46e` / `#1bd676` / `#0f7d49` | secure, primary action, you |
-| `purple` / `purpleLight` | `#7b2ff7` / `#a06bff` | identity, contacts |
+| `purple` / `purpleLight` | `#7b2ff7` / `#ac7dff` | identity, contacts |
 | `warning` | `#ffb23b` | pending, unverified, caution |
 | `danger` / `dangerLight` | `#ff5a3c` / `#ff8a72` | destructive, failed |
 | `textPrimary` → `textFaint` | `#eef0f3` → `#9092a0` | the text ramp |
@@ -40,9 +40,9 @@ first.
 **Contrast rule.** Every text token clears 6:1 on `surface` (the faintest,
 `textFaint`, measures 6.1), and a disabled label (`textOff` on `controlOff`)
 still clears 5:1: a control that is off must stay readable. `purple` measures
-3.22 and stays a border or fill colour, never text; `purpleLight` on a
-`control` fill is 4.4, so small violet text goes on `surface`, not on a
-control.
+3.22 and stays a border or fill colour, never text; `purpleLight` measures
+6.1 on `surface` and 5.0 on its own tint, and less on a tinted `control`, so
+small violet text goes on `surface`.
 
 **Size rule.** Nothing the app draws is smaller than 12 pt; body text is 15 to
 17, a row title 17, a control label 15 or 16.
@@ -249,7 +249,7 @@ right, incoming white 5% on the left, both over solid `surface`, each with a
 Below it: the time and, for outgoing, `sending` (clock), `sent` (check),
 `queued` (amber clock: they were offline), `delivered` (filled green check) or
 `failed` (red `not sent`, with a **retry** key cap). VoiceOver reads the pair as one phrase ("20:48, sent"). A long press on
-an incoming bubble offers **report**.
+a bubble offers **copy**, and on an incoming one **report**.
 
 ### `DaySeparator`
 

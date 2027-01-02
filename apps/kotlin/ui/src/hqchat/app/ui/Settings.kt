@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import hqchat.app.Deployment
+import hqchat.app.words
 import kotlinx.coroutines.launch
 
 @Composable
@@ -32,6 +33,8 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val links = LocalUriHandler.current
     var deleting by remember { mutableStateOf(false) }
+    // The server is being asked to delete the account: it can take as long as the link is slow.
+    var removing by remember { mutableStateOf(false) }
     var erasing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -109,16 +112,17 @@ fun SettingsScreen(
             Group("danger zone", HQColor.danger) {
                 ActionRow(
                     Icons.contacts,
-                    "delete account",
-                    { deleting = true },
+                    "delete my account",
+                    { if (!removing) deleting = true },
+                    Modifier.testTag("delete-account"),
                     tint = HQColor.danger,
                     titleColor = HQColor.dangerLight,
-                    subtitle = "from the server and from this phone",
+                    subtitle = if (removing) "deleting…" else "from the server and from this phone",
                 )
                 RowDivider()
                 ActionRow(
                     Icons.trash,
-                    "erase this device",
+                    "reset all data on this device",
                     { erasing = true },
                     tint = HQColor.danger,
                     titleColor = HQColor.dangerLight,
@@ -136,21 +140,32 @@ fun SettingsScreen(
             action = "delete",
             onConfirm = {
                 deleting = false
-                scope.launch { error = runCatching { actions.deleteAccount() }.exceptionOrNull()?.message }
+                removing = true
+                scope.launch {
+                    error = runCatching { actions.deleteAccount() }.exceptionOrNull()?.words()
+                    removing = false
+                }
             },
             onDismiss = { deleting = false },
         )
     }
-    if (erasing) {
-        Confirm(
-            title = "Erase everything on this device?",
-            text = "Every profile, key and message on this phone is erased. Your accounts stay on the server, but without their keys they can't be used again.",
-            action = "erase",
-            onConfirm = {
-                erasing = false
-                actions.resetAllData()
-            },
-            onDismiss = { erasing = false },
-        )
-    }
+    if (erasing) ResetEverything({ erasing = false }, actions::resetAllData)
+}
+
+/** The question before every profile on this phone goes. */
+@Composable
+internal fun ResetEverything(
+    onDismiss: () -> Unit,
+    reset: () -> Unit,
+) {
+    Confirm(
+        title = "Reset all data on this device?",
+        text = "Every profile, key and message on this phone is deleted. Your accounts stay on the server, but without their keys they can't be used again. To remove an account, delete it instead.",
+        action = "reset",
+        onConfirm = {
+            onDismiss()
+            reset()
+        },
+        onDismiss = onDismiss,
+    )
 }

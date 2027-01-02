@@ -16,7 +16,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hqchat_engine::software::{MemoryStore, SoftwareVault};
-use hqchat_engine::{Config, Device, Effect, Engine, Method};
+use hqchat_engine::{Action, Config, Device, Effect, Engine, Method};
 use hqchat_protocol::identity::IdentityRecord;
 use hqchat_protocol::prekey_schedule::{self, PROTOCOL_REVISION};
 use hqchat_protocol::{PeerId, auth_proof};
@@ -111,6 +111,8 @@ pub struct Friendship {
 /// The server's state. Shared by every client in a test.
 #[derive(Default)]
 pub struct FakeServer {
+    /// Where this server is, when not at the usual origin.
+    pub origin: Option<String>,
     pub users: HashMap<String, User>,
     challenges: HashMap<String, [u8; 32]>,
     tokens: HashMap<String, String>,
@@ -146,6 +148,10 @@ pub struct FakeServer {
     pub media: HashMap<String, Blob>,
     /// Answer every PUT with this status instead.
     pub fail_put: Option<u16>,
+    /// Answer every request for an upload slot with this status instead.
+    pub fail_slot: Option<u16>,
+    /// Give slots whose URL is not `https://`.
+    pub plain_slots: bool,
     /// The groups, by id.
     pub groups: std::collections::BTreeMap<String, groups::FakeGroup>,
     /// The hide carrier, when the gateway offers it.
@@ -335,11 +341,11 @@ impl FakeServer {
                 let Some(record) = record_of(&body) else {
                     return err(400, "INVALID_RECORD");
                 };
-                if body["origin"].as_str() != Some("https://hqchat.test") {
+                let origin = self.origin.as_deref().unwrap_or("https://hqchat.test");
+                if body["origin"].as_str() != Some(origin) {
                     return err(400, "BAD_ORIGIN");
                 }
-                let (ct, proof) =
-                    auth_proof::challenge(record.public_key(), "https://hqchat.test").unwrap();
+                let (ct, proof) = auth_proof::challenge(record.public_key(), origin).unwrap();
                 self.challenges
                     .insert(PeerId::of_record(&record).to_string(), proof);
                 (200, json!({ "ct": STANDARD.encode(ct.as_bytes()) }))
@@ -448,7 +454,8 @@ impl FakeServer {
                         let p = g.public();
                         (
                             200,
-                            json!({ "hqn": { "enabled": true, "host": "gw.hqchat.test", "port": 443,
+                            json!({ "hqn": { "enabled": true,
+                            "host": self.broker.gateway_host.as_deref().unwrap_or("gw.hqchat.test"), "port": 443,
                             "addrs": self.broker.gateway_addrs, "ws": self.broker.sealed_ws, "keys": [{
                             "keyId": p.key_id, "x25519": STANDARD.encode(p.x25519), "hqc": STANDARD.encode(p.hqc.as_bytes())
                         }] }, "hide": hide }),
@@ -661,6 +668,9 @@ impl FakeServer {
                 if self.session(authorization).is_none() {
                     return err(401, "UNAUTHORIZED");
                 }
+                if let Some(status) = self.fail_slot {
+                    return err(status, "RATE_LIMITED");
+                }
                 let (Some(size), Some(sha256)) = (body["size"].as_u64(), body["sha256"].as_str())
                 else {
                     return err(400, "INVALID_FIELD");
@@ -684,7 +694,10 @@ impl FakeServer {
                         "deleteToken": delete_token,
                         "upload": {
                             "method": "PUT",
-                            "url": format!("https://media.test/up/{blob_id}?sig=1"),
+                            "url": format!(
+                                "{}://media.test/up/{blob_id}?sig=1",
+                                if self.plain_slots { "http" } else { "https" }
+                            ),
                             "headers": {
                                 "content-length": size.to_string(),
                                 "content-type": "application/octet-stream",
@@ -780,6 +793,13 @@ pub fn photo() -> hqchat_engine::OutgoingFile {
 }
 
 /// One client: an engine with its own vault and store.
+/// A request the server answered, whose answer has not reached the engine.
+pub struct OnItsWay {
+    pub req: u64,
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
 pub struct Client {
     pub engine: Engine,
     pub vault: Arc<SoftwareVault>,
@@ -879,15 +899,12 @@ impl Client {
             .any(|(p, _, _)| *p == self.profile)
     }
 
-    /// Answers the first request in `effects` and puts what the engine does
-    /// with the answer in its place, carrying none of it out yet.
-    pub fn pump_one_http(&mut self, effects: &mut Vec<Effect>) {
-        let Some(at) = effects
+    /// Has the server answer the first request in `effects`, and keeps the
+    /// answer from the engine for now: it is on its way.
+    pub fn ask(&mut self, effects: &mut Vec<Effect>) -> Option<OnItsWay> {
+        let at = effects
             .iter()
-            .position(|e| matches!(e, Effect::Http { .. }))
-        else {
-            return;
-        };
+            .position(|e| matches!(e, Effect::Http { .. }))?;
         let Effect::Http {
             req,
             method,
@@ -896,17 +913,33 @@ impl Client {
             body,
         } = effects.remove(at)
         else {
-            return;
+            return None;
         };
-        let now = self.now;
         let (status, reply) =
             self.server
                 .borrow_mut()
-                .http(method, &path, &authorization, &body, now);
-        let more = self
-            .engine
-            .on_http(req, status, reply.to_string().into_bytes(), now);
-        effects.extend(more);
+                .http(method, &path, &authorization, &body, self.now);
+        Some(OnItsWay {
+            req,
+            status,
+            body: reply.to_string().into_bytes(),
+        })
+    }
+
+    /// The answer reaches the engine. Returns what the engine does with it,
+    /// carrying none of it out yet.
+    pub fn hear(&mut self, answer: OnItsWay) -> Vec<Effect> {
+        self.engine
+            .on_http(answer.req, answer.status, answer.body, self.now)
+    }
+
+    /// Answers the first request in `effects` and puts what the engine does
+    /// with the answer in its place, carrying none of it out yet.
+    pub fn pump_one_http(&mut self, effects: &mut Vec<Effect>) {
+        if let Some(answer) = self.ask(effects) {
+            let more = self.hear(answer);
+            effects.extend(more);
+        }
     }
 
     /// Plays the shell: carries out every effect, answers requests, moves
@@ -990,14 +1023,19 @@ impl Client {
                         job,
                         url,
                         headers,
-                        body,
+                        key,
+                        msg_id,
                     } => {
+                        // The shell sends the blob from where its store keeps it.
+                        let body = hqchat_engine::Store::get(&*self.store, key.clone())
+                            .unwrap_or_default();
                         let status = self.server.borrow_mut().media_put(&url, &headers, &body);
                         self.seen.push(Effect::Upload {
                             job,
                             url,
                             headers,
-                            body: Vec::new(),
+                            key,
+                            msg_id,
                         });
                         queue.extend(self.engine.on_uploaded(job, status, now));
                     }
@@ -1101,6 +1139,33 @@ pub fn settle(clients: &mut [&mut Client]) {
             break;
         }
     }
+}
+
+/// Whether `effects` say the server accepted `action`, whichever command
+/// asked for it.
+pub fn done(effects: &[Effect], action: Action) -> bool {
+    effects
+        .iter()
+        .any(|e| matches!(e, Effect::ActionDone { action: a, .. } if *a == action))
+}
+
+/// Whether `effects` say `action` failed with this status and code.
+pub fn failed_with(effects: &[Effect], action: Action, status: u16, code: &str) -> bool {
+    effects.iter().any(|e| {
+        matches!(e, Effect::ActionFailed { action: a, status: s, code: c, .. }
+            if *a == action && *s == status && c == code)
+    })
+}
+
+/// The number `effects` give the command that took up `action`.
+pub fn ask_of(effects: &[Effect], action: Action) -> u64 {
+    effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::ActionStarted { action: a, ask } if *a == action => Some(*ask),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// The path of a WebSocket URL: what follows the host.

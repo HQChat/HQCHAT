@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -43,7 +45,7 @@ fun Group(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (title != null) FieldLabel(title, Modifier.padding(start = 2.dp), tint)
+        if (title != null) FieldLabel(title, Modifier.padding(start = 2.dp).semantics { heading() }, tint)
         Column(Modifier.card(padding = 0.dp), content = content)
         if (footer != null) Text(footer, Modifier.padding(horizontal = 2.dp), style = ui(13.sp, color = HQColor.textMuted))
     }

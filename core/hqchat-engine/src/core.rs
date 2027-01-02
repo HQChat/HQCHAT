@@ -2,7 +2,7 @@
 //! shares: sealing state, sessions and messages.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hqc::{KeyPair, PublicKey, SecretKey};
 use hqchat_protocol::group::GroupId;
@@ -13,7 +13,7 @@ use hqchat_protocol::topics::{self, Lane, TopicId};
 use hqchat_protocol::{HqcKem, PeerId};
 use zeroize::Zeroizing;
 
-use crate::effect::Effect;
+use crate::effect::{Action, Effect};
 use crate::group::{CoMember, Group};
 use crate::persist::{
     self, ChatRef, StoredFormat, StoredMessage, StoredOutgoing, StoredPeer, StoredPrekeys,
@@ -187,6 +187,18 @@ pub(crate) struct Unlocked {
     pub prekeys: Option<Prekeys>,
     /// Sessions read so far; the rest stay sealed in the store.
     pub sessions: HashMap<PeerId, SessionState>,
+    /// What the store holds of the state, so that only what changed is
+    /// written. It goes with the rest at a lock.
+    pub saved: Mutex<Saved>,
+}
+
+/// What the store is known to hold of the state: nothing is known until a
+/// write succeeds or the state is read.
+#[derive(Default)]
+pub(crate) struct Saved {
+    /// The state as encoded, with none of its activity.
+    state: Option<Zeroizing<Vec<u8>>>,
+    activity: Option<persist::StoredActivity>,
 }
 
 pub(crate) struct Core {
@@ -217,6 +229,11 @@ pub(crate) struct Core {
     pub auth: crate::auth::Auth,
     pub http_next: u64,
     pub http_pending: HashMap<u64, crate::http::Sent>,
+    /// The number of the command being served: the one running, or the one
+    /// whose request is being answered. 0 when the core acts on its own.
+    pub ask: u64,
+    /// The last number given to a command.
+    pub asks: u64,
     /// The read of the directory whose answers still count: the latest one
     /// started, unless a friendship action was sent since. The lists are
     /// read one after another, so an older read can hold a block list from
@@ -232,6 +249,13 @@ pub(crate) struct Core {
     /// The groups whose invitation is being accepted: the server's list may
     /// not name them yet.
     pub joining: std::collections::BTreeSet<GroupId>,
+    /// The read of the groups whose answer still counts: the latest one
+    /// started. The answer to a request that changes what the list names
+    /// starts one, so a list from before the change is not applied after it.
+    pub groups_read: u64,
+    /// Groups being created, whose answer has not come: the server's list
+    /// may name one that is not held here yet.
+    pub creating: u32,
     /// Requests this user sent that are not answered yet.
     pub sent: Vec<crate::types::SentInviteView>,
     /// Friends whose key is being fetched for pinning.
@@ -244,6 +268,8 @@ pub(crate) struct Core {
     pub write_failed: bool,
     /// How slots are named, known from the first unlock on.
     pub names: Option<persist::SlotNames>,
+    /// Where each chat's messages are, for the chats asked about so far.
+    pub slots: Mutex<crate::slots::Slots>,
     /// Files on the move.
     pub media: crate::media::Media,
 }
@@ -271,24 +297,48 @@ impl Core {
             auth: Default::default(),
             http_next: 0,
             http_pending: HashMap::new(),
+            ask: 0,
+            asks: 0,
             directory_read: 0,
             started: false,
             network: None,
             invites: Vec::new(),
             group_invites: Vec::new(),
             joining: std::collections::BTreeSet::new(),
+            groups_read: 0,
+            creating: 0,
             sent: Vec::new(),
             key_fetches: Default::default(),
             net: Default::default(),
             out: Vec::new(),
             write_failed: false,
             names: None,
+            slots: Mutex::default(),
             media: Default::default(),
         }
     }
 
     pub fn emit(&mut self, effect: Effect) {
         self.out.push(effect);
+    }
+
+    /// Numbers the command that takes up `action` and says so. What the
+    /// command sends, and what the answers to it lead to, carry the number.
+    pub fn started(&mut self, action: Action) {
+        self.asks = self.asks.wrapping_add(1).max(1);
+        self.ask = self.asks;
+        self.emit(Effect::ActionStarted {
+            action,
+            ask: self.ask,
+        });
+    }
+
+    /// The server accepted `action`.
+    pub fn done(&mut self, action: Action) {
+        self.emit(Effect::ActionDone {
+            action,
+            ask: self.ask,
+        });
     }
 
     pub fn unlocked(&self) -> Result<&Unlocked, CoreError> {
@@ -327,6 +377,7 @@ impl Core {
             schedule,
             prekeys: None,
             sessions: HashMap::new(),
+            saved: Mutex::default(),
         });
         self.has_identity = true;
         self.save_schedule()?;
@@ -348,10 +399,13 @@ impl Core {
     }
 
     /// Writes the `state` blob, sealed to the device key.
+    /// Saves the state: the activity record when what a message changes
+    /// changed, and the state itself when anything else did. The activity
+    /// goes first, so the store never holds a state later than it.
     pub fn save_state(&self) -> Result<(), CoreError> {
         let u = self.unlocked()?;
         let sch = &u.schedule;
-        let state = StoredState {
+        let mut state = StoredState {
             format: persist::FORMAT,
             identity_pk: u.identity.public.as_bytes().to_vec(),
             identity_sk: u.identity.secret.as_bytes().to_vec(),
@@ -403,9 +457,24 @@ impl Core {
             members: self.members.values().map(CoMember::stored).collect(),
             blocked: self.blocked.iter().map(ToString::to_string).collect(),
         };
-        let plain = persist::encode(&state)?;
-        let blob = persist::seal_state(self.vault.as_ref(), &plain)?;
-        self.store.put(persist::STATE.into(), blob)?;
+        let whole = persist::encode(&state)?;
+        let activity = state.take_activity();
+        let rest = persist::encode(&state)?;
+        let mut saved = u.saved.lock().unwrap_or_else(PoisonError::into_inner);
+        if saved.activity.as_ref() != Some(&activity) {
+            persist::put_data(
+                self.store.as_ref(),
+                &u.data_key,
+                persist::ACTIVITY,
+                &activity,
+            )?;
+            saved.activity = Some(activity);
+        }
+        if saved.state.as_ref() != Some(&rest) {
+            let blob = persist::seal_state(self.vault.as_ref(), &whole)?;
+            self.store.put(persist::STATE.into(), blob)?;
+            saved.state = Some(rest);
+        }
         Ok(())
     }
 
@@ -447,7 +516,19 @@ impl Core {
         if format.format == 1 {
             return self.upgrade_v2(&plain, now);
         }
-        let state: StoredState = persist::decode_state(&plain)?;
+        let mut state: StoredState = persist::decode_state(&plain)?;
+        // What a message changes is read from its own record, the later of
+        // the two. Without one that can be read (a state written before the
+        // record existed), the state's own values stand: counts and an
+        // outbox that may be behind, which is better than no unlock.
+        let in_state = state.take_activity();
+        let rest = persist::encode(&state)?;
+        let kept: Option<persist::StoredActivity> =
+            persist::get_data(self.store.as_ref(), &state.data_key, persist::ACTIVITY)
+                .ok()
+                .flatten()
+                .filter(|a: &persist::StoredActivity| a.format == persist::ACTIVITY_FORMAT);
+        state.put_activity(kept.clone().unwrap_or(in_state));
         let bad = |e: hqc::Error| CoreError::State(e.to_string());
         let identity = KeyPair {
             public: PublicKey::from_bytes(&state.identity_pk).map_err(bad)?,
@@ -542,6 +623,10 @@ impl Core {
             schedule,
             prekeys,
             sessions: HashMap::new(),
+            saved: Mutex::new(Saved {
+                state: Some(rest),
+                activity: kept,
+            }),
         });
         Ok(())
     }
@@ -637,6 +722,7 @@ impl Core {
             schedule,
             prekeys: None,
             sessions: HashMap::new(),
+            saved: Mutex::default(),
         });
         // The tree first: a state that names a root with no tree beside it
         // would never open, while a tree with a v2 state beside it is
@@ -708,6 +794,7 @@ impl Core {
             schedule,
             prekeys: None,
             sessions: HashMap::new(),
+            saved: Mutex::default(),
         });
         self.save_schedule()?;
         let ids: Vec<PeerId> = peers.keys().cloned().collect();
@@ -739,8 +826,47 @@ impl Core {
     /// Every message slot of a chat, oldest first; none before an unlock.
     pub fn message_slots<'a>(&self, chat: impl Into<ChatRef<'a>>) -> Vec<String> {
         self.messages_prefix(chat)
-            .map(|p| self.store.list(p))
+            .map(|p| self.chat_slots(&p, crate::slots::ChatSlots::all))
             .unwrap_or_default()
+    }
+
+    /// Asks about the slots under `prefix`. The store is listed the first
+    /// time a chat is asked about, and never again for it (`slots`).
+    fn chat_slots<R>(&self, prefix: &str, ask: impl FnOnce(&crate::slots::ChatSlots) -> R) -> R {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        ask(slots.chat(prefix, || self.store.list(prefix.to_owned())))
+    }
+
+    /// Removes every message of a chat.
+    pub fn delete_messages<'a>(&self, chat: impl Into<ChatRef<'a>>) {
+        let Ok(prefix) = self.messages_prefix(chat) else {
+            return;
+        };
+        for slot in self.chat_slots(&prefix, crate::slots::ChatSlots::all) {
+            self.store.delete(slot);
+        }
+        self.forget_slots(Some(&prefix));
+    }
+
+    /// Removes one message by its slot.
+    pub fn delete_message<'a>(&self, chat: impl Into<ChatRef<'a>>, slot: String) {
+        if let Ok(prefix) = self.messages_prefix(chat) {
+            let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(listed) = slots.listed(&prefix) {
+                listed.remove(&slot);
+            }
+        }
+        self.store.delete(slot);
+    }
+
+    /// Forgets where the messages of one chat are, or of every chat: what
+    /// was removed from the store, or a store read under other names.
+    pub fn forget_slots(&self, prefix: Option<&str>) {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        match prefix {
+            Some(prefix) => slots.forget(prefix),
+            None => slots.clear(),
+        }
     }
 
     /// The session with `peer`, read from the store on first use.
@@ -834,12 +960,14 @@ impl Core {
             .names
             .as_ref()
             .ok_or(CoreError::Vault(crate::ports::VaultError::Locked))?;
-        persist::put_data(
-            self.store.as_ref(),
-            &u.data_key,
-            &names.message(chat, m.at, &m.msg_id),
-            m,
-        )
+        let slot = names.message(chat, m.at, &m.msg_id);
+        persist::put_data(self.store.as_ref(), &u.data_key, &slot, m)?;
+        // A chat nobody asked about yet is listed later, with this message in it.
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(listed) = slots.listed(&names.messages_prefix(chat)) {
+            listed.add(slot);
+        }
+        Ok(())
     }
 
     /// The slot of the message `msg_id` in a chat, found by key alone.
@@ -848,10 +976,11 @@ impl Core {
         chat: impl Into<ChatRef<'a>>,
         msg_id: &str,
     ) -> Option<String> {
-        let suffix = format!("/{}", self.names.as_ref()?.message_tag(msg_id));
-        self.message_slots(chat)
-            .into_iter()
-            .find(|k| k.ends_with(&suffix))
+        let names = self.names.as_ref()?;
+        let tag = names.message_tag(msg_id);
+        self.chat_slots(&names.messages_prefix(chat), |slots| {
+            slots.slot_of(&tag).cloned()
+        })
     }
 
     pub fn get_message(&self, slot: &str) -> Result<Option<StoredMessage>, CoreError> {
@@ -870,15 +999,11 @@ impl Core {
         self.unlocked()?;
         let chat = chat.into();
         let prefix = self.messages_prefix(chat)?;
-        let mut slots = self.store.list(prefix.clone());
-        if let Some(before) = before {
-            let cut = format!("{prefix}{:020}", before.max(0));
-            slots.retain(|s| *s < cut);
-        }
+        let cut = before.map(|before| format!("{prefix}{:020}", before.max(0)));
         let limit = usize::try_from(limit).unwrap_or(usize::MAX);
-        let skip = slots.len().saturating_sub(limit);
+        let page = self.chat_slots(&prefix, |slots| slots.page(cut.as_deref(), limit));
         let mut out = Vec::new();
-        for slot in slots.iter().skip(skip) {
+        for slot in &page {
             // One message that cannot be read does not hide the others; a
             // locked vault still fails the page.
             let m = match self.get_message(slot) {

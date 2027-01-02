@@ -160,6 +160,19 @@ object Presentation {
         frozen: Boolean,
     ): String = if (left) "you left this group" else members(members) + " · e2e" + (if (frozen) " · no admin" else "")
 
+    /**
+     * What a new group's screen says when some of its first invitations did not go: how many, why
+     * (the first refusal, in the words the person would have read), and where to ask again.
+     */
+    fun notInvited(
+        failed: Int,
+        of: Int,
+        why: String,
+    ): String {
+        val count = if (of == 1) "the invitation didn't go" else "$failed of $of invitations didn't go"
+        return "$count: ${why.trimEnd('.').lowercase()}. invite them again from the group's page."
+    }
+
     /** One line for a message sealed for several people; null when it was sealed for nobody. */
     fun groupDelivery(
         delivered: UInt,

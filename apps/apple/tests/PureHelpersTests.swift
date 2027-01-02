@@ -168,6 +168,12 @@ for e: AppError in [.server(code: nil, message: "x"), .crypto("x"), .keychain("x
 // under a group, the line under a message sent to several people, the notice
 // for messages that never arrived, and the server's refusals.
 
+struct Worded: WordedError { let words = "Your keys couldn't be made. Try again." }
+struct Bare: Error {}
+check(AppError.from(Worded()).userMessage == Worded().words, "an error with a sentence of its own is shown in it")
+check(AppError.from(Bare()).userMessage == AppError.notDone, "an error with none is never described by its type")
+check(ContactWords.block("sarah_k").hasPrefix("Block sarah_k? "), "blocking names whom it is about")
+
 check(GroupWords.title("Weekend hike") == "Weekend hike", "a group is called by its name")
 check(GroupWords.title("  ") == "group" && GroupWords.title(nil) == "group",
       "a group with no name here is still called something")
@@ -199,14 +205,21 @@ check(GroupWords.path("Flat 4b!") == "flat-4b", "what a path can't hold is dropp
 check(GroupWords.path("  ") == "group" && GroupWords.path("家族") == "group", "a name with nothing left is `group`")
 check(GroupWords.path(String(repeating: "a", count: 60)).count == 24, "a long name is cut")
 
-check(GroupWords.refusal("GROUP_FULL") == "This group is full.", "a full group is said plainly")
-check(GroupWords.refusal("STALE_VERSION") == "The group just changed. Try again.", "a stale request says to try again")
-check(GroupWords.refusal("NOT_FRIENDS") == "Only a contact of yours can be invited.",
-      "in a group, NOT_FRIENDS is about who can be invited")
-for code in ["GROUP_LIMIT", "NOT_ADMIN", "GROUP_FROZEN", "ALREADY_MEMBER", "NO_INVITATION", "NO_SUCH_MEMBER", "NOT_FOUND"] {
-    check(GroupWords.refusal(code).map { !$0.isEmpty && $0 != code } == true, "\(code) has words of its own")
+// The codes a group's screens say under the list that was acted on. The
+// words for them are the core's (checked where the core is linked).
+for code in ["GROUP_FULL", "GROUP_LIMIT", "NOT_ADMIN", "STALE_VERSION", "GROUP_FROZEN", "ALREADY_MEMBER",
+             "NOT_FRIENDS", "NO_INVITATION", "NO_SUCH_MEMBER", "NOT_FOUND"] {
+    check(GroupWords.refusals.contains(code), "\(code) is a refusal about a group")
 }
-check(GroupWords.refusal("RATE_LIMITED") == nil, "a refusal that is not about groups keeps the app's usual words")
+check(!GroupWords.refusals.contains("RATE_LIMITED"), "a refusal that is not about groups is an alert like any other")
+
+check(GroupWords.notInvited(2, of: 3, why: "This group is full.")
+        == "2 of 3 invitations didn't go: this group is full. invite them again from the group's page.",
+      "a new group says how many of its first invitations did not go, and why")
+check(GroupWords.notInvited(1, of: 1, why: "Can't reach the server. Check your connection and try again.")
+        == "the invitation didn't go: can't reach the server. check your connection and try again. "
+        + "invite them again from the group's page.",
+      "one invitation that did not go is not counted out of one")
 
 // ── Wrapping somebody else's error ───────────────────────────────────────────
 
@@ -216,11 +229,11 @@ check(AppError.from(URLError(.timedOut)) == AppError.network(.timedOut),
       "a URLError keeps its code, so the message can stay specific")
 check(AppError.from(URLError(.notConnectedToInternet)).isRetryable,
       "…and stays retryable through the wrap")
-struct Odd: Error {}
-if case .unknown = AppError.from(Odd()) {
-    check(true, "anything else becomes .unknown rather than being dropped")
-} else {
-    check(false, "an unrecognised error did not become .unknown")
+struct Odd: LocalizedError {
+    var errorDescription: String? { "ECONNRESET at line 4" }
 }
+check(AppError.from(Odd()) == .unknown(AppError.notDone),
+      "anything else becomes .unknown, said in words: never the error's own text")
+check(!AppError.from(Odd()).userMessage.contains("ECONNRESET"), "an error's own description is not shown")
 
 finish()

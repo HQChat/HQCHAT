@@ -1,7 +1,15 @@
 import Foundation
 
+/// What is said before something is done to a contact, the same wherever it is asked.
+enum ContactWords {
+    static func block(_ name: String) -> String {
+        "Block \(name)? They can't message you, see you online or add you again. "
+            + "Your conversation stays on this device, read-only, and you can unblock them later."
+    }
+}
+
 /// What a group's screens say, as words only: no state, no types of the
-/// core's. The refusals are the Kotlin apps' too (`AppError.kt`).
+/// core's.
 enum GroupWords {
     /// What a group is called; one with no name held here is still called something.
     static func title(_ name: String?) -> String {
@@ -54,21 +62,21 @@ enum GroupWords {
         return out.isEmpty ? "group" : out
     }
 
-    /// The server's refusal of a group action, in the app's words; nil for a
-    /// code that is not about groups.
-    static func refusal(_ code: String) -> String? {
-        switch code {
-        case "GROUP_FULL": return "This group is full."
-        case "GROUP_LIMIT": return "You're in as many groups as an account can be."
-        case "NOT_ADMIN": return "Only the group's admin can do that."
-        case "STALE_VERSION": return "The group just changed. Try again."
-        case "GROUP_FROZEN": return "This group has no admin any more, so it can't change."
-        case "ALREADY_MEMBER": return "They're already in the group."
-        case "NOT_FRIENDS": return "Only a contact of yours can be invited."
-        case "NO_INVITATION": return "That invitation is no longer there."
-        case "NO_SUCH_MEMBER": return "They're not in the group any more."
-        case "NOT_FOUND": return "That group is no longer there."
-        default: return nil
-        }
+    /// The server's codes that are about a group. Its screens say these
+    /// under the list that was acted on, not in an alert; the words are the
+    /// core's, read where the refusal is made.
+    static let refusals: Set<String> = [
+        "GROUP_FULL", "GROUP_LIMIT", "NOT_ADMIN", "STALE_VERSION", "GROUP_FROZEN", "ALREADY_MEMBER",
+        "NOT_FRIENDS", "NO_INVITATION", "NO_SUCH_MEMBER", "NOT_FOUND",
+    ]
+
+    /// What a new group's screen says when some of its first invitations did
+    /// not go: how many, why (the first refusal, in the words the person
+    /// would have read), and where to ask again.
+    static func notInvited(_ failed: Int, of count: Int, why: String) -> String {
+        let which = count == 1 ? "the invitation didn't go" : "\(failed) of \(count) invitations didn't go"
+        var reason = why.lowercased()
+        while reason.hasSuffix(".") { reason.removeLast() }
+        return "\(which): \(reason). invite them again from the group's page."
     }
 }

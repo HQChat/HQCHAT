@@ -37,6 +37,42 @@ pub fn core_api_version() -> u32 {
     core::CORE_API_VERSION
 }
 
+/// What to tell the person when `action` failed with `status` and `code`
+/// (`Effect::ActionFailed`): the same words on every app, and never the
+/// code or the status as they came.
+#[uniffi::export]
+pub fn failure_words(action: Action, status: u16, code: String) -> String {
+    core::words::failure_words(action.into(), status, &code).to_owned()
+}
+
+/// What to tell the person when no answer to an action came in time.
+#[uniffi::export]
+pub fn no_answer_words() -> String {
+    core::words::NO_ANSWER.to_owned()
+}
+
+/// One thing a report can be about.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ReportCategory {
+    /// What goes in `ReportInput::reason`.
+    pub id: String,
+    /// What the person reads.
+    pub label: String,
+}
+
+/// What a report can be about, in the order a screen lists it: the
+/// categories the server takes.
+#[uniffi::export]
+pub fn report_categories() -> Vec<ReportCategory> {
+    core::words::REPORT_CATEGORIES
+        .iter()
+        .map(|c| ReportCategory {
+            id: c.id.to_owned(),
+            label: c.label.to_owned(),
+        })
+        .collect()
+}
+
 /// The device key: a P-256 key that never leaves the chip. Sealing needs
 /// only the public key; opening needs one `agree`.
 #[uniffi::export(with_foreign)]
@@ -63,6 +99,9 @@ pub trait Store: Send + Sync {
     fn get(&self, key: String) -> Option<Vec<u8>>;
     /// Stores `value` under `key`, durably.
     fn put(&self, key: String, value: Vec<u8>) -> Result<(), StoreError>;
+    /// Adds `value` to the end of the blob under `key`, making the blob when
+    /// there is none, durably: how a sealed video is written a run at a time.
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), StoreError>;
     /// Removes the blob under `key`.
     fn delete(&self, key: String);
     /// Every key starting with `prefix`, sorted.
@@ -100,11 +139,41 @@ impl core::Store for StoreAdapter {
             .put(key, value)
             .map_err(|StoreError::Write { reason }| core::StoreError::Write(reason))
     }
+    fn append(&self, key: String, value: Vec<u8>) -> Result<(), core::StoreError> {
+        self.0
+            .append(key, value)
+            .map_err(|StoreError::Write { reason }| core::StoreError::Write(reason))
+    }
     fn delete(&self, key: String) {
         self.0.delete(key)
     }
     fn list(&self, prefix: String) -> Vec<String> {
         self.0.list(prefix)
+    }
+}
+
+/// A file on the disk, read a piece at a time for the engine to seal.
+struct FileAt {
+    file: std::fs::File,
+    total: u64,
+}
+
+impl FileAt {
+    fn open(path: &str) -> Result<Self, core::CoreError> {
+        let unreadable =
+            |e: std::io::Error| core::CoreError::State(format!("the file could not be read: {e}"));
+        let file = std::fs::File::open(path).map_err(unreadable)?;
+        let total = file.metadata().map_err(unreadable)?.len();
+        Ok(FileAt { file, total })
+    }
+}
+
+impl core::FileSource for FileAt {
+    fn total(&self) -> u64 {
+        self.total
+    }
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        std::io::Read::read(&mut self.file, buf).map_err(|e| e.to_string())
     }
 }
 
@@ -179,13 +248,23 @@ impl Engine {
     }
     /// Sends a file, already converted in the sandbox: sealed, kept here,
     /// uploaded, then its pointer sent. `retry` takes a failed upload up again.
+    /// A file that names its `path` is read from the disk a piece at a time.
     pub fn send_file(
         &self,
         peer: String,
         file: OutgoingFile,
         now: i64,
     ) -> Result<Vec<Effect>, CoreError> {
-        Ok(effects(self.inner.send_file(peer, file.into(), now)?))
+        let Some(path) = file.path.clone() else {
+            return Ok(effects(self.inner.send_file(peer, file.into(), now)?));
+        };
+        let mut source = FileAt::open(&path)?;
+        Ok(effects(self.inner.send_file_from(
+            peer,
+            file.into(),
+            &mut source,
+            now,
+        )?))
     }
     /// Brings a message's file to this device: `MediaReady` or `MediaFailed`
     /// follows.
@@ -368,9 +447,18 @@ impl Engine {
         file: OutgoingFile,
         now: i64,
     ) -> Result<Vec<Effect>, CoreError> {
-        Ok(effects(self.inner.send_group_file(
+        let Some(path) = file.path.clone() else {
+            return Ok(effects(self.inner.send_group_file(
+                group,
+                file.into(),
+                now,
+            )?));
+        };
+        let mut source = FileAt::open(&path)?;
+        Ok(effects(self.inner.send_group_file_from(
             group,
             file.into(),
+            &mut source,
             now,
         )?))
     }

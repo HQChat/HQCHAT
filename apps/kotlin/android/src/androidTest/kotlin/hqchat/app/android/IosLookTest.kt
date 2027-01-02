@@ -64,14 +64,15 @@ class IosLookTest {
     @Test
     fun thePromptCarriesTheLinksStatus() {
         launch()
-        rule.onNodeWithText("SECURE").assertIsDisplayed()
+        rule.onNodeWithTag("status-chip").assertIsDisplayed()
         rule.onNodeWithContentDescription("Connected · end-to-end encrypted").assertIsDisplayed()
     }
 
     @Test
-    fun aConversationRowHasAnAvatarWithInitials() {
+    fun theInitialsOfAnAvatarAreNotReadBesideTheName() {
         launch()
-        rule.onNodeWithText("SK").assertIsDisplayed()
+        rule.onNodeWithText("sarah_k").assertIsDisplayed()
+        rule.onNodeWithText("SK").assertDoesNotExist()
     }
 
     @Test
